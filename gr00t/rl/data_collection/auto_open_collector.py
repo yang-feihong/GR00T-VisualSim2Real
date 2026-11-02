@@ -10,6 +10,10 @@ import numpy as np
 import torch
 
 from gr00t.rl.auto_open.control import _through_tail_clearance
+from gr00t.rl.auto_open.acceptance import (
+    MIDDLE_PRESET_POSITION_TOLERANCE_RAD,
+    MIDDLE_PRESET_STABLE_FRAMES,
+)
 from gr00t.rl.envs.door.b2z1_reset_geometry import (
     b2z1_gripper_pose_and_jacobian,
 )
@@ -20,6 +24,10 @@ from .auto_open_standard import (
     TERMINAL_ARM_JOINT_SPEED_RAD_S,
     dataset_tool_quaternion_from_gripper_quaternion,
     dataset_tool_pose_from_gripper_pose,
+    DEFAULT_EE_RECORDING_MODE,
+    dataset_tool_rotation,
+    ee_recording_metadata,
+    validate_ee_recording_mode,
     height_invariant_pose,
     pack_action,
     pack_observation_state,
@@ -31,10 +39,6 @@ from .auto_open_standard import (
 from .auto_open_writer import AutoOpenEpisodeData, StreamingVideoEncoder
 from .contact_audit import SubstepContactAudit
 from .fisheye_border import FisheyeBorderAugmenter
-
-
-MIDDLE_PRESET_POSITION_TOLERANCE_RAD = 0.05
-MIDDLE_PRESET_STABLE_FRAMES = 10
 
 
 def _numpy(value):
@@ -54,7 +58,9 @@ def _door_edge_gap_m(hinge_angle, hinge_to_free_edge, panel_half_thickness):
     )
 
 
-def batched_target_height_invariant_poses(root_states, arm_targets):
+def batched_target_height_invariant_poses(
+    root_states, arm_targets, *, ee_recording_mode=DEFAULT_EE_RECORDING_MODE,
+):
     """Compute the dataset EE targets for a whole environment batch once."""
     roots = np.asarray(root_states, dtype=np.float64)
     arms = np.asarray(arm_targets, dtype=np.float64)
@@ -74,11 +80,7 @@ def batched_target_height_invariant_poses(root_states, arm_targets):
     position = position.numpy()
     rotation = rotation.numpy()
 
-    gripper_to_dataset = np.asarray(
-        ((1.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0)),
-        dtype=np.float64,
-    )
-    tool_rotation = rotation @ gripper_to_dataset
+    tool_rotation = dataset_tool_rotation(rotation, ee_recording_mode=ee_recording_mode)
     quaternion = roots[:, 3:7].copy()
     quaternion /= np.linalg.norm(quaternion, axis=1, keepdims=True)
     w, x, y, z = quaternion.T
@@ -108,6 +110,8 @@ def batched_target_height_invariant_poses(root_states, arm_targets):
 class AutoOpenStandardEpisodeCollector:
     """Record one environment without participating in AutoOpen decisions."""
 
+    ee_recording_mode = DEFAULT_EE_RECORDING_MODE
+
     def __init__(
         self,
         runner,
@@ -121,6 +125,7 @@ class AutoOpenStandardEpisodeCollector:
         env_id: int = 0,
         contact_audit=None,
         debug_diagnostics: bool = False,
+        ee_recording_mode: str = DEFAULT_EE_RECORDING_MODE,
     ):
         self.runner = runner
         self.env = runner.env
@@ -132,6 +137,7 @@ class AutoOpenStandardEpisodeCollector:
         self.seed = int(seed)
         self.contact_audit = contact_audit or SubstepContactAudit.create(self.env)
         self.debug_diagnostics = bool(debug_diagnostics)
+        self.ee_recording_mode = validate_ee_recording_mode(ee_recording_mode)
         self._owns_contact_audit = contact_audit is None
         if self._owns_contact_audit:
             self.contact_audit.attach()
@@ -355,6 +361,12 @@ class AutoOpenStandardEpisodeCollector:
         self.audit["arm_teleop_inactive_dispatched"].append(inactive)
         self.audit["arm_reset_pre"].append(reset)
         self.audit["arm_reset_dispatched"].append(reset)
+        self.audit["release_separating_handle_contacts"].append(
+            _numpy(post_state.get("release_separating_handle_contacts", np.zeros((1, 2), dtype=bool)))[0]
+        )
+        self.audit["doorway_projection_gap_m"].append(
+            float(_numpy(post_state.get("doorway_projection_gap_m", np.full(1, np.nan)))[0])
+        )
         if self.debug_diagnostics:
             self._append_debug_post_state_audit(post_state, pending["frame_index"] + 1)
         for row in contacts:
@@ -467,6 +479,7 @@ class AutoOpenStandardEpisodeCollector:
             acceptance_reasons=tuple(acceptance_reasons),
             provenance={
                 **dict(provenance or {}),
+                **ee_recording_metadata(self.ee_recording_mode),
                 "fisheye_border_augmentation": {
                     name: border.metadata
                     for name, border in self._fisheye_borders.items()
@@ -482,10 +495,10 @@ class AutoOpenStandardEpisodeCollector:
         ee_quaternion = _numpy(state["ee_orn"])[0]
         ee_rotation = quaternion_wxyz_to_matrix(ee_quaternion)
         tool_position, tool_rotation = dataset_tool_pose_from_gripper_pose(
-            ee_position, ee_rotation
+            ee_position, ee_rotation, ee_recording_mode=self.ee_recording_mode
         )
         tool_quaternion = dataset_tool_quaternion_from_gripper_quaternion(
-            ee_quaternion
+            ee_quaternion, ee_recording_mode=self.ee_recording_mode
         )
         body_state = _numpy(state["robot_body_state_w"])[0]
         contact_forces = _numpy(state["contact_forces_w"])[0]
@@ -697,7 +710,7 @@ class AutoOpenStandardEpisodeCollector:
             root_position, root_quaternion_xyzw, arm
         )
         tool_position, tool_rotation = dataset_tool_pose_from_gripper_pose(
-            position[0].numpy(), rotation[0].numpy()
+            position[0].numpy(), rotation[0].numpy(), ee_recording_mode=self.ee_recording_mode
         )
 
         return height_invariant_pose(

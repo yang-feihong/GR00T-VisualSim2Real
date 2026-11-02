@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import numpy as np
+from gr00t.rl.auto_open.doorway_clearance import THROUGH_PROJECTION_CLEARANCE_M
+from gr00t.rl.auto_open.execution import GRIPPER_COMMAND_MAX_SPEED_RAD_S
 
 from .auto_open_standard import (
     ACTION_NAMES,
@@ -28,6 +30,10 @@ from .auto_open_standard import (
     TERMINAL_STABILITY_FRAMES,
     derive_stage_boundaries,
     camera_streams_for_mode,
+    DEFAULT_EE_RECORDING_MODE,
+    ee_recording_metadata,
+    read_ee_recording_mode,
+    validate_ee_recording_mode,
 )
 
 
@@ -198,6 +204,7 @@ _AUDIT_FIXED_LISTS = {
     "post_handle_finger_contact_forces_world": 6,
     "post_handle_finger_contact_points_world": 6,
     "post_finger_contact_forces_world": 6,
+    "release_separating_handle_contacts": 2,
     "b2_joint_position": 12,
     "b2_joint_velocity": 12,
     "foot_position_world": 12,
@@ -558,6 +565,27 @@ def _true_runs(mask):
     return tuple((int(start), int(stop)) for start, stop in zip(starts, stops))
 
 
+def _grasp_hold_targets_valid(stages, targets):
+    """Allow only the existing closing slew to finish when pressing begins."""
+    holding = np.isin(stages, ("PRESS_HANDLE", "OPEN_DOOR_WITH_HANDLE"))
+    step = GRIPPER_COMMAND_MAX_SPEED_RAD_S / CONTROL_HZ
+    for start, stop in _true_runs(holding):
+        values = targets[start:stop]
+        expected = np.zeros(stop - start)
+        if start > 0 and stages[start - 1] == "GRASP_HANDLE" and stages[start] == "PRESS_HANDLE":
+            previous = targets[start - 1]
+            if not np.isfinite(previous) or previous > 1.0e-6:
+                return False
+            expected = np.minimum(previous + step * np.arange(1, stop - start + 1), 0.0)
+        if (
+            not np.all(np.isfinite(values))
+            or not np.allclose(values, expected, atol=1.0e-6, rtol=0.0)
+            or abs(values[-1]) > 1.0e-6
+        ):
+            return False
+    return True
+
+
 def _gripper_release_start(gripper):
     """First command that starts opening the gripper after grasp closure."""
     gripper = np.asarray(gripper, dtype=np.float64)
@@ -616,8 +644,67 @@ def _short_round_trips(
     return events
 
 
+def _panel_release_contact_frames(episode, stages):
+    """Only inherit an existing push contact until its first separation while stowing."""
+    contact_frames = set()
+    for row in episode.raw_contacts:
+        leaves = {str(row.get(name, "")).rsplit("/", 1)[-1]
+                  for name in ("body_a_path", "body_b_path")}
+        if ("door_panel" in leaves and leaves & {"link06", "gripperMover"}
+                and any(float(row.get(name, 0.0)) != 0.0 for name in
+                        ("max_contact_force", "max_normal_impulse", "max_penetration_depth"))):
+            contact_frames.add(int(row.get("frame_index", -1)))
+    reset = np.asarray(episode.raw_audit.get("arm_reset_dispatched", []), dtype=bool)
+    allowed = set()
+    for frame in range(1, len(stages)):
+        if stages[frame] != "PASS_THROUGH_DOORWAY" or stages[frame - 1] != "PUSH_PANEL_OPEN":
+            continue
+        if frame - 1 not in contact_frames:
+            continue
+        while (frame < len(stages) and stages[frame] == "PASS_THROUGH_DOORWAY"
+               and frame in contact_frames and frame < len(reset) and reset[frame]):
+            allowed.add(frame)
+            frame += 1
+    return allowed
+
+
+def _handle_release_contact_pairs(episode, stages):
+    """Inherit only continuously present, GPU-classified separating rear contacts."""
+    separating = np.asarray(episode.raw_audit.get("release_separating_handle_contacts", []), dtype=bool)
+    if separating.shape != (len(stages), 2):
+        return set()
+    contacts = set()
+    for row in episode.raw_contacts:
+        leaves = {str(row.get(name, "")).rsplit("/", 1)[-1]
+                  for name in ("body_a_path", "body_b_path")}
+        if "door_handle" not in leaves:
+            continue
+        if not any(float(row.get(name, 0.0)) != 0.0 for name in
+                   ("max_contact_force", "max_normal_impulse", "max_penetration_depth")):
+            continue
+        for body in leaves & {"link06", "gripperMover"}:
+            contacts.add((int(row.get("frame_index", -1)), body))
+    allowed = set()
+    for frame in range(1, len(stages)):
+        if stages[frame - 1] != "RELEASE_HANDLE" or stages[frame] != "WITHDRAW_FROM_HANDLE":
+            continue
+        for finger, body in enumerate(("link06", "gripperMover")):
+            if (frame - 1, body) not in contacts or not separating[frame - 1, finger]:
+                continue
+            current = frame
+            while (current < len(stages) and stages[current] == "WITHDRAW_FROM_HANDLE"
+                   and (current, body) in contacts and separating[current, finger]):
+                allowed.add((current, body))
+                current += 1
+    return allowed
+
+
 def _contact_acceptance_summary(episode, stages):
     abnormal = []
+    release_frames = _panel_release_contact_frames(episode, stages)
+    release_contacts = []
+    handle_release_pairs = _handle_release_contact_pairs(episode, stages)
+    handle_release_contacts = []
     penetration_violations = []
     class_maxima = {
         name: {"rows": 0, "max_penetration_m": 0.0} for name in CONTACT_PENETRATION_LIMITS_M
@@ -653,8 +740,13 @@ def _contact_acceptance_summary(episode, stages):
                     }
                 )
         elif "door_handle" in leaves and leaves & {"link06", "gripperMover"}:
-            if stage in HANDLE_CONTACT_STAGES:
+            inherited_rear = any((frame, body) in handle_release_pairs
+                                 for body in leaves & {"link06", "gripperMover"})
+            if stage in HANDLE_CONTACT_STAGES or inherited_rear:
                 contact_class = "gripper_handle"
+                if inherited_rear:
+                    handle_release_contacts.append({"frame": frame, "pair": [leaf_a, leaf_b],
+                                                    "force_n": force, "impulse_ns": impulse})
             else:
                 abnormal.append(
                     {
@@ -667,8 +759,11 @@ def _contact_acceptance_summary(episode, stages):
                     }
                 )
         elif "door_panel" in leaves and leaves & {"link06", "gripperMover"}:
-            if stage in PANEL_CONTACT_STAGES:
+            if stage in PANEL_CONTACT_STAGES or frame in release_frames:
                 contact_class = "gripper_panel"
+                if frame in release_frames:
+                    release_contacts.append({"frame": frame, "pair": [leaf_a, leaf_b],
+                                             "force_n": force, "impulse_ns": impulse})
             else:
                 abnormal.append(
                     {
@@ -715,6 +810,8 @@ def _contact_acceptance_summary(episode, stages):
         "penetration_violations": penetration_violations,
         "class_maxima": class_maxima,
         "penetration_limits_m": dict(CONTACT_PENETRATION_LIMITS_M),
+        "push_to_through_release_contacts": release_contacts,
+        "handle_release_separating_contacts": handle_release_contacts,
     }
 
 
@@ -740,6 +837,7 @@ def _physical_acceptance_reasons(episode, boundary):
         "arm_joint_target_dispatched",
         "autoopen_stage",
         "robot_clear_of_door",
+        "doorway_projection_gap_m",
     )
     missing = [name for name in required if name not in audit]
     if missing:
@@ -763,6 +861,16 @@ def _physical_acceptance_reasons(episode, boundary):
 
     action = np.asarray(episode.action, dtype=np.float32)
     stages = np.asarray(audit["autoopen_stage"], dtype=str)
+    gaps = np.asarray(audit["doorway_projection_gap_m"], dtype=np.float64)
+    through = stages == "PASS_THROUGH_DOORWAY"
+    entries = np.flatnonzero(through & ~np.r_[False, through[:-1]])
+    if gaps.shape != (frames,):
+        reasons.append("invalid_doorway_projection_gap_shape")
+        entries = []
+    for entry in entries:
+        frame = max(int(entry) - 1, 0)
+        if not np.isfinite(gaps[frame]) or gaps[frame] < THROUGH_PROJECTION_CLEARANCE_M:
+            reasons.append(f"through_projection_clearance_below_0.10m:frame={frame},gap={gaps[frame]:.6f}")
     arm_targets = np.asarray(audit["arm_joint_target_dispatched"], dtype=np.float64)
     gripper_dispatched = np.asarray(audit["gripper_target_dispatched"], dtype=np.float64)
     stage2_entries = (
@@ -801,8 +909,15 @@ def _physical_acceptance_reasons(episode, boundary):
             f"count={len(arm_round_trips)},frame={first['frame']},"
             f"joint={first['component'] + 1},jump={first['jump']:.6f}"
         )
-    grasp_hold = np.isin(stages, ("GRASP_HANDLE", "PRESS_HANDLE", "OPEN_DOOR_WITH_HANDLE"))
-    if np.any(np.abs(gripper_dispatched[grasp_hold]) > 1.0e-6):
+    grasp = stages == "GRASP_HANDLE"
+    if np.any(~np.isfinite(gripper_dispatched[grasp])) or np.any(
+        gripper_dispatched[grasp] > 1.0e-6
+    ):
+        reasons.append("invalid_grasp_closing_target")
+    consecutive_grasp = grasp[1:] & grasp[:-1]
+    if np.any(np.diff(gripper_dispatched)[consecutive_grasp] < -1.0e-6):
+        reasons.append("grasp_high_level_target_reopening")
+    if not _grasp_hold_targets_valid(stages, gripper_dispatched):
         reasons.append("grasp_hold_high_level_target_not_zero")
     if action.shape == (frames, 25):
         inactive = action[:, 3] > 0.5
@@ -1126,6 +1241,8 @@ def _episode_acceptance_metrics(episode, boundary, reasons):
             "penetration_limits_m": contact_summary["penetration_limits_m"],
             "abnormal_contact_count": len(contact_summary["abnormal"]),
             "abnormal_contacts": contact_summary["abnormal"],
+            "push_to_through_release_contacts": contact_summary["push_to_through_release_contacts"],
+            "handle_release_separating_contacts": contact_summary["handle_release_separating_contacts"],
             "penetration_violation_count": len(contact_summary["penetration_violations"]),
             "penetration_violations": contact_summary["penetration_violations"],
         },
@@ -1161,6 +1278,11 @@ class AutoOpenDatasetWriter:
         self.root = Path(root)
         self.camera_calibration = dict(camera_calibration)
         self.simulation_provenance = dict(simulation_provenance)
+        self.ee_recording_mode = validate_ee_recording_mode(
+            self.simulation_provenance.get("ee_recording_mode", DEFAULT_EE_RECORDING_MODE)
+        )
+        self.ee_metadata = ee_recording_metadata(self.ee_recording_mode)
+        self.simulation_provenance.update(self.ee_metadata)
         renderer_config_id = self.simulation_provenance.get("camera_calibration_id")
         if renderer_config_id:
             self.camera_calibration["renderer_runtime_camera_config_id"] = str(renderer_config_id)
@@ -1191,6 +1313,11 @@ class AutoOpenDatasetWriter:
         self._episode_reports = []
 
     def write_episode(self, episode: AutoOpenEpisodeData):
+        mode = validate_ee_recording_mode(
+            episode.provenance.get("ee_recording_mode", self.ee_recording_mode)
+        )
+        if mode != self.ee_recording_mode:
+            raise ValueError("mixed ee_recording_mode in dataset writer")
         state = np.asarray(episode.observation_state, dtype=np.float32)
         action = np.asarray(episode.action, dtype=np.float32)
         reasons = list(episode.acceptance_reasons)
@@ -1301,6 +1428,7 @@ class AutoOpenDatasetWriter:
             reasons.append("self_collision_dynamics_changed")
         reasons = sorted(set(reasons))
         episode_report = _episode_acceptance_metrics(episode, boundary, reasons)
+        episode_report.update(self.ee_metadata)
         self._episode_reports.append(episode_report)
         chunk = episode.episode_index // 1000
         chunk_name = f"chunk-{chunk:03d}"
@@ -1395,6 +1523,7 @@ class AutoOpenDatasetWriter:
             {
                 "schema_version": SCHEMA_VERSION,
                 "camera_calibration_id": self.camera_calibration.get("calibration_id"),
+                **self.ee_metadata,
                 "total_episodes": len(self.accepted) + len(self.quarantined),
                 "accepted_episodes": len(self.accepted),
                 "quarantined_episodes": len(self.quarantined),
@@ -1427,6 +1556,7 @@ class AutoOpenDatasetWriter:
             {
                 "codebase_version": "v2.0",
                 "schema_version": SCHEMA_VERSION,
+                **self.ee_metadata,
                 "camera_calibration_id": self.camera_calibration.get("calibration_id"),
                 "fps": CONTROL_HZ,
                 "total_episodes": len(self.accepted),
@@ -1476,6 +1606,7 @@ class AutoOpenDatasetWriter:
         summary.write_text(
             "# AutoOpen 数据验收摘要\n\n"
             f"- 标准版本：`{SCHEMA_VERSION}`\n"
+            f"- EE记录模式：`{self.ee_recording_mode}`；局部X轴旋转：`{self.ee_metadata['ee_frame']['local_x_rotation_from_urdf_deg']} deg`\n"
             f"- 总 episode：`{len(self.accepted) + len(self.quarantined)}`\n"
             f"- 通过：`{len(self.accepted)}`\n"
             f"- 隔离：`{len(self.quarantined)}`\n"
@@ -1516,6 +1647,7 @@ def aggregate_standard_shards(
     episode_rows = []
     quarantine = []
     exceptions = []
+    recording_modes = set()
     for seed in seeds:
         name = f"episode-seed{int(seed)}"
         report_path = root / "shards" / name / "meta" / "acceptance_report.json"
@@ -1524,6 +1656,9 @@ def aggregate_standard_shards(
         report = json.loads(report_path.read_text(encoding="utf-8"))
         if report.get("schema_version") != SCHEMA_VERSION:
             raise ValueError(f"unexpected schema version in {report_path}")
+        recording_modes.add(read_ee_recording_mode(report))
+        if len(recording_modes) > 1:
+            raise ValueError("mixed ee_recording_mode across dataset shards")
         episodes = report.get("episodes", [])
         if len(episodes) != 1 or int(episodes[0].get("seed", -1)) != int(seed):
             raise ValueError(f"shard report does not uniquely describe seed {seed}")
@@ -1540,6 +1675,7 @@ def aggregate_standard_shards(
         exceptions.extend(report.get("exceptions", []))
         exceptions.extend(episodes[0].get("exceptions", []))
 
+    ee_metadata = ee_recording_metadata(next(iter(recording_modes), DEFAULT_EE_RECORDING_MODE))
     reason_counts = {}
     for row in episode_rows:
         for reason in row.get("reasons", []):
@@ -1626,6 +1762,7 @@ def aggregate_standard_shards(
         }
     machine_report = {
         "schema_version": SCHEMA_VERSION,
+        **ee_metadata,
         "requested_seeds": [int(seed) for seed in seeds],
         "total_episodes": len(episode_rows),
         "accepted_episodes": accepted,
@@ -1644,6 +1781,7 @@ def aggregate_standard_shards(
         {
             "schema_version": SCHEMA_VERSION,
             "requested_seeds": [int(seed) for seed in seeds],
+            **ee_metadata,
             "requested_episodes": len(seeds),
             "collection_wall_time_s": int(collection_wall_time_s),
             "camera_mount_randomization": {
@@ -1670,6 +1808,7 @@ def aggregate_standard_shards(
         )
         (root / "DATASET_ACCEPTANCE_SUMMARY_ZH.md").write_text(
             f"# {task_name} 标准数据整批验收摘要\n\n"
+            f"EE记录模式：`{ee_metadata['ee_recording_mode']}`；局部X轴旋转：`{ee_metadata['ee_frame']['local_x_rotation_from_urdf_deg']} deg`。\n\n"
             f"通过：{accepted}/{len(seeds)}；墙钟耗时：{int(collection_wall_time_s)} s。\n\n"
             + "\n".join(rows)
             + "\n",
@@ -1691,6 +1830,7 @@ def aggregate_standard_shards(
         )
     (root / "DATASET_ACCEPTANCE_SUMMARY_ZH.md").write_text(
         "# AutoOpen 标准数据整批验收摘要\n\n"
+        f"- EE记录模式：`{ee_metadata['ee_recording_mode']}`；局部X轴旋转：`{ee_metadata['ee_frame']['local_x_rotation_from_urdf_deg']} deg`\n"
         f"- 标准版本：`{SCHEMA_VERSION}`\n"
         f"- 请求/完成 episode：`{len(seeds)}/{len(episode_rows)}`\n"
         f"- 通过：`{accepted}`\n"

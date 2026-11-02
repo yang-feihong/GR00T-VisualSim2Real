@@ -61,7 +61,9 @@ def _plain(value: Any):
     try:
         return value.item()
     except (AttributeError, ValueError):
-        return str(value)
+        from gr00t.rl.auto_open.io import usd_json_value
+
+        return usd_json_value(value)
 
 
 def _joint_index(names: list[str], token: str) -> int:
@@ -173,7 +175,9 @@ def _assert_source_scene(env, env_id: int, source_episode: dict, seed: int):
     prim = env.sim.stage.GetPrimAtPath(_resolved_door_prim_path(env, env_id))
     actual = _plain(dict(prim.GetMetadata("customData") or {}))
     expected = _plain(source_episode["provenance"]["door_randomization"])
-    if not _metadata_contains(actual, expected):
+    normalized_actual = _normalize_scene_paths(actual, env_id)
+    normalized_expected = _normalize_scene_paths(expected, 0)
+    if not _metadata_contains(normalized_actual, normalized_expected):
         differing = sorted(
             key for key in set(actual) | set(expected) if actual.get(key) != expected.get(key)
         )
@@ -213,6 +217,10 @@ def _write_replayed_episode(
     data = _table_mapping(source_tables["data"])
     audit = _table_mapping(source_tables["audit"])
     provenance = dict(source_episode.get("provenance", {}))
+    from gr00t.rl.data_collection.auto_open_standard import ee_recording_metadata, read_ee_recording_mode
+
+    frame_metadata = ee_recording_metadata(read_ee_recording_mode(provenance))
+    provenance.update(frame_metadata)
     provenance.update(
         {
             "images_enabled": True,
@@ -230,6 +238,7 @@ def _write_replayed_episode(
         }
     )
     simulation = standard_simulation_provenance(args, runner, seed)
+    simulation.update(frame_metadata)
     simulation.update(
         {
             "collector": "auto_open_canonical_trajectory_replay",

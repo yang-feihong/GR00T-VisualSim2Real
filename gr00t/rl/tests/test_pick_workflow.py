@@ -17,7 +17,7 @@ from gr00t.rl.pick import controller, planning
 from gr00t.rl.pick.controller import PickController, PickStage
 
 
-def test_pick_closes_faster_without_increasing_contact_preload():
+def test_pick_uses_shared_directional_contact_speed_limits():
     from gr00t.rl.third_party.visual_wholebody_lowlevel.legged_gym.envs.manip_loco import (
         gripper_control,
     )
@@ -37,11 +37,10 @@ def test_pick_closes_faster_without_increasing_contact_preload():
         for key, value in zip(settings.keys, settings.values)
         if isinstance(value, ast.Constant)
     }
-    assert options["free_close_step"] == 0.024
-    assert options["contact_close_step"] == 0.006
-    assert options["free_command_lead"] == 0.060
-    assert options["contact_command_lead"] == 0.018
-    assert options["hold_command_lead"] == 0.006
+    assert "free_close_step" not in options
+    assert "contact_close_step" not in options
+    assert "free_command_lead" not in options
+    assert options == {}
     previous = torch.tensor([[-0.8], [-0.8], [-0.8]])
     target, held = gripper_control.advance_gripper_actuator_targets(
         torch.zeros_like(previous),
@@ -51,7 +50,7 @@ def test_pick_closes_faster_without_increasing_contact_preload():
         torch.tensor([[0.0, 0.0], [2.0, 0.0], [2.0, 2.0]]),
         **options,
     )
-    torch.testing.assert_close(target - previous, torch.tensor([[0.024], [0.006], [0.006]]))
+    torch.testing.assert_close(target - previous, torch.tensor([[0.020], [0.010], [0.000]]))
     assert held.tolist() == [False, False, True]
 
 
@@ -1008,18 +1007,19 @@ def test_shared_gripper_sensor_hook_preserves_door_default_and_supports_pick_ove
         gripper_actuator_targets=torch.zeros(1, 1),
         gripper_contact_hold_active=torch.zeros(1, dtype=torch.bool),
         handle_contact_sensors=[sensor(2.0), sensor(3.0)],
+        dt=0.02,
     )
     env.get_gripper_target_contact_sensors = lambda: scope["get_gripper_target_contact_sensors"](
         env
     )
     scope["_update_gripper_actuator_targets"](env)
     torch.testing.assert_close(received[-1], torch.tensor([[2.0, 3.0]]))
-    assert options[-1] == {}
+    assert options[-1] == {"dt": 0.02}
     env.get_gripper_target_contact_sensors = lambda: [sensor(4.0), sensor(5.0)]
-    env.gripper_control_options = {"contact_force_threshold": 8.0, "contact_close_step": 0.002}
+    env.gripper_control_options = {"contact_force_threshold": 8.0}
     scope["_update_gripper_actuator_targets"](env)
     torch.testing.assert_close(received[-1], torch.tensor([[4.0, 5.0]]))
-    assert options[-1] == env.gripper_control_options
+    assert options[-1] == {"dt": 0.02, **env.gripper_control_options}
 
 
 def test_grip_force_design_scales_with_weight_and_accounts_for_hinged_jaw_ejection():
@@ -1071,14 +1071,10 @@ def test_joint_stability_window_requires_settled_actual_positions():
     assert span[1] > 0.01
 
 
-def test_lifting_preserves_clamping_force_and_bounded_contact_preload(monkeypatch):
+def test_lifting_preserves_contact_threshold(monkeypatch):
     task, state = fake_controller(monkeypatch)
     options = {
-        "hold_contact_force_threshold": 11.0,
-        "maintain_contact_preload": True,
-        "bound_contact_preload": True,
-        "hold_command_lead": 0.006,
-        "prevent_reopening_while_closing": False,
+        "contact_force_threshold": 11.0,
     }
     task.env.gripper_control_options = options.copy()
     task = tensor_task(task, state)
@@ -1393,9 +1389,9 @@ def test_grasp_preserves_the_matched_station_pose_before_changing_body_posture(
         collision,
         geometry,
         *,
-        minimum_environment_clearance_m=0.002,
+        minimum_environment_clearance_m=planning.GRASP_CLEARANCE_M,
     ):
-        assert minimum_environment_clearance_m == 0.002
+        assert minimum_environment_clearance_m == planning.GRASP_CLEARANCE_M
         shape = quats.shape[:-1]
         return target[:, None].expand(*shape, 3), {
             "pocket_fit": torch.ones(shape, dtype=torch.bool),

@@ -8,6 +8,8 @@ import torch
 from gr00t.rl.data_collection.auto_open_standard import (
     camera_streams_for_mode,
     transform_collection_images,
+    ee_recording_metadata,
+    read_ee_recording_mode,
 )
 from gr00t.rl.data_collection.auto_open_writer import StreamingVideoEncoder, _json_dump, file_sha256
 from gr00t.rl.pick.dataset import episode_dataset_root
@@ -167,8 +169,15 @@ def render_shared_rank(args, runner, episodes):
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(encoders[row][key].path, destination)
                 info["features"][key] = {"dtype": "video", "shape": list(stream["shape"])}
-            _json_dump(shard / "meta/info.json", info)
             provenance = json.loads((shard / "meta/simulation_provenance.json").read_text())
+            frame_metadata = ee_recording_metadata(read_ee_recording_mode(provenance))
+            info.update(frame_metadata)
+            _json_dump(shard / "meta/info.json", info)
+            provenance.update(frame_metadata)
+            report_path = shard / "meta/acceptance_report.json"
+            source_report = json.loads(report_path.read_text())
+            source_report.update(frame_metadata)
+            _json_dump(report_path, source_report)
             provenance.update(
                 mode="official",
                 camera_mode="dual",

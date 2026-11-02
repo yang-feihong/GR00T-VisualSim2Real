@@ -2,6 +2,10 @@
 
 import torch
 
+from gr00t.rl.data_collection.auto_open_standard import (
+    DEFAULT_EE_RECORDING_MODE, dataset_tool_rotation, validate_ee_recording_mode,
+)
+
 from gr00t.rl.envs.door.b2z1_reset_geometry import (
     b2z1_gripper_pose_and_jacobian,
     quaternion_xyzw_to_matrix,
@@ -54,7 +58,7 @@ class InitializationDebugRecorder:
         )
 
 
-def _yaw_frame_pose(root, yaw, position, rotation):
+def _yaw_frame_pose(root, yaw, position, rotation, ee_recording_mode):
     c, s = yaw.cos(), yaw.sin()
     world_to_yaw = torch.stack((c, s, c * 0, -s, c, c * 0, c * 0, c * 0, c * 0 + 1), -1).reshape(
         -1, 3, 3
@@ -63,8 +67,7 @@ def _yaw_frame_pose(root, yaw, position, rotation):
     translation[:, 2] = 0
     local = torch.bmm(world_to_yaw, (position - translation)[..., None]).squeeze(-1)
     local -= root.new_tensor([0.22, 0.0, 0.7])
-    gripper_to_dataset = root.new_tensor([[1, 0, 0], [0, 0, -1], [0, 1, 0]])
-    rotation = world_to_yaw @ rotation @ gripper_to_dataset
+    rotation = world_to_yaw @ dataset_tool_rotation(rotation, ee_recording_mode=ee_recording_mode)
     return torch.cat((rotation[:, :, 0], rotation[:, :, 1], local), -1)
 
 
@@ -78,6 +81,7 @@ def pack_control_frame(
     previous_arm_position=None,
     joint_mode=None,
     dt=0.02,
+    ee_recording_mode=DEFAULT_EE_RECORDING_MODE,
 ):
     """Observe at t[k]; record the action actually dispatched during [k,k+1)."""
     root = before["root_states"]
@@ -94,7 +98,7 @@ def pack_control_frame(
         else (arm_position - previous_arm_position) / dt
     )
     ee_rotation = quaternion_xyzw_to_matrix(before["ee_orn"][:, [1, 2, 3, 0]])
-    actual_pose = _yaw_frame_pose(root, yaw, before["ee_pos"], ee_rotation)
+    actual_pose = _yaw_frame_pose(root, yaw, before["ee_pos"], ee_rotation, ee_recording_mode)
     body_velocity = torch.bmm(root_rotation.transpose(-1, -2), root[:, 7:10, None]).squeeze(-1)
     body_angular = torch.bmm(root_rotation.transpose(-1, -2), root[:, 10:13, None]).squeeze(-1)
     state = torch.cat(
@@ -114,7 +118,7 @@ def pack_control_frame(
     target_position, target_rotation, _ = b2z1_gripper_pose_and_jacobian(
         root[:, :3], root[:, [4, 5, 6, 3]], after["arm_position_target"]
     )
-    control_pose = _yaw_frame_pose(root, yaw, target_position, target_rotation)
+    control_pose = _yaw_frame_pose(root, yaw, target_position, target_rotation, ee_recording_mode)
     flags = root.new_zeros(len(root), 2)
     if joint_mode is not None:
         flags[:, 0] = joint_mode
@@ -173,12 +177,13 @@ class PickEpisodeCollector:
         "basket_payload_friction_reaction_w",
     )
 
-    def __init__(self, env, *, debug=False):
+    def __init__(self, env, *, debug=False, ee_recording_mode=DEFAULT_EE_RECORDING_MODE):
         from gr00t.rl.data_collection.auto_open_standard import B2_JOINT_NAMES, CONTROL_DT
 
         if abs(float(env.dt) - CONTROL_DT) > 1e-8:
             raise ValueError("Pick collection requires the shared 50 Hz control rate")
         self.env = env
+        self.ee_recording_mode = validate_ee_recording_mode(ee_recording_mode)
         self.debug = debug
         self.arm_ids = env.arm_joint_ids
         self.b2_ids = torch.tensor(
@@ -210,6 +215,7 @@ class PickEpisodeCollector:
             previous_arm_position=self.previous_arm,
             joint_mode=joint_mode,
             dt=float(self.env.dt),
+            ee_recording_mode=self.ee_recording_mode,
         )
         self.previous_arm = before["dof_pos"][:, self.arm_ids]
         self.states.append(state)
@@ -290,6 +296,7 @@ class PickEpisodeCollector:
             stages = self.stages[:count]
         return {
             "observation_state": row(packed["observation_state"]),
+            "ee_recording_mode": self.ee_recording_mode,
             "action": row(packed["action"]),
             "pre": {key: row(value) for key, value in packed["pre"].items()},
             "post": {key: row(value) for key, value in packed["post"].items()},

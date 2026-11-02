@@ -26,7 +26,8 @@ from gr00t.rl.pick.collection import pack_control_frame
         ),
     ],
 )
-def test_gpu_pick_packing_matches_shared_schema_and_is_batch_independent(device):
+@pytest.mark.parametrize("mode", ["legacy", "physical"])
+def test_gpu_pick_packing_matches_shared_schema_and_is_batch_independent(device, mode):
     root = torch.zeros(2, 13, device=device)
     root[:, :3] = root.new_tensor([[1, 2, 0.52], [-3, -2, 0.36]])
     root[:, 3:7] = _euler_xyz_quat(root.new_tensor([[0.1, -0.2, 0.7], [-0.1, 0.15, -2.5]]))
@@ -60,17 +61,27 @@ def test_gpu_pick_packing_matches_shared_schema_and_is_batch_independent(device)
         gripper_id=18,
         previous_arm_position=previous,
         joint_mode=joint_mode,
+        ee_recording_mode=mode,
     )
     assert state.device == root.device and action.device == root.device
+    other_state, other_action = pack_control_frame(
+        before, after, arm_ids=arm_ids, b2_ids=b2_ids, gripper_id=18,
+        previous_arm_position=previous, joint_mode=joint_mode,
+        ee_recording_mode="physical" if mode == "legacy" else "legacy",
+    )
+    torch.testing.assert_close(state[:, :49], other_state[:, :49], atol=0, rtol=0)
+    torch.testing.assert_close(action[:, :5], other_action[:, :5], atol=0, rtol=0)
+    torch.testing.assert_close(action[:, 14:16], other_action[:, 14:16], atol=0, rtol=0)
     assert state.shape == (2, 58) and action.shape == (2, 25)
     expected_targets = batched_target_height_invariant_poses(
-        root.cpu().numpy(), after["arm_position_target"].cpu().numpy()
+        root.cpu().numpy(), after["arm_position_target"].cpu().numpy(), ee_recording_mode=mode,
     )
     for i in range(2):
         r = root[i].cpu().numpy()
         ee_position, ee_rotation = dataset_tool_pose_from_gripper_pose(
             before["ee_pos"][i].cpu().numpy(),
             quaternion_wxyz_to_matrix(before["ee_orn"][i].cpu().numpy()),
+            ee_recording_mode=mode,
         )
         expected = pack_observation_state(
             arm_position=joints[i, arm_ids].cpu().numpy(),
@@ -102,6 +113,7 @@ def test_gpu_pick_packing_matches_shared_schema_and_is_batch_independent(device)
             gripper_id=18,
             previous_arm_position=previous[i : i + 1],
             joint_mode=joint_mode[i : i + 1],
+            ee_recording_mode=mode,
         )
         torch.testing.assert_close(singleton[0][0], state[i])
         torch.testing.assert_close(singleton[1][0], action[i])

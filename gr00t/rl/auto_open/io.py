@@ -15,6 +15,9 @@ SCRIPT_ROOT = Path(__file__).resolve().parents[1]
 def standard_simulation_provenance(args, runner, base_seed):
     """Build reproducibility metadata without changing simulator state."""
     from gr00t.rl.data_collection.auto_open_writer import file_sha256
+    from gr00t.rl.data_collection.auto_open_standard import (
+        DEFAULT_EE_RECORDING_MODE, ee_recording_metadata,
+    )
 
     repo = SCRIPT_ROOT.parent.parent
 
@@ -66,6 +69,7 @@ def standard_simulation_provenance(args, runner, base_seed):
     )
     return {
         "collector": "auto_open_standard_sidecar",
+        **ee_recording_metadata(getattr(args, "ee_recording_mode", DEFAULT_EE_RECORDING_MODE)),
         "repository_commit": git("rev-parse", "HEAD"),
         "repository_dirty": bool(git("status", "--porcelain")),
         "python_version": sys.version.split()[0],
@@ -161,6 +165,7 @@ def standard_simulation_provenance(args, runner, base_seed):
         "seed_start": int(base_seed),
         "randomization": "DoorSpawner metadata recorded per episode",
         "control_backend": "B2Z1 low-level policy plus AutoOpen FSM",
+        "arm_dynamics": getattr(runner.env, "arm_dynamics", None),
         "rendering": (
             "disabled for audit-only collection"
             if camera_path is None
@@ -173,6 +178,8 @@ def usd_json_value(value):
     """Convert authored USD values to stable JSON without changing the stage."""
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
+    if isinstance(value, dict):
+        return {str(key): usd_json_value(item) for key, item in value.items()}
     if hasattr(value, "path"):
         return str(value.path)
     if hasattr(value, "GetReal") and hasattr(value, "GetImaginary"):

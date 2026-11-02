@@ -10,6 +10,8 @@ import numpy as np
 
 
 SCHEMA_VERSION = "b2_z1_sim_door_v1"
+EE_RECORDING_MODES = ("legacy", "physical")
+DEFAULT_EE_RECORDING_MODE = "physical"
 CONTROL_HZ = 50
 PHYSICS_HZ = 200
 PHYSICS_SUBSTEPS = 4
@@ -106,7 +108,46 @@ def matrix_to_rot6d(rotation):
     return np.concatenate((rotation[:, 0], rotation[:, 1]))
 
 
-def dataset_tool_pose_from_gripper_pose(gripper_position_world, gripper_rotation_world):
+def validate_ee_recording_mode(mode):
+    if mode not in EE_RECORDING_MODES:
+        raise ValueError(f"unsupported ee_recording_mode: {mode!r}")
+    return mode
+
+
+def read_ee_recording_mode(metadata):
+    """Unmarked historical datasets were recorded before physical mode existed."""
+    return validate_ee_recording_mode(metadata.get("ee_recording_mode", "legacy"))
+
+
+def ee_recording_metadata(mode):
+    mode = validate_ee_recording_mode(mode)
+    return {
+        "ee_recording_mode": mode,
+        "ee_frame": {
+            "reference": "urdf_gripper_link",
+            "local_x_rotation_from_urdf_deg": 90 if mode == "legacy" else 0,
+            "composition": "R_recorded = R_urdf @ Rx(local_x_rotation_from_urdf_deg)",
+            "position_unchanged": True,
+            "joint_angles_unchanged": True,
+            "training_pose_fields": ["observation.state[49:58]", "action[5:14]", "action[16:25]"],
+        },
+    }
+
+
+def dataset_tool_rotation(rotation, *, ee_recording_mode=DEFAULT_EE_RECORDING_MODE):
+    """Convert NumPy or device-resident batched torch rotations without transfers."""
+    if validate_ee_recording_mode(ee_recording_mode) == "physical":
+        return rotation
+    axes = ((1.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0))
+    transform = rotation.new_tensor(axes) if hasattr(rotation, "new_tensor") else np.asarray(
+        axes, dtype=rotation.dtype
+    )
+    return rotation @ transform
+
+
+def dataset_tool_pose_from_gripper_pose(
+    gripper_position_world, gripper_rotation_world, *, ee_recording_mode=DEFAULT_EE_RECORDING_MODE,
+):
     """Convert the production gripper-link FK pose to the dataset EE convention."""
     position = _as_float_array(
         gripper_position_world, (3,), "gripper_position_world"
@@ -116,16 +157,13 @@ def dataset_tool_pose_from_gripper_pose(gripper_position_world, gripper_rotation
     )
     # Production FK already includes the 0.051 m stator and 0.049 m EE
     # translations along the shared tool x axis.  Its final fixed -90 degree
-    # x rotation is a gripper-link frame convention, not part of the dataset
-    # tool frame used by real demonstrations.
-    gripper_to_dataset = np.asarray(
-        ((1.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0)),
-        dtype=np.float64,
-    )
-    return position.copy(), rotation @ gripper_to_dataset
+    # x rotation is retained in physical mode and undone only in legacy mode.
+    return position.copy(), dataset_tool_rotation(rotation, ee_recording_mode=ee_recording_mode)
 
 
-def dataset_tool_quaternion_from_gripper_quaternion(gripper_quaternion_wxyz):
+def dataset_tool_quaternion_from_gripper_quaternion(
+    gripper_quaternion_wxyz, *, ee_recording_mode=DEFAULT_EE_RECORDING_MODE,
+):
     """Return the dataset tool-frame quaternion in wxyz order."""
     quaternion = _as_float_array(
         gripper_quaternion_wxyz, (4,), "gripper_quaternion_wxyz"
@@ -134,6 +172,8 @@ def dataset_tool_quaternion_from_gripper_quaternion(gripper_quaternion_wxyz):
     if norm < 1.0e-12:
         raise ValueError("gripper_quaternion_wxyz has zero norm")
     quaternion = quaternion / norm
+    if validate_ee_recording_mode(ee_recording_mode) == "physical":
+        return quaternion
     w, x, y, z = quaternion
     cosine = math.sqrt(0.5)
     sine = cosine

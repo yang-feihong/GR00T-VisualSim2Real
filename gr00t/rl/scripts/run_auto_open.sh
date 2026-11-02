@@ -44,7 +44,7 @@ if [[ ! -d /workspace/isaaclab ]]; then
     ) &
     HEARTBEAT_PID="$!"
     docker_args=(exec -e "AUTO_OPEN_LAUNCH_LEASE=${CONTAINER_LEASE}")
-    for name in SEED_START SEED_END DEBUG_SEEDS AUTO_OPEN_MODE AUTO_OPEN_TASK AUTO_OPEN_ENTRY_STARTED_NS DOOR_MOTION GPU_IDS \
+    for name in SEED_START SEED_END DEBUG_SEEDS AUTO_OPEN_MODE AUTO_OPEN_TASK AUTO_OPEN_ENTRY_STARTED_NS DOOR_MOTION GPU_IDS EE_RECORDING_MODE \
         STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE PULL_PANEL_CONTACT_BASELINE \
         RANK_AFFINITY_MANIFEST PICK_EPISODE_MANIFEST \
         PICK_GEOMETRY_BACKEND USDC_USE_PREAD; do
@@ -82,6 +82,11 @@ GPU_IDS_CSV="${GPU_IDS:-0,1,2,3}"
 REPLAY_RENDER_BATCH_SIZE="${REPLAY_RENDER_BATCH_SIZE:-8}"
 AUTO_OPEN_MODE="${AUTO_OPEN_MODE:-official}"
 DOOR_MOTION="${DOOR_MOTION:-push}"
+EE_RECORDING_MODE="${EE_RECORDING_MODE:-physical}"
+if [[ "${EE_RECORDING_MODE}" != legacy && "${EE_RECORDING_MODE}" != physical ]]; then
+    echo "EE_RECORDING_MODE must be legacy or physical." >&2
+    exit 2
+fi
 if [[ "${AUTO_OPEN_TASK}" != door && "${AUTO_OPEN_TASK}" != pick_external && "${AUTO_OPEN_TASK}" != pick_basket ]]; then
     echo "AUTO_OPEN_TASK must be door, pick_external, or pick_basket." >&2
     exit 2
@@ -116,6 +121,8 @@ RELEASE_STAMP="$(date +%Y%m%dT%H%M%S)"
 source_fingerprint() {
     find \
         "${REPO_ROOT}/gr00t/rl/auto_open" \
+        "${REPO_ROOT}/gr00t/rl/envs/door/reset_sampling.py" \
+        "${REPO_ROOT}/gr00t/rl/data/tasks/door/scenario_cfg/isaacsim.py" \
         "${REPO_ROOT}/gr00t/rl/task_runtime.py" \
         "${REPO_ROOT}/gr00t/rl/batch_workflow.py" \
         "${REPO_ROOT}/gr00t/rl/pick" \
@@ -318,6 +325,7 @@ run_phase() {
         --max_steps "${MAX_STEPS}"
         --summary_only
         --collection_camera_mode "${camera_mode}"
+        --ee_recording_mode "${EE_RECORDING_MODE}"
         --task_kind "${AUTO_OPEN_TASK}"
         --doorman_door_open_io "${DOOR_OPEN_IO}"
         --pull_panel_contact_baseline "${PULL_PANEL_CONTACT_BASELINE}"
@@ -450,6 +458,7 @@ else:
     json.dumps(
         {
             "workflow": "auto_open_debug_six_camera_v1",
+            "ee_recording_mode": report.get("ee_recording_mode", "legacy"),
             "seed_range": {
                 "start": int(os.environ["SEED_START"]),
                 "end": int(os.environ["SEED_END"]),
@@ -557,10 +566,15 @@ import os
 import sys
 from pathlib import Path
 
-Path(sys.argv[1]).write_text(
+source_path = Path(sys.argv[1])
+recording_mode = json.loads(source_path.with_name("acceptance_report.json").read_text()).get(
+    "ee_recording_mode", "legacy"
+)
+source_path.write_text(
     json.dumps(
         {
             "workflow": "auto_open_official_two_phase_v1",
+            "ee_recording_mode": recording_mode,
             "seed_range": {
                 "start": int(os.environ["SEED_START"]),
                 "end": int(os.environ["SEED_END"]),
@@ -633,6 +647,7 @@ if report.get("accepted_episodes") != expected or report.get("quarantined_episod
     raise SystemExit("camera release did not pass strict acceptance in full")
 workflow = {
     "workflow": "auto_open_official_two_phase_v1",
+    "ee_recording_mode": report.get("ee_recording_mode", "legacy"),
     "seed_range": {"start": int(sys.argv[4]), "end": int(sys.argv[5]), "inclusive": True},
     "canonical_source": sys.argv[6],
     "source_fingerprint_sha256": sys.argv[7],

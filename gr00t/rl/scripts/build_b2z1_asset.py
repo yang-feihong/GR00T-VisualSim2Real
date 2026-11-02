@@ -56,6 +56,18 @@ def write_urdf(source, mount_xyz, mount_yaw, mesh, colliders):
     ElementTree.ElementTree(robot).write(ROBOT_URDF, encoding="utf-8", xml_declaration=True)
 
 
+def sync_urdf_friction(stage, source):
+    root_path = stage.GetDefaultPrim().GetPath()
+    for joint in ElementTree.parse(source).getroot().findall("joint"):
+        dynamics = joint.find("dynamics")
+        if dynamics is not None and "friction" in dynamics.attrib:
+            prim = stage.GetPrimAtPath(root_path.AppendPath("joints/" + joint.get("name")))
+            attr = prim.GetAttribute("physxJoint:jointFriction")
+            if not attr:
+                raise RuntimeError(f"Missing imported friction property: {prim.GetPath()}")
+            attr.Set(float(dynamics.get("friction")))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--arm-mount-xyz", type=float, nargs=3)
@@ -85,6 +97,7 @@ def main():
         stage.SetDefaultPrim(root.GetPrim())
         UsdGeom.SetStageMetersPerUnit(stage, UsdGeom.GetStageMetersPerUnit(original))
         UsdGeom.SetStageUpAxis(stage, UsdGeom.GetStageUpAxis(original))
+        sync_urdf_friction(stage, ROBOT_RESOURCES / "urdf/b2z1_base.urdf")
         arm_links = [f"link{index:02d}" for index in range(7)] + ["gripper_link", "gripperMover"]
         for name in arm_links:
             path = root_path.AppendChild(name)

@@ -23,6 +23,7 @@ from gr00t.rl.data_collection.auto_open_writer import (
     StreamingVideoEncoder,
     _contact_acceptance_summary,
     _episode_acceptance_metrics,
+    _grasp_hold_targets_valid,
     _physical_acceptance_reasons,
     _short_round_trips,
     aggregate_standard_shards,
@@ -42,6 +43,26 @@ from gr00t.rl.data_collection.contact_audit import (
 
 def _yaw_quaternion(yaw):
     return np.asarray((math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)))
+
+
+def test_grasp_hold_accepts_only_continued_closing_slew():
+    stages = np.array(["GRASP_HANDLE"] + ["PRESS_HANDLE"] * 6 + ["OPEN_DOOR_WITH_HANDLE"] * 3)
+    targets = np.minimum(-0.10319832 + .016 * np.arange(len(stages)), 0.)
+    assert _grasp_hold_targets_valid(stages, targets)
+    assert _grasp_hold_targets_valid(stages, np.zeros(len(stages)))
+    for frame, invalid in ((1, -.11), (1, -.05), (2, -.08719832),
+                           (3, float("nan")), (3, float("inf")),
+                           (7, -.01), (8, .01)):
+        broken = targets.copy()
+        broken[frame] = invalid
+        assert not _grasp_hold_targets_valid(stages, broken)
+    assert not _grasp_hold_targets_valid(stages[:4], targets[:4])
+    broken_stages = stages.copy()
+    broken_stages[0] = "OPEN_GRIPPER"
+    assert not _grasp_hold_targets_valid(broken_stages, targets)
+    broken_stages[0] = "GRASP_HANDLE"
+    broken_stages[1:7] = "OPEN_DOOR_WITH_HANDLE"
+    assert not _grasp_hold_targets_valid(broken_stages, targets)
 
 
 def _fsm_stage_names(frames, stage2_start, stage3_start):
@@ -130,7 +151,7 @@ def test_dataset_tool_pose_uses_single_offset_and_no_fixed_mesh_axis_roll():
     production_position = np.asarray((0.42, -0.13, 0.91))
 
     position, rotation = dataset_tool_pose_from_gripper_pose(
-        production_position, production_rotation
+        production_position, production_rotation, ee_recording_mode="legacy"
     )
 
     np.testing.assert_array_equal(position, production_position)
@@ -143,7 +164,9 @@ def test_dataset_tool_pose_uses_single_offset_and_no_fixed_mesh_axis_roll():
             0.0,
         )
     )
-    dataset_quaternion = dataset_tool_quaternion_from_gripper_quaternion(production_quaternion)
+    dataset_quaternion = dataset_tool_quaternion_from_gripper_quaternion(
+        production_quaternion, ee_recording_mode="legacy"
+    )
     np.testing.assert_allclose(dataset_quaternion, (1.0, 0.0, 0.0, 0.0), atol=1.0e-12)
 
 
@@ -456,6 +479,93 @@ def test_pull_panel_contact_uses_existing_panel_penetration_limit(stage, penetra
     assert bool(summary["penetration_violations"]) == (penetration > 0.003)
 
 
+def test_push_to_through_inherits_only_the_contact_until_first_separation():
+    from types import SimpleNamespace
+
+    def contact(frame, body="gripperMover", penetration=0.001):
+        return {"frame_index": frame, "body_a_path": f"/World/Robot/{body}",
+                "body_b_path": "/World/door/door_panel", "max_contact_force": 30.,
+                "max_normal_impulse": 0.15, "max_penetration_depth": penetration}
+
+    episode = SimpleNamespace(
+        raw_audit={"arm_reset_dispatched": [False, True, True, True, True]},
+        raw_contacts=[contact(0), contact(1), contact(2, "link06", 0.004), contact(4)],
+    )
+    stages = np.array(["PUSH_PANEL_OPEN"] + ["PASS_THROUGH_DOORWAY"] * 4)
+    summary = _contact_acceptance_summary(episode, stages)
+    assert [r["frame"] for r in summary["push_to_through_release_contacts"]] == [1, 2]
+    assert [r["frame"] for r in summary["abnormal"]] == [4]
+    assert [r["frame"] for r in summary["penetration_violations"]] == [2]
+
+
+@pytest.mark.parametrize("prior_contact,prior_stage,reset", [
+    (False, "PUSH_PANEL_OPEN", True),
+    (True, "STOW_ARM_AFTER_PUSH", True),
+    (True, "PUSH_PANEL_OPEN", False),
+])
+def test_through_contact_is_not_exempt_without_push_continuity_and_stowing(prior_contact, prior_stage, reset):
+    from types import SimpleNamespace
+
+    def contact(frame):
+        return {"frame_index": frame, "body_a_path": "/World/Robot/link06",
+                "body_b_path": "/World/door/door_panel", "max_contact_force": 30.,
+                "max_normal_impulse": .15, "max_penetration_depth": .001}
+
+    episode = SimpleNamespace(raw_audit={"arm_reset_dispatched": [False, reset]},
+                              raw_contacts=([contact(0)] if prior_contact else []) + [contact(1)])
+    summary = _contact_acceptance_summary(episode, np.array([prior_stage, "PASS_THROUGH_DOORWAY"]))
+    assert not summary["push_to_through_release_contacts"]
+    assert any(row["frame"] == 1 for row in summary["abnormal"])
+
+
+@pytest.mark.parametrize("body,finger", [("link06", 0), ("gripperMover", 1)])
+def test_handle_retreat_only_inherits_separating_rear_contact(body, finger):
+    from types import SimpleNamespace
+
+    def contact(frame, penetration=.001):
+        return {"frame_index": frame, "body_a_path": f"/World/Robot/{body}",
+                "body_b_path": "/World/door/door_handle", "max_contact_force": 4.,
+                "max_normal_impulse": .02, "max_penetration_depth": penetration}
+
+    flags = np.zeros((5, 2), dtype=bool)
+    flags[:, finger] = True
+    episode = SimpleNamespace(
+        raw_audit={"release_separating_handle_contacts": flags},
+        raw_contacts=[contact(0), contact(1), contact(2, .004), contact(4)],
+    )
+    stages = np.array(["RELEASE_HANDLE"] + ["WITHDRAW_FROM_HANDLE"] * 4)
+    summary = _contact_acceptance_summary(episode, stages)
+    assert [r["frame"] for r in summary["handle_release_separating_contacts"]] == [1, 2]
+    assert [r["frame"] for r in summary["abnormal"]] == [4]
+    assert [r["frame"] for r in summary["penetration_violations"]] == [2]
+    flags[1, finger] = False
+    summary = _contact_acceptance_summary(episode, stages)
+    assert not summary["handle_release_separating_contacts"]
+    assert [r["frame"] for r in summary["abnormal"]] == [1, 2, 4]
+
+
+@pytest.mark.parametrize("flags,previous_stage,previous_contact", [
+    (None, "RELEASE_HANDLE", True),
+    ([[False, False], [True, False]], "RELEASE_HANDLE", True),
+    ([[True, False], [True, False]], "RELEASE_HANDLE", False),
+    ([[True, False], [True, False]], "STOW_ARM_AFTER_PULL", True),
+])
+def test_handle_retreat_requires_prior_rear_classification_and_contact(flags, previous_stage, previous_contact):
+    from types import SimpleNamespace
+
+    def contact(frame):
+        return {"frame_index": frame, "body_a_path": "/World/Robot/link06",
+                "body_b_path": "/World/door/door_handle", "max_contact_force": 4.}
+
+    episode = SimpleNamespace(
+        raw_audit={} if flags is None else {"release_separating_handle_contacts": flags},
+        raw_contacts=([contact(0)] if previous_contact else []) + [contact(1)],
+    )
+    summary = _contact_acceptance_summary(episode, np.array([previous_stage, "WITHDRAW_FROM_HANDLE"]))
+    assert not summary["handle_release_separating_contacts"]
+    assert any(r["frame"] == 1 for r in summary["abnormal"])
+
+
 def test_contact_aggregation_drops_zero_rows_and_merges_mirrors():
     rows = (
         ContactPairMaximum("/A", "/B", 0.2, 4.0, 0.001, (1, 2, 3), (1, 0, 0)),
@@ -500,6 +610,7 @@ def test_physical_validator_requires_standard_full_open_target():
     action[:, 3] = inactive
     action[:, 14] = gripper
     audit = {
+        "doorway_projection_gap_m": np.full(frames, 0.10),
         "sim_time_ns": np.arange(frames, dtype=np.int64) * 20_000_000,
         "base_image_capture_time_ns": np.arange(frames, dtype=np.int64) * 20_000_000,
         "wrist_image_capture_time_ns": np.arange(frames, dtype=np.int64) * 20_000_000,
@@ -550,6 +661,33 @@ def test_physical_validator_requires_standard_full_open_target():
         raw_contacts=raw_contacts,
         event_frames={"handle_unlocked": 70, "door_gap_20mm": 77, "robot_clear": 90},
     )
+    assert _physical_acceptance_reasons(episode, boundary) == []
+    published = audit["gripper_target_dispatched"]
+    original_published = published.copy()
+    published[72:78] = np.arange(-5, 1) * 0.016
+    assert _physical_acceptance_reasons(episode, boundary) == []
+    published[74] = published[73] - 0.01
+    assert "grasp_high_level_target_reopening" in _physical_acceptance_reasons(episode, boundary)
+    for invalid_target in (0.01, float("nan")):
+        published[74] = invalid_target
+        assert "invalid_grasp_closing_target" in _physical_acceptance_reasons(episode, boundary)
+    published[:] = original_published
+    published[72:78] = np.minimum(-0.05519832 + 0.016 * np.arange(6), 0.0)
+    stages[74:78] = "PRESS_HANDLE"
+    assert _physical_acceptance_reasons(episode, boundary) == []
+    stages[74:78] = "GRASP_HANDLE"
+    published[:] = original_published
+    for hold_stage in ("PRESS_HANDLE", "OPEN_DOOR_WITH_HANDLE"):
+        stages[77] = hold_stage
+        published[77] = -0.02
+        assert "grasp_hold_high_level_target_not_zero" in _physical_acceptance_reasons(episode, boundary)
+    stages[77] = "GRASP_HANDLE"
+    published[:] = original_published
+    for invalid_gap in (0.099, float("nan")):
+        audit["doorway_projection_gap_m"][89] = invalid_gap
+        assert any("through_projection_clearance" in reason
+                   for reason in _physical_acceptance_reasons(episode, boundary))
+    audit["doorway_projection_gap_m"][89] = 0.10
     assert _physical_acceptance_reasons(episode, boundary) == []
     metrics = _episode_acceptance_metrics(episode, boundary, [])
     assert metrics["physical_result"]["max_door_gap_before_release_m"] == pytest.approx(0.03)

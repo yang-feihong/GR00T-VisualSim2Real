@@ -28,6 +28,7 @@ from gr00t.rl.auto_open.geometry import (
 )
 from gr00t.rl.auto_open.io import (
     door_asset_stage_snapshot as _door_asset_stage_snapshot,
+    usd_json_value,
 )
 from gr00t.rl.auto_open.io import (
     save_rgb_mosaic_video as _save_rgb_mosaic_video,
@@ -83,13 +84,14 @@ def _control_state_to_host(state, num_envs):
     return hosted
 
 
-def _target_height_invariant_poses_gpu(root_states, arm_targets):
+def _target_height_invariant_poses_gpu(root_states, arm_targets, *, ee_recording_mode="physical"):
     """Dataset poses with GPU FK and frame transforms before serialization."""
+    from gr00t.rl.data_collection.auto_open_standard import dataset_tool_rotation
+
     roots = root_states.to(dtype=torch.float64)
     position, rotation, _ = b2z1_gripper_pose_and_jacobian(
         roots[:, :3], roots[:, [4, 5, 6, 3]], arm_targets.to(dtype=torch.float64)
     )
-    gripper_to_dataset = roots.new_tensor(((1.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0)))
     w, x, y, z = fixed_normalize(roots[:, 3:7], eps=1.0e-12).unbind(-1)
     yaw = torch.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
     cosine, sine = torch.cos(yaw), torch.sin(yaw)
@@ -103,7 +105,7 @@ def _target_height_invariant_poses_gpu(root_states, arm_targets):
     translated[:, :2] -= roots[:, :2]
     local_position = (world_to_yaw @ translated.unsqueeze(-1)).squeeze(-1)
     local_position -= roots.new_tensor((0.22, 0.0, 0.7))
-    local_rotation = world_to_yaw @ (rotation @ gripper_to_dataset)
+    local_rotation = world_to_yaw @ dataset_tool_rotation(rotation, ee_recording_mode=ee_recording_mode)
     return torch.cat((local_rotation[:, :, 0], local_rotation[:, :, 1], local_position), dim=1).to(
         dtype=torch.float32
     )
@@ -149,7 +151,7 @@ def _write_batched_episode_result(
     episode_dir.mkdir(parents=True, exist_ok=False)
     door_path = _resolved_door_prim_path(runner.env, env_id)
     door_prim = runner.env.sim.stage.GetPrimAtPath(door_path)
-    door_randomization = dict(door_prim.GetMetadata("customData") or {})
+    door_randomization = usd_json_value(dict(door_prim.GetMetadata("customData") or {}))
     arm_joint_ids = _as_np(runner.env.arm_joint_ids).astype(int)
     env_origin = _as_np(runner.env.scene.env_origins)[env_id]
     initial_root_local = initial_root_state.copy()
@@ -419,7 +421,7 @@ def _run_tensor_fsm_loop(
             capture_states = _slice_all_control_states(capture_state_host, num_envs)
             high_batch = (
                 torch.cat(
-                    (buffers.base, buffers.ee_cart, buffers.ee_rpy, buffers.gripper),
+                    (buffers.base, buffers.ee_cart, buffers.ee_rpy, env.gripper_pos_targets),
                     dim=1,
                 )
                 .detach()
@@ -443,11 +445,23 @@ def _run_tensor_fsm_loop(
         if standard_collectors:
             standard_complete_start = time.perf_counter()
             contacts_by_env = standard_collectors[0].contact_audit.end_tick_by_env()
-            post_state_host = _control_state_to_host(result["state"], num_envs)
+            post_state = dict(result["state"])
+            separating = torch.zeros((num_envs, 2), dtype=torch.bool, device=env.device)
+            release_rows = torch.where(
+                fsm.mask(Stage.RELEASE_HANDLE) | fsm.mask(Stage.WITHDRAW_FROM_HANDLE)
+            )[0]
+            if len(release_rows):
+                separating[release_rows] = fsm.release_separating_handle_contacts(post_state, release_rows)
+            post_state["release_separating_handle_contacts"] = separating
+            post_state["doorway_projection_gap_m"] = fsm._doorway_gap(
+                post_state, torch.arange(num_envs, device=env.device)
+            )
+            post_state_host = _control_state_to_host(post_state, num_envs)
             post_states = _slice_all_control_states(post_state_host, num_envs)
             target_poses = (
                 _target_height_invariant_poses_gpu(
-                    capture_root_states, result["state"]["arm_position_target"]
+                    capture_root_states, result["state"]["arm_position_target"],
+                    ee_recording_mode=args.ee_recording_mode,
                 )
                 .detach()
                 .cpu()
@@ -1035,10 +1049,11 @@ def _run_batched(args, *, controller_cls, stage_enum):
                     env_id=env_id,
                     contact_audit=contact_audit,
                     debug_diagnostics=args.debug_trace,
+                    ee_recording_mode=args.ee_recording_mode,
                 )
             )
             door_prim = env.sim.stage.GetPrimAtPath(_resolved_door_prim_path(env, env_id))
-            standard_door_randomizations.append(dict(door_prim.GetMetadata("customData") or {}))
+            standard_door_randomizations.append(usd_json_value(dict(door_prim.GetMetadata("customData") or {})))
             standard_door_asset_snapshots.append(
                 _door_asset_stage_snapshot(env.sim.stage, door_prim)
             )

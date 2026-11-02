@@ -17,7 +17,7 @@ from legged_gym.utils.isaaclab_math import (
     quat_mul,
 )
 
-TRUNK_CONTROL_FILTER_ENABLED = False
+TRUNK_CONTROL_FILTER_ENABLED = True
 
 
 class TrunkControlFilter:

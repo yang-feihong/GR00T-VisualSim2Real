@@ -1121,7 +1121,7 @@
     <parent link="link00" />
     <child link="link01" />
     <axis xyz="0 0 1" />
-    <dynamics damping="1.0" friction="1.0" />
+    <dynamics damping="1.0" friction="0.5" />
     <limit effort="30.0" lower="-2.6179938779914944" upper="2.6179938779914944" velocity="3.1415" />
   </joint>
   <link name="link01">
@@ -1142,7 +1142,7 @@
     <parent link="link01" />
     <child link="link02" />
     <axis xyz="0 1 0" />
-    <dynamics damping="2.0" friction="2.0" />
+    <dynamics damping="2.0" friction="1" />
     <limit effort="60.0" lower="0.0" upper="2.9670597283903604" velocity="3.1415" />
   </joint>
   <link name="link02">
@@ -1181,7 +1181,7 @@
     <parent link="link02" />
     <child link="link03" />
     <axis xyz="0 1 0" />
-    <dynamics damping="1.0" friction="1.0" />
+    <dynamics damping="1.0" friction="0.5" />
     <limit effort="30.0" lower="-2.8797932657906435" upper="0.0" velocity="3.1415" />
   </joint>
   <link name="link03">
@@ -1214,7 +1214,7 @@
     <parent link="link03" />
     <child link="link04" />
     <axis xyz="0 1 0" />
-    <dynamics damping="1.0" friction="1.0" />
+    <dynamics damping="1.0" friction="0.5" />
     <limit effort="30.0" lower="-1.5184364492350666" upper="1.5184364492350666" velocity="3.1415" />
   </joint>
   <link name="link04">
@@ -1241,7 +1241,7 @@
     <parent link="link04" />
     <child link="link05" />
     <axis xyz="0 0 1" />
-    <dynamics damping="1.0" friction="1.0" />
+    <dynamics damping="1.0" friction="0.5" />
     <limit effort="30.0" lower="-1.3439035240356338" upper="1.3439035240356338" velocity="3.1415" />
   </joint>
   <link name="link05">
@@ -1262,7 +1262,7 @@
     <parent link="link05" />
     <child link="link06" />
     <axis xyz="1 0 0" />
-    <dynamics damping="1.0" friction="1.0" />
+    <dynamics damping="1.0" friction="0.5" />
     <limit effort="30.0" lower="-2.792526803190927" upper="2.792526803190927" velocity="3.1415" />
   </joint>
   <link name="link06">
@@ -1457,7 +1457,7 @@
     <parent link="gripperStator" />
     <child link="gripperMover" />
     <axis xyz="0 1 0" />
-    <dynamics damping="0.5" friction="0.5" />
+    <dynamics damping="0.5" friction="0.25" />
     <limit effort="20.0" lower="-1.0471975511965976" upper="0.0" velocity="3.1415" />
   </joint>
   <link name="gripperMover">

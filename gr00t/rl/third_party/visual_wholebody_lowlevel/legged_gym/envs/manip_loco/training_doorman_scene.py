@@ -40,7 +40,6 @@ def build_training_doorman_door_cfg(
             asset_cfg.replace(
                 randomize_material=False,
                 use_preloaded_materials=False,
-                add_lights=False,
             )
             for asset_cfg in door_cfg.spawn.assets_cfg
         ]

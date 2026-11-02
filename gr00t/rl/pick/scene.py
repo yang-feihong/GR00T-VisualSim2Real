@@ -82,6 +82,7 @@ def prepare_shared_rank(args):
                 task_type=args.task_kind,
                 reason=reason,
                 details=row["rejection"]["details"],
+                ee_recording_mode=args.ee_recording_mode,
             )
             _write(
                 args.output_dir / f"seed_{row['seed']}/summary.json",
@@ -278,7 +279,9 @@ def run_shared_rank(args):
             time.monotonic() - args.pick_initialization_started
         )
         _write(args.output_dir / "initialization_timing.json", args.pick_initialization_timing)
-        collector = PickEpisodeCollector(env, debug=args.debug_trace)
+        collector = PickEpisodeCollector(
+            env, debug=args.debug_trace, ee_recording_mode=args.ee_recording_mode,
+        )
         buffers = TensorCommandBuffers.from_env(env)
         loop = BatchedTaskLoop(
             runner,
@@ -441,6 +444,7 @@ def run_shared_rank(args):
                 "initial_accepted": checks[row]["accepted"],
                 "mode": "debug" if args.debug_trace else "canonical",
                 "camera_mode": args.collection_camera_mode,
+                "ee_recording_mode": args.ee_recording_mode,
                 "elapsed_s": time.monotonic() - started,
                 "planning": controller.planning_diagnostics,
                 "transitions": transitions[row],
@@ -481,7 +485,8 @@ def run_shared_rank(args):
                 }
             else:
                 write_initialization_rejection(
-                    shard, seed=seed, task_type=args.task_kind, reason=reason, details=checks[row]
+                    shard, seed=seed, task_type=args.task_kind, reason=reason, details=checks[row],
+                    ee_recording_mode=args.ee_recording_mode,
                 )
             _write(output / "summary.json", summary)
             if args.debug_trace:

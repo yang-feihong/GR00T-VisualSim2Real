@@ -18,7 +18,6 @@ from legged_gym.utils.door_diagnostic_camera import (
 from legged_gym.utils.episode_rng import (
     canonical_env_origins,
     canonical_env_origins_for_seeds,
-    episode_uniform_rows,
 )
 from .legged_robot_config import LeggedRobotIsaacLabCfg
 import numpy as np
@@ -405,6 +404,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         self._setup_imported_scene()
 
         generated_door_snapshots = {}
+        reset_obstacle_records = [None] * self.scene.cfg.num_envs
 
         self.robot = Articulation(self.cfg.robot)
         self.scene.articulations["robot"] = self.robot
@@ -446,6 +446,15 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                         # env_0 composition can introduce optional children or
                         # stronger attribute opinions from another episode.
                         generated_stage = sim_utils.get_current_stage()
+                        from gr00t.rl.envs.door.reset_sampling import collider_boxes
+
+                        door_prim = generated_stage.GetPrimAtPath(door_path)
+                        reset_obstacle_records[env_id] = (
+                            collider_boxes(generated_stage, door_prim,
+                                           relative_to=generated_stage.GetPrimAtPath(f"/World/envs/env_{env_id}"),
+                                           omit_floors=True),
+                            float(door_prim.GetCustomData()["doorWidth"]),
+                        )
                         generated_door_snapshots[int(env_id)] = (
                             door_path,
                             door_asset_stage_snapshot(
@@ -465,9 +474,20 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                         "cfg.doorman_door must be set when the grouped door configuration is absent."
                     )
                 self.door = Articulation(self.cfg.doorman_door)
+                from gr00t.rl.envs.door.reset_sampling import collider_boxes
+
+                stage = sim_utils.get_current_stage()
+                door_prim = stage.GetPrimAtPath("/World/envs/env_0/door")
+                record = (collider_boxes(stage, door_prim,
+                                         relative_to=stage.GetPrimAtPath("/World/envs/env_0"),
+                                         omit_floors=True), float(door_prim.GetCustomData()["doorWidth"]))
+                reset_obstacle_records = [record] * self.scene.cfg.num_envs
             self.scene.articulations["door"] = self.door
-            dome_light_cfg = sim_utils.DomeLightCfg(intensity=2000.0, color=(0.98, 0.95, 0.88))
-            self.scene.extras["dome_light"] = dome_light_cfg.func("/World/DomeLight", dome_light_cfg)
+            from gr00t.rl.envs.door.reset_sampling import pack_door_reset_obstacles
+
+            self._door_reset_obstacles, self._door_reset_widths = pack_door_reset_obstacles(
+                reset_obstacle_records, self.device
+            )
         else:
             self.door = None
 
@@ -3077,6 +3097,13 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         joint_pos = self.default_dof_pos[env_ids].clone()
         joint_vel = torch.zeros_like(joint_pos)
         if self.cfg.enable_doorman_scene and self.cfg.doorman_randomize_robot_init:
+            from gr00t.rl.envs.door.reset_sampling import reset_uniform
+
+            explicit_seeds = getattr(self.cfg, "doorman_episode_seeds", None)
+            if explicit_seeds is None:
+                reset_seeds = env_ids.to(torch.int64) + int(getattr(self.cfg, "seed", 0) or 0)
+            else:
+                reset_seeds = torch.as_tensor(explicit_seeds, device=self.device, dtype=torch.int64)[env_ids]
             arm_delta = float(self.cfg.doorman_arm_joint_init_delta_rad)
             limit_margin = float(self.cfg.doorman_arm_joint_limit_margin_rad)
             if arm_delta < 0.0 or limit_margin < 0.0:
@@ -3115,15 +3142,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                         raise RuntimeError(
                             "DoorMan arm reset range is empty after applying joint limits"
                         )
-                    arm_uniform = episode_uniform_rows(
-                        int(getattr(self.cfg, "seed", 0) or 0),
-                        env_ids,
-                        self.arm_joint_ids.numel(),
-                        "robot_arm_init",
-                        device=self.device,
-                        dtype=joint_pos.dtype,
-                        episode_seeds=getattr(self.cfg, "doorman_episode_seeds", None),
-                    )
+                    arm_uniform = reset_uniform(reset_seeds, self.arm_joint_ids.numel(), 65537)
                     joint_pos[:, self.arm_joint_ids] = lower + (upper - lower) * arm_uniform
         if self.cfg.enable_doorman_scene and self.cfg.doorman_gripper_joint_init is not None:
             joint_pos[:, self.gripper_joint_ids] = float(self.cfg.doorman_gripper_joint_init)
@@ -3134,57 +3153,22 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         root_state = self.robot.data.default_root_state[env_ids].clone()
         root_state[:, :3] += self.scene.env_origins[env_ids]
         if self.cfg.enable_doorman_scene and self.cfg.doorman_randomize_robot_init:
-            # DoorMan's door panel is an X-thin wall spanning Y.  The automatic
-            # controller normally starts on the visible, positive-X side.
+            from gr00t.rl.envs.door.reset_sampling import RobotResetGeometry, sample_door_resets
+
             robot_side = getattr(self.cfg, "doorman_robot_side", "positive_x")
             if robot_side not in ("positive_x", "negative_x"):
                 raise ValueError(f"Unsupported doorman_robot_side={robot_side!r}")
             side_sign = 1.0 if robot_side == "positive_x" else -1.0
-            x_min, x_max = map(float, self.cfg.doorman_front_camera_init_x_range)
-            y_min, y_max = map(float, self.cfg.doorman_front_camera_init_y_range)
-            yaw_min, yaw_max = map(float, self.cfg.doorman_front_camera_init_yaw_range)
-            if not (0.0 < x_min <= x_max and y_min <= y_max and yaw_min <= yaw_max):
-                raise ValueError(
-                    "Invalid DoorMan front-camera reset ranges: "
-                    f"x={(x_min, x_max)}, y={(y_min, y_max)}, "
-                    f"yaw={(yaw_min, yaw_max)}"
-                )
-            root_state[:, 2] = (
-                self.scene.env_origins[env_ids, 2]
-                + float(self.cfg.doorman_robot_init_height)
+            if not hasattr(self, "_door_robot_reset_geometry"):
+                self._door_robot_reset_geometry = RobotResetGeometry(self.robot.joint_names, self.device)
+            pose = sample_door_resets(
+                reset_seeds, joint_pos, self._door_robot_reset_geometry,
+                tuple(value[env_ids] for value in self._door_reset_obstacles),
+                self._door_reset_widths[env_ids], side_sign,
+                self.cfg.doorman_front_camera_offset_xy, float(self.cfg.doorman_robot_init_height),
             )
-            camera_uniform = episode_uniform_rows(
-                int(getattr(self.cfg, "seed", 0) or 0),
-                env_ids,
-                3,
-                "robot_camera_init",
-                device=self.device,
-                dtype=root_state.dtype,
-                episode_seeds=getattr(self.cfg, "doorman_episode_seeds", None),
-            )
-            camera_x = self.scene.env_origins[env_ids, 0:1] + side_sign * (
-                x_min + (x_max - x_min) * camera_uniform[:, 0:1]
-            )
-            camera_y = self.scene.env_origins[env_ids, 1:2] + (
-                y_min + (y_max - y_min) * camera_uniform[:, 1:2]
-            )
-            camera_yaw = yaw_min + (yaw_max - yaw_min) * camera_uniform[:, 2]
-            if side_sign > 0:
-                camera_yaw = torch.pi + camera_yaw
-
-            camera_offset = self.cfg.doorman_front_camera_offset_xy
-            if len(camera_offset) != 2:
-                raise ValueError(
-                    "doorman_front_camera_offset_xy must contain exactly two values"
-                )
-            offset_x, offset_y = map(float, camera_offset)
-            base_yaw = camera_yaw - float(self.cfg.doorman_front_camera_yaw_offset)
-            cos_yaw = torch.cos(base_yaw)
-            sin_yaw = torch.sin(base_yaw)
-            camera_offset_world_x = cos_yaw * offset_x - sin_yaw * offset_y
-            camera_offset_world_y = sin_yaw * offset_x + cos_yaw * offset_y
-            root_state[:, 0] = camera_x.squeeze(-1) - camera_offset_world_x
-            root_state[:, 1] = camera_y.squeeze(-1) - camera_offset_world_y
+            root_state[:, :3] = pose[:, :3] + self.scene.env_origins[env_ids]
+            base_yaw = pose[:, 3]
             zero_angle = torch.zeros_like(base_yaw)
             root_state[:, 3:7] = quat_from_euler_xyz(zero_angle, zero_angle, base_yaw)
         elif not self.cfg.enable_doorman_scene:

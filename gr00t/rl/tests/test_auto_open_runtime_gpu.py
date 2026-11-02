@@ -41,12 +41,13 @@ exec(compile(_module, str(_RUNTIME), "exec"), globals())
         ),
     ],
 )
-def test_runtime_dataset_poses_match_offline_reference(device):
+@pytest.mark.parametrize("mode", ["legacy", "physical"])
+def test_runtime_dataset_poses_match_offline_reference(device, mode):
     generator = torch.Generator().manual_seed(52)
     roots = torch.randn(17, 13, generator=generator)
     arms = torch.randn(17, 6, generator=generator)
-    expected = batched_target_height_invariant_poses(roots.numpy(), arms.numpy())
-    actual = _target_height_invariant_poses_gpu(roots.to(device), arms.to(device))
+    expected = batched_target_height_invariant_poses(roots.numpy(), arms.numpy(), ee_recording_mode=mode)
+    actual = _target_height_invariant_poses_gpu(roots.to(device), arms.to(device), ee_recording_mode=mode)
     assert actual.device.type == device
     assert actual.dtype == torch.float32
     np.testing.assert_allclose(actual.cpu().numpy(), expected, atol=1.0e-6, rtol=1.0e-6)
@@ -54,13 +55,14 @@ def test_runtime_dataset_poses_match_offline_reference(device):
     changed_velocities[:, 7:13] = 1000.0
     torch.testing.assert_close(
         actual,
-        _target_height_invariant_poses_gpu(changed_velocities, arms.to(device)),
+        _target_height_invariant_poses_gpu(changed_velocities, arms.to(device), ee_recording_mode=mode),
         atol=0.0,
         rtol=0.0,
     )
     for index in (0, 8, 16):
         single = _target_height_invariant_poses_gpu(
-            roots[index : index + 1].to(device), arms[index : index + 1].to(device)
+            roots[index : index + 1].to(device), arms[index : index + 1].to(device),
+            ee_recording_mode=mode,
         )
         torch.testing.assert_close(actual[index : index + 1], single, atol=1.0e-6, rtol=1.0e-6)
 

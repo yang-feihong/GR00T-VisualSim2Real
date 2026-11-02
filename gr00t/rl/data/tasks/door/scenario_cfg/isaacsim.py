@@ -23,6 +23,7 @@ door_spawner_cfg = DoorSpawnerCfg(
     activate_contact_sensors=True,
     build_latch=True,
     add_floors=True,
+    add_lights=True,
     door_open_lr=["left", "right"],
     # Current training scope contains push-open doors only.
     door_open_io=["in"],

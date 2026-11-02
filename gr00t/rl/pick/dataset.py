@@ -14,6 +14,9 @@ from gr00t.rl.data_collection.auto_open_standard import (
     OBSERVATION_STATE_NAMES,
     SCHEMA_VERSION,
     camera_streams_for_mode,
+    DEFAULT_EE_RECORDING_MODE,
+    ee_recording_metadata,
+    read_ee_recording_mode,
 )
 from gr00t.rl.data_collection.auto_open_writer import (
     _feature_stats,
@@ -42,12 +45,15 @@ def episode_dataset_root(run):
     return run / "dataset"
 
 
-def write_initialization_rejection(root, *, seed, task_type, reason, details):
+def write_initialization_rejection(
+    root, *, seed, task_type, reason, details, ee_recording_mode=DEFAULT_EE_RECORDING_MODE,
+):
     """A rejected initialization has metadata, never fabricated simulation frames."""
     root = Path(root)
     row = {"seed": int(seed), "accepted": False, "frames": 0, "reasons": [reason]}
     report = {
         "schema_version": SCHEMA_VERSION,
+        **ee_recording_metadata(ee_recording_mode),
         "task_type": task_type,
         "total_episodes": 1,
         "accepted_episodes": 0,
@@ -66,6 +72,7 @@ def write_initialization_rejection(root, *, seed, task_type, reason, details):
             "total_episodes": 0,
             "total_frames": 0,
             "physics_started": False,
+            **ee_recording_metadata(ee_recording_mode),
         },
     )
     return report
@@ -151,6 +158,10 @@ def write_pick_dataset(
 ):
     root = Path(root)
     reasons = pick_acceptance_reasons(record, summary, initial_checks, episode=episode)
+    mode = read_ee_recording_mode(record)
+    if "ee_recording_mode" in summary and read_ee_recording_mode(summary) != mode:
+        raise ValueError("mixed ee_recording_mode in pick record and summary")
+    ee_metadata = ee_recording_metadata(mode)
     frames = len(record["observation_state"])
     videos = staged_videos or {}
     camera_mode = summary.get("camera_mode", "dual" if videos else "none")
@@ -221,6 +232,7 @@ def write_pick_dataset(
     _jsonl_write(meta / "tasks.jsonl", [{"task_index": 0, "task": task}])
     episode_meta = {
         "episode_index": 0,
+        **ee_metadata,
         "seed": episode["seed"],
         "length": frames,
         "frames": frames,
@@ -248,6 +260,7 @@ def write_pick_dataset(
         {
             "codebase_version": "v2.0",
             "schema_version": SCHEMA_VERSION,
+            **ee_metadata,
             "task_type": episode.get("task_type", "pick_external"),
             "fps": CONTROL_HZ,
             "total_episodes": int(accepted),
@@ -261,6 +274,7 @@ def write_pick_dataset(
     report = {
         "schema_version": SCHEMA_VERSION,
         "task_type": episode.get("task_type", "pick_external"),
+        **ee_metadata,
         "total_episodes": 1,
         "accepted_episodes": int(accepted),
         "quarantined_episodes": int(not accepted),
@@ -276,6 +290,7 @@ def write_pick_dataset(
             "schema_version": SCHEMA_VERSION,
             "task_type": episode.get("task_type", "pick_external"),
             "scene": episode,
+            **ee_metadata,
             "mode": summary["mode"],
             "physics_hz": 200,
             "control_hz": CONTROL_HZ,

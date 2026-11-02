@@ -17,6 +17,12 @@ from isaaclab.sim.utils import bind_visual_material, clone
 from isaaclab.utils import configclass
 from pxr import Gf, PhysxSchema, Sdf, Usd, UsdGeom, UsdPhysics, Vt
 
+from gr00t.rl.isaac_utils.playground.env_rand.latch_geometry import (
+    LATCH_MODEL,
+    build_latch_bolt,
+    build_strike_pocket,
+)
+
 def _get_material_randomization():
     """Lazy import to avoid loading omni.kit.scripting before SimulationApp is ready."""
     from gr00t.rl.isaac_utils.playground.scripts.material_randomization import (
@@ -78,6 +84,9 @@ def _source_usd_attribute_value(attribute, value):
             return Gf.Quatf(float(value["real"]), Gf.Vec3f(*imaginary))
         return Gf.Quatd(float(value["real"]), Gf.Vec3d(*imaginary))
     if isinstance(value, list):
+        if type_name in {"matrix4d", "matrix4f"}:
+            matrix = Gf.Matrix4d if type_name == "matrix4d" else Gf.Matrix4f
+            return matrix(*[float(item) for row in value for item in row])
         if type_name in {"float2", "texCoord2f"}:
             return Gf.Vec2f(*value)
         if type_name == "double2":
@@ -112,6 +121,10 @@ def _source_usd_type(value):
         return Sdf.ValueTypeNames.Token
     if isinstance(value, dict):
         return Sdf.ValueTypeNames.Quatd
+    if isinstance(value, list) and len(value) == 4 and all(
+        isinstance(row, list) and len(row) == 4 for row in value
+    ):
+        return Sdf.ValueTypeNames.Matrix4d
     if isinstance(value, list) and value and isinstance(value[0], list):
         return Sdf.ValueTypeNames.Float3Array
     if isinstance(value, list) and len(value) == 3:
@@ -126,6 +139,8 @@ def _restore_source_asset_snapshot(stage, prim_path, snapshot, inherited_snapsho
 
     def destination_path(source_path, *, preserve_external=False):
         source_path = str(source_path)
+        if preserve_external and source_path == source_root.rsplit("/", 1)[0]:
+            return prim_path.rsplit("/", 1)[0]
         if not source_path.startswith(source_root):
             if preserve_external:
                 return source_path
@@ -135,6 +150,15 @@ def _restore_source_asset_snapshot(stage, prim_path, snapshot, inherited_snapsho
     expected_by_path = {
         destination_path(item["path"]): item for item in snapshot["prims"]
     }
+
+    def custom_value(value):
+        if isinstance(value, dict):
+            return {key: custom_value(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [custom_value(item) for item in value]
+        if isinstance(value, str):
+            return destination_path(value, preserve_external=True)
+        return value
     root_prim = stage.GetPrimAtPath(prim_path)
     actual_paths = {
         str(prim.GetPath())
@@ -162,9 +186,11 @@ def _restore_source_asset_snapshot(stage, prim_path, snapshot, inherited_snapsho
 
     for path, expected in expected_by_path.items():
         prim = stage.GetPrimAtPath(path)
-        if not prim.IsValid() or not prim.IsActive():
+        if not prim.IsValid() or not prim.IsActive() or prim.GetTypeName() != expected["type"]:
             prim = stage.DefinePrim(path, expected["type"])
             prim.SetActive(True)
+        if isinstance(expected.get("custom_data"), dict):
+            prim.SetCustomData(custom_value(expected["custom_data"]))
         for name, value in expected["attributes"].items():
             attribute = prim.GetAttribute(name)
             if not attribute.IsValid():
@@ -555,8 +581,9 @@ def spawn_door(
     )
     add_mass(stage, panel_shape_prim_path, mass=door_weight)
     add_collider(stage, panel_shape_prim_path)
-    build_frame(
-        stage, panel_prim_path, panel_shape_prim_path, door_width, door_height, 0.02, gap_width
+    visual_metadata["subpanels"] = build_frame(
+        stage, panel_prim_path, panel_shape_prim_path, door_width, door_height, 0.02, gap_width,
+        visual_rng=visual_rng,
     )
 
     # spawn the door handle
@@ -732,13 +759,8 @@ def spawn_door(
 
     # build latch
     if cfg.build_latch:
-        # The latch must sit on the side of the jamb opposite the commanded
-        # opening motion.  The old fixed -X placement only worked for pull
-        # doors; after switching to push doors it moved away from the jamb.
-        latch_x = -0.02 + 0.063 * door_open_io
-        # This inset gives the latch about 19.5 mm of engagement in the jamb:
-        # 19 mm remains locked, while the intended 20 mm travel clears it.
-        latch_edge_inset = 0.0028
+        latch_x = 0.0
+        latch_edge_inset = 0.0
         latch_z = door_handle_height
         latch_link_prim_path = os.path.join(prim_path, "latch_link")
         create_prim(latch_link_prim_path, "Xform")
@@ -752,20 +774,16 @@ def spawn_door(
         add_rigid_body(stage, latch_link_prim_path)
 
         latch_geom_prim_path = os.path.join(latch_link_prim_path, "latch_geom")
-        create_prim(latch_geom_prim_path, "Cone")
-        set_prim_transform(
+        build_latch_bolt(stage, latch_geom_prim_path, door_open_lr, door_open_io)
+        build_strike_pocket(
             stage,
-            latch_geom_prim_path,
-            (0, 0, 0),
-            (-90 * door_open_lr, 0, 26.56 * door_open_lr * door_open_io),
-            (1.0, 1.0, 1.0),
+            left_frame_prim_path if door_open_lr == 1 else right_frame_prim_path,
+            half_door_width,
+            half_wall_length,
+            half_wall_height,
+            door_open_lr,
+            door_handle_height,
         )
-        cone_geom: UsdGeom.Cone = UsdGeom.Cone.Define(stage, latch_geom_prim_path)
-        cone_geom.GetRadiusAttr().Set(0.025)
-        cone_geom.GetHeightAttr().Set(0.05)
-        cone_geom.GetPurposeAttr().Set("guide")
-        add_mass(stage, latch_geom_prim_path, mass=0.1)
-        add_collider(stage, latch_geom_prim_path)
 
         latch_joint_prim_path = os.path.join(panel_prim_path, "latch_joint")
         latch_joint = UsdPhysics.PrismaticJoint.Define(stage, latch_joint_prim_path)
@@ -1120,50 +1138,76 @@ def spawn_door(
                 )
 
     if cfg.add_lights:
+        from pxr import UsdLux
+
+        light_rng = np.random.RandomState(
+            (int(cfg.visual_random_seed) ^ 0x6C8E9CF5) % (2**32)
+            if cfg.visual_random_seed is not None else int(visual_rng.randint(2**32))
+        )
+        environment_path = prim_path.rsplit("/", 1)[0]
+
+        def link_light(light_path):
+            light = UsdLux.LightAPI(stage.GetPrimAtPath(light_path))
+            for collection in (light.GetLightLinkCollectionAPI(), light.GetShadowLinkCollectionAPI()):
+                collection.CreateIncludeRootAttr(False)
+                collection.CreateIncludesRel().SetTargets([environment_path])
+
+        dome_path = os.path.join(root_prim_path, "ambient_light")
+        dome = UsdLux.DomeLight.Define(stage, dome_path)
+        ambient_intensity = float(light_rng.uniform(300, 1800))
+        ambient_temperature = float(light_rng.uniform(3000, 7500))
+        dome.CreateIntensityAttr(ambient_intensity)
+        dome.CreateEnableColorTemperatureAttr(True)
+        dome.CreateColorTemperatureAttr(ambient_temperature)
+        link_light(dome_path)
+        visual_metadata["lights"]["ambient"] = {
+            "primPath": dome_path, "intensity": ambient_intensity,
+            "temperatureK": ambient_temperature, "scope": "episode_environment",
+        }
         if not cfg.add_walls:
             front = float(
-                visual_rng.uniform(
+                light_rng.uniform(
                     cfg.wall_minimum_clearance_fblr[0],
                     cfg.wall_maximum_clearance_fblr[0],
                 )
             )
             rear = float(
-                visual_rng.uniform(
+                light_rng.uniform(
                     cfg.wall_minimum_clearance_fblr[1],
                     cfg.wall_maximum_clearance_fblr[1],
                 )
             )
             left_front = float(
-                visual_rng.uniform(
+                light_rng.uniform(
                     cfg.wall_minimum_clearance_fblr[2],
                     cfg.wall_maximum_clearance_fblr[2],
                 )
             )
             right_front = float(
-                visual_rng.uniform(
+                light_rng.uniform(
                     cfg.wall_minimum_clearance_fblr[3],
                     cfg.wall_maximum_clearance_fblr[3],
                 )
             )
             left_rear = float(
-                visual_rng.uniform(
+                light_rng.uniform(
                     cfg.wall_minimum_clearance_fblr[2],
                     cfg.wall_maximum_clearance_fblr[2],
                 )
             )
             right_rear = float(
-                visual_rng.uniform(
+                light_rng.uniform(
                     cfg.wall_minimum_clearance_fblr[3],
                     cfg.wall_maximum_clearance_fblr[3],
                 )
             )
         # build lights
         front_light_prim_path = os.path.join(root_prim_path, "front_light")
-        front_light_temperature = float(visual_rng.uniform(4000, 6000))
-        front_light_intensity = float(visual_rng.uniform(4000, 5000))
+        front_light_temperature = float(light_rng.uniform(3000, 7500))
+        front_light_intensity = float(light_rng.uniform(500, 5000))
         front_light_position = (
-            -front / 2,
-            visual_rng.uniform(-right_front + 0.5, left_front - 0.5) / 2,
+            -front * float(light_rng.uniform(0.2, 0.8)),
+            light_rng.uniform(-right_front + 0.5, left_front - 0.5) / 2,
             total_wall_height - 0.05,
         )
         create_rect_light(
@@ -1177,9 +1221,10 @@ def spawn_door(
             stage,
             front_light_prim_path,
             front_light_position,
-            (0, 0, 0),
+            (float(light_rng.uniform(-15, 15)), float(light_rng.uniform(-15, 15)), float(light_rng.uniform(-180, 180))),
             (1.0, 1.0, 1.0),
         )
+        link_light(front_light_prim_path)
         visual_metadata.setdefault("lights", {})["front"] = {
                 "primPath": front_light_prim_path,
                 "size": [1.2, 0.6],
@@ -1189,11 +1234,11 @@ def spawn_door(
             }
 
         rear_light_prim_path = os.path.join(root_prim_path, "rear_light")
-        rear_light_temperature = float(visual_rng.uniform(4000, 6000))
-        rear_light_intensity = float(visual_rng.uniform(4000, 5000))
+        rear_light_temperature = float(light_rng.uniform(3000, 7500))
+        rear_light_intensity = float(light_rng.uniform(500, 5000))
         rear_light_position = (
-            rear / 2,
-            visual_rng.uniform(-right_rear + 0.5, left_rear - 0.5) / 2,
+            rear * float(light_rng.uniform(0.2, 0.8)),
+            light_rng.uniform(-right_rear + 0.5, left_rear - 0.5) / 2,
             total_wall_height - 0.05,
         )
         create_rect_light(
@@ -1207,9 +1252,10 @@ def spawn_door(
             stage,
             rear_light_prim_path,
             rear_light_position,
-            (0, 0, 0),
+            (float(light_rng.uniform(-15, 15)), float(light_rng.uniform(-15, 15)), float(light_rng.uniform(-180, 180))),
             (1.0, 1.0, 1.0),
         )
+        link_light(rear_light_prim_path)
         visual_metadata.setdefault("lights", {})["rear"] = {
                 "primPath": rear_light_prim_path,
                 "size": [1.2, 0.6],
@@ -1247,6 +1293,7 @@ def spawn_door(
         "hingeDriveDamping": hinge_drive.GetDampingAttr().Get(),
         "hingeDriveStiffness": hinge_drive.GetStiffnessAttr().Get(),
         "handleDriveMaxForce": handle_drive.GetMaxForceAttr().Get(),
+        "latchModel": LATCH_MODEL if cfg.build_latch else "none",
         "visual": visual_metadata,
     }
     if cfg.add_walls:
@@ -1366,7 +1413,13 @@ def preload_door_materials(
     )
     door_panel_material_prim_paths = preload_materials(
         stage,
-        [],
+        [local_material(path) for path in (
+            "Base/Wood/Oak.mdl", "Base/Wood/Walnut.mdl",
+            "Base/Wood/Mahogany.mdl", "Base/Wood/Birch.mdl",
+            "Base/Wood/Cherry.mdl", "Base/Wood/Plywood.mdl",
+            "Base/Plastics/Veneer_OU_Walnut.mdl",
+            "Base/Metals/Metal_Door.mdl",
+        )],
         "/World/Looks/DoorPanelMaterials",
         random_transform_each_num=random_transform_each_num,
         random_color_material_list=random_color_material_list,
@@ -1425,6 +1478,8 @@ def build_frame(
     height: float,
     thickness: float,
     gap_width: float,
+    *,
+    visual_rng: np.random.RandomState,
 ):
     width = width - 2 * gap_width
     height = height - 2 * gap_width
@@ -1435,7 +1490,11 @@ def build_frame(
     reserve_bottom = np.random.uniform(0.0, 0.15)
 
     if num_subpanels == 0:
-        return
+        # Author the visible purpose so replay cannot retain a provisional guide override.
+        UsdGeom.Imageable(stage.GetPrimAtPath(door_panel_geom_prim_path)).CreatePurposeAttr().Set(
+            UsdGeom.Tokens.default_
+        )
+        return {"count": 0, "opaque": {}}
     else:
         door_panel_geom: UsdGeom.Cube = UsdGeom.Cube.Define(stage, door_panel_geom_prim_path)
         door_panel_geom.CreatePurposeAttr().Set(UsdGeom.Tokens.guide)
@@ -1448,6 +1507,7 @@ def build_frame(
     half_thickness = thickness / 2
     half_subpanel_width = subpanel_width / 2
     half_height = height / 2
+    opaque = visual_rng.random_sample(num_subpanels) < 0.5
 
     for i in range(num_subpanels):
         subpanel_top_frame_prim_path = os.path.join(door_panel_prim_path, f"subpanel_{i}_top_frame")
@@ -1459,6 +1519,20 @@ def build_frame(
             (0, 0, top_panel_trans_z + gap_width),
             (0, 0, 0),
             (half_thickness, half_subpanel_width, half_frame_width),
+        )
+
+        # Visual-only infill: the original full-panel collider remains unchanged.
+        infill_path = os.path.join(door_panel_prim_path, f"subpanel_{i}_infill")
+        create_prim(infill_path, "Cube")
+        set_prim_transform(
+            stage,
+            infill_path,
+            (0, 0, top_panel_trans_z - half_frame_width - subpanel_height / 2 + gap_width),
+            (0, 0, 0),
+            (half_thickness, half_subpanel_width, subpanel_height / 2),
+        )
+        UsdGeom.Imageable(stage.GetPrimAtPath(infill_path)).CreateVisibilityAttr().Set(
+            UsdGeom.Tokens.inherited if opaque[i] else UsdGeom.Tokens.invisible
         )
 
         if i == num_subpanels - 1:
@@ -1512,3 +1586,7 @@ def build_frame(
         (0, 0, 0),
         (half_thickness, half_frame_width, half_height),
     )
+    return {
+        "count": int(num_subpanels),
+        "opaque": {f"panel_{i}": bool(value) for i, value in enumerate(opaque)},
+    }

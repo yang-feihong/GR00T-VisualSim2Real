@@ -92,16 +92,6 @@ class PickEnvironment(ManipLocoIsaacLab):
         )[:, None]
         self.gripper_control_options = {
             "contact_force_threshold": self.pick_min_grip_force_n,
-            "hold_contact_force_threshold": self.pick_min_grip_force_n,
-            "free_close_step": 0.024,
-            "free_command_lead": 0.060,
-            "contact_close_step": 0.006,
-            "contact_command_lead": 0.018,
-            "hold_command_lead": 0.006,
-            "retain_contact_preload": True,
-            "maintain_contact_preload": True,
-            "bound_contact_preload": True,
-            "prevent_reopening_while_closing": False,
         }
         super().__init__(cfg)
         self._arm_raw_pos_targets_for_step = None

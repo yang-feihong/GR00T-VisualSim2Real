@@ -31,7 +31,10 @@ class StageInterface:
 
 def stage_interfaces(stage_enum, *, pull):
     """Fail at construction when a new task stage lacks a standard contract."""
-    base_paths = {"MOVE_TO_GAP_STATION", "FOLLOW_WALL_TO_PANEL", "PASS_THROUGH_DOORWAY", "SUCCESS"}
+    base_paths = {
+        "APPROACH_HANDLE", "MOVE_TO_GAP_STATION", "FOLLOW_WALL_TO_PANEL",
+        "PASS_THROUGH_DOORWAY", "SUCCESS",
+    }
     joint = {
         "APPROACH_HANDLE",
         "MOVE_TO_GAP_STATION",

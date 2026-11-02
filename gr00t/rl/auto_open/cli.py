@@ -4,6 +4,8 @@ import argparse
 import json
 from pathlib import Path
 
+from gr00t.rl.data_collection.auto_open_standard import DEFAULT_EE_RECORDING_MODE, EE_RECORDING_MODES
+
 from legged_gym.utils.helpers import build_common_arg_parser
 from legged_gym.utils.isaaclab_app import add_app_launcher_args
 
@@ -130,6 +132,10 @@ def _parser() -> argparse.ArgumentParser:
         choices=("none", "dual", "six"),
         default="none",
         help="Camera set recorded by the sole data-collection path.",
+    )
+    parser.add_argument(
+        "--ee_recording_mode", choices=EE_RECORDING_MODES, default=DEFAULT_EE_RECORDING_MODE,
+        help="Dataset EE axes: physical uses URDF axes; legacy applies local-X +90 degrees.",
     )
     parser.add_argument(
         "--camera_mount_position_noise_m",

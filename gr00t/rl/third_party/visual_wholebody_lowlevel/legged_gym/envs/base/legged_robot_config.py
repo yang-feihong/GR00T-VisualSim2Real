@@ -11,6 +11,7 @@ from isaaclab.sensors import ContactSensorCfg
 from isaaclab.terrains import TerrainImporterCfg
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
+from gr00t.rl.utils.z1_gains import Z1_DAMPING, Z1_STIFFNESS
 
 
 _LOW_LEVEL_ROOT = Path(__file__).resolve().parents[3]
@@ -163,25 +164,9 @@ class LeggedRobotIsaacLabCfg(DirectRLEnvCfg):
                     "joint1", "joint2", "joint3", "joint4", "joint5", "joint6", "jointGripper",
                 ],
                 effort_limit_sim=80.0,
-                velocity_limit_sim=20.0,
-                stiffness={
-                    "joint1": 10000.0,
-                    "joint2": 10000.0,
-                    "joint3": 10000.0,
-                    "joint4": 10000.0,
-                    "joint5": 10000.0,
-                    "joint6": 10000.0,
-                    "jointGripper": 400.0,
-                },
-                damping={
-                    "joint1": 200.0,
-                    "joint2": 200.0,
-                    "joint3": 200.0,
-                    "joint4": 200.0,
-                    "joint5": 200.0,
-                    "joint6": 200.0,
-                    "jointGripper": 40.0,
-                },
+                velocity_limit_sim={"joint[1-6]": 20.0, "jointGripper": 1.0},
+                stiffness=dict(Z1_STIFFNESS),
+                damping=dict(Z1_DAMPING),
             ),
         }
     )
@@ -219,11 +204,7 @@ class LeggedRobotIsaacLabCfg(DirectRLEnvCfg):
     doorman_robot_side: str = "positive_x"
     # The sampled planar pose belongs to the front fisheye camera.  Reset
     # converts it to the base pose using this fixed camera-to-base extrinsic.
-    doorman_front_camera_init_x_range: tuple[float, float] = (0.75, 2.0)
-    doorman_front_camera_init_y_range: tuple[float, float] = (-2.0, 2.0)
-    doorman_front_camera_init_yaw_range: tuple[float, float] = (-1.0471975512, 1.0471975512)
     doorman_front_camera_offset_xy: tuple[float, float] = (0.46, 0.0)
-    doorman_front_camera_yaw_offset: float = 0.0
     doorman_robot_init_height: float = 0.545
     doorman_arm_joint_init_center: list[float] = field(default_factory=list)
     doorman_arm_joint_init_delta_rad: float = 0.25
