@@ -9,6 +9,8 @@ from gr00t.rl.third_party.visual_wholebody_lowlevel.legged_gym.utils.batch_invar
     fixed_norm,
 )
 
+PUSH_STATION_TIP_CLEARANCE_M = 0.08
+
 PUSH_TIP_MAX_ANGULAR_LEAD_RAD = math.radians(4.0)
 
 
@@ -39,11 +41,17 @@ def fingertip_arc_position(surface, tip_offset, hinge, delta):
     return hinge + rotated - tip_offset
 
 
+def panel_push_speed_target(hinge, velocity, *, target_speed, kp, max_lead):
+    """Use signed proportional lead, retaining retreat above the target speed."""
+    lead = (kp * (target_speed - velocity)).clamp(-max_lead, max_lead)
+    return hinge + lead
+
+
 def hinge_speed_target(
     hinge, velocity, integral, *, dt, target_speed, kp, ki, integral_limit, max_lead, start,
     goal=None,
 ):
-    """Identical PI/lead calculation for either side of a panel."""
+    """PI/lead feedback retained for the initial pull pry."""
     error = target_speed - velocity
     integral = (integral + error * dt).clamp(-integral_limit, integral_limit)
     lead = (kp * error + ki * integral).clamp(-max_lead, max_lead)

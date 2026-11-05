@@ -280,5 +280,6 @@ def test_forecast_batches_uniform_candidates_when_full_arc_is_safe(radius):
     torch.testing.assert_close(actual[:, 2], desired[:, 2])
     distance_from_hinge = (actual * tangent).sum(-1)
     assert (distance_from_hinge >= .20).all() and (distance_from_hinge <= .70).all()
+    assert (actual[:, :2].norm(dim=-1) <= .50 + 1.0e-6).all()
     assert torch.allclose(fsm.push_planned_stop_hinge, fsm.through_goal_hinge, atol=1.0e-6)
     assert coordinator.path_diagnostics[-1][2]["candidate_geometry_valid"].any()

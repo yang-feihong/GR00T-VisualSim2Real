@@ -12,7 +12,7 @@ from gr00t.rl.third_party.visual_wholebody_lowlevel.legged_gym.utils.batch_invar
 
 @dataclass(frozen=True)
 class PullStationConfig:
-    panel_side_clearance_m: float = 0.20
+    panel_side_clearance_m: float = 0.30
     # Hinge on the left/right, viewed from the robot's approach side.
     shoulder_hinge_radius_m: tuple[float, float] = (0.40, 0.60)
     clearance_m: float = 0.0
@@ -46,8 +46,8 @@ def shoulder_wall_curve(
     wall_tangent,
     wall_normal,
     entry_yaw,
-    body_width,
-    clearance_m=0.20,
+    shoulder_span,
+    clearance_m=0.30,
     samples=257,
     shoulder_hinge_radius_m=0.50,
 ):
@@ -85,7 +85,7 @@ def shoulder_wall_curve(
         fixed_dot(ab, wall_normal[:, None]).abs(), fixed_dot(ab, wall_tangent[:, None]).abs()
     )
     lower = angle_to_wall(entry_yaw, wall_tangent, wall_normal)
-    b = body_width + clearance_m
+    b = shoulder_span + clearance_m
     beta = torch.asin((b[:, None] / a.clamp_min(1.0e-8)).clamp(max=1.0)) + alpha
     beta = torch.maximum(beta, lower[:, None]).clamp(max=0.5 * torch.pi)
     # Resolve the initial yaw change about the same shoulder with speed-bounded

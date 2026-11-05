@@ -68,6 +68,43 @@ def test_press_handle_waits_for_random_latch_threshold(device):
     assert fsm.advance_press_handle(state).tolist() == [0, 1]
 
 
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_initial_gap_settles_with_retracted_latch_requirement_removed(device):
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    fsm = TensorDoorFSM.__new__(TensorDoorFSM)
+    fsm.device = torch.device(device)
+    fsm.Stage = SimpleNamespace(OPEN_DOOR_WITH_HANDLE=1)
+    fsm.mask = lambda stage: torch.ones(4, dtype=torch.bool, device=device)
+    fsm.hinge_idx = 0
+    fsm.latch_joint_idx = 1
+    fsm.stage_steps = torch.zeros(4, dtype=torch.int64, device=device)
+    fsm.turn_gap_angle = torch.full((4,), .12, device=device)
+    fsm.turn_release_max_hinge_speed = torch.full((4,), math.radians(2), device=device)
+    fsm.turn_release_slow_steps = torch.zeros(4, dtype=torch.int64, device=device)
+    fsm.turn_release_slow_steps_required = torch.full((4,), 100, device=device)
+    fsm.grasp_bilateral_contact_seen = torch.ones(4, dtype=torch.bool, device=device)
+    present = torch.tensor([[True], [True], [True], [False]], device=device)
+    fsm._handle_contacts = lambda state, rows: (present[rows], None, None)
+    recorded = {}
+    fsm.record_acceptance = lambda stage, rows, conditions: recorded.update(conditions)
+    # All latches have returned to zero. Rows 1/2/3 fail angle/speed/contact respectively.
+    state = {
+        "door_joint_position": torch.tensor([[.15, 0.], [.10, 0.], [.15, 0.], [.15, 0.]], device=device),
+        "door_joint_velocity": torch.tensor([[0., 0.], [0., 0.], [.04, 0.], [0., 0.]], device=device),
+    }
+    for _ in range(99):
+        assert fsm.advance_open_door_with_handle(state).numel() == 0
+    assert fsm.advance_open_door_with_handle(state).tolist() == [0]
+    assert "latch_released" not in recorded
+    assert fsm.turn_release_slow_steps.tolist() == [100, 0, 0, 100]
+    # Losing the opening angle resets the stable window even with latch checks removed.
+    state["door_joint_position"][0, 0] = .10
+    assert fsm.advance_open_door_with_handle(state).numel() == 0
+    assert fsm.turn_release_slow_steps[0].item() == 0
+
+
 def test_shared_station_tracking_preserves_approach_commands():
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.base_command_previous = torch.zeros((2, 3))

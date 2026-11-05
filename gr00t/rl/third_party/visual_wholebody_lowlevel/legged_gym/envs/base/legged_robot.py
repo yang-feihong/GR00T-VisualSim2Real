@@ -1120,6 +1120,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             rig["pose_reference"] = str(spec.get("pose_reference", "body"))
             rig["door_diagnostic"] = spec.get("door_diagnostic")
             rig["valid_circle_mask"] = spec.get("valid_circle_mask")
+            rig["render_configuration_dirty"] = True
             for cache_key in (
                 "valid_circle_mask_cache_key",
                 "valid_circle_mask_alpha",
@@ -1134,6 +1135,125 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                 eye["local_quat_np"] = np.asarray(eye_def["local_quat"], dtype=np.float32)
                 if rig.get("backend") == "camera":
                     self._apply_rgb_camera_lens_calibration(eye["prim_path"], spec)
+
+    @staticmethod
+    def _reset_rgb_camera_render_product(camera):
+        """Allocate fresh render history when a pooled camera changes episode."""
+        import omni.replicator.core as rep
+
+        resolution = (camera.cfg.width, camera.cfg.height)
+        generation = getattr(camera, "_rgb_episode_render_generation", 0) + 1
+        for index, prim in enumerate(camera._view.prims):
+            path = str(prim.GetPath())
+            rep.create.render_product(path, resolution=resolution).destroy()
+            product = rep.create.render_product(
+                path,
+                resolution=resolution,
+                force_new=True,
+                name=f"{path.replace('/', '_')}_Episode{generation}",
+            )
+            camera.render_product_paths[index] = product.path
+            for readers in camera._rep_registry.values():
+                old = readers[index]
+                reader = rep.AnnotatorRegistry.get_annotator(
+                    old._name, init_params=old._init_params, device=old._device
+                )
+                reader.attach([product.path])
+                readers[index] = reader
+        camera._rgb_episode_render_generation = generation
+        camera.reset()
+
+    def _render_rgb_camera_frame(self, env_ids, rig_names=None):
+        """Capture current poses synchronously without advancing simulation time."""
+        import omni.replicator.core as rep
+        from pxr import Usd, UsdGeom
+
+        selected = set(rig_names) if rig_names is not None else None
+        assignments = {}
+        previous = getattr(self, "_rgb_render_env_by_camera", {})
+        pending = []
+        selected_rigs = []
+        for name, rig in self._rgb_camera_rigs.items():
+            if selected is not None and name not in selected:
+                continue
+            selected_rigs.append(rig)
+            if rig.get("backend") == "camera":
+                for env_id in env_ids:
+                    for camera in rig["cameras_by_env"][int(env_id)].values():
+                        key = id(camera)
+                        owner = int(env_id)
+                        if key in assignments and assignments[key] != owner:
+                            raise ValueError(
+                                "RGB render batch aliases one camera across environments"
+                            )
+                        if key in assignments:
+                            continue
+                        assignments[key] = owner
+                        annotators = rig.setdefault("render_sync_annotators", {})
+                        if key in previous and (
+                            previous[key] != owner or rig.get("render_configuration_dirty", False)
+                        ):
+                            self._reset_rgb_camera_render_product(camera)
+                            annotators.pop(key, None)
+                        if key not in annotators:
+                            params = rep.AnnotatorRegistry.get_annotator("CameraParams")
+                            params.attach(camera.render_product_paths)
+                            annotators[key] = params
+                        prim = camera._view.prims[0]
+                        world = np.asarray(
+                            UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(
+                                Usd.TimeCode.Default()
+                            )
+                        )
+                        usd_camera = UsdGeom.Camera(prim)
+                        pending.append(
+                            (
+                                annotators[key],
+                                {
+                                    "cameraViewTransform": np.linalg.inv(world),
+                                    "cameraFocalLength": usd_camera.GetFocalLengthAttr().Get(),
+                                    "cameraAperture": [
+                                        usd_camera.GetHorizontalApertureAttr().Get(),
+                                        usd_camera.GetVerticalApertureAttr().Get(),
+                                    ],
+                                },
+                            )
+                        )
+
+        block_on_render = self.sim.get_block_on_render()
+        try:
+            self.sim.set_block_on_render(True)
+            self.sim.forward()
+            # CameraParams is produced by the renderer, unlike Camera.data's
+            # pose cache. Keep rendering the same state until the rendered
+            # view matches the requested pose, then read RGB from that frame.
+            for _ in range(8):
+                self.sim.render()
+                metadata = [(params.get_data(), expected) for params, expected in pending]
+                if all(
+                    name in data
+                    and np.allclose(
+                        np.asarray(data[name]).reshape(np.shape(value)),
+                        value,
+                        rtol=0.0,
+                        atol=1e-5,
+                    )
+                    for data, expected in metadata
+                    for name, value in expected.items()
+                ):
+                    break
+            else:
+                raise RuntimeError("RGB render did not synchronize to the requested camera poses")
+            # The lens/postprocess RGB graph consumes the prepared render
+            # state on the next application update. Drain it while poses are
+            # still fixed and rendering is blocking, before Camera.update().
+            self.sim.render()
+        finally:
+            self.sim.set_block_on_render(block_on_render)
+        previous.update(assignments)
+        self._rgb_render_env_by_camera = previous
+        for rig in selected_rigs:
+            rig["render_configuration_dirty"] = False
 
     @staticmethod
     def _activate_rgb_camera_env(rig, env_id):

@@ -382,7 +382,7 @@ class SimRgbCameraManager:
 
     def _configure_episode_camera(self, env_id):
         if not self._episode_specs:
-            return
+            return False
         env_id = int(env_id)
         if env_id not in self._episode_specs:
             raise KeyError(f"missing camera configuration for environment {env_id}")
@@ -395,11 +395,12 @@ class SimRgbCameraManager:
             raise RuntimeError(f"RGB camera rigs use inconsistent pool sizes: {pool_sizes}")
         slot = env_id % next(iter(pool_sizes))
         if self._configured_env_by_slot.get(slot) == env_id:
-            return
+            return False
         self.env.configure_rgb_camera_specs(
             self._episode_specs[env_id], env_id=env_id
         )
         self._configured_env_by_slot[slot] = env_id
+        return True
 
     def _create_rigs_from_config(self, config):
         parsed = rgb_camera_specs_from_config(config)
@@ -470,11 +471,11 @@ class SimRgbCameraManager:
         if not self.enabled:
             return {}
         env_id = int(env_id)
-        self._configure_episode_camera(env_id)
+        changed = self._configure_episode_camera(env_id)
         return self.env.render_stereo_rgb_camera_rigs(
             env_id=env_id,
             rig_names=rig_names,
-            update=update,
+            update=bool(update or changed),
         )
 
     def render_images_batch(self, env_ids, rig_names=None):

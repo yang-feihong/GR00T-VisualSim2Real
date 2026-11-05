@@ -100,6 +100,19 @@ def first_feasible(feasible):
     return feasible.to(torch.int64).argmax(-1), feasible.any(-1)
 
 
+def pose_bank_errors(position_error, orientation_error, owner, count):
+    """Worst inverse residual per path; nonfinite samples always reject a path."""
+    errors = []
+    for residual in (position_error, orientation_error):
+        value = torch.linalg.vector_norm(residual, dim=-1)
+        worst = torch.zeros(count, device=value.device, dtype=value.dtype)
+        worst.scatter_reduce_(
+            0, owner, torch.nan_to_num(value, nan=torch.inf, posinf=torch.inf), reduce="amax"
+        )
+        errors.append(worst)
+    return tuple(errors)
+
+
 def best_feasible(feasible, cost):
     """Minimum-cost valid entry, preserving the first index on ties."""
     return cost.masked_fill(~feasible, torch.inf).argmin(-1), feasible.any(-1)

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Sequence
 
 import numpy as np
 from PIL import Image
+
+from gr00t.rl.simulator.isaacsim.vlnverse_corrections import corrected_scene_path, scope_scene_lights
 
 
 @dataclass(frozen=True)
@@ -72,6 +74,7 @@ def discover_vlnverse_scenes(
         )
         if require_navigation_metadata and not record.has_navigation_metadata:
             continue
+        record = replace(record, usd_path=corrected_scene_path(record.usd_path))
         records.append(record)
 
     if not records:
@@ -201,6 +204,10 @@ def install_vlnverse_scenes(simulator: Any, config: Any, sim_utils: Any) -> None
     )
     prim_name = str(_cfg_get(config, "prim_name", "VlnverseScene"))
     usd_cfg.func(f"/World/envs/env_.*/{prim_name}", usd_cfg)
+    scope_scene_lights(sim_utils.get_current_stage(), [
+        (f"/World/envs/env_{env_id}/{prim_name}", str(record.usd_path))
+        for env_id, record in enumerate(selected)
+    ])
     disabled_physics_scenes = 0
     if bool(_cfg_get(config, "disable_embedded_physics_scenes", True)):
         from pxr import Usd, UsdPhysics

@@ -8,6 +8,7 @@ import torch
 from gr00t.rl.auto_open.panel_motion import (
     PullPanelConfig,
     hinge_speed_target,
+    panel_push_speed_target,
     outside_comfort_workspace,
     fingertip_arc_position,
     panel_fingertip_reference,
@@ -55,7 +56,8 @@ def test_tip_surface_reference_removes_standoff_without_hidden_preload():
 
 @pytest.mark.parametrize("sign", [-1.0, 1.0])
 @pytest.mark.parametrize("hinge_angle", [0.25, math.radians(88.7794), math.radians(90.0)])
-def test_command_push_uses_four_degree_tip_limit_and_fixed_attitude(sign, hinge_angle):
+@pytest.mark.parametrize("speed_deg_s", [0., 20., 25.])
+def test_command_push_uses_proportional_tip_lead_and_fixed_attitude(sign, hinge_angle, speed_deg_s):
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.Stage = Stage
     fsm.stage = torch.tensor([int(Stage.PUSH_PANEL_OPEN)])
@@ -66,7 +68,7 @@ def test_command_push_uses_four_degree_tip_limit_and_fixed_attitude(sign, hinge_
     fsm.push_tip_offset_world = torch.tensor([[0.08, 0.03, 0.0]])
     surface = torch.tensor([[0.2, 0.0, 0.9]])
     fsm.push_contact_world = surface - fsm.push_tip_offset_world
-    fsm.push_speed_error_integral = torch.zeros(1)
+    fsm.push_speed_error_integral = torch.full((1,), math.radians(8.0))
     fsm.push_target_angular_speed = torch.tensor([math.radians(20.0)])
     fsm.push_speed_kp, fsm.push_speed_ki = torch.tensor([0.45]), torch.tensor([0.5])
     fsm.push_speed_integral_limit = torch.tensor([math.radians(8.0)])
@@ -78,11 +80,12 @@ def test_command_push_uses_four_degree_tip_limit_and_fixed_attitude(sign, hinge_
     fsm.push_command_hinge_angle = torch.zeros(1)
     fsm.push_orientation = torch.tensor([[1.0, 0.0, 0.0, 0.0]])
     fsm.ee_orientation_command = torch.zeros(1, 4)
+    expected_lead = min(PUSH_TIP_MAX_ANGULAR_LEAD_RAD, max(-PUSH_TIP_MAX_ANGULAR_LEAD_RAD, .45 * math.radians(20. - speed_deg_s)))
     fsm.ee_command_world = fingertip_arc_position(
         surface,
         fsm.push_tip_offset_world,
         fsm.hinge_world,
-        torch.tensor([sign * (hinge_angle + PUSH_TIP_MAX_ANGULAR_LEAD_RAD)]),
+        torch.tensor([sign * (hinge_angle + expected_lead)]),
     )
     fsm.q_closed = torch.zeros(1)
     fsm._base_hold_command = lambda state, rows, buffers=None: (torch.zeros(1, 3), None, None)
@@ -90,30 +93,42 @@ def test_command_push_uses_four_degree_tip_limit_and_fixed_attitude(sign, hinge_
     buffers = SimpleNamespace(base=torch.zeros(1, 3), gripper=torch.zeros(1, 1))
     state = {
         "door_joint_position": torch.tensor([[hinge_angle]]),
-        "door_joint_velocity": torch.zeros(1, 1),
+        "door_joint_velocity": torch.full((1, 1), math.radians(speed_deg_s)),
     }
     fsm.command_push_panel_open(state, torch.tensor([0.03]), buffers)
     tip = fsm.ee_command_world + fsm.push_tip_offset_world
     lead = torch.atan2(tip[:, 1], tip[:, 0]) / sign - hinge_angle
-    torch.testing.assert_close(lead, torch.full_like(lead, PUSH_TIP_MAX_ANGULAR_LEAD_RAD))
+    torch.testing.assert_close(lead, torch.full_like(lead, expected_lead), atol=1.e-7, rtol=0.)
     torch.testing.assert_close(fsm.ee_orientation_command, fsm.push_orientation)
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
-def test_push_pi_keeps_bounded_lead_beyond_acceptance_angle(device):
+def test_push_proportional_lead_keeps_bounded_lead_beyond_acceptance_angle(device):
     if device == "cuda" and not torch.cuda.is_available():
         pytest.skip("CUDA unavailable")
     hinge = torch.deg2rad(torch.tensor([88.7794, 89.0, 90.0], device=device))
-    target, _ = hinge_speed_target(
-        hinge, torch.zeros_like(hinge), torch.zeros_like(hinge),
-        dt=0.02, target_speed=math.radians(20.0), kp=0.45, ki=0.5,
-        integral_limit=math.radians(8.0), max_lead=PUSH_TIP_MAX_ANGULAR_LEAD_RAD,
-        start=torch.zeros_like(hinge),
+    target = panel_push_speed_target(
+        hinge, torch.zeros_like(hinge), target_speed=math.radians(20.0),
+        kp=0.45, max_lead=PUSH_TIP_MAX_ANGULAR_LEAD_RAD,
     )
     torch.testing.assert_close(
         target - hinge, torch.full_like(hinge, PUSH_TIP_MAX_ANGULAR_LEAD_RAD)
     )
     assert torch.all(target > math.radians(89.0))
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_proportional_push_lead_retreats_above_target_speed(device):
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    velocity = torch.deg2rad(torch.tensor([0., 15., 18., 20., 25., 30.], device=device))
+    hinge = torch.full_like(velocity, 1.0)
+    target = panel_push_speed_target(
+        hinge, velocity, target_speed=math.radians(20.), kp=.45,
+        max_lead=PUSH_TIP_MAX_ANGULAR_LEAD_RAD,
+    )
+    expected = torch.deg2rad(torch.tensor([4., 2.25, .9, 0., -2.25, -4.], device=device))
+    torch.testing.assert_close(target - hinge, expected, atol=1.e-7, rtol=0.)
 
 
 def test_shared_pi_is_bitwise_equal_to_push_baseline():
@@ -393,7 +408,8 @@ def test_retract_completion_selects_follow_station_or_direct_through():
     fsm.stage = torch.full((2,), int(Stage.STOW_ARM_AFTER_PULL))
     fsm.stage_steps = torch.ones(2, dtype=torch.int32)
     fsm.pull_panel_config = PullPanelConfig()
-    fsm.front_shoulder_body_indices = torch.tensor([0])
+    fsm.front_shoulder_body_indices = torch.tensor([0, 1])
+    fsm.pull_other_shoulder_body_index = torch.zeros(2, dtype=torch.long)
     fsm.pull_shoulder_anchor = torch.zeros(2, 2)
     fsm.pull_shoulder_local = torch.zeros(2, 2)
     fsm.pull_panel_side = torch.ones(2)
@@ -432,7 +448,7 @@ def test_retract_completion_selects_follow_station_or_direct_through():
     state = {
         "root_states": torch.tensor([[1.0, 1.0, 0.5, 1.0, 0.0, 0.0, 0.0]]).repeat(2, 1),
         "door_joint_position": torch.tensor([[0.3], [math.radians(89.0)]]),
-        "robot_body_state_w": torch.zeros(2, 1, 13),
+        "robot_body_state_w": torch.zeros(2, 2, 13),
         "dof_pos": torch.ones(2, 6),
     }
     fsm.begin_follow_wall_to_panel(state, torch.arange(2))

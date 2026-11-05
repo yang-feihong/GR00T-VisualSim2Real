@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from legged_gym.scripts.manip_loco_interface import ManipLoco_Policy
+from gr00t.rl.scene_layout import DOOR_ENV_SPACING_M
 
 from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
 from gr00t.rl.auto_open.cli import LOWLEVEL_ROOT
@@ -930,7 +931,7 @@ def _run_batched(args, *, controller_cls, stage_enum):
         raise ValueError("--batched_envs must be positive")
     args.num_envs = num_envs
     if args.env_spacing is None:
-        args.env_spacing = 8.0
+        args.env_spacing = DOOR_ENV_SPACING_M
     base_seed = int(args.seed if args.seed is not None else 0)
     episode_seeds = (
         list(range(base_seed, base_seed + num_envs))

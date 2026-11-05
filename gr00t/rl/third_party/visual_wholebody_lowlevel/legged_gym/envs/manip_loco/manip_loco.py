@@ -1899,11 +1899,7 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
                     continue
                 if bool(rig.get("pose_update", True)):
                     self._update_rgb_camera_world_poses(rig, env_id)
-            # Camera rigs are render-only sidecars outside the vectorized
-            # scene.  Flush their USD xforms into Fabric before RTX renders.
-            self.sim.forward()
-            self.sim.render()
-            self.sim.render()
+            self._render_rgb_camera_frame([env_id], rig_names=rig_names)
 
         updated_tiled_cameras = set()
         for rig_name, rig in self._rgb_camera_rigs.items():
@@ -1953,9 +1949,7 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
                 if bool(rig.get("pose_update", True)):
                     self._update_rgb_camera_world_poses(rig, env_id)
 
-        self.sim.forward()
-        self.sim.render()
-        self.sim.render()
+        self._render_rgb_camera_frame(env_ids, rig_names=rig_names)
 
         updated_cameras = set()
         for env_id in env_ids:

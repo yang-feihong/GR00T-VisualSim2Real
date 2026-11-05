@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 import torch
 from legged_gym.scripts.manip_loco_interface import ManipLoco_Policy
+from gr00t.rl.scene_layout import DOOR_ENV_SPACING_M
 
 from gr00t.rl.auto_open.geometry import _resolved_door_prim_path
 from gr00t.rl.auto_open.io import (
@@ -295,7 +296,7 @@ def run_trajectory_replay(args):
     args.rgb_camera_shared_sidecar = True
     args.rgb_camera_sidecar_pool_size = int(args.replay_render_batch_size)
     args.num_envs = int(args.batched_envs)
-    args.env_spacing = 8.0 if args.env_spacing is None else args.env_spacing
+    args.env_spacing = DOOR_ENV_SPACING_M if args.env_spacing is None else args.env_spacing
     torch.manual_seed(int(args.seed))
     np.random.seed(int(args.seed))
 

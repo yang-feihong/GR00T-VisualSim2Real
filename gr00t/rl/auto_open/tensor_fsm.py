@@ -57,9 +57,11 @@ from gr00t.rl.auto_open.motion_math import (
 from gr00t.rl.auto_open.motion_targets import PaddedPathBank
 from gr00t.rl.auto_open.panel_motion import (
     PullPanelConfig,
+    PUSH_STATION_TIP_CLEARANCE_M,
     fingertip_arc_position,
     panel_fingertip_reference,
     hinge_speed_target,
+    panel_push_speed_target,
     outside_comfort_workspace,
 )
 from gr00t.rl.auto_open.pregrasp_reachability import (
@@ -68,7 +70,6 @@ from gr00t.rl.auto_open.pregrasp_reachability import (
 from gr00t.rl.auto_open.panel_push_forecast import PANEL_PUSH_MIN_HINGE_DISTANCE_M
 from gr00t.rl.auto_open.pull_station import (
     PullStationConfig,
-    angle_to_wall,
     base_collider_points,
     base_projection_clearances,
     door_hardware_height_bounds,
@@ -461,7 +462,12 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             self.pull_shoulder_local = torch.zeros_like(self.pull_station_xy)
             self.pull_panel_side = torch.ones(self.num_envs, device=device)
             self.pull_follow_holding = torch.zeros(self.num_envs, dtype=torch.bool, device=device)
-            self.pull_follow_beta = torch.zeros(self.num_envs, device=device)
+            self.pull_other_shoulder_body_index = torch.zeros(
+                self.num_envs, dtype=torch.int64, device=device
+            )
+            self.pull_follow_shoulder_clearance = torch.full(
+                (self.num_envs,), torch.inf, device=device
+            )
             self.pull_follow_velocity = torch.zeros((self.num_envs, 3), device=device)
             self.pull_station_yaw = torch.zeros(self.num_envs, device=device)
             self.pull_initial_station_xy = torch.zeros_like(self.pull_station_xy)
@@ -1365,12 +1371,11 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         if not len(rows):
             return torch.empty(0, dtype=torch.int64, device=self.device)
         joint = state["door_joint_position"]
-        latch_released = joint[rows, self.latch_joint_idx] >= 0.02
         hinge = joint[rows, self.hinge_idx]
         gap_open = hinge.abs() >= self.turn_gap_angle[rows]
         hinge_speed = state["door_joint_velocity"][rows, self.hinge_idx].abs()
         slow = hinge_speed < self.turn_release_max_hinge_speed[rows]
-        qualifying = latch_released & gap_open & slow
+        qualifying = gap_open & slow
         settled = consecutive_steps(qualifying, self.turn_release_slow_steps[rows])
         self.turn_release_slow_steps[rows] = settled
         present, _, _ = self._handle_contacts(state, rows)
@@ -1379,7 +1384,6 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             self.Stage.OPEN_DOOR_WITH_HANDLE,
             rows,
             {
-                "latch_released": (latch_released, joint[rows, self.latch_joint_idx], ">=", 0.02),
                 "door_gap_angle_rad": (gap_open, hinge.abs(), ">=", self.turn_gap_angle[rows]),
                 "door_hinge_speed_rad_s": (
                     slow,
@@ -1883,6 +1887,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         nearest = distances.abs().argmin(-1)
         owner = torch.arange(len(rows), device=self.device)
         shoulder = shoulders[owner, nearest]
+        self.pull_other_shoulder_body_index[rows] = self.front_shoulder_body_indices[1 - nearest]
         # Freeze the shoulder's wall-normal coordinate, not the trunk center.
         self.pull_shoulder_anchor[rows] = shoulder[:, :2]
         local = _quat_rotate_inverse(root[:, 3:7], shoulder - root[:, :3])
@@ -1894,9 +1899,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         panel_distance = fixed_dot(shoulder[:, :2] - self.hinge_world[rows, :2], normal)
         self.pull_panel_side[rows] = torch.where(panel_distance >= 0.0, 1.0, -1.0)
         yaw = _yaw_from_wxyz(root[:, 3:7])
-        width = (self.pull_base_points[:, 1].amax() - self.pull_base_points[:, 1].amin()).expand(
-            len(rows)
-        )
+        shoulder_span = fixed_norm(shoulders[:, 0, :2] - shoulders[:, 1, :2])
         wall_normal = self.door_normal[rows, :2]
         free_direction = self.pull_free_direction[rows]
         hinge_left = (
@@ -1911,7 +1914,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             self.pull_free_direction[rows],
             self.door_normal[rows, :2],
             yaw,
-            width,
+            shoulder_span,
             self.pull_station_config.panel_side_clearance_m,
             shoulder_hinge_radius_m=shoulder_radius,
         )
@@ -1933,13 +1936,30 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         rows = rows[~finished]
         if not len(rows):
             return
-        index = self.pull_base_trajectory.index[rows]
-        yaw = self.pull_base_trajectory.poses[rows, index, 2]
-        beta = angle_to_wall(yaw, self.pull_free_direction[rows], self.door_normal[rows, :2])
-        advance = beta < state["door_joint_position"][rows, self.hinge_idx]
+        shoulder = state["robot_body_state_w"][
+            rows, self.pull_other_shoulder_body_index[rows], :2
+        ]
+        angle = self.hinge_axis_sign[rows] * state["door_joint_position"][rows, self.hinge_idx]
+        rotation = _yaw_quat(angle)
+        normal = _quat_rotate(rotation, self.door_normal[rows])[:, :2]
+        tangent = _quat_rotate(rotation, torch.cat((
+            self.pull_free_direction[rows], torch.zeros_like(angle[:, None])
+        ), dim=-1))[:, :2]
+        center = _rotate_about_z(
+            self.panel_center_world[rows], self.hinge_world[rows], angle
+        )[:, :2]
+        half_width = self.pull_free_edge[rows] - fixed_dot(
+            self.panel_center_world[rows, :2] - self.hinge_world[rows, :2],
+            self.pull_free_direction[rows],
+        )
+        relative = shoulder - center
+        normal_gap = (fixed_dot(relative, normal).abs() - self.panel_half_thickness[rows]).clamp_min(0)
+        tangent_gap = (fixed_dot(relative, tangent).abs() - half_width).clamp_min(0)
+        clearance = fixed_norm(torch.stack((normal_gap, tangent_gap), dim=-1))
+        advance = clearance >= self.pull_station_config.panel_side_clearance_m
         reference, velocity, complete = self.pull_base_trajectory.sample(rows, advance=advance)
         self.pull_station_xy[rows], self.pull_station_yaw[rows] = reference[:, :2], reference[:, 2]
-        self.pull_follow_beta[rows] = beta
+        self.pull_follow_shoulder_clearance[rows] = clearance
         self.pull_follow_holding[rows] = ~advance | complete
         self.pull_follow_velocity[rows] = velocity
 
@@ -1987,9 +2007,9 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                 ),
                 "trajectory_gate_holding": (
                     self.pull_follow_holding[rows],
-                    self.pull_follow_beta[rows],
-                    ">=",
-                    state["door_joint_position"][rows, self.hinge_idx],
+                    self.pull_follow_shoulder_clearance[rows],
+                    "<clearance_or_path_complete",
+                    self.pull_station_config.panel_side_clearance_m,
                 ),
             },
         )
@@ -2566,19 +2586,13 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         command, _, _ = self._base_hold_command(state, rows, buffers)
         hinge = state["door_joint_position"][rows, self.hinge_idx]
         hinge_velocity = state["door_joint_velocity"][rows, self.hinge_idx]
-        target_hinge, integral = hinge_speed_target(
+        target_hinge = panel_push_speed_target(
             hinge,
             hinge_velocity,
-            self.push_speed_error_integral[rows],
-            dt=self.dt,
             target_speed=self.push_target_angular_speed[rows],
             kp=self.push_speed_kp[rows],
-            ki=self.push_speed_ki[rows],
-            integral_limit=self.push_speed_integral_limit[rows],
             max_lead=self.push_tip_max_angular_lead[rows],
-            start=self.push_start_hinge_angle[rows],
         )
-        self.push_speed_error_integral[rows] = integral
         self.push_command_hinge_angle[rows] = target_hinge
         delta = self.hinge_axis_sign[rows] * (target_hinge - self.push_start_hinge_angle[rows])
         tip_offset = self.push_tip_offset_world[rows]
@@ -2804,6 +2818,9 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             torch.zeros_like(required),
         )
         frame_longitudinal = fixed_dot(self.hinge_world[rows, :2] - line_origin, forward)
+        # Recheck the old endpoint too: a moving tool must be able to shorten it.
+        previous = self.base_advance_target_longitudinal[rows]
+        required = torch.maximum(required, (previous - current_longitudinal).clamp_min(0))
         required = torch.minimum(required, (frame_longitudinal - current_longitudinal).clamp_min(0))
 
         closed_free_end = 2.0 * self.panel_center_world[rows] - self.hinge_world[rows]
@@ -2818,6 +2835,26 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         shoulders = state["robot_body_state_w"][
             rows[:, None], self.front_shoulder_body_indices[None, :], :2
         ]
+        normal = _quat_rotate(
+            _yaw_quat(self.hinge_axis_sign[rows] * hinge), self.door_normal[rows]
+        )
+        bodies = state["robot_body_state_w"]
+        fixed = bodies[rows, self.panel_station_fixed_body, :7]
+        moving = bodies[rows, self.panel_station_moving_body, :7]
+        jaw = torch.cat((
+            fixed[:, None, :3] + _quat_rotate_points_torch(
+                fixed[:, 3:7], self.panel_station_fixed_points
+            ),
+            moving[:, None, :3] + _quat_rotate_points_torch(
+                moving[:, 3:7], self.panel_station_moving_points
+            ),
+        ), dim=1)
+        tip_offset, _ = panel_fingertip_reference(
+            state["ee_pos"][rows], jaw - state["ee_pos"][rows, None],
+            _quat_rotate(state["ee_orn"][rows], self.depth_axis_local[rows]),
+            normal, torch.zeros_like(hinge),
+        )
+        tip = state["ee_pos"][rows] + tip_offset
         count = torch.maximum(
             torch.full_like(self.stage_steps[rows], 2),
             torch.ceil(required / 0.005).to(torch.int32) + 1,
@@ -2831,7 +2868,9 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         advances = fraction * required[:, None]
         targets = line_position[:, None, :] + advances[..., None] * forward[:, None, :]
         displacement = targets - base[:, None, :2]
-        points = shoulders[:, None, :, :] + displacement[:, :, None, :]
+        # The fingertip is one physical point, with no collision radius.
+        anchors = torch.cat((shoulders, tip[:, None, :2]), dim=1)
+        points = anchors[:, None, :, :] + displacement[:, :, None, :]
         segment = panel_end - panel_start
         segment_norm_sq = fixed_sum(segment.square())
         projection = (
@@ -2842,23 +2881,28 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             / segment_norm_sq[:, None, None].clamp_min(1e-10)
         ).clamp(0.0, 1.0)
         closest = panel_start[:, None, None, :] + projection[..., None] * segment[:, None, None, :]
-        distances = fixed_norm(points - closest).amin(dim=-1)
-        required_clearance = (
+        distances = fixed_norm(points - closest)
+        shoulder_clearance = (
             self.push_shoulder_collision_radius[rows]
             + self.panel_half_thickness[rows]
             + self.push_shoulder_safety_margin[rows]
         )
-        safe = (distances >= required_clearance[:, None]) & valid
+        tip_clearance = self.panel_half_thickness[rows] + PUSH_STATION_TIP_CLEARANCE_M
+        safe = (
+            (distances[:, :, :2] >= shoulder_clearance[:, None, None]).all(-1)
+            & (distances[:, :, 2] >= tip_clearance[:, None])
+            & valid
+        )
         unsafe = (~safe) & valid
         first_unsafe = torch.argmax(unsafe.to(torch.int32), dim=-1)
         has_unsafe = torch.any(unsafe, dim=-1)
+        self.base_advance_closest_fallback[rows] |= has_unsafe
         target_index = torch.where(
             has_unsafe, (first_unsafe - 1).clamp_min(0), count.to(torch.int64) - 1
         )
         target_advance = advances[torch.arange(len(rows), device=self.device), target_index]
         proposed = current_longitudinal + target_advance
-        previous = self.base_advance_target_longitudinal[rows]
-        longitudinal = torch.maximum(current_longitudinal, torch.maximum(proposed, previous))
+        longitudinal = proposed
         longitudinal = torch.where(
             self.push_reengage_reachable[rows], current_longitudinal, longitudinal
         )

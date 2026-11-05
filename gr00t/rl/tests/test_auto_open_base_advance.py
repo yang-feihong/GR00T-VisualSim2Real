@@ -42,6 +42,11 @@ def _planner(contacts):
     fsm.push_shoulder_collision_radius = torch.full((count,), .155)
     fsm.panel_half_thickness = torch.full((count,), .02)
     fsm.push_shoulder_safety_margin = torch.full((count,), .02)
+    fsm.door_normal = torch.tensor([[-1., 0., 0.]]).expand(count, -1)
+    fsm.depth_axis_local = torch.tensor([[1., 0., 0.]]).expand(count, -1)
+    fsm.panel_station_fixed_body, fsm.panel_station_moving_body = 0, 1
+    fsm.panel_station_fixed_points = torch.tensor([[.1, 0., 0.]])
+    fsm.panel_station_moving_points = torch.tensor([[.1, 0., 0.]])
     fsm.push_reengage_reach_radius = torch.full((count,), .4)
     fsm.push_reengage_release_radius = torch.full((count,), .45)
     fsm.push_reengage_target_lead = torch.full((count,), .05)
@@ -60,7 +65,10 @@ def _planner(contacts):
         'door_joint_position': torch.zeros(count, 1),
         'door_joint_velocity': torch.zeros(count, 1),
         'robot_body_state_w': torch.full((count, 2, 13), 100.),
+        'ee_pos': torch.full((count, 3), 100.),
+        'ee_orn': torch.tensor([[1., 0., 0., 0.]]).expand(count, -1),
     }
+    state['robot_body_state_w'][:, :, 3:7] = torch.tensor([1., 0., 0., 0.])
     return fsm, state
 
 
@@ -263,3 +271,82 @@ def test_closest_station_stops_and_can_replan_without_old_point_being_reachable(
     assert not fsm.push_reengage_reachable.item()
     assert fsm.base_arrival_confirmed.item()
     assert fsm.push_recovery_settle_steps.item() >= 10
+
+
+def _install_actual_tip(fsm, state, tip):
+    """Keep shoulder geometry separate from the point being checked."""
+    count = len(state['root_states'])
+    bodies = torch.zeros(count, 4, 13)
+    bodies[:, :2] = state['robot_body_state_w']
+    bodies[:, 2:, :3] = torch.tensor(tip)[None, None]
+    bodies[:, 2:, 3] = 1.
+    state['robot_body_state_w'] = bodies
+    fsm.panel_station_fixed_body, fsm.panel_station_moving_body = 2, 3
+    fsm.panel_station_fixed_points = torch.zeros(1, 3)
+    fsm.panel_station_moving_points = torch.zeros(1, 3)
+    state['ee_pos'] = torch.tensor(tip)[None].expand(count, -1).clone()
+
+
+@pytest.mark.parametrize('direction', [1., -1.])
+@pytest.mark.parametrize('scene_x', [0., 8.])
+def test_tip_point_limits_advance_to_eight_cm_from_panel_surface(direction, scene_x):
+    fsm, state = _planner([[scene_x + direction * .8, .5, .7]])
+    state['root_states'][:, 0] = scene_x
+    fsm.panel_station_xy[:, 0] = scene_x
+    fsm.door_forward = torch.tensor([[direction, 0., 0.]])
+    fsm.door_normal = torch.tensor([[-direction, 0., 0.]])
+    fsm.hinge_world[:] = torch.tensor([scene_x + direction * .5, -1., 0.])
+    fsm.panel_center_world[:] = torch.tensor([scene_x + direction * .5, 0., 0.])
+    _install_actual_tip(fsm, state, [scene_x + direction * .3, 0., .7])
+    target, _ = fsm._base_advance_targets(state, torch.tensor([0]))
+    advance = direction * (target[0, 0] - scene_x)
+    assert .095 - 1.e-5 <= advance <= .10 + 1.e-5
+    # No tool radius: only 2cm panel half-thickness and 8cm free space.
+    tip_to_midplane = .5 - .3 - advance
+    assert tip_to_midplane >= .10 - 1.e-5
+    assert tip_to_midplane < .105 + 1.e-5
+    assert fsm.base_advance_closest_fallback.item()
+
+
+def test_tip_safety_rechecks_and_shortens_an_old_farther_target():
+    fsm, state = _planner([[.8, .5, .7]])
+    fsm.hinge_world[:] = torch.tensor([.5, -1., 0.])
+    fsm.panel_center_world[:] = torch.tensor([.5, 0., 0.])
+    _install_actual_tip(fsm, state, [.3, 0., .7])
+    old, _ = fsm._base_advance_targets(state, torch.tensor([0]))
+    # The real tool moves while the base remains in place.
+    state['robot_body_state_w'][:, 2:, 0] = .37
+    state['ee_pos'][:, 0] = .37
+    target, _ = fsm._base_advance_targets(state, torch.tensor([0]))
+    assert 0. < target[0, 0] <= .03 + 1.e-5
+    assert target[0, 0] < old[0, 0]
+    state['robot_body_state_w'][:, 2:, 0] = .47
+    state['ee_pos'][:, 0] = .47
+    target, _ = fsm._base_advance_targets(state, torch.tensor([0]))
+    torch.testing.assert_close(target, torch.zeros_like(target))
+
+
+def test_tip_check_uses_finite_panel_segment_not_an_infinite_plane():
+    fsm, state = _planner([[.8, .5, .7]])
+    fsm.hinge_world[:] = torch.tensor([.5, -1., 0.])
+    fsm.panel_center_world[:] = torch.tensor([.5, 0., 0.])
+    _install_actual_tip(fsm, state, [.3, 2., .7])
+    target, _ = fsm._base_advance_targets(state, torch.tensor([0]))
+    torch.testing.assert_close(target, torch.tensor([[.5, 0.]]))
+
+
+def test_tip_limits_are_independent_in_mixed_batch_and_row_permutation():
+    fsm, state = _planner([[.8, .5, .7]] * 3)
+    fsm.hinge_world[:] = torch.tensor([.5, -1., 0.])
+    fsm.panel_center_world[:] = torch.tensor([.5, 0., 0.])
+    _install_actual_tip(fsm, state, [.3, 0., .7])
+    state['robot_body_state_w'][1, 2:, 0] = .1
+    state['robot_body_state_w'][2, 2:, 0] = .37
+    state['ee_pos'][:, 0] = torch.tensor([.3, .1, .37])
+    target, _ = fsm._base_advance_targets(state, torch.arange(3))
+    assert .095 - 1.e-5 <= target[0, 0] <= .10 + 1.e-5
+    assert .295 - 1.e-5 <= target[1, 0] <= .30 + 1.e-5
+    assert .025 - 1.e-5 <= target[2, 0] <= .03 + 1.e-5
+    rows = torch.tensor([2, 0])
+    reordered, _ = fsm._base_advance_targets(state, rows)
+    torch.testing.assert_close(reordered, target[rows])

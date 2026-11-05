@@ -28,7 +28,7 @@ from gr00t.rl.auto_open.planning_geometry import (
     _slerp,
     align_vectors,
 )
-from gr00t.rl.auto_open.pose_planning import first_feasible
+from gr00t.rl.auto_open.pose_planning import first_feasible, pose_bank_errors
 from gr00t.rl.auto_open.pregrasp_reachability import (
     PRESS_HANDLE_LATCH_RELEASE_M, PRESS_HANDLE_TARGET_ANGLE_RAD,
 )
@@ -507,15 +507,8 @@ class GPUStagePlanningMixin:
             dim=(1, 2)
         )
         if inverse_tolerance_m is not None:
-            error = torch.linalg.vector_norm(result.position_error, dim=-1)
-            angle = torch.linalg.vector_norm(result.orientation_error, dim=-1)
-            worst_position = torch.zeros(len(rows), device=fsm.device, dtype=error.dtype)
-            worst_rotation = torch.zeros_like(worst_position)
-            worst_position.scatter_reduce_(
-                0, owner, torch.nan_to_num(error, nan=torch.inf), reduce="amax"
-            )
-            worst_rotation.scatter_reduce_(
-                0, owner, torch.nan_to_num(angle, nan=torch.inf), reduce="amax"
+            worst_position, worst_rotation = pose_bank_errors(
+                result.position_error, result.orientation_error, owner, len(rows)
             )
             finite &= (worst_position <= inverse_tolerance_m) & (worst_rotation <= 1.0e-4)
             self.path_diagnostics.append(
@@ -929,6 +922,7 @@ class GPUStagePlanningMixin:
     ):
         from gr00t.rl.auto_open.panel_motion import fingertip_arc_position
         from gr00t.rl.auto_open.panel_push_forecast import (
+            PANEL_CANDIDATE_REACH_RADIUS_M,
             PANEL_PUSH_JOINT_MARGIN_RAD,
             panel_candidate_bank,
             select_panel_arc,
@@ -952,7 +946,7 @@ class GPUStagePlanningMixin:
             cache["panel_bottom_z"][rows],
             cache["panel_top_z"][rows],
             cache["panel_contact_edge_margin"][rows],
-            fsm.push_comfort_reach_radius[rows],
+            torch.full_like(fsm.push_comfort_reach_radius[rows], PANEL_CANDIDATE_REACH_RADIUS_M),
             handle_z_bounds,
             sign,
             height_upper_offset_m=0.20 if pull_door else 0.30,
