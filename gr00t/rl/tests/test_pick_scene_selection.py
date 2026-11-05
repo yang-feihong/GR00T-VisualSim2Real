@@ -54,12 +54,12 @@ def test_preparation_reuses_gpu_geometry_without_unbounded_room_storage(monkeypa
 
     reads, builds = [], []
 
-    def read(path, cache_root, *, return_labels):
-        assert return_labels
+    def read(path, cache_root, *, return_labels, return_support_ids):
+        assert return_labels and return_support_ids
         reads.append(path)
-        return path, "faces", "labels"
+        return path, "faces", "labels", "support_ids"
 
-    def build(points, faces, *, labels, ground_plane_z_m):
+    def build(points, faces, *, labels, support_ids, ground_plane_z_m):
         assert ground_plane_z_m == 0.0
         result = SimpleNamespace(path=points)
         builds.append(result)
@@ -167,8 +167,8 @@ def test_proposal_inputs_are_cached_per_scene_and_config(monkeypatch):
     record, geometry = SimpleNamespace(usd_path="room.usd"), Geometry()
     config = randomization.PickRandomizationConfig(candidates=16)
     asset = {"size_m": [0.04, 0.04, 0.04]}
-    first = randomization.sample_candidates(record, asset, geometry, 19, config)
-    again = randomization.sample_candidates(record, asset, geometry, 19, config)
+    first = randomization.sample_candidates_batch(record, [asset], geometry, [19], config)[0]
+    again = randomization.sample_candidates_batch(record, [asset], geometry, [19], config)[0]
     assert calls == ["occupancy", "regions"]
     for name, value in first.items():
         if torch.is_tensor(value):

@@ -2,26 +2,13 @@
 
 import math
 
-import numpy as np
 import pytest
 import torch
 
 from gr00t.rl.auto_open.first_pull_wall import _asset_envelopes
 from gr00t.rl.envs.door.b2z1_reset_geometry import _axis_rotation
-from gr00t.rl.pick.grasp_quality import load_grasp_center
 from gr00t.rl.pick.pocket import _moving_vertices, jaw_distal_limits
 from gr00t.rl.utils.b2z1_asset import ROBOT_USD
-
-
-def test_hull_mass_center_uses_volume_instead_of_vertex_average(tmp_path):
-    import trimesh
-
-    points = np.array([[0.0, 0.0, 0.0], [0.06, 0.0, 0.0], [0.0, 0.08, 0.0], [0.0, 0.0, 0.10]])
-    hull = trimesh.convex.convex_hull(points)
-    np.save(tmp_path / "collision_support.npy", hull.vertices.astype(np.float32))
-    np.save(tmp_path / "collision_faces.npy", hull.faces.astype(np.int32))
-    actual = load_grasp_center(str(tmp_path / "object.usda"), "cpu")
-    torch.testing.assert_close(actual, torch.tensor([0.015, 0.020, 0.025]), atol=1e-7, rtol=0)
 
 
 @pytest.mark.parametrize("angle", [0.0, 0.35, math.pi / 3])

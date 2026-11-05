@@ -109,6 +109,12 @@ def proposal_fixture(monkeypatch, device):
             self.visibility_queries += 1
             return torch.ones(origins.shape[:-1], device=device, dtype=torch.bool)
 
+    real_rule_support = randomization.asset_rule_support
+    monkeypatch.setattr(
+        randomization,
+        "asset_rule_support",
+        lambda assets, device: real_rule_support([{"size_m": a["size_m"]} for a in assets], device),
+    )
     monkeypatch.setattr(randomization, "Occupancy", Occupancy)
     monkeypatch.setattr(
         randomization, "read_support_regions", lambda path: np.zeros((0, 4), np.float32)
@@ -126,7 +132,7 @@ def test_scene_proposals_merge_queries_and_preserve_every_seed(monkeypatch, devi
     combined = randomization.sample_candidates_batch(record, assets, geometry, seeds, config)
     assert geometry.ray_queries == 4 and geometry.visibility_queries == 2
     for row, (asset, seed) in enumerate(zip(assets, seeds, strict=True)):
-        single = randomization.sample_candidates(record, asset, geometry, seed, config)
+        single = randomization.sample_candidates_batch(record, [asset], geometry, [seed], config)[0]
         for key, value in single.items():
             if torch.is_tensor(value):
                 torch.testing.assert_close(value, combined[row][key], rtol=0, atol=0)

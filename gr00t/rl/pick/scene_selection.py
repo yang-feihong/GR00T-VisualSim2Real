@@ -37,11 +37,11 @@ class PreparationSceneCache:
         if path != self.path:
             self.geometry = None
             self.path = None
-            points, faces, labels = read_scene_triangles(
-                record.usd_path, cache_root, return_labels=True
+            points, faces, labels, support_ids = read_scene_triangles(
+                record.usd_path, cache_root, return_labels=True, return_support_ids=True
             )
             self.geometry = static_scene_geometry(
-                points, faces, labels=labels, ground_plane_z_m=0.0
+                points, faces, labels=labels, support_ids=support_ids, ground_plane_z_m=0.0
             )
             self.path = path
         return self.geometry

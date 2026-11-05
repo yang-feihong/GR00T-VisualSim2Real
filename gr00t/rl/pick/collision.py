@@ -64,6 +64,13 @@ class ArmCollisionSamples:
         self.parts = []
         self.gripper_surface = []
         self.arm_joint_ids = arm_joint_ids
+        base = next(p for p in Usd.PrimRange(root) if p.GetName() == "base_link")
+        base_geometry = _read_collider_points(stage, base, ("/collisions/",))
+        if base_geometry is None:
+            raise ValueError("External approach requires the deployed base collision outline")
+        self.base_outline_points = torch.tensor(
+            base_geometry.points_body, device=device, dtype=torch.float32
+        )
         for index in range(7):
             name = f"link0{index}"
             body = next(p for p in Usd.PrimRange(root) if p.GetName() == name)
@@ -182,7 +189,9 @@ class ArmCollisionSamples:
             torch.unique((points - wrist_to_tcp) @ rotation, dim=0)
             for points in self.gripper_surface
         )
-        self._combined_gripper_surface = torch.unique(torch.cat(self._local_gripper_surfaces), dim=0)
+        self._combined_gripper_surface = torch.unique(
+            torch.cat(self._local_gripper_surfaces), dim=0
+        )
         return self._local_gripper_surfaces
 
     def gripper_clearance(
@@ -284,9 +293,9 @@ class ArmCollisionSamples:
             points = self.gripper_surface[1]
             offsets = _arm_offset_tensors(points.dtype, points.device)
             self._closing_gripper_surface = torch.unique(
-                (points - offsets[7] - offsets[8]) @ points.new_tensor(
-                    [[1, 0, 0], [0, 0, 1], [0, -1, 0]]
-                ), dim=0,
+                (points - offsets[7] - offsets[8])
+                @ points.new_tensor([[1, 0, 0], [0, 0, 1], [0, -1, 0]]),
+                dim=0,
             )
         local = self._closing_gripper_surface
         weight = torch.linspace(0, 1, 7, device=local.device)

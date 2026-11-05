@@ -62,8 +62,10 @@ def test_collision_constructor_requires_no_robot_state_and_reuses_canonical_open
     root = stage.DefinePrim("/World/envs/env_0/Robot")
     root.GetReferences().AddReference(str(ROBOT_USD))
     module = ModuleType("omni.usd")
+
     def wrong_context():
         raise AssertionError("In-memory scenes must not read Kit's unrelated stage")
+
     module.get_context = wrong_context
     monkeypatch.setitem(sys.modules, "omni.usd", module)
     monkeypatch.setattr(omni, "usd", module, raising=False)
@@ -80,8 +82,11 @@ def test_collision_constructor_requires_no_robot_state_and_reuses_canonical_open
     assert collision.gripper_surface[1].shape == points.shape
     from gr00t.rl.pick import initialization
 
-    monkeypatch.setattr(initialization, "SceneGeometry", lambda points, faces, device:
-                        SimpleNamespace(points=points, faces=faces))
+    monkeypatch.setattr(
+        initialization,
+        "SceneGeometry",
+        lambda points, faces, device: SimpleNamespace(points=points, faces=faces),
+    )
     env.body_names = [f"link{index:02d}" for index in range(7)]
     visibility_meshes = initialization.robot_collision_meshes(env)
     assert visibility_meshes

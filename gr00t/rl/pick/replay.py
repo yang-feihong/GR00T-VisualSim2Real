@@ -7,9 +7,9 @@ import torch
 
 from gr00t.rl.data_collection.auto_open_standard import (
     camera_streams_for_mode,
-    transform_collection_images,
     ee_recording_metadata,
     read_ee_recording_mode,
+    transform_collection_images,
 )
 from gr00t.rl.data_collection.auto_open_writer import StreamingVideoEncoder, _json_dump, file_sha256
 from gr00t.rl.pick.dataset import episode_dataset_root

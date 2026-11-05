@@ -74,7 +74,9 @@ def test_recorded_pose_stability_is_batch_independent():
     assert (~passed).any()
 
 
-@pytest.mark.skipif(not os.environ.get("PICK_SETTLE_TRACE"), reason="requires recorded physical probe")
+@pytest.mark.skipif(
+    not os.environ.get("PICK_SETTLE_TRACE"), reason="requires recorded physical probe"
+)
 def test_recorded_first_stable_opportunity():
     from gr00t.rl.auto_open.acceptance import update_robot_stability
 
@@ -82,7 +84,10 @@ def test_recorded_first_stable_opportunity():
     states = {key: value.cuda() for key, value in trace["states"].items()}
     n, frames = states["root_states"].shape[:2]
     slots = states["distractor_states"].shape[2] + 1
-    present = torch.arange(slots, device="cuda")[None] < torch.tensor(trace["payload_counts"], device="cuda")[:, None]
+    present = (
+        torch.arange(slots, device="cuda")[None]
+        < torch.tensor(trace["payload_counts"], device="cuda")[:, None]
+    )
     window = TensorStabilityWindow(n * slots, "cuda")
     base_steps = torch.zeros(n, device="cuda", dtype=torch.int32)
     first = torch.full((n,), -1, device="cuda", dtype=torch.long)
@@ -90,10 +95,22 @@ def test_recorded_first_stable_opportunity():
         state = {key: value[:, frame] for key, value in states.items()}
         stable, _, _ = payload_pose_stability(window, state)
         base, base_steps, _ = update_robot_stability(
-            state["root_states"], base_steps, required_frames=25,
-            max_linear_speed_m_s=0.10, max_angular_speed_rad_s=0.35,
-            min_base_height_m=0.45, min_upright_cos=0.95,
+            state["root_states"],
+            base_steps,
+            required_frames=25,
+            max_linear_speed_m_s=0.10,
+            max_angular_speed_rad_s=0.35,
+            min_base_height_m=0.45,
+            min_upright_cos=0.95,
         )
         ready = base & (stable | ~present).all(-1)
         first[(first < 0) & ready] = frame
-    print({"ever_stable": int((first >= 0).sum()), "never_stable_seeds": [seed for seed, value in zip(trace["seeds"], first.tolist()) if value < 0], "latest_first_stable_frame": int(first.max())})
+    print(
+        {
+            "ever_stable": int((first >= 0).sum()),
+            "never_stable_seeds": [
+                seed for seed, value in zip(trace["seeds"], first.tolist()) if value < 0
+            ],
+            "latest_first_stable_frame": int(first.max()),
+        }
+    )

@@ -6,7 +6,8 @@ import pytest
 import torch
 
 from gr00t.rl.auto_open.motion_math import _euler_xyz_quat
-from gr00t.rl.pick.planning import balanced_grasp_orientations, grasp_aperture_angle
+from gr00t.rl.pick.asset_grasp_sampling import asset_balanced_orientations
+from gr00t.rl.pick.planning import grasp_aperture_angle
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
@@ -43,10 +44,10 @@ def test_indexed_balanced_bank_matches_original_full_formula(device, dtype):
         )
     )
     expected = torch.stack((first, second), 2).flatten(1, 3)
-    actual = balanced_grasp_orientations(heading, sizes)
+    actual = asset_balanced_orientations(heading, sizes)
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
     indices = torch.tensor([[0, 19, 79], [51, 12, 1], [24, 33, 62]], device=device)
-    indexed = balanced_grasp_orientations(heading, sizes, candidate_indices=indices)
+    indexed = asset_balanced_orientations(heading, sizes, candidate_indices=indices)
     torch.testing.assert_close(
         indexed, expected.gather(1, indices[..., None].expand(-1, -1, 4)), rtol=0, atol=0
     )

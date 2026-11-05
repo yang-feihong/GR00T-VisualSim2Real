@@ -68,30 +68,6 @@ def test_single_scene_masks_match_batched_queries_and_skip_padded_nan_poses():
         scene.rigid_surface_clearance(positions, rotations, points, query_mask=active[:, :1])
 
 
-def test_basket_arm_clearance_uses_same_mask_for_room_and_single_scene_self_geometry():
-    from types import SimpleNamespace
-
-    from gr00t.rl.pick.basket_controller import BasketArmCollisionSamples
-    from gr00t.rl.pick.collision import ArmCollisionSamples
-
-    low, high = planes()
-    arm = ArmCollisionSamples.__new__(ArmCollisionSamples)
-    arm.parts = [(0, low.points.new_tensor([[0, 0, 0], [0.01, 0, 0.001]]))]
-    wrapped = BasketArmCollisionSamples(arm)
-    geometry = SimpleNamespace(
-        nonrobot_geometry=BatchedSceneGeometry.from_views([high, high]),
-        basket_model=SimpleNamespace(geometry=low),
-    )
-    roots = low.points.new_zeros(2, 13)
-    roots[:, 2], roots[:, 3] = 0.55, 1
-    joints = roots.new_zeros(2, 6)
-    mask = torch.tensor([True, False], device="cuda")
-    full = wrapped.clearance(geometry, roots, joints, maximum_distance_m=0.25)
-    actual = wrapped.clearance(geometry, roots, joints, query_mask=mask, maximum_distance_m=0.25)
-    torch.testing.assert_close(actual[mask], full[mask])
-    torch.testing.assert_close(actual[~mask], actual.new_tensor([0.25]))
-
-
 def test_nested_basket_geometry_accepts_empty_compacted_candidate_queries():
     from gr00t.rl.pick.basket_geometry import BatchedBasketPlanningGeometry
 

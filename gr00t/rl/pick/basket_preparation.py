@@ -10,8 +10,6 @@ from gr00t.rl.auto_open.tensor_metadata import to_host
 from gr00t.rl.pick.asset_library import episode_asset_pool, materialize_variant
 from gr00t.rl.pick.basket import BASKET_GRASP_CLEARANCE_M, BasketConfig, BasketGeometry
 from gr00t.rl.pick.basket_layout import sample_layouts
-from gr00t.rl.pick.basket_layout_reachability import prefer_materialized_layouts
-from gr00t.rl.pick.collision import ArmCollisionSamples
 from gr00t.rl.pick.distractors import target_semantics
 from gr00t.rl.pick.prepare import NoValidInitialScene
 from gr00t.rl.pick.randomization import NoSafeRobotSpawn, Occupancy, PickRandomizationConfig
@@ -95,23 +93,6 @@ def prepare_basket_batch(
     limits = basket.boxes.new_tensor(read_arm_joint_limits(ROBOT_URDF).copy())
     from gr00t.rl.auto_open.tensor_random import episode_uniform
 
-    layout_keys = list(layouts)
-    seed_tensor = torch.tensor(layout_keys, device=device, dtype=torch.int64)
-    initial_joints = (
-        preset
-        + (episode_uniform(seed_tensor, 0x41524D, 1, 6)[:, 0] * 2 - 1) * config.arm_joint_noise_rad
-    ).clamp(limits[:, 0] + 0.001, limits[:, 1] - 0.001)
-    if layout_keys:
-        improved = prefer_materialized_layouts(
-            [layouts[seed] for seed in layout_keys],
-            basket,
-            [layouts[seed][2]["layout_seed"] for seed in layout_keys],
-            initial_joints,
-            limits,
-            ArmCollisionSamples.from_robot_usd(device=device),
-            config,
-        )
-        layouts.update(zip(layout_keys, improved, strict=True))
     for record, group in groups.values():
         geometry = scene_cache.get(record, cache_root)
         try:
@@ -125,7 +106,6 @@ def prepare_basket_batch(
                     {"scene_rejections": [record.scene_id], "reason": str(error)},
                 )
             continue
-        from gr00t.rl.auto_open.tensor_random import episode_uniform
 
         seed_tensor = torch.tensor(group, device=device, dtype=torch.int64)
         draws = episode_uniform(seed_tensor, 0x4241534B, config.base_candidates, 3)

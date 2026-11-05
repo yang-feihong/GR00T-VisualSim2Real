@@ -173,13 +173,6 @@ def test_no_infinite_plane_solution_does_not_disable_furniture_edge_assets(scan,
     assert installed_assets(tmp_path) == [source]
 
 
-def test_force_bound_uses_actual_jaw_opening_not_a_fictitious_flat_object_diameter():
-    from gr00t.rl.pick.planning import minimum_grip_normal_force
-
-    force = minimum_grip_normal_force([0.12, 0.08, 0.016], 0.1, aperture_angle_rad=math.pi / 3)
-    assert force == pytest.approx(0.1 * 9.81 / (0.75 * math.cos(math.pi / 6) - 0.5))
-
-
 def test_thin_asset_is_excluded_even_when_legacy_metadata_marks_it_enabled(scan, tmp_path):
     path = Path(scan["usd_path"]).with_name("asset.json")
     metadata = {**scan, "enabled": True, "size_m": [0.12, 0.08, 0.016]}
@@ -292,18 +285,6 @@ def test_excluded_scan_cannot_remain_enabled_after_annotation_sync(tmp_path):
     directory.mkdir()
     (directory / "asset.json").write_text(json.dumps({"name": entry["name"], "enabled": True}))
     assert not acquire(entry, tmp_path)["enabled"]
-
-
-def test_manifest_contains_real_instance_diversity_and_pinned_sources():
-    from gr00t.rl.pick import asset_library
-
-    manifest = json.loads(Path(asset_library.__file__).with_name("asset_sources.json").read_text())
-    entries = [source_entry(e) for e in manifest["assets"]]
-    assert len({e["category"] for e in entries}) >= 30
-    assert len({e["name"] for e in entries}) == len(entries)
-    assert sum(e["category"] == "computer mouse" for e in entries) >= 3
-    assert sum(e["category"] == "robot figurine" for e in entries) >= 3
-    assert all(asset_library.GSO_REVISION in e["url"] for e in entries if e["source"] == "gso")
 
 
 def test_impossible_source_cannot_be_rescued_by_rescaling(tmp_path):

@@ -65,8 +65,13 @@ def test_gpu_pick_packing_matches_shared_schema_and_is_batch_independent(device,
     )
     assert state.device == root.device and action.device == root.device
     other_state, other_action = pack_control_frame(
-        before, after, arm_ids=arm_ids, b2_ids=b2_ids, gripper_id=18,
-        previous_arm_position=previous, joint_mode=joint_mode,
+        before,
+        after,
+        arm_ids=arm_ids,
+        b2_ids=b2_ids,
+        gripper_id=18,
+        previous_arm_position=previous,
+        joint_mode=joint_mode,
         ee_recording_mode="physical" if mode == "legacy" else "legacy",
     )
     torch.testing.assert_close(state[:, :49], other_state[:, :49], atol=0, rtol=0)
@@ -74,7 +79,9 @@ def test_gpu_pick_packing_matches_shared_schema_and_is_batch_independent(device,
     torch.testing.assert_close(action[:, 14:16], other_action[:, 14:16], atol=0, rtol=0)
     assert state.shape == (2, 58) and action.shape == (2, 25)
     expected_targets = batched_target_height_invariant_poses(
-        root.cpu().numpy(), after["arm_position_target"].cpu().numpy(), ee_recording_mode=mode,
+        root.cpu().numpy(),
+        after["arm_position_target"].cpu().numpy(),
+        ee_recording_mode=mode,
     )
     for i in range(2):
         r = root[i].cpu().numpy()
@@ -238,7 +245,10 @@ def test_pick_writer_quarantines_false_lift_even_when_controller_reports_success
     assert (tmp_path / "quarantine/raw_audit/chunk-000/episode_000000.parquet").exists()
 
 
-def test_basket_writer_checks_actual_object_bottom_over_entire_terminal_window(tmp_path):
+@pytest.mark.parametrize("rim_clearance", [0.10, 0.006])
+def test_basket_writer_checks_actual_object_bottom_over_entire_terminal_window(
+    tmp_path, rim_clearance
+):
     from gr00t.rl.pick.dataset import pick_acceptance_reasons, write_pick_dataset
 
     np.save(
@@ -251,16 +261,19 @@ def test_basket_writer_checks_actual_object_bottom_over_entire_terminal_window(t
         "asset": {"usd_path": str(tmp_path / "object.usda")},
         "target_semantics": {"object_category": "plum", "support_category": "basket"},
         "basket_sampling": {"collider_corners_local_m": [[[0, 0, 0.208]] * 8]},
-        "lift_above_rim_m": 0.10,
+        "lift_above_rim_m": rim_clearance,
     }
     record = dataset_record()
     record["post"]["object_state"][:, 2] = 0.90
     summary = {"success": True, "mode": "canonical", "acceptance_diagnostics": {}}
     reasons = pick_acceptance_reasons(record, summary, {"accepted": True}, episode=episode)
     assert not reasons
-    record["post"]["object_state"][-50, 2] = 0.85
+    record["post"]["object_state"][-50, 2] = (
+        record["post"]["root_states"][-50, 2] + 0.208 + 0.03 + rim_clearance - 0.001
+    )
+    label = "0.10m" if rim_clearance == 0.1 else "6mm"
     assert (
-        "actual_object_bottom_not_0.10m_above_basket_rim_for_50_frames"
+        f"actual_object_bottom_not_{label}_above_basket_rim_for_50_frames"
         in pick_acceptance_reasons(record, summary, {"accepted": True}, episode=episode)
     )
     record["post"]["object_state"][-50, 2] = 0.90

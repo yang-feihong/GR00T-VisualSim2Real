@@ -20,8 +20,6 @@ def test_initial_station_has_backward_waypoint_before_lateral_target():
     fsm.stage = torch.full((2,), int(Stage.STOW_ARM_AND_CLOSE_GRIPPER))
     fsm.stage_steps = torch.zeros(2, dtype=torch.int64)
     fsm.pull_base_path = torch.zeros(2, 2, 3)
-    fsm.pull_base_path_length = torch.ones(2, dtype=torch.int64)
-    fsm.pull_base_path_index = torch.zeros(2, dtype=torch.int64)
     fsm.pull_base_entry_pose = torch.zeros(2, 3)
     fsm.pull_base_trajectory = BasePoseTrajectory(2, "cpu")
     fsm.dt = 0.02
@@ -50,7 +48,6 @@ def test_initial_station_has_backward_waypoint_before_lateral_target():
     torch.testing.assert_close(fsm.pull_base_path[:, 0, :2], torch.tensor([[0.8, 2.0], [3.0, 3.8]]))
     torch.testing.assert_close(fsm.pull_base_path[:, 0, 2], torch.tensor([0.0, math.pi / 2]))
     torch.testing.assert_close(fsm.pull_base_path[:, 1, :2], target)
-    assert fsm.pull_base_path_length.tolist() == [2, 2]
     torch.testing.assert_close(fsm.pull_station_xy, target)
     assert fsm.pull_base_trajectory.length.min() > 2
     torch.testing.assert_close(
@@ -85,7 +82,7 @@ def test_initial_station_random_stream_is_batch_independent_and_does_not_consume
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.Stage = Stage
     fsm.pull_station_config = PullStationConfig()
-    fsm.pull_cycle_seeds = torch.tensor([1700, 1701, 1702, 1703])
+    fsm.pull_station_seeds = torch.tensor([1700, 1701, 1702, 1703])
     fsm.stage_visit = torch.ones(4, max(int(s) for s in Stage) + 1, dtype=torch.int64)
     fsm.pull_cycle = torch.zeros(4, dtype=torch.int64)
     full = fsm.sample_initial_pull_stations(torch.arange(4))

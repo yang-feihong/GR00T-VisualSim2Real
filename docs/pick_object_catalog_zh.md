@@ -10,6 +10,21 @@
 
 图册展示当前启用且通过形状筛选的基础资产，不枚举连续随机缩放、调色，不表示每个资产都已通过物理抓取验证。
 
+## 按形状分类
+
+[形状分类PDF（14页）](../artifacts/pick_object_catalog/pick_object_catalog_shape_classified_zh.pdf)；[逐物体CSV](../artifacts/pick_object_catalog/pick_object_catalog_shape_classified_zh.csv)。保留原137个资产的四视图，首页列出全部未归类项及尺寸比例。
+
+按基础资产原始尺寸从小到大记为a≤b≤c，使用未四舍五入的数据；“接近”取比例<2，“偏长/偏短”取比例≥2。
+
+| 分类 | 条件 | 数量 |
+| --- | --- | ---: |
+| 长物体 | b/a<2 且 c/b≥2 | 46 |
+| 方物体 | c/a<2 | 64 |
+| 扁物体 | b/a≥2 且 c/b<2 | 6 |
+| 未归类 | 其余 | 21 |
+
+当前21个未归类项均为c/a≥2、b/a<2、c/b<2的过渡形状；不代表资产不可抓。该分类未修改任务资产准入或抓取控制。分类JSON、资产快照和生成脚本与PDF存放于同目录。
+
 ## 旧版输出
 
 - [旧48资产总览PNG，6540×9978](../artifacts/pick_object_catalog/assets/pick_object_catalog/all_objects_four_views_same_scale.png)

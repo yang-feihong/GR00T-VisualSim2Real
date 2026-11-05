@@ -15,7 +15,6 @@ from gr00t.rl.auto_open.tensor_fsm import (
     PullTensorHistory,
     TensorDoorFSM,
     _pull_cycle_uniform,
-    _pull_station_history_record,
 )
 
 
@@ -68,10 +67,7 @@ def test_follow_station_entry_reads_environment_arm_indices(device):
     fsm.pull_shoulder_anchor = torch.zeros(2, 2, device=device)
     fsm.pull_shoulder_local = torch.zeros(2, 2, device=device)
     fsm.pull_panel_side = torch.zeros(2, device=device)
-    fsm.pull_door_opened = torch.zeros(2, dtype=torch.bool, device=device)
     fsm.align_panel_arm_joint_target = torch.zeros(2, 6, device=device)
-    fsm.pull_base_path_length = torch.zeros(2, dtype=torch.int32, device=device)
-    fsm.pull_base_path_index = torch.zeros_like(fsm.pull_base_path_length)
     fsm.pull_base_path = torch.zeros(2, 2, 3, device=device)
     fsm.pull_base_trajectory = BasePoseTrajectory(2, device)
     fsm.pull_follow_holding = torch.zeros(2, dtype=torch.bool, device=device)
@@ -94,7 +90,7 @@ def test_follow_station_entry_reads_environment_arm_indices(device):
         panel_side_clearance_m=0.10, shoulder_hinge_radius_m=(0.40, 0.60)
     )
     fsm.pull_panel_config = PullPanelConfig()
-    fsm.stage_steps = torch.zeros_like(fsm.pull_base_path_length)
+    fsm.stage_steps = torch.zeros(2, dtype=torch.int32, device=device)
     fsm.reset_base_arrival = lambda rows, profile: None
     fsm.transition = lambda rows, stage: None
     fsm.record_acceptance = lambda *args, **kwargs: None
@@ -135,7 +131,6 @@ def test_follow_reference_gate_is_monotonic_and_uses_only_the_door_angle(device)
     fsm.device, fsm.Stage = device, Stage
     fsm.hinge_idx = 0
     fsm.pull_panel_config = PullPanelConfig()
-    fsm.pull_door_opened = torch.zeros(1, dtype=torch.bool, device=device)
     fsm.pull_free_direction = torch.tensor([[0.0, 1.0]], device=device)
     fsm.door_normal = torch.tensor([[1.0, 0.0, 0.0]], device=device)
     fsm.pull_base_trajectory = BasePoseTrajectory(1, device, capacity=8)
@@ -249,7 +244,6 @@ def test_push_angle_guard_remains_active(device):
     fsm.device, fsm.Stage, fsm.pull_door = device, Stage, False
     fsm.stage = torch.full((2,), int(Stage.STOW_ARM_AFTER_PUSH), device=device)
     fsm.hinge_idx = 0
-    fsm.pull_door_opened = torch.tensor([True, False], device=device)
     fsm.push_max_observed_angular_speed = torch.zeros(2, device=device)
     fsm.push_max_angular_speed = torch.full((2,), math.radians(30.0), device=device)
     fsm.push_overspeed_steps = torch.zeros(2, dtype=torch.int32, device=device)
@@ -307,24 +301,21 @@ def test_insert_retains_desired_endpoint_not_inverse_command(device):
     torch.testing.assert_close(fsm.pull_face_offset_local[rows], face)
 
 
-def test_stateless_candidates_are_batch_independent_and_in_range(device):
+def test_fixed_candidates_are_batch_independent_and_cover_the_grid(device):
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.device, fsm.num_envs = device, 3
     fsm.pull_panel_config = PullPanelConfig()
     controllers = [SimpleNamespace(target_noise=EpisodeTargetNoise(seed)) for seed in (19, 5, 19)]
     fsm.pull_cycle = torch.tensor([1, 0, 1], device=device, dtype=torch.int64)
-    fsm.prepare_pull_cycle_samples(controllers)
+    fsm.prepare_pull_candidates(controllers)
     rows = torch.tensor([2, 0], device=device)
-    samples = fsm.sample_pull_cycle_candidates(rows)
+    samples = fsm.pull_insert_candidates(rows)
     torch.testing.assert_close(samples[0], samples[1], rtol=0.0, atol=0.0)
     torch.testing.assert_close(
         fsm.pull_cycle, torch.tensor([2, 0, 2], device=device, dtype=torch.int64)
     )
-    assert (samples >= fsm.pull_cycle_sample_lower).all()
-    assert (samples <= fsm.pull_cycle_sample_lower + fsm.pull_cycle_sample_span).all()
     assert not torch.equal(samples[:, 0], samples[:, 1])
-    assert samples.shape == (2, 27, 4)
-    assert torch.count_nonzero(samples[..., 2]) == 0
+    assert samples.shape == (2, 27, 2)
     expected_grid = torch.cartesian_prod(
         torch.tensor([0.8, 0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15, 1.2], device=device),
         torch.tensor([0.02, 0.04, 0.06], device=device),
@@ -334,13 +325,13 @@ def test_stateless_candidates_are_batch_independent_and_in_range(device):
     assert (distances.amin(1) < 1.0e-6).all()
     torch.testing.assert_close(samples[0, 0, :2], torch.tensor([1.0, 0.04], device=device))
     fsm.pull_cycle[0] = 1
-    single = fsm.sample_pull_cycle_candidates(rows[1:])
+    single = fsm.pull_insert_candidates(rows[1:])
     torch.testing.assert_close(single[0], samples[1], rtol=0.0, atol=0.0)
-    next_cycle = fsm.sample_pull_cycle_candidates(rows[1:])
-    assert torch.count_nonzero(next_cycle[..., 2]) == 0
+    next_cycle = fsm.pull_insert_candidates(rows[1:])
+    torch.testing.assert_close(next_cycle[0], samples[1], rtol=0.0, atol=0.0)
     fsm.pull_cycle[0] = 2**40
-    assert torch.isfinite(fsm.sample_pull_cycle_candidates(rows[1:])).all()
-    assert fsm.sample_pull_cycle_candidates(rows[:0]).shape == (0, 27, 4)
+    assert torch.isfinite(fsm.pull_insert_candidates(rows[1:])).all()
+    assert fsm.pull_insert_candidates(rows[:0]).shape == (0, 27, 2)
 
 
 def test_first_insert_advances_precomputed_approach_without_point_hold(device):
@@ -443,21 +434,11 @@ def test_history_snapshots_online_and_materializes_only_on_access(device, monkey
     assert history[1] == []
 
 
-def test_station_history_output_schema():
-    values = list(range(26))
-    values[8] = 1
-    record = _pull_station_history_record(values)
-    assert record["waypoints_xy_yaw"] == [[16, 17, 18]]
-    assert record["robot_envelope_min_local_m"] == [10, 11, 12]
-    assert record["sampled_station_angle_noise_rad"] == 22
-    assert record["tracking_margin_m"] == 25
-
-
 def test_pull_runtime_has_no_host_materialization():
     for method in (
         TensorDoorFSM.begin_move_to_gap_station,
         TensorDoorFSM.begin_follow_wall_to_panel,
-        TensorDoorFSM.sample_pull_cycle_candidates,
+        TensorDoorFSM.pull_insert_candidates,
         TensorDoorFSM.install_pull_insert_tensor,
         TensorDoorFSM.begin_pry_door_open,
     ):

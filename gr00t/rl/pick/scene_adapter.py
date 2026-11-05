@@ -1,8 +1,11 @@
 """Seed-scoped scene metadata to GPU reset tensors for the shared batch runtime."""
 
-import math
-
 import torch
+
+
+def initial_gripper_targets(episodes, reference):
+    """Both pick tasks keep jaws closed until accepted pregrasp."""
+    return reference.new_zeros(len(episodes))
 
 
 def basket_payload_reset_tensors(descriptor_rows, roots, origins):
@@ -41,7 +44,7 @@ def batch_reset_tensors(episodes, origins, default_joints, arm_ids, gripper_ids,
     root[:, 3], root[:, 6] = yaw.cos(), yaw.sin()
     joints = default_joints.clone()
     joints[:, arm_ids] = joints.new_tensor([item["initial_arm_joints"] for item in episodes])
-    joints[:, gripper_ids] = -math.pi / 3
+    joints[:, gripper_ids] = initial_gripper_targets(episodes, joints)[:, None]
     objects = []
     for descriptors in (episodes, *distractors):
         values = root.new_zeros(len(episodes), 13)
@@ -214,11 +217,7 @@ def main():
                     [len(e.get("distractors", [])) for e in episodes], device=env.device
                 )[:, None]
             )
-            window = (
-                TensorStabilityWindow(env.num_envs * (slots + 1), env.device)
-                if episodes[0].get("task_type") == "pick_basket"
-                else None
-            )
+            window = TensorStabilityWindow(env.num_envs * (slots + 1), env.device)
             ready_history = torch.zeros(
                 args.max_steps, env.num_envs, device=env.device, dtype=torch.bool
             )
@@ -227,7 +226,9 @@ def main():
                 for key, value in initial.items()
                 if key in ("root_states", "object_state", "distractor_states", "dof_pos")
             }
-        buffers.gripper.fill_(-math.pi / 3)
+        buffers.gripper.copy_(
+            initial_gripper_targets(episodes, buffers.gripper).reshape_as(buffers.gripper)
+        )
         state = initial
         reset_report = None
         for step, _ in loop.ticks(stage):
@@ -349,7 +350,7 @@ def main():
             stability_report = {
                 "full_grasp_admission_evaluated": False,
                 "predicate_source": "shared update_pick_pose_stability",
-                "arm_command_source": "episode initial_arm_joints; base zero; gripper -pi/3",
+                "arm_command_source": "episode initial_arm_joints; base zero; gripper closed",
                 "checkpoint": str(checkpoint_model_path(args)),
                 "seeds": [e["seed"] for e in episodes],
                 "physics_steps": loop.physics_steps,

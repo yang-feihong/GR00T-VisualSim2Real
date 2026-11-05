@@ -139,7 +139,14 @@ def run_shared_rank(args):
     from gr00t.rl.pick.tensor_planning import TensorPickPlanningCoordinator, episode_in_world
     from gr00t.rl.task_runtime import BatchedTaskLoop
 
-    source_modules = ("scene", "grasp_quality", "station_batch", "measured_station_batch")
+    source_modules = (
+        "scene",
+        "grasp_quality",
+        "approach_station",
+        "grasp_rules",
+        "rule_grasp",
+        "pregrasp_path",
+    )
     sources = {name: sys.modules[f"gr00t.rl.pick.{name}"].__file__ for name in source_modules}
     _write(args.output_dir / "runtime_sources.json", sources)
     print(f"[pick:runtime] sources={json.dumps(sources)}", flush=True)
@@ -188,14 +195,14 @@ def run_shared_rank(args):
         for row, episode in enumerate(episodes):
             path = episode["scene_usd_path"]
             if path not in cached:
-                points, faces, labels = read_scene_triangles(
-                    Path(path), Path(episode["geometry_cache_root"]), return_labels=True
+                points, faces, labels, support_ids = read_scene_triangles(
+                    Path(path), Path(episode["geometry_cache_root"]), return_labels=True, return_support_ids=True
                 )
                 cached[path] = static_scene_geometry(
                     points,
                     faces,
                     env.device,
-                    labels=labels,
+                    labels=labels, support_ids=support_ids,
                     backend=env.pick_geometry_backend,
                     ground_plane_z_m=0.0,
                 )
@@ -257,14 +264,15 @@ def run_shared_rank(args):
                 initialize=checks[row]["accepted"] and args.task_kind != "pick_basket",
             )
             if args.task_kind == "pick_basket" and checks[row]["accepted"]:
-                control.current_stage = (
-                    control.Stage.OPEN_FOR_REPOSITION
-                    if world.get("basket_initial_reposition_required", False)
-                    else control.Stage.MOVE_TO_GRASP
-                )
+                control.current_stage = control.Stage.MOVE_TO_GRASP
                 control.stage.fill_(int(control.current_stage))
             controllers.append(control)
         fsm = TensorPickFSM(env, controllers)
+        from gr00t.rl.pick.stages import configure_debug_terminal
+
+        requested_terminal = configure_debug_terminal(
+            fsm, getattr(args, "terminal_stage", "SUCCESS"), debug=args.debug_trace
+        )
         fsm.fail(fsm.rows[~env.pick_initial_admitted], 10)
         planner = TensorPickPlanningCoordinator(controllers)
         if args.task_kind == "pick_basket":
@@ -280,7 +288,9 @@ def run_shared_rank(args):
         )
         _write(args.output_dir / "initialization_timing.json", args.pick_initialization_timing)
         collector = PickEpisodeCollector(
-            env, debug=args.debug_trace, ee_recording_mode=args.ee_recording_mode,
+            env,
+            debug=args.debug_trace,
+            ee_recording_mode=args.ee_recording_mode,
         )
         buffers = TensorCommandBuffers.from_env(env)
         loop = BatchedTaskLoop(
@@ -342,6 +352,31 @@ def run_shared_rank(args):
             recorded_after = result["state"]
             if args.debug_trace and fsm.command_compensation is not None:
                 recorded_after = dict(recorded_after)
+                if step % 50 == 0:
+                    _write(
+                        args.output_dir / "closing_feedback_live.json",
+                        {
+                            "step": step,
+                            "stage": fsm.stage.detach().cpu().tolist(),
+                            "forces_n": recorded_after["object_finger_forces"]
+                            .norm(dim=-1)
+                            .cpu()
+                            .tolist(),
+                            "gap_m": fsm.closing_feedback.gaps.cpu().tolist(),
+                            "offset_m": fsm.closing_feedback.offset.cpu().tolist(),
+                            "height_bias_m": fsm.command_compensation.applied.cpu().tolist(),
+                            "ee_actual": recorded_after["ee_pos"].cpu().tolist(),
+                            "ee_intended": fsm.command_compensation.intended.cpu().tolist(),
+                            "aperture_target": fsm.closing_feedback.aperture.cpu().tolist(),
+                            "contact_threshold_n": fsm.contact_window.min_force_n,
+                        },
+                    )
+                recorded_after["workflow_retry_index"] = fsm.workflow_retries.clone()
+                recorded_after["closing_gap_m"] = fsm.closing_feedback.gaps.clone()
+                recorded_after["closing_lateral_offset_m"] = fsm.closing_feedback.offset.clone()
+                recorded_after["axial_phase"] = fsm.axial_phase.clone()
+                recorded_after["ee_published_goal_world"] = fsm.last_ee_command_world.clone()
+                recorded_after["ee_tracking_offset_world"] = fsm.target_tracking.offset.clone()
                 recorded_after["ee_intended_goal_world"] = fsm.command_compensation.intended.clone()
                 recorded_after["ee_command_height_offset_m"] = (
                     fsm.command_compensation.applied.clone()
@@ -407,6 +442,7 @@ def run_shared_rank(args):
                 encoder.close()
         final_host = to_host(
             {
+                "workflow_retries": fsm.workflow_retries,
                 "failure_code": fsm.failure_code,
                 "failure_stage": fsm.failure_from_stage,
                 "stage": fsm.stage,
@@ -439,6 +475,9 @@ def run_shared_rank(args):
                 "scene_id": controller.episode["scene_id"],
                 "asset": controller.episode["asset"]["name"],
                 "success": success,
+                "full_workflow_success": success and requested_terminal == "SUCCESS",
+                "workflow_retries": final_host["workflow_retries"][row],
+                "result": {"requested_terminal_stage": requested_terminal},
                 "failure": reason,
                 "failed_stage": failed_stage,
                 "initial_accepted": checks[row]["accepted"],
@@ -451,8 +490,8 @@ def run_shared_rank(args):
                 "acceptance_diagnostics": acceptance_reports[row],
                 "target_semantics": controller.episode["target_semantics"],
                 "command_compensation": {
-                    "enabled": fsm.command_compensation is not None,
-                    "maximum_downward_offset_m": 0.02,
+                    "enabled": fsm.basket is None,
+                    "maximum_downward_offset_m": 0.20,
                     "peak_applied_abs_m": final_host["command_compensation_peak_m"][row],
                     "physical_reference_unchanged": True,
                 },
@@ -485,7 +524,11 @@ def run_shared_rank(args):
                 }
             else:
                 write_initialization_rejection(
-                    shard, seed=seed, task_type=args.task_kind, reason=reason, details=checks[row],
+                    shard,
+                    seed=seed,
+                    task_type=args.task_kind,
+                    reason=reason,
+                    details=checks[row],
                     ee_recording_mode=args.ee_recording_mode,
                 )
             _write(output / "summary.json", summary)

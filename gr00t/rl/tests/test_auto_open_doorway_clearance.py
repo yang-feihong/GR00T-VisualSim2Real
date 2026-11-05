@@ -4,6 +4,64 @@ import pytest
 import torch
 
 from gr00t.rl.auto_open.doorway_clearance import DoorwayProjection, THROUGH_PROJECTION_CLEARANCE_M
+from gr00t.rl.auto_open.doorway_clearance import constrain_traversal_line
+from gr00t.rl.auto_open.doorway_clearance import shared_passage_targets
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_push_station_and_traversal_share_frame_limited_line(device):
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    frame = torch.tensor([[2., 3.], [-4., 5.], [1., -2.]], device=device)
+    forward = torch.tensor([[1., 0.], [-1., 0.], [0., 1.]], device=device)
+    lateral = torch.stack((-forward[:, 1], forward[:, 0]), -1)
+    panel = frame - .7 * forward
+    through = frame + 1.4 * forward
+    requested = torch.tensor([.1, -.4, 0.], device=device)
+    shifted_panel, shifted_through, effective = shared_passage_targets(
+        panel, through, frame, forward, torch.full((3,), .5, device=device),
+        torch.tensor([[-.2, .25]], device=device).expand(3, -1), requested,
+    )
+    expected = torch.tensor([.1, -.25, 0.], device=device)
+    torch.testing.assert_close(effective, expected)
+    for target in (shifted_panel, shifted_through):
+        torch.testing.assert_close(((target - frame) * lateral).sum(-1), expected)
+    torch.testing.assert_close(((shifted_panel - panel) * forward).sum(-1), torch.zeros(3, device=device))
+    torch.testing.assert_close(((shifted_through - through) * forward).sum(-1), torch.zeros(3, device=device))
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_traversal_line_offset_is_limited_by_frame_space_on_device(device):
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    frame = torch.tensor([[2., 3.], [-4., 5.], [1., -2.]], device=device)
+    forward = torch.tensor([[1., 0.], [-1., 0.], [0., 1.]], device=device)
+    lateral = torch.stack((-forward[:, 1], forward[:, 0]), -1)
+    requested = torch.tensor([.1, -.4, .0], device=device)
+    target = frame + 1.4 * forward + requested[:, None] * lateral
+    bounds = torch.tensor([[-.2, .25]], device=device).expand(3, -1)
+    result, effective = constrain_traversal_line(
+        target, frame, forward, torch.full((3,), .5, device=device), bounds,
+    )
+    torch.testing.assert_close(effective, torch.tensor([.1, -.25, .0], device=device))
+    torch.testing.assert_close(((result-frame)*forward).sum(-1), torch.full((3,), 1.4, device=device))
+    assert (effective + bounds[:, 0] >= -.5).all()
+    assert (effective + bounds[:, 1] <= .5).all()
+
+
+def test_door_projection_uses_shifted_traversal_line():
+    corners = torch.tensor([[[0., 0., 0.], [0., 1., 0.], [.04, 0., 0.], [.04, 1., 0.]]])
+    hinge = torch.zeros(1, 3)
+    tangent = torch.tensor([[0., 1., 0.]])
+    center = torch.tensor([[0., .5, 0.]])
+    forward = torch.tensor([[1., 0., 0.]])
+    bounds = torch.tensor([[-.2, .2]])
+    nominal = DoorwayProjection.from_world(corners, hinge, tangent, torch.ones(1), center, forward, bounds)
+    shifted = DoorwayProjection.from_world(corners, hinge, tangent, torch.ones(1), center, forward, bounds,
+                                          lateral_offset=torch.tensor([-.1]))
+    torch.testing.assert_close(shifted.robot_lower, nominal.robot_lower - .1)
+    torch.testing.assert_close(shifted.robot_upper, nominal.robot_upper - .1)
+    assert shifted.required_angle().item() > nominal.required_angle().item()
 
 
 def install_doorway(fsm, count, device='cpu'):

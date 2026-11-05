@@ -11,27 +11,15 @@ class PickStage(IntEnum):
     MOVE_TO_GRASP = 2
     GRASP_OBJECT = 3
     LIFT_OBJECT = 4
-    WITHDRAW_WITH_OBJECT = 5
     VERIFY_RETENTION = 6
     SUCCESS = 7
     FAILURE = 8
-
-
-BasketStage = IntEnum(
-    "BasketStage",
-    {
-        **{stage.name: int(stage) for stage in PickStage},
-        "OPEN_FOR_REPOSITION": 9,
-        "CLEAR_FOR_REPOSITION": 10,
-        "CLOSE_FOR_REPOSITION": 11,
-        "REPOSITION_OBJECT": 12,
-        "REOPEN_AFTER_REPOSITION": 13,
-    },
-)
+    AXIAL_INSERT = 14
+    RECOVER_DROPPED_OBJECT = 15
 
 
 def stage_definitions(*, basket):
-    S = BasketStage if basket else PickStage
+    S = PickStage
     specs = {
         S.APPROACH_OBJECT: StageSpec(
             "follow base approach and aimed-camera EE trajectories",
@@ -40,92 +28,51 @@ def stage_definitions(*, basket):
             (S.MOVE_TO_GRASP,),
         ),
         S.MOVE_TO_GRASP: StageSpec(
-            "hold base and follow the selected grasp trajectory",
-            "EE trajectory completed with stable accurate pose",
+            "follow the pregrasp path with jaws closed",
+            "actual EE stable at the pregrasp pose",
             700,
-            (S.GRASP_OBJECT, S.MOVE_TO_GRASP),
+            (S.AXIAL_INSERT, S.MOVE_TO_GRASP),
+        ),
+        S.AXIAL_INSERT: StageSpec(
+            "open jaws, align laterally, then extend along the tool axis",
+            "actual EE stable at the insertion endpoint",
+            700,
+            (S.GRASP_OBJECT,),
         ),
         S.GRASP_OBJECT: StageSpec(
-            "hold EE pose and close the gripper",
-            "stable force-qualified opposed jaw contacts",
-            700,
+            "close gradually with lateral contact relief",
+            "recent opposed 1N contacts and stable control-rate jaw speed",
+            1200,
             (S.LIFT_OBJECT,),
         ),
         S.LIFT_OBJECT: StageSpec(
-            "hold base and lift the grasped object along an EE trajectory",
+            "hold base and lift along a continuous EE trajectory",
             "stable EE at lift goal, object retained above required height",
             700,
-            (S.VERIFY_RETENTION,) if basket else (S.WITHDRAW_WITH_OBJECT,),
-        ),
-        S.WITHDRAW_WITH_OBJECT: StageSpec(
-            "hold base and follow the object withdrawal trajectory",
-            "stable EE at withdrawal goal with object retained",
-            700,
-            (S.VERIFY_RETENTION,),
+            (S.VERIFY_RETENTION, S.RECOVER_DROPPED_OBJECT),
         ),
         S.VERIFY_RETENTION: StageSpec(
             "hold base and grasped object",
             "bilateral grasp and lifted object remain stable for 50 frames",
             700,
-            (S.SUCCESS,),
+            (S.SUCCESS, S.RECOVER_DROPPED_OBJECT),
+        ),
+        S.RECOVER_DROPPED_OBJECT: StageSpec(
+            "open jaws and raise EE from the last command; wait for the fallen object to settle",
+            "EE above ground by 30cm and object stable before a complete restart",
+            1500,
+            (S.MOVE_TO_GRASP if basket else S.APPROACH_OBJECT,),
         ),
         S.SUCCESS: StageSpec("stop base and retain object", "terminal success", None, ()),
         S.FAILURE: StageSpec("stop base", "terminal failure", None, ()),
     }
-    if basket:
-        for stage in (S.MOVE_TO_GRASP, S.GRASP_OBJECT):
-            spec = specs[stage]
-            extra = (S.OPEN_FOR_REPOSITION,)
-            if stage == S.GRASP_OBJECT:
-                extra += (S.MOVE_TO_GRASP,)
-            specs[stage] = StageSpec(
-                spec.control, spec.acceptance, spec.budget_steps, spec.successors + extra
-            )
-        for stage, control, acceptance, successor in (
-            (
-                S.OPEN_FOR_REPOSITION,
-                "hold EE and open jaws",
-                "jaws open and stable",
-                S.CLEAR_FOR_REPOSITION,
-            ),
-            (
-                S.CLEAR_FOR_REPOSITION,
-                "follow clearance EE trajectory",
-                "EE stable at clearance goal",
-                S.CLOSE_FOR_REPOSITION,
-            ),
-            (
-                S.CLOSE_FOR_REPOSITION,
-                "hold EE and close jaws",
-                "jaws closed and stable",
-                S.REPOSITION_OBJECT,
-            ),
-            (
-                S.REPOSITION_OBJECT,
-                "follow closed-jaw nudge trajectory",
-                "object shifted with insertion space",
-                S.REOPEN_AFTER_REPOSITION,
-            ),
-            (
-                S.REOPEN_AFTER_REPOSITION,
-                "hold EE and reopen jaws",
-                "jaws open and safe grasp available",
-                S.MOVE_TO_GRASP,
-            ),
-        ):
-            specs[stage] = StageSpec(control, acceptance, 700, (successor,))
-        spec = specs[S.REOPEN_AFTER_REPOSITION]
-        specs[S.REOPEN_AFTER_REPOSITION] = StageSpec(
-            spec.control,
-            spec.acceptance,
-            spec.budget_steps,
-            spec.successors + (S.OPEN_FOR_REPOSITION,),
-        )
-    paths = {S.APPROACH_OBJECT, S.MOVE_TO_GRASP, S.LIFT_OBJECT, S.WITHDRAW_WITH_OBJECT}
-    candidates = {S.APPROACH_OBJECT, S.MOVE_TO_GRASP, S.LIFT_OBJECT, S.WITHDRAW_WITH_OBJECT}
-    if basket:
-        paths |= {S.CLEAR_FOR_REPOSITION, S.REPOSITION_OBJECT}
-        candidates |= {S.CLEAR_FOR_REPOSITION, S.REPOSITION_OBJECT}
+    paths = {
+        S.APPROACH_OBJECT,
+        S.MOVE_TO_GRASP,
+        S.AXIAL_INSERT,
+        S.LIFT_OBJECT,
+        S.RECOVER_DROPPED_OBJECT,
+    }
     interfaces = {
         stage: StageInterface(
             BaseMode.TRAJECTORY if stage == S.APPROACH_OBJECT and not basket else BaseMode.TARGET,
@@ -134,9 +81,28 @@ def stage_definitions(*, basket):
             else ArmMode.TRAJECTORY
             if stage in paths
             else ArmMode.TARGET,
-            GoalSource.CANDIDATES if stage in candidates else GoalSource.DIRECT,
+            GoalSource.CANDIDATES
+            if stage in (S.APPROACH_OBJECT, S.MOVE_TO_GRASP, S.LIFT_OBJECT)
+            else GoalSource.DIRECT,
         )
         for stage in S
     }
     validate_stage_graph(S, specs, interfaces)
     return S, specs, interfaces
+
+
+def configure_debug_terminal(fsm, requested, *, debug):
+    """Allow debug to stop after accepted pregrasp or accepted bilateral grasp."""
+    from dataclasses import replace
+
+    requested = requested or "SUCCESS"
+    if requested == "PASS_THROUGH_DOORWAY":
+        requested = "SUCCESS"  # Shared CLI default for callers that omit the pick terminal.
+    if requested == "SUCCESS":
+        return requested
+    if not debug or requested not in ("MOVE_TO_GRASP", "GRASP_OBJECT"):
+        raise ValueError("Partial pick execution requires debug MOVE_TO_GRASP or GRASP_OBJECT")
+    source = getattr(fsm.Stage, requested)
+    spec = fsm.stage_specs[source]
+    fsm.stage_specs[source] = replace(spec, successors=(fsm.Stage.SUCCESS, *spec.successors[1:]))
+    return requested

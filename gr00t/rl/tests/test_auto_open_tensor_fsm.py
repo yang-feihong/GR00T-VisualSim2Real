@@ -41,6 +41,33 @@ def test_opposed_grasp_allows_contacts_near_handle_end():
     assert actual.tolist() == [True, False, False, False]
 
 
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_press_handle_waits_for_random_latch_threshold(device):
+    from gr00t.rl.auto_open.pregrasp_reachability import PRESS_HANDLE_LATCH_RELEASE_M
+
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    fsm = TensorDoorFSM.__new__(TensorDoorFSM)
+    fsm.device = torch.device(device)
+    fsm.Stage = SimpleNamespace(PRESS_HANDLE=1)
+    fsm.mask = lambda stage: torch.ones(2, dtype=torch.bool, device=device)
+    fsm.latch_joint_idx = 0
+    fsm.stage_steps = torch.zeros(2, dtype=torch.int64, device=device)
+    assert PRESS_HANDLE_LATCH_RELEASE_M == 0.021
+    fsm.press_handle_latch_threshold_m = (
+        PRESS_HANDLE_LATCH_RELEASE_M + torch.tensor([0., .006], device=device)
+    )
+    recorded = {}
+    fsm.record_acceptance = lambda stage, rows, conditions: recorded.update(conditions)
+    state = {"door_joint_position": torch.tensor([[.026], [.026]], device=device)}
+
+    # Same ongoing press: the old threshold passes, the raised threshold waits.
+    assert fsm.advance_press_handle(state).tolist() == [0]
+    torch.testing.assert_close(recorded["latch_release_m"][3], fsm.press_handle_latch_threshold_m)
+    state["door_joint_position"][1, 0] = .0271
+    assert fsm.advance_press_handle(state).tolist() == [0, 1]
+
+
 def test_shared_station_tracking_preserves_approach_commands():
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.base_command_previous = torch.zeros((2, 3))
@@ -474,8 +501,6 @@ def test_push_arc_latches_physical_contact_not_inverse_command():
     fsm.push_arm_detached = torch.zeros(1, dtype=torch.bool)
     fsm.push_recovery_settle_steps = torch.zeros(1, dtype=torch.int32)
     fsm.push_reengage_reachable = torch.zeros(1, dtype=torch.bool)
-    fsm.push_previous_finger_clearance = torch.zeros(1)
-    fsm.push_base_start_xy = torch.zeros((1, 2))
     fsm.push_entry_ee_world = torch.zeros((1, 3))
     fsm.push_entry_command_world = torch.zeros((1, 3))
     fsm.ee_command_world = torch.tensor([[7.0, 8.0, 9.0]])
@@ -580,8 +605,6 @@ def test_terminal_hold_dispatches_exact_zero_after_reversal_filter():
     fsm.stage = torch.tensor([16], dtype=torch.int64)
     fsm.through_command_xy = torch.zeros((1, 2))
     fsm.through_command_yaw = torch.zeros(1)
-    fsm.through_station_xy = torch.zeros((1, 2))
-    fsm.through_station_yaw = torch.zeros(1)
     fsm.through_stop_latched = torch.zeros(1, dtype=torch.bool)
     fsm.base_arrival_confirmed = torch.ones(1, dtype=torch.bool)
     fsm.base_arrival_settle_steps = torch.full((1,), 25, dtype=torch.int32)
@@ -614,6 +637,53 @@ def test_terminal_hold_dispatches_exact_zero_after_reversal_filter():
 
     torch.testing.assert_close(buffers.base, torch.zeros((1, 3)))
     assert fsm.through_stop_latched.tolist() == [True]
+    torch.testing.assert_close(fsm.pending_station_distance, torch.zeros(1))
+    torch.testing.assert_close(fsm.pending_yaw_error, torch.zeros(1))
+
+
+def test_random_through_endpoint_keeps_tail_beyond_frame():
+    from gr00t.rl.auto_open.control import (
+        THROUGH_TAIL_TARGET_DISTANCE, THROUGH_TARGET_LEAD_DISTANCE,
+    )
+    from gr00t.rl.auto_open.tensor_fsm import ROBOT_TRUNK_REAR_X
+
+    fsm = TensorDoorFSM.__new__(TensorDoorFSM)
+    fsm.through_command_xy = torch.tensor([[.6, .2], [0., 2.]])
+    fsm.through_command_yaw = torch.tensor([.2, math.pi / 2])
+    fsm.door_forward = torch.tensor([[1., 0., 0.], [0., 1., 0.]])
+    fsm.initial_door_root = torch.zeros(2, 3)
+    finish = fsm._through_finish_target(torch.arange(2))
+    rear = ROBOT_TRUNK_REAR_X * torch.stack((finish[:, 2].cos(), finish[:, 2].sin()), -1)
+    tail = ((finish[:, :2] + rear) * fsm.door_forward[:, :2]).sum(-1)
+    assert torch.all(tail >= THROUGH_TAIL_TARGET_DISTANCE + THROUGH_TARGET_LEAD_DISTANCE - 1e-6)
+    torch.testing.assert_close(finish[0, 1], fsm.through_command_xy[0, 1])
+    torch.testing.assert_close(finish[1, :2], fsm.through_command_xy[1])
+
+
+def test_approach_checks_random_station_instead_of_nominal_station():
+    fsm = TensorDoorFSM.__new__(TensorDoorFSM)
+    fsm.Stage = SimpleNamespace(APPROACH_HANDLE=0)
+    fsm.mask = lambda stage: torch.tensor([True])
+    fsm.approach_trajectory_initialized = torch.ones(1, dtype=torch.bool)
+    fsm.approach_trajectory = SimpleNamespace(length=torch.zeros(1, dtype=torch.int64))
+    fsm.device = torch.device('cpu')
+    fsm.station_xy = torch.tensor([[.85, .04]])
+    fsm.station_yaw = torch.tensor([.08])
+    fsm.nominal_station_xy = torch.tensor([[.85, 0.]])
+    fsm.nominal_station_yaw = torch.zeros(1)
+    fsm.pending_station_distance = torch.zeros(1)
+    fsm.pending_yaw_error = torch.zeros(1)
+    for name in ('initial_arm_joint_target', 'default_ee_goal_local', 'initial_ee_orientation', 'q_closed'):
+        setattr(fsm, name, torch.zeros(1))
+    fsm.arm_joint_target = fsm.gripper_target = lambda *args, **kwargs: None
+
+    def track(state, rows, xy, yaw, acceptance_xy, acceptance_yaw, **kwargs):
+        torch.testing.assert_close(acceptance_xy, fsm.station_xy)
+        torch.testing.assert_close(acceptance_yaw, fsm.station_yaw)
+        return None, torch.zeros(1), torch.zeros(1)
+
+    fsm._track_station = track
+    fsm.command_approach_handle({}, SimpleNamespace())
 
 
 def test_control_joint_speed_uses_control_frame_displacement_not_physx_spike():

@@ -23,9 +23,6 @@ class PullStationConfig:
     first_x_range_m: tuple[float, float] = (0.535, 0.555)
     first_y_range_m: tuple[float, float] = (0.630, 0.650)
     first_yaw_range_deg: tuple[float, float] = (-132.0, -126.0)
-    panel_contact_tangent_search_radius_m: float = 0.40
-    panel_contact_forward_offset_m: float = 0.20
-    panel_contact_baseline: str = "trunk_front_minus10"
 
     def __post_init__(self):
         radii = np.asarray(self.shoulder_hinge_radius_m)
@@ -33,12 +30,6 @@ class PullStationConfig:
             raise ValueError(
                 "shoulder_hinge_radius_m must contain positive finite left/right radii"
             )
-        if self.panel_contact_baseline not in (
-            "base_forward",
-            "trunk_front",
-            "trunk_front_minus10",
-        ):
-            raise ValueError("Unknown pull-door panel-contact baseline")
 
 
 def angle_to_wall(yaw, wall_tangent, wall_normal):

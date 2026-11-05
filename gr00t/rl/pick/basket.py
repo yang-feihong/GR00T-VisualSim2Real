@@ -26,7 +26,7 @@ class BasketConfig:
     arm_joint_noise_rad: float = 0.05
     placement_candidates: int = 1024
     base_candidates: int = 4096
-    lift_above_rim_m: float = 0.10
+    lift_above_rim_m: float = GRASP_CLEARANCE_M
 
 
 BASKET_GRASP_CLEARANCE_M = GRASP_CLEARANCE_M
@@ -132,16 +132,6 @@ class BasketGeometry:
         points = self.boxes.reshape(-1, 3)
         world = _quat_rotate(root[..., None, 3:7], points) + root[..., None, :3]
         return world, self.faces
-
-
-def sample_basket_layout(assets, basket, seed, config=BasketConfig(), *, count=None):
-    """Single-episode tools use the same batched spatial placement implementation."""
-    from gr00t.rl.pick.basket_layout import sample_layouts
-
-    result = sample_layouts([assets], basket, [seed], config, counts=[count])[0]
-    if isinstance(result, NoValidBasketLayout):
-        raise result
-    return result
 
 
 def prepare_basket_episode(

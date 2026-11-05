@@ -215,58 +215,6 @@ def sample_nearby_objects_batch(
     return results
 
 
-def build_distractor_mesh(descriptors, states):
-    """Use cached convex collider topology and measured poses, entirely on GPU."""
-    from pathlib import Path
-
-    import numpy as np
-
-    from gr00t.rl.auto_open.planning_geometry import _quat_rotate
-
-    if states.shape[:2] != (1, len(descriptors)):
-        raise ValueError("Distractor geometry requires one scene and matching rigid-object states")
-    points, faces = [], []
-    offset = 0
-    for i, descriptor in enumerate(descriptors):
-        directory = Path(descriptor["asset"]["usd_path"]).parent
-        vertices = torch.as_tensor(
-            np.load(directory / "collision_support.npy"), device=states.device
-        )
-        indices = torch.as_tensor(np.load(directory / "collision_faces.npy"), device=states.device)
-        pose = states[0, i]
-        points.append(_quat_rotate(pose[None, 3:7].expand(len(vertices), -1), vertices) + pose[:3])
-        faces.append(indices + offset)
-        offset += len(vertices)
-    return {
-        "points": torch.cat(points) if points else states.new_empty(0, 3),
-        "faces": torch.cat(faces)
-        if faces
-        else torch.empty(0, 3, dtype=torch.int32, device=states.device),
-    }
-
-
-def augment_scene_geometry(geometry, obstacles):
-    from gr00t.rl.pick.scene_geometry import SceneGeometry
-
-    if not len(obstacles["points"]):
-        return geometry
-    if hasattr(geometry, "with_obstacles"):
-        return geometry.with_obstacles(obstacles)
-    points = torch.cat((geometry.points, obstacles["points"].to(geometry.device)))
-    faces = torch.cat(
-        (
-            geometry.faces.reshape(-1, 3),
-            obstacles["faces"].to(geometry.device) + len(geometry.points),
-        )
-    )
-    labels = None
-    if geometry.labels is not None:
-        labels = torch.cat(
-            (geometry.labels, geometry.labels.new_full((len(obstacles["faces"]),), 5))
-        )
-    return SceneGeometry(points, faces, device=geometry.device, labels=labels)
-
-
 def main():
     """Write offline proposals, or an episode that still requires physical admission."""
     import argparse

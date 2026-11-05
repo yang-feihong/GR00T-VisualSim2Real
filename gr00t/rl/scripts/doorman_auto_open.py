@@ -42,6 +42,7 @@ from gr00t.rl.auto_open.cli import (  # noqa: E402
     DEFAULT_ARM_RETRACT_POSE_LOCAL,
     DEFAULT_ARM_RETRACT_POSITION_NOISE_RADIUS_M,
     DEFAULT_ARM_RETRACT_ROTATION_NOISE_DEG,
+    DEFAULT_RELEASE_HANDLE_HEIGHT_OFFSET_M,
     _default_paths,
     _parser,
 )
@@ -269,6 +270,7 @@ class DoorController:
         arm_retract_pose_local=DEFAULT_ARM_RETRACT_POSE_LOCAL,
         arm_retract_position_noise_radius_m=DEFAULT_ARM_RETRACT_POSITION_NOISE_RADIUS_M,
         arm_retract_rotation_noise_deg=DEFAULT_ARM_RETRACT_ROTATION_NOISE_DEG,
+        release_handle_height_offset_m=DEFAULT_RELEASE_HANDLE_HEIGHT_OFFSET_M,
     ):
         self.runner = runner
         self.env = runner.env
@@ -290,6 +292,9 @@ class DoorController:
             )
         self.arm_retract_position_noise_radius_m = float(arm_retract_position_noise_radius_m)
         self.arm_retract_rotation_noise_deg = float(arm_retract_rotation_noise_deg)
+        self.release_handle_height_offset_m = float(release_handle_height_offset_m)
+        if not np.isfinite(self.release_handle_height_offset_m) or self.release_handle_height_offset_m < 0.0:
+            raise ValueError("release_handle_height_offset_m must be finite and non-negative")
         if self.arm_retract_position_noise_radius_m < 0.0:
             raise ValueError("arm retract position noise radius must be non-negative")
         if not 0.0 <= self.arm_retract_rotation_noise_deg <= 180.0:
@@ -298,8 +303,6 @@ class DoorController:
         self.arm_retract_entry_count = 0
         self.arm_retract_randomization_records = []
         self.active_arm_retract_pose_local = self.arm_retract_pose_local.copy()
-        self.restore_retract_pose_sampled = False
-        self.grasp_semantic_position_delta_world = np.zeros(3, dtype=np.float32)
         self.stage = Stage.APPROACH_HANDLE
         self.stage_steps = 0
         self.stage_specs = STAGE_SPECS
@@ -316,13 +319,11 @@ class DoorController:
         self.panel_body_idx = None
         self._introspect()
         self.pregrasp_target_world = None
-        self.handle_center_target_world = None
         self.base_arrival_settle_steps = 0
         self.base_arrival_confirmed = False
         self.pregrasp_settle_steps = 0
         self.handle_align_settle_steps = 0
         self.grasp_settle_steps = 0
-        self.grasp_contact_threshold = 1.0
         self.turn_release_max_hinge_speed = math.radians(2.0)
         self.turn_release_slow_duration = 2.0
         self.turn_release_slow_steps_required = int(
@@ -338,10 +339,6 @@ class DoorController:
         self.grasp_waypoint_world = None
         self.center_insert_waypoint_world = None
         self.release_return_steps = 60
-        self.release_restore_command_path = None
-        self.release_restore_orientation_path = None
-        self.push_target_hinge_angle = None
-        self.panel_contact_local = None
         self.panel_center_world = None
         self.panel_push_world = None
         self.panel_bottom_z = None
@@ -349,27 +346,14 @@ class DoorController:
         self.panel_hinge_to_free_direction = None
         self.panel_push_tangent_offset = 0.4
         self.panel_push_height_offset = 1.0
-        self.panel_contact_grid_step = 0.05
-        self.panel_contact_grid_radius = 0.2
         self.panel_contact_edge_margin = 0.05
-        self.panel_contact_selected_offset = None
-        self.panel_tcp_world = None
         self.panel_push_preload = 0.004
         self.panel_standoff_target_clearance = 0.03
         self.panel_standoff_acceptance_clearance = 0.05
         self.panel_contact_target_world = None
-        self.panel_contact_desired_ee_world = None
         self.panel_contact_command_target_world = None
-        self.panel_contact_inverse_target_world = None
-        self.panel_contact_inverse_orientation_world = None
-        self.panel_contact_inverse_command_world = None
-        self.panel_contact_inverse_command_orientation_world = None
-        self.prepared_panel_contact_command = None
-        self.batched_panel_finger_clearance = None
-        self.panel_contact_orientation = None
         self.panel_contact_settle_steps = 0
         self.panel_station_xy = None
-        self.base_hold_stage = None
         self.base_hold_target_xy = None
         self.base_hold_target_yaw = None
         self.base_hold_nominal_xy = None
@@ -378,20 +362,11 @@ class DoorController:
         self.base_reversal_pending_sign = np.zeros(3, dtype=np.int8)
         self.base_reversal_pending_steps = np.zeros(3, dtype=np.int32)
         self.base_reversal_lock_steps = np.zeros(3, dtype=np.int32)
-        self.panel_align_ee_goal_local = None
-        self.panel_align_ee_orientation_local = None
         self.push_start_hinge_angle = None
         self.push_last_progress_hinge = None
         self.push_no_progress_steps = 0
-        self.push_pause_steps = 0
-        self.body_align_target_xy = None
-        self.body_align_settle_steps = 0
         self.push_contact_world = None
-        self.push_normal_world = None
         self.push_orientation = None
-        self.push_peak_hinge = 0.0
-        self.push_coast_steps = 0
-        self.push_depth = 0.0
         self.push_goal_hinge_angle = math.radians(90.0)
         self.push_target_angular_speed = math.radians(20.0)
         self.push_max_angular_speed = math.radians(30.0)
@@ -402,16 +377,9 @@ class DoorController:
         from gr00t.rl.auto_open.panel_motion import PUSH_TIP_MAX_ANGULAR_LEAD_RAD
 
         self.push_tip_max_angular_lead = PUSH_TIP_MAX_ANGULAR_LEAD_RAD
-        self.push_max_ee_step = 0.003
         self.push_speed_error_integral = 0.0
         self.push_command_hinge_angle = None
         self.push_max_observed_angular_speed = 0.0
-        self.push_finger_clearance = float("nan")
-        self.push_finger_approach_speed = float("nan")
-        self.push_target_finger_clearance = float("nan")
-        self.push_finger_force = 0.0
-        self.push_contact_retreat_active = False
-        self.push_previous_finger_clearance = None
         self.push_arm_detached = False
         self.push_detached_ee_goal_local = None
         self.push_recovery_settle_steps = 0
@@ -421,8 +389,6 @@ class DoorController:
         self.push_reengage_target_lead = 0.05
         self.push_reengage_reachable = False
         self.push_overspeed_steps = 0
-        self.push_base_start_xy = None
-        self.push_panel_contact_start_world = None
         self.base_advance_target_longitudinal = None
         # A 0.155 m planar envelope around each front hip covers the B2 base
         # box, front camera enclosure, and the laterally offset upper-leg
@@ -430,16 +396,11 @@ class DoorController:
         # time, so this margin remains a true free-space allowance.
         self.push_shoulder_collision_radius = 0.155
         self.push_shoulder_safety_margin = 0.020
-        self.push_shoulder_slowdown_band = 0.080
-        self.push_shoulder_min_clearance = float("nan")
-        self.push_shoulder_predicted_min_clearance = float("nan")
-        self.push_base_safety_scale = 1.0
         self.through_station_xy = None
         self.through_station_yaw = None
         self.through_best_station_error = math.inf
         self.through_no_progress_steps = 0
         self.through_settle_steps = 0
-        self.through_stability_failure_counts = {}
         self.through_motion_ready = False
         self.through_entry_stable_steps = 0
         self.through_min_base_height = float(self.env.cfg.rewards.base_height_target_min)
@@ -460,9 +421,7 @@ class DoorController:
         self.turn_gap_clearance = 0.002
         self.turn_gap_angle = None
         self.grasp_orientation_tolerance = 0.050
-        self.ee_orientation_error = 999.0
         self.default_ee_goal_local = None
-        self.default_ee_goal_delta_rpy = None
         self.initial_arm_joint_target = None
         self.middle_arm_joint_target = None
         self.align_panel_arm_joint_target = None
@@ -473,19 +432,11 @@ class DoorController:
         self.ee_command_world = None
         # Rolling-horizon replanning period.  Stage endpoints remain fixed;
         # only the measured path start is refreshed at these boundaries.
-        self.replan_interval = 5
-        self.replan_counter = 0
-        self.finger_separation_local = None
-        self.finger_closing_local = None
         self.fixed_inner_center_local = None
         self.fixed_surface_target_z = None
         self.grasp_orientation_quat = None
         self.pregrasp_pitch_deg = 0.0
-        self.grasp_branch = None
         self.ee_orientation_command = None
-        self.active_grasp_quat = None
-        self.grasp_close_start = -0.30
-        self.grasp_contact_close_step = 0.004
         self.q_open = None
         self.q_closed = None
         self.grasp_latched = False
@@ -493,55 +444,30 @@ class DoorController:
         self.grasp_vertical_lift_target = 0.0
         self.grasp_vertical_balance_started = False
         self.gripper_open_settle = 0
-        self.center_orientation_settle_steps = 0
-        self.pregrasp_clearance_fallback = False
-        self.center_clearance_fallback = False
-        self.center_vertical_bias = 0.02
-        self.center_depth_bias = -0.025
-        self.center_standoff_world = None
         self.center_standoff_ee_world = None
         self.orientation_standoff_ee_world = None
         self.center_standoff_nominal_world = None
         self.center_insert_nominal_world = None
         self.grasp_nominal_world = None
-        self.center_tangent_feedback_world = np.zeros(3, dtype=np.float32)
-        self.center_normal_feedback = 0.0
         self.initial_ee_orientation = None
-        self.initial_wrist_roll = None
         self.target_tip_mid_world = None
         self.center_geometry = None
-        self.rotation_sweep_radius = None
         self.geometry_report = None
-        self.center_metrics = {}
         arm_urdf = LOWLEVEL_ROOT / "resources/robots/b2z1/urdf" / "b2z1.urdf"
         self.arm_joint_limits = (
             read_arm_joint_limits(arm_urdf)
             if shared_arm_joint_limits is None
             else shared_arm_joint_limits
         )
-        self.arm_align_command_world = None
-        self.arm_align_command_quat = None
-        self.arm_align_command_path = None
-        self.arm_align_orientation_path = None
-        self.arm_align_path_index = 0
-        self.arm_forward_target_world = None
         self.arm_forward_desired_target_world = None
         self.arm_align_desired_target_world = None
         self.arm_forward_command_world = None
         self.arm_forward_command_quat = None
-        self.arm_forward_command_path = None
-        self.arm_forward_orientation_path = None
-        self.arm_forward_path_index = 0
-        self.center_vertical_plan = None
         self.failure_reason = None
         self.failure_stage = None
         self.last_acceptance_diagnostics = {}
-        self.last_stability_diagnostics = {}
         self.stage_exit_diagnostics = {}
-        self.gpu_geometry_uses = 0
-        self.gpu_geometry_fallbacks = 0
         self.batched_handle_center = None
-        self.replan_counter = 0
         robot_body_names = [name.lower() for name in self.env.body_names]
         self.front_shoulder_body_indices = np.asarray(
             [robot_body_names.index("fl_hip"), robot_body_names.index("fr_hip")],

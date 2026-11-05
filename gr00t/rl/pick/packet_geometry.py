@@ -388,6 +388,8 @@ class PacketGeometry(SceneGeometry):
             for axis in range(3):
                 morton |= ((coordinates[:, axis] >> bit) & 1) << (bit * 3 + axis)
         order = torch.argsort(morton, stable=True)
+        self.face_order = order
+        self.support_ids = torch.zeros(len(order), device=self.device, dtype=torch.int32)
         self.faces = source_faces[order].flatten().contiguous()
         self.priorities = priorities[order].contiguous()
         self.labels = None if labels is None else torch.as_tensor(labels, device=self.device)[order]
@@ -509,6 +511,9 @@ class PacketGeometry(SceneGeometry):
         if self.labels is not None:
             self.last_hit_types = torch.where(faces >= 0, self.labels[faces.clamp_min(0)].long(), 5)
         self.last_hit_types = self.last_hit_types.reshape(shape)
+        self.last_hit_support_ids = torch.where(
+            faces >= 0, self.support_ids[faces.clamp_min(0)].long(), -1
+        ).reshape(shape)
         hit = origins + distances[:, None] * torch.nn.functional.normalize(
             targets - origins, dim=-1
         )

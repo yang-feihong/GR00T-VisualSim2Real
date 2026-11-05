@@ -129,7 +129,7 @@ def surface_type(path):
     return 5
 
 
-def _read_scene_cache(cache):
+def _read_scene_cache(cache, *, return_support_ids=False):
     try:
         with np.load(cache) as data:
             result = data["points"], data["faces"], data["labels"]
@@ -141,6 +141,11 @@ def _read_scene_cache(cache):
                 or result[2].shape != (len(result[1]),)
             ):
                 raise ValueError("Invalid scene cache array shapes")
+            if return_support_ids:
+                ids = data["support_ids"]
+                if ids.shape != result[2].shape:
+                    raise ValueError("Invalid support instance IDs")
+                return (*result, ids)
             return result
     except FileNotFoundError:
         return None
@@ -149,7 +154,7 @@ def _read_scene_cache(cache):
         return None
 
 
-def _write_scene_cache(cache, points, faces, labels):
+def _write_scene_cache(cache, points, faces, labels, support_ids=None):
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -157,36 +162,58 @@ def _write_scene_cache(cache, points, faces, labels):
         ) as output:
             temporary = Path(output.name)
             # Deflate is CPU-bound; preserve the exact arrays without compression.
-            np.savez(output, points=points, faces=faces, labels=labels)
+            extra = {} if support_ids is None else {"support_ids": support_ids}
+            np.savez(output, points=points, faces=faces, labels=labels, **extra)
         os.replace(temporary, cache)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
 
 
-def read_scene_triangles(usd_path: Path, cache_root: Path, *, return_labels=False):
+def read_scene_triangles(usd_path: Path, cache_root: Path, *, return_labels=False, return_support_ids=False):
     """Publish complete caches once across ranks; runtime queries stay on GPU."""
 
     identity = f"{usd_path}:{usd_path.stat().st_mtime_ns}:collision-v4-labels"
+    if return_support_ids:
+        identity += ":support-instances-v1"
     cache = cache_root / (hashlib.sha256(identity.encode()).hexdigest()[:20] + ".npz")
-    result = _read_scene_cache(cache)
+    result = _read_scene_cache(cache, return_support_ids=return_support_ids)
     if result is None:
         cache.parent.mkdir(parents=True, exist_ok=True)
         with cache.with_suffix(".lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            result = _read_scene_cache(cache)
+            result = _read_scene_cache(cache, return_support_ids=return_support_ids)
             if result is None:
-                result = _flatten_scene_triangles(usd_path)
+                result = (
+                    _flatten_scene_triangles(usd_path, return_support_ids=True)
+                    if return_support_ids else _flatten_scene_triangles(usd_path)
+                )
                 _write_scene_cache(cache, *result)
-    return result if return_labels else result[:2]
+    return result if return_support_ids else (result if return_labels else result[:2])
 
 
-def _flatten_scene_triangles(usd_path):
+def support_instance_path(prim):
+    """Group all meshes of one furniture instance, never its individual triangles."""
+    import re
+
+    ancestors = list(prim.GetPath().GetPrefixes())
+    for path in ancestors:
+        if re.fullmatch(r"(?:table|desk|chair|stool|sofa|couch|bed|floor)(?:_\d+)?", path.name):
+            return str(path)
+    # VLN scenes group each furniture asset immediately under the room node.
+    for index, path in enumerate(ancestors):
+        if path.name == "Meshes" and index + 2 < len(ancestors):
+            return str(ancestors[index + 2])
+    return str(prim.GetPath())
+
+
+def _flatten_scene_triangles(usd_path, *, return_support_ids=False):
     from pxr import Usd, UsdGeom, UsdPhysics
 
     stage = Usd.Stage.Open(str(usd_path))
     transforms = UsdGeom.XformCache()
-    vertices, triangles, labels = [], [], []
+    vertices, triangles, labels, support_ids = [], [], [], []
+    instances = {}
     offset = 0
     for prim in Usd.PrimRange(stage.GetPseudoRoot(), Usd.TraverseInstanceProxies()):
         if not prim.IsA(UsdGeom.Mesh):
@@ -215,12 +242,15 @@ def _flatten_scene_triangles(usd_path):
             part_faces = np.concatenate(faces) + offset
             triangles.append(part_faces)
             labels.append(np.full(len(part_faces), surface_type(prim.GetPath()), dtype=np.int8))
+            instance = support_instance_path(prim)
+            identity = instances.setdefault(instance, len(instances) + 1)
+            support_ids.append(np.full(len(part_faces), identity, dtype=np.int32))
             offset += len(points)
     if not vertices:
         raise RuntimeError(f"Scene has no static collision triangles: {usd_path}")
     points, faces = np.concatenate(vertices), np.concatenate(triangles)
     labels = np.concatenate(labels)
-    return points, faces, labels
+    return (points, faces, labels, np.concatenate(support_ids)) if return_support_ids else (points, faces, labels)
 
 
 def read_support_regions(usd_path):
@@ -243,9 +273,11 @@ def read_support_regions(usd_path):
 
 
 def static_scene_geometry(
-    points, faces, device="cuda:0", *, labels=None, backend="native", ground_plane_z_m=None
+    points, faces, device="cuda:0", *, labels=None, support_ids=None, backend="native", ground_plane_z_m=None
 ):
     """Keep static-room storage independent of the shared query/control interface."""
+    if support_ids is not None:
+        support_ids = torch.as_tensor(support_ids, device=device, dtype=torch.int32)
     if ground_plane_z_m is not None:
         points = torch.as_tensor(points, device=device, dtype=torch.float32)
         faces = torch.as_tensor(faces, device=device, dtype=torch.int32).reshape(-1, 3)
@@ -263,16 +295,23 @@ def static_scene_geometry(
         extra = torch.tensor([[0, 1, 2], [0, 2, 3]], device=device, dtype=torch.int32) + len(points)
         points = torch.cat((points, quad))
         faces = torch.cat((faces, extra))
+        if support_ids is not None:
+            support_ids = torch.cat((support_ids, support_ids.new_zeros(2)))
         if labels is not None:
             labels = torch.as_tensor(labels, device=device)
             labels = torch.cat((labels, labels.new_zeros(2)))
     if backend == "native":
-        return SceneGeometry(points, faces, device, labels=labels)
-    if backend == "packet":
+        geometry = SceneGeometry(points, faces, device, labels=labels)
+    elif backend == "packet":
         from gr00t.rl.pick.packet_geometry import PacketGeometry
 
-        return PacketGeometry(points, faces, device, packet_size=64, labels=labels)
-    raise ValueError(f"Unknown static scene geometry backend: {backend}")
+        geometry = PacketGeometry(points, faces, device, packet_size=64, labels=labels)
+    else:
+        raise ValueError(f"Unknown static scene geometry backend: {backend}")
+    if support_ids is not None:
+        order = getattr(geometry, "face_order", None)
+        geometry.support_ids = support_ids if order is None else support_ids[order]
+    return geometry
 
 
 class SceneGeometry:
@@ -284,6 +323,7 @@ class SceneGeometry:
         self.points = torch.as_tensor(points, device=self.device, dtype=torch.float32)
         self.faces = torch.as_tensor(faces, device=self.device, dtype=torch.int32).reshape(-1)
         self.labels = None if labels is None else torch.as_tensor(labels, device=self.device)
+        self.support_ids = torch.zeros(len(self.faces) // 3, device=self.device, dtype=torch.int32)
         self.mesh = wp.Mesh(
             points=wp.from_torch(self.points, dtype=wp.vec3),
             indices=wp.from_torch(self.faces, dtype=wp.int32),
@@ -315,6 +355,9 @@ class SceneGeometry:
         if self.labels is not None:
             self.last_hit_types = torch.where(faces >= 0, self.labels[faces.clamp_min(0)].long(), 5)
         self.last_hit_types = self.last_hit_types.reshape(shape)
+        self.last_hit_support_ids = torch.where(
+            faces >= 0, self.support_ids[faces.clamp_min(0)].long(), -1
+        ).reshape(shape)
         return points.reshape(*shape, 3), normals.reshape(*shape, 3), distances.reshape(shape)
 
     def visible(self, origins, targets, tolerance_m=0.01):

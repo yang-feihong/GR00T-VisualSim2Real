@@ -138,7 +138,6 @@ touch "$STUB_ROOT/continued"
         "STUB_MISSING": str(int(missing)),
         "STUB_ALL_FAIL": str(int(all_fail)),
         "STUB_MISSING_SUMMARY": str(int(missing_summary)),
-        "PULL_PANEL_CONTACT_BASELINE": "trunk_front_minus10",
         "STUB_AGGREGATE_STATUS": str(aggregate_status),
         "STUB_HANG": str(int(cancel)),
     }

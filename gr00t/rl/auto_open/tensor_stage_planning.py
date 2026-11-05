@@ -29,15 +29,10 @@ from gr00t.rl.auto_open.planning_geometry import (
     align_vectors,
 )
 from gr00t.rl.auto_open.pose_planning import first_feasible
-
-
-def panel_forward_anchor_distance(root, hinge, panel_tangent, forward_offset):
-    """Project the actual base's yaw-forward point onto the panel hinge radius."""
-    w, x, y, z = root[:, 3:7].unbind(-1)
-    yaw = torch.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
-    forward = torch.stack((yaw.cos(), yaw.sin()), -1)
-    relative = root[:, :2] + forward_offset * forward - hinge[:, :2]
-    return relative[:, 0] * panel_tangent[:, 0] + relative[:, 1] * panel_tangent[:, 1]
+from gr00t.rl.auto_open.pregrasp_reachability import (
+    PRESS_HANDLE_LATCH_RELEASE_M, PRESS_HANDLE_TARGET_ANGLE_RAD,
+)
+from gr00t.rl.auto_open.control import release_handle_target_gpu
 
 
 def panel_handle_height_mask(candidate_height, jaw_z_bounds, handle_z_bounds, clearance_m=0.01):
@@ -191,7 +186,10 @@ def pregrasp_pose_family(
     target = torch.maximum(handle_start, handle_target)
     rotation_segment(grasp, grasp_q, axle, axis, target - handle_start)
     release = torch.minimum(
-        torch.maximum(torch.full_like(target, math.radians(45) * 0.025 / 0.03), handle_start),
+        torch.maximum(
+            torch.full_like(target, math.radians(45) * PRESS_HANDLE_LATCH_RELEASE_M / 0.03),
+            handle_start,
+        ),
         target,
     )
     z_axis = torch.zeros_like(axis)
@@ -226,11 +224,7 @@ def grasp_noise_target(cache, nominal, nominal_q):
     handle_axis = _normalize(torch.cross(closing, depth, dim=-1))
     sample = cache["grasp_position_noise"][:, None]
     raw_delta = sample[..., :1] * depth + sample[..., 1:2] * handle_axis + sample[..., 2:] * closing
-    rotation = _axis_angle_quat(
-        handle_axis.flatten(0, 1),
-        cache["grasp_rotation_noise"][:, :1].expand(-1, nominal.shape[1]).flatten(),
-    )
-    quat = _quat_multiply(rotation.reshape_as(nominal_q), nominal_q)
+    quat = nominal_q
     target = nominal + raw_delta
     jaw_offsets = _quat_rotate(quat[:, :, None], cache["jaw_points"][:, None])
     free_axis = cache["handle_free_axis_world"][:, None]
@@ -253,7 +247,9 @@ def pregrasp_pitch_constants(cache, pitches):
     axis_local[:, 1] = 1
     joint_axis = _quat_rotate(cache["horizontal_orientation"], axis_local)
     axis = joint_axis[:, None].expand(-1, len(pitches), -1).flatten(0, 1)
-    angle = torch.deg2rad(pitches)[None].expand(len(horizontal), -1).flatten()
+    angle = (
+        torch.deg2rad(pitches)[None] + cache["pregrasp_pitch_increment_rad"][:, None]
+    ).flatten()
     negative = _quat_multiply(_axis_angle_quat(axis, -angle), horizontal.flatten(0, 1))
     positive = _quat_multiply(_axis_angle_quat(axis, angle), horizontal.flatten(0, 1))
     shaft = torch.zeros_like(axis)
@@ -274,6 +270,7 @@ def pregrasp_pitch_constants(cache, pitches):
     grasp[..., 2] = nominal[..., 2]
     grasp, grasp_q, _, _, _ = grasp_noise_target(cache, grasp, nominal_q)
     return dict(
+        actual_pitch_deg=torch.rad2deg(angle.reshape(len(horizontal), -1)),
         nominal=nominal,
         nominal_q=nominal_q,
         position=position,
@@ -359,7 +356,6 @@ class GPUStagePlanningMixin:
         )
         cache["geometry"] = _make_batched_geometry_cache(self.controllers, device)
         for name in (
-            "panel_push_world",
             "panel_half_thickness",
             "panel_push_preload",
             "panel_standoff_target_clearance",
@@ -367,7 +363,6 @@ class GPUStagePlanningMixin:
             "panel_hinge_to_free_edge",
             "panel_bottom_z",
             "panel_top_z",
-            "panel_push_tangent_offset",
             "panel_push_height_offset",
             "panel_contact_edge_margin",
         ):
@@ -420,45 +415,41 @@ class GPUStagePlanningMixin:
                         controller,
                         "grasp_chain",
                         (config.grasp_depth_m, config.grasp_handle_axis_m, config.grasp_closing_m),
-                        (config.grasp_roll_rad, 0.0, 0.0),
-                    ),
-                    release=pose_noise(
-                        controller,
-                        "open_and_clear",
-                        (0.0, 0.0, config.release_lift_m),
                         (0.0, 0.0, 0.0),
                     ),
                     retreat=pose_noise(
                         controller,
                         "retreat_arm",
-                        (config.release_retreat_normal_m, 0.0, config.release_retreat_vertical_m),
+                        (config.release_retreat_normal_m, 0.0, 0.0),
                         (0.0, 0.0, 0.0),
                     ),
                     panel=pose_noise(
                         controller,
                         "panel_push_chain",
-                        (config.panel_depth_m, config.panel_tangent_m, config.panel_vertical_m),
-                        (
-                            config.panel_roll_rad,
-                            config.panel_tilt_horizontal_rad,
-                            config.panel_tilt_vertical_rad,
-                        ),
+                        (0.0, 0.0, config.panel_vertical_m),
+                        (config.panel_roll_rad, 0.0, 0.0),
                     ),
                 )
             )
         cache["grasp_position_noise"] = tensor([row["grasp"][0] for row in noise_rows])
-        cache["grasp_rotation_noise"] = tensor([row["grasp"][1] for row in noise_rows])
+        from gr00t.rl.auto_open.tensor_random import episode_uniform
+
+        pitch_seeds = tensor(
+            [c.target_noise._seed & 0x7FFFFFFFFFFFFFFF for c in self.controllers], torch.int64
+        )
+        pitch_bounds = tensor(
+            [c.target_noise.config.pregrasp_pitch_increment_rad for c in self.controllers]
+        )
+        cache["pregrasp_pitch_increment_rad"] = (
+            episode_uniform(pitch_seeds, 0x50495443, 1, lanes=1)[:, 0, 0] * pitch_bounds
+        )
         cache["pitch_deg"] = tensor([0.0, 5.0, 10.0, 15.0, 20.0])
         cache.update(pregrasp_pitch_constants(cache, cache["pitch_deg"]))
         normal = tensor([c.door_normal for c in self.controllers])
-        tangent = torch.stack((-normal[:, 1], normal[:, 0], torch.zeros_like(normal[:, 0])), -1)
-        for label in ("release", "retreat"):
-            semantic = tensor([row[label][0] for row in noise_rows])
-            delta = semantic[:, :1] * normal + semantic[:, 1:2] * tangent
-            delta[:, 2] += semantic[:, 2]
-            cache[f"{label}_delta"] = delta
-        cache["panel_position_noise"] = tensor([row["panel"][0] for row in noise_rows])
-        cache["panel_rotation_noise"] = tensor([row["panel"][1] for row in noise_rows])
+        semantic = tensor([row["retreat"][0] for row in noise_rows])
+        cache["retreat_delta"] = semantic[:, :1] * normal
+        cache["panel_vertical_noise"] = tensor([row["panel"][0][2] for row in noise_rows])
+        cache["panel_roll_noise"] = tensor([row["panel"][1][0] for row in noise_rows])
         cache["selected_pitch"] = torch.zeros(
             len(self.controllers), device=device, dtype=torch.int64
         )
@@ -584,7 +575,7 @@ class GPUStagePlanningMixin:
             fsm.hinge_world[candidate_rows],
             hinge_angle,
             handle_start,
-            0.74 + fsm.turn_target_margin[candidate_rows],
+            torch.full_like(handle_start, PRESS_HANDLE_TARGET_ANGLE_RAD),
         )
         # Treat packed samples as one-pose paths to reuse the coordinator's inverse.
         result, owner, _ = self._inverse_pose_bank(
@@ -615,7 +606,8 @@ class GPUStagePlanningMixin:
                     "orientation_error": rotation_error.clone(),
                     "positions": position[owner].clone(),
                     "orientations": orientation[owner].clone(),
-                    "pitch_deg": cache["pitch_deg"].clone(),
+                    "pitch_deg": cache["actual_pitch_deg"][rows].clone(),
+                    "pitch_increment_rad": cache["pregrasp_pitch_increment_rad"][rows].clone(),
                 },
             )
         )
@@ -628,7 +620,7 @@ class GPUStagePlanningMixin:
                 rows.clone(),
                 {
                     "exact": exact,
-                    "selected_pitch_deg": cache["pitch_deg"][selected],
+                    "selected_pitch_deg": cache["actual_pitch_deg"][rows, selected],
                     "failed_samples": failed.reshape(-1, count),
                 },
             )
@@ -672,7 +664,7 @@ class GPUStagePlanningMixin:
                 "pregrasp",
                 planned.clone(),
                 {
-                    "pitch_deg": cache["pitch_deg"][pitch],
+                    "pitch_deg": cache["actual_pitch_deg"][planned, pitch],
                     "orientation": cache["nominal_q"][planned, pitch],
                     "end_position": cache["nominal"][planned, pitch],
                     "desired_target": end[valid],
@@ -680,7 +672,6 @@ class GPUStagePlanningMixin:
             )
         )
         fsm.arm_align_desired_target_world[planned] = end[valid]
-        fsm.arm_align_target_valid[planned] = True
         fsm.arm_stability.clear(planned)
         fsm.transition(planned, fsm.Stage.MOVE_TO_PREGRASP)
         fsm.stage_steps[planned] = 1
@@ -734,7 +725,6 @@ class GPUStagePlanningMixin:
         endpoint = bank.length[planned].long() - 1
         fsm.arm_forward_command_world[planned] = bank.positions[planned, endpoint]
         fsm.arm_forward_command_quat[planned] = bank.orientations[planned, endpoint]
-        fsm.arm_forward_target_valid[planned] = True
         fsm.arm_stability.clear(planned)
         fsm.handle_align_settle_steps[planned] = 0
         fsm.transition(planned, fsm.Stage.INSERT_AROUND_HANDLE)
@@ -743,10 +733,10 @@ class GPUStagePlanningMixin:
     def plan_release_open(self, fsm, device_state, rows):
         if not len(rows):
             return
-        end = device_state["ee_pos"][rows] + self.gpu_stage_constants["release_delta"][rows]
-        end[:, 2] = (
-            fsm.grasp_preclose_height_world[rows]
-            + self.gpu_stage_constants["release_delta"][rows, 2]
+        end = release_handle_target_gpu(
+            device_state["ee_pos"][rows], fsm.grasp_preclose_height_world[rows],
+            fsm.hinge_world[rows, :2], fsm.initial_door_root[rows, :2],
+            fsm.door_forward[rows, :2], fsm.release_handle_height_offset_m[rows],
         )
         planned, valid = self._stage_path(
             fsm,
@@ -834,7 +824,6 @@ class GPUStagePlanningMixin:
         rotation = _yaw_quat(angle)
         normal_sign = fsm.panel_contact_normal_sign[rows]
         normal = _quat_rotate(rotation, fsm.door_normal[rows]) * normal_sign[:, None]
-        tangent = torch.stack((-normal[:, 1], normal[:, 0], torch.zeros_like(angle)), -1)
         seed = torch.where(
             fsm.panel_contact_orientation_seed_valid[rows, None],
             fsm.panel_contact_orientation_seed[rows],
@@ -842,15 +831,8 @@ class GPUStagePlanningMixin:
         )
         fsm.panel_contact_orientation_seed_valid[rows] = False
         aligned = align_vectors(_quat_rotate(seed, fsm.depth_axis_local[rows]), -normal, seed)
-        # Semantic noise is expressed in current normal/tangent/world-up axes.
-        noise = cache["panel_position_noise"][rows]
-        position_delta = noise[:, :1] * normal + noise[:, 1:2] * tangent
-        position_delta[:, 2] += noise[:, 2]
-        noise_q = cache["panel_rotation_noise"][rows]
-        rotation_vector = noise_q[:, :1] * normal + noise_q[:, 1:2] * tangent
-        rotation_vector[:, 2] += noise_q[:, 2]
-        rotation_angle = torch.linalg.vector_norm(rotation_vector, dim=-1)
-        noise_rotation = _axis_angle_quat(_normalize(rotation_vector), rotation_angle)
+        # Shift only in height; rotate only about the panel normal.
+        noise_rotation = _axis_angle_quat(normal, cache["panel_roll_noise"][rows])
         orientation = _quat_multiply(noise_rotation, aligned)
         # Recover current collision points in EE coordinates, then reorient them.
         bodies = device_state["robot_body_state_w"]
@@ -866,37 +848,19 @@ class GPUStagePlanningMixin:
         local = _quat_rotate(_quat_conjugate(device_state["ee_orn"][rows])[:, None], relative)
         offsets = _quat_rotate(orientation[:, None], local)
         min_normal = (offsets * normal[:, None]).sum(-1).amin(-1)
-        surface = fsm.hinge_world[rows] + _quat_rotate(
-            rotation,
-            cache["panel_push_world"][rows]
-            + fsm.door_normal[rows]
-            * cache["panel_half_thickness"][rows, None]
-            * normal_sign[:, None]
-            - fsm.hinge_world[rows],
-        )
+        midplane_offset = (
+            (fsm.panel_center_world[rows] - fsm.hinge_world[rows]) * fsm.door_normal[rows]
+        ).sum(-1)
+        surface = fsm.hinge_world[rows] + normal * (
+            normal_sign * midplane_offset + cache["panel_half_thickness"][rows]
+        )[:, None]
+        surface[:, 2] = cache["panel_bottom_z"][rows] + cache["panel_push_height_offset"][rows]
         current_tangent = _quat_rotate(rotation, cache["panel_hinge_to_free_direction"][rows])
-        nominal_tangent_offset = cache["panel_push_tangent_offset"][rows]
-        if fsm.pull_door:
-            forward_offset = fsm.pull_station_config.panel_contact_forward_offset_m
-            baseline_mode = fsm.pull_station_config.panel_contact_baseline
-            if baseline_mode != "base_forward":
-                forward_offset = fsm.pull_base_points[:, 0].amax()
-                if baseline_mode == "trunk_front_minus10":
-                    forward_offset = forward_offset - 0.10
-            nominal_tangent_offset = panel_forward_anchor_distance(
-                device_state["root_states"][rows],
-                fsm.hinge_world[rows],
-                current_tangent,
-                forward_offset,
-            )
-            surface += (nominal_tangent_offset - cache["panel_push_tangent_offset"][rows])[
-                :, None
-            ] * current_tangent
         baseline = (
             surface
             + (cache["panel_standoff_target_clearance"][rows] - min_normal)[:, None] * normal
         )
-        baseline += position_delta
+        baseline[:, 2] += cache["panel_vertical_noise"][rows]
         handle_z_bounds = self._panel_handle_bounds(fsm, device_state, rows)
         planned = self._forecast_panel_push(
             fsm,
@@ -947,7 +911,6 @@ class GPUStagePlanningMixin:
             )[:, None]
             * normal[selected]
         )
-        fsm.panel_contact_desired_ee_world[planned] = desired[selected]
         fsm.panel_contact_command_target_world[planned] = command_positions.to(torch.float32)
         fsm.panel_contact_command_orientation_world[planned] = command_orientations.to(
             torch.float32
@@ -1101,7 +1064,9 @@ class GPUStagePlanningMixin:
             )
         ids = torch.arange(len(rows), device=fsm.device)
         diagnostics = {
-            "selected_offset": parameters[ids, selected],
+            "selected_tip_hinge_distance_m": parameters[ids, selected, 0],
+            "selected_height_offset_m": parameters[ids, selected, 1],
+            "selected_yaw_deg": parameters[ids, selected, 2],
             "accepted": accepted,
             "complete_arc": complete,
             "stop_hinge_angle_rad": stop,
@@ -1247,7 +1212,7 @@ class GPUStagePlanningMixin:
         fsm.active_arm_retract_pose_local[rows[accepted]] = poses[accepted].to(torch.float32)
         return rows[accepted]
 
-    def plan_restore(self, fsm, device_state, rows):
+    def plan_restore(self, fsm, device_state, rows, *, continue_push_target=False):
         if not len(rows):
             return
         rows = self._sample_gpu_retract(fsm, device_state, rows)
@@ -1259,8 +1224,16 @@ class GPUStagePlanningMixin:
             reference, local[:, :3] + fsm.env.get_goal_center_offset_local()[rows]
         )
         end_q = _quat_multiply(reference, _euler_xyz_quat(local[:, 3:]))
+        # A measured EE pose is already the result of trunk conditioning.
+        # At push exit, retain the published command as the new path's start
+        # so conditioning it again does not introduce an extra joint step.
+        start = fsm.ee_command_world[rows] if continue_push_target else device_state["ee_pos"][rows]
+        start_q = (
+            fsm.ee_orientation_command[rows]
+            if continue_push_target else device_state["ee_orn"][rows]
+        )
         steps = (
-            torch.ceil(torch.linalg.vector_norm(end - device_state["ee_pos"][rows], dim=-1) / 0.004)
+            torch.ceil(torch.linalg.vector_norm(end - start, dim=-1) / 0.004)
             .long()
             .clamp_min(50)
         )
@@ -1273,7 +1246,15 @@ class GPUStagePlanningMixin:
             end,
             end_q,
             steps=steps,
+            samples=path_samples(
+                start, end, start_q, end_q, fsm.release_restore_path.capacity, steps=steps
+            ),
         )
+        if continue_push_target:
+            # Preserve the exact boundary command even if the inverse maps
+            # this first sample to a slightly different reachable pose.
+            fsm.release_restore_path.positions[planned, 0] = start[valid]
+            fsm.release_restore_path.orientations[planned, 0] = start_q[valid]
         fsm.release_endpoint_world[planned] = end[valid]
         fsm.release_endpoint_quat[planned] = end_q[valid]
         fsm.release_stable_steps[planned] = 0
@@ -1288,7 +1269,7 @@ class GPUStagePlanningMixin:
             return
         if fsm.pull_door:
             fsm.transition(rows, fsm.Stage.STOW_ARM_AFTER_PULL)
-            self.plan_restore(fsm, device_state, rows)
+            self.plan_restore(fsm, device_state, rows, continue_push_target=True)
             return
         rows = self._sample_gpu_retract(fsm, device_state, rows)
         fsm.push_arm_detached[rows] = True
@@ -1306,10 +1287,15 @@ class GPUStagePlanningMixin:
         for label, rows, tensors in self.gpu_stage_metadata:
             values = {key: value.detach().cpu().numpy() for key, value in tensors.items()}
             if label == "pregrasp_errors":
-                count = len(values["pitch_deg"])
+                count = values["pitch_deg"].shape[1]
                 for index, env_id in enumerate(rows.detach().cpu().tolist()):
                     diagnostics = []
-                    for pitch_index, pitch in enumerate(values["pitch_deg"]):
+                    increment = float(values["pitch_increment_rad"][index])
+                    if self.controllers[env_id].target_noise.config.pregrasp_pitch_increment_rad:
+                        self.controllers[env_id].target_noise._samples[
+                            "positive:pregrasp_pitch_increment_rad"
+                        ] = {"delta": increment}
+                    for pitch_index, pitch in enumerate(values["pitch_deg"][index]):
                         selected = values["candidate"] == index * count + pitch_index
                         position_error = values["position_error"][selected]
                         orientation_error = values["orientation_error"][selected]

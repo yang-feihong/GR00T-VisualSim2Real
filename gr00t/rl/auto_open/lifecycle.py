@@ -5,7 +5,6 @@ import math
 import numpy as np
 
 from gr00t.rl.auto_open.control import (
-    APPROACH_ARRIVAL,
     ROBOT_TRUNK_REAR_X,
     THROUGH_TAIL_TARGET_DISTANCE,
     THROUGH_TARGET_LEAD_DISTANCE,
@@ -21,7 +20,6 @@ from gr00t.rl.auto_open.geometry import (
     _measure_panel_geometry,
     _physical_handle_grasp_position,
     _quat_conjugate_np,
-    _quat_rotate_inverse_np,
     _quat_rotate_np,
     _quat_rotate_points_np,
 )
@@ -34,7 +32,6 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
         self.runner.obs = self.env.get_observations()
     self.stage = type(self.stage).APPROACH_HANDLE
     self.stage_steps = 0
-    self.base_hold_stage = None
     self.base_hold_target_xy = None
     self.base_hold_target_yaw = None
     self.base_hold_nominal_xy = None
@@ -45,7 +42,6 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
     self.base_reversal_lock_steps = np.zeros(3, dtype=np.int32)
     self.base_arrival_settle_steps = 0
     self.base_arrival_confirmed = False
-    self.base_arrival_profile = APPROACH_ARRIVAL
     self.pregrasp_settle_steps = 0
     self.handle_align_settle_steps = 0
     self.grasp_settle_steps = 0
@@ -54,98 +50,45 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
     self.grasp_bilateral_contact_seen = False
     self.grasp_waypoint_world = None
     self.center_insert_waypoint_world = None
-    self.grasp_branch = None
-    self.release_restore_command_path = None
-    self.release_restore_orientation_path = None
     self.arm_retract_entry_count = 0
     self.arm_retract_randomization_records = []
     self.active_arm_retract_pose_local = self.arm_retract_pose_local.copy()
-    self.restore_retract_pose_sampled = False
     self.panel_contact_target_world = None
-    self.panel_contact_desired_ee_world = None
     self.panel_contact_command_target_world = None
-    self.panel_contact_inverse_target_world = None
-    self.panel_contact_inverse_orientation_world = None
-    self.panel_contact_inverse_command_world = None
-    self.panel_contact_inverse_command_orientation_world = None
-    self.prepared_panel_contact_command = None
-    self.panel_contact_selected_offset = None
-    self.batched_panel_finger_clearance = None
-    self.panel_contact_orientation = None
     self.panel_contact_settle_steps = 0
-    self.panel_align_ee_goal_local = None
-    self.panel_align_ee_orientation_local = None
     self.align_panel_arm_joint_target = None
     self.base_advance_arm_joint_target = None
     self.push_start_hinge_angle = None
     self.push_last_progress_hinge = None
     self.push_no_progress_steps = 0
-    self.push_pause_steps = 0
-    self.body_align_target_xy = None
-    self.body_align_settle_steps = 0
     self.push_contact_world = None
-    self.push_normal_world = None
     self.push_orientation = None
-    self.push_peak_hinge = 0.0
-    self.push_coast_steps = 0
-    self.push_depth = 0.0
     self.push_command_hinge_angle = None
     self.push_max_observed_angular_speed = 0.0
     self.push_speed_error_integral = 0.0
-    self.push_finger_clearance = float("nan")
-    self.push_finger_approach_speed = float("nan")
-    self.push_target_finger_clearance = float("nan")
-    self.push_finger_force = 0.0
-    self.push_contact_retreat_active = False
-    self.push_previous_finger_clearance = None
     self.push_arm_detached = False
     self.push_detached_ee_goal_local = None
     self.push_recovery_settle_steps = 0
     self.push_comfort_reach_radius = None
     self.push_reengage_reachable = False
     self.push_overspeed_steps = 0
-    self.push_base_start_xy = None
-    self.push_panel_contact_start_world = None
     self.base_advance_target_longitudinal = None
-    self.push_shoulder_min_clearance = float("nan")
-    self.push_shoulder_predicted_min_clearance = float("nan")
-    self.push_base_safety_scale = 1.0
     self.through_best_station_error = math.inf
     self.through_no_progress_steps = 0
     self.through_settle_steps = 0
     self.through_stop_latched = False
-    self.through_stability_failure_counts = {}
     self.through_motion_ready = False
     self.through_entry_stable_steps = 0
-    self.push_target_hinge_angle = None
     self.failure_reason = None
     self.failure_stage = None
     self.last_acceptance_diagnostics = {}
-    self.last_stability_diagnostics = {}
     self.stage_exit_diagnostics = {}
-    self.center_orientation_settle_steps = 0
-    self.pregrasp_clearance_fallback = False
-    self.center_clearance_fallback = False
-    self.center_vertical_bias = 0.02
-    self.center_depth_bias = -0.025
     self.gripper_open_settle = 0
     self.pregrasp_pitch_deg = 0.0
-    self.center_tangent_feedback_world[:] = 0.0
-    self.center_normal_feedback = 0.0
-    self.arm_align_command_world = None
-    self.arm_align_command_quat = None
-    self.arm_align_command_path = None
-    self.arm_align_orientation_path = None
-    self.arm_align_path_index = 0
-    self.arm_forward_target_world = None
     self.arm_forward_desired_target_world = None
     self.arm_align_desired_target_world = None
     self.arm_forward_command_world = None
     self.arm_forward_command_quat = None
-    self.arm_forward_command_path = None
-    self.arm_forward_orientation_path = None
-    self.arm_forward_path_index = 0
-    self.center_vertical_plan = None
     self.grasp_latched = False
     self.grasp_vertical_lift = 0.0
     self.grasp_vertical_lift_target = 0.0
@@ -195,10 +138,6 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
     self.panel_push_world += (
         panel_midplane_projection - float(np.dot(self.panel_push_world, self.door_normal))
     ) * self.door_normal
-    panel_contact_world = self.panel_push_world + self.door_normal * self.panel_half_thickness
-    self.panel_contact_local = _quat_rotate_inverse_np(
-        panel_state[3:7], panel_contact_world - panel_state[:3]
-    )
     self.handle_lower_z = float(self.grasp_center_pos[2] - handle_radius)
     self.handle_upper_z = float(self.grasp_center_pos[2] + handle_radius)
     # ``normal`` points from the door toward the robot's initial side, so
@@ -226,10 +165,8 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
         + (THROUGH_TAIL_TARGET_DISTANCE + THROUGH_TARGET_LEAD_DISTANCE) * self.door_forward[:2]
     )
     self.through_station_xy = target_tail_xy - rear_offset_world
-    self.initial_handle_pos = self.grasp_center_pos.copy()
     self.initial_door_root = door_root.copy()
     self.default_ee_goal_local = _as_np(state["ee_goal_cart_local"])[0]
-    self.default_ee_goal_delta_rpy = _as_np(state["ee_goal_delta_rpy"])[0]
     middle_arm_joint_target = np.asarray(
         self.env.cfg.doorman_arm_joint_init_center, dtype=np.float32
     )
@@ -248,7 +185,6 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
         [dof_position[dof_names.index(name)] for name in self.env.arm_joint_names],
         dtype=np.float32,
     )
-    self.initial_wrist_roll = float(dof_position[dof_names.index("joint6")])
     self.ee_orientation_command = self.initial_ee_orientation.copy()
     # Keep orientation alignment at a fixed, collision-safe point on the
     # robot side of the handle.  Using the measured current EE position
@@ -260,7 +196,6 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
     handle_near_panel = self.grasp_center_pos - handle_radius * self.door_normal
     self.target_tip_mid_world = 0.5 * (panel_surface + handle_near_panel)
     self.target_tip_mid_world[1:] = self.grasp_center_pos[1:]
-    self.center_standoff_world = self.target_tip_mid_world + 0.10 * self.door_normal
     if self.shared_robot_geometry is None:
         _introspect_robot_colliders(self, state)
     else:
@@ -295,9 +230,11 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
         fixed_inner_center = fixed_local[fixed_inner_indices].mean(axis=0)
         moving_inner_center = moving_local[moving_inner_indices].mean(axis=0)
         capture_center = 0.5 * (fixed_inner_center + moving_inner_center)
-        # The insertion/closing axis is the measured robot-facing vector,
-        # projected orthogonally to the jaw separation axis.
-        depth_local = _quat_rotate_inverse_np(ee_quat, -self.door_normal)
+        # gripper_link +X points from the wrist toward the fingertips.
+        # Use this structural direction, not the door normal transformed by
+        # the reset pose, which can reverse the axis when the robot turns.
+        # Keep insertion orthogonal to the measured jaw separation axis.
+        depth_local = np.array([1.0, 0.0, 0.0], dtype=np.float32)
         depth_local -= separation_local * float(np.dot(depth_local, separation_local))
         depth_local /= max(float(np.linalg.norm(depth_local)), 1.0e-8)
         # A fingertip is the distal part of the *inner* collision surface,
@@ -361,7 +298,6 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
         }
         all_gripper_points_local = np.concatenate((fixed_local, moving_local), axis=0)
         rotation_sweep_radius = float(np.linalg.norm(all_gripper_points_local, axis=1).max())
-        self.rotation_sweep_radius = rotation_sweep_radius
         obstacle_front = max(
             float(np.dot(panel_surface, self.door_normal)),
             float(np.dot(self.grasp_center_pos, self.door_normal)) + handle_radius,
@@ -390,8 +326,6 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
             pregrasp_projection - float(np.dot(self.pregrasp_target_world, self.door_normal))
         ) * self.door_normal
         self.pregrasp_target_world[2] += 0.05
-        self.finger_separation_local = separation_local
-        self.finger_closing_local = depth_local
         # The handle must settle in the concave pocket between the two
         # inner jaw surfaces, not at the line joining their distal tips.
         # Recover the TCP pose from that physical pocket center.
@@ -455,7 +389,6 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
         lever_free_end_direction /= max(float(np.linalg.norm(lever_free_end_direction)), 1.0e-8)
         free_end_right = float(np.dot(lever_free_end_direction, viewer_right)) > 0.0
         selected_candidate = 1 if free_end_right else 0
-        self.grasp_branch = selected_candidate
         self.grasp_orientation_quat = grasp_candidates[selected_candidate]
         target_gripper_axis_world = _quat_rotate_np(self.grasp_orientation_quat, gripper_axis_local)
         target_joint_axis_world = _quat_rotate_np(
@@ -521,11 +454,6 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
         self.center_standoff_nominal_world = self.center_standoff_ee_world.copy()
         self.center_insert_nominal_world = self.center_insert_waypoint_world.copy()
         self.grasp_nominal_world = self.grasp_waypoint_world.copy()
-        # Keep the calculated physical frame for diagnostics, but use a
-        # low-level-reachable branch for the first position-only solve.
-        # The policy tracks this branch reliably; fingertip geometry is
-        # still transformed from the real open-jaw template.
-        self.reachable_grasp_orientation_quat = self.grasp_orientation_quat.copy()
         tip_separation_local = tip_sep_local
         insertion_local = depth_local
         self.grasp_ee_offset_world = _quat_rotate_np(

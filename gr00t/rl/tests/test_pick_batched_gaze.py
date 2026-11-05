@@ -198,33 +198,3 @@ def test_gaze_with_native_inverse_preserves_mixed_lengths_and_chunking():
             "selected_path_end_m",
         ):
             torch.testing.assert_close(diagnostics[key][row : row + 1], sd[key], atol=1e-5, rtol=0)
-
-
-def test_invalid_initial_station_does_not_add_dummy_wrist_route_cost(monkeypatch, device):
-    roots, initial, target, limits = inputs(device)
-    collision, _ = install_reference_tools(monkeypatch)
-    generate = gaze.natural_gaze_candidates
-
-    def candidates(*args):
-        p, q, template, expanded, shoulder, rolls = generate(*args)
-        template = template.clone().reshape(3, 2, 5, 6)
-        template[:, 0, :, 5], template[:, 1, :, 5] = 1, -1
-        return p, q, template.flatten(0, 1), expanded, shoulder, rolls
-
-    monkeypatch.setattr(gaze, "natural_gaze_candidates", candidates)
-    next_joints = initial.clone()
-    next_joints[:, 5] = -1
-    p, _, _ = gaze.plan_approach_gaze_batch(
-        roots,
-        initial,
-        target,
-        limits,
-        0.5,
-        collision,
-        roots.new_zeros(3),
-        roots.new_zeros(3, 3),
-        next_grasp_joints=next_joints,
-        next_grasp_mask=torch.tensor([False, True, False], device=device),
-        max_requests=137,
-    )
-    torch.testing.assert_close(p[:, 0, 1], target[:, 1] + target.new_tensor([0, 0.1, 0]))

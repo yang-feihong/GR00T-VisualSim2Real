@@ -84,44 +84,59 @@ def update_base_target_arrival(
     return next_confirmed, next_steps, zero_command
 
 
-def _perturb_base_target(self, label, target_xy, target_yaw):
-    config = self.target_noise.config
-    if label == "approach":
-        bounds = (
-            config.approach_normal_m,
-            config.approach_tangent_m,
-            config.approach_yaw_rad,
-        )
-    elif label == "align_panel":
-        bounds = (
-            config.align_panel_normal_m,
-            config.align_panel_tangent_m,
-            config.align_panel_yaw_rad,
-        )
-    elif label == "through":
-        bounds = (
-            config.through_forward_m,
-            config.through_tangent_m,
-            config.through_yaw_rad,
-        )
-    else:
-        raise ValueError(f"unknown base target-noise semantic {label!r}")
-    normal_xy = self.door_forward[:2] if label == "through" else self.door_normal[:2]
-    return self.target_noise.perturb_base(
-        label,
-        target_xy,
-        target_yaw,
-        normal_xy,
-        normal_m=bounds[0],
-        tangent_m=bounds[1],
-        yaw_rad=bounds[2],
-    )
+def approach_targets_gpu(state, nominal_xy, normal_xy, seeds, bounds):
+    """Sample approach poses, rotating the base about the predicted EE position.
+
+    The arm stays in its initial posture. Translation noise moves the predicted
+    EE; heading noise preserves that position by compensating base translation.
+    All inputs and calculations remain on the state device.
+    """
+    from gr00t.rl.auto_open.motion_math import _yaw_from_wxyz
+    from gr00t.rl.auto_open.tensor_random import episode_uniform
+
+    nominal_yaw = torch.atan2(-normal_xy[:, 1], -normal_xy[:, 0])
+    uniform = episode_uniform(seeds, 0x41505052, 1, lanes=3)[:, 0]
+    delta = (2.0 * uniform - 1.0) * bounds
+    # The door normal points toward the robot: only enlarge the approach distance.
+    delta[:, 0] = uniform[:, 0] * bounds[:, 0]
+    normal_xy = torch.nn.functional.normalize(normal_xy, dim=-1)
+    tangent = torch.stack((-normal_xy[:, 1], normal_xy[:, 0]), dim=-1)
+    translation = delta[:, :1] * normal_xy + delta[:, 1:2] * tangent
+    yaw = nominal_yaw + delta[:, 2]
+    roots = state["root_states"]
+    offset = state["ee_pos"][:, :2] - roots[:, :2]
+
+    def rotate(vector, angle):
+        c, s = angle.cos(), angle.sin()
+        x, y = vector.unbind(-1)
+        return torch.stack((c * x - s * y, s * x + c * y), dim=-1)
+
+    nominal_offset = rotate(offset, nominal_yaw - _yaw_from_wxyz(roots[:, 3:7]))
+    rotated_offset = rotate(nominal_offset, delta[:, 2])
+    compensation = nominal_offset - rotated_offset
+    xy = nominal_xy + translation + compensation
+    return xy, yaw, nominal_yaw, {
+        "semantic_delta": delta,
+        "world_position_delta_m": translation + compensation,
+        "pivot_world_xy_m": nominal_xy + translation + nominal_offset,
+    }
 
 
-def _approach_base_target(self):
-    """Return the episode initialization target for APPROACH_HANDLE."""
-    target_yaw = math.atan2(float(-self.door_normal[1]), float(-self.door_normal[0]))
-    return self.station_xy, target_yaw
+def through_forward_targets_gpu(nominal_xy, forward_xy, seeds, bounds):
+    """Sample an episode-scoped nonnegative extension along the traversal line."""
+    from gr00t.rl.auto_open.tensor_random import episode_uniform
+
+    delta = episode_uniform(seeds, 0x54485255, 1, lanes=1)[:, 0, 0] * bounds
+    return nominal_xy + delta[:, None] * forward_xy, delta
+
+
+def release_handle_target_gpu(current, preclose_height, hinge_xy, frame_xy, forward_xy, offset):
+    """Use the hinge side seen along the robot's approach, independent of world yaw."""
+    left = torch.stack((-forward_xy[:, 1], forward_xy[:, 0]), -1)
+    hinge_left = ((hinge_xy - frame_xy) * left).sum(-1) > 0.0
+    target = current.clone()
+    target[:, 2] = preclose_height + torch.where(hinge_left, offset, -offset)
+    return target
 
 
 def _quat_distance(q0, q1):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 from dataclasses import asdict, dataclass, fields
 
 import numpy as np
@@ -12,30 +13,21 @@ import numpy as np
 class SemanticTargetNoiseConfig:
     """Maximum absolute variation for independently meaningful task variables."""
 
-    approach_normal_m: float = 0.0
-    approach_tangent_m: float = 0.0
-    approach_yaw_rad: float = 0.0
-    align_panel_normal_m: float = 0.0
-    align_panel_tangent_m: float = 0.0
-    align_panel_yaw_rad: float = 0.0
-    grasp_depth_m: float = 0.0
-    grasp_handle_axis_m: float = 0.0
-    grasp_closing_m: float = 0.0
-    grasp_roll_rad: float = 0.0
-    turn_handle_overtravel_rad: float = 0.0
-    turn_gap_overtravel_rad: float = 0.0
-    panel_depth_m: float = 0.0
-    panel_tangent_m: float = 0.0
-    panel_vertical_m: float = 0.0
-    panel_roll_rad: float = 0.0
-    panel_tilt_horizontal_rad: float = 0.0
-    panel_tilt_vertical_rad: float = 0.0
-    release_lift_m: float = 0.0
-    release_retreat_normal_m: float = 0.0
-    release_retreat_vertical_m: float = 0.0
-    through_forward_m: float = 0.0
-    through_tangent_m: float = 0.0
-    through_yaw_rad: float = 0.0
+    approach_normal_m: float = 0.03  # Nonnegative extra distance away from the door.
+    approach_tangent_m: float = 0.03
+    approach_yaw_rad: float = math.radians(10.0)
+    passage_tangent_m: float = 0.05
+    align_panel_yaw_rad: float = math.radians(5.0)
+    grasp_depth_m: float = 0.003
+    grasp_handle_axis_m: float = 0.005
+    grasp_closing_m: float = 0.002
+    pregrasp_pitch_increment_rad: float = math.radians(3.0)
+    press_handle_latch_extra_m: float = 0.006
+    turn_gap_overtravel_rad: float = math.radians(2.0)
+    panel_vertical_m: float = 0.03
+    panel_roll_rad: float = math.radians(3.0)
+    release_retreat_normal_m: float = 0.01
+    through_forward_m: float = 0.20  # Nonnegative extra distance along traversal.
 
     def __post_init__(self):
         for field in fields(self):
@@ -70,31 +62,6 @@ class SemanticTargetNoiseConfig:
     @property
     def enabled(self) -> bool:
         return any(float(value) > 0.0 for value in asdict(self).values())
-
-
-def _quat_multiply(left, right):
-    lw, lx, ly, lz = np.asarray(left, dtype=np.float64)
-    rw, rx, ry, rz = np.asarray(right, dtype=np.float64)
-    result = np.array(
-        [
-            lw * rw - lx * rx - ly * ry - lz * rz,
-            lw * rx + lx * rw + ly * rz - lz * ry,
-            lw * ry - lx * rz + ly * rw + lz * rx,
-            lw * rz + lx * ry - ly * rx + lz * rw,
-        ],
-        dtype=np.float64,
-    )
-    return result / max(float(np.linalg.norm(result)), 1.0e-12)
-
-
-def _rotation_vector_quaternion(rotation_vector):
-    vector = np.asarray(rotation_vector, dtype=np.float64)
-    angle = float(np.linalg.norm(vector))
-    if angle <= 1.0e-12:
-        return np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
-    half = 0.5 * angle
-    xyz = vector * (np.sin(half) / angle)
-    return np.array([np.cos(half), xyz[0], xyz[1], xyz[2]], dtype=np.float64)
 
 
 class EpisodeTargetNoise:
@@ -161,61 +128,6 @@ class EpisodeTargetNoise:
         return (
             (position + sample["world_position_delta_m"]).astype(np.float32),
             float(yaw) + float(sample["yaw_delta_rad"]),
-        )
-
-    def perturb_pose(
-        self,
-        label,
-        position,
-        orientation,
-        semantic_axes_world,
-        *,
-        position_bounds,
-        rotation_bounds,
-        position_names,
-        rotation_names,
-        rotation_semantic_axes_world=None,
-    ):
-        position_bounds = np.asarray(position_bounds, dtype=np.float64).reshape(3)
-        rotation_bounds = np.asarray(rotation_bounds, dtype=np.float64).reshape(3)
-        if not np.any(position_bounds) and not np.any(rotation_bounds):
-            return (
-                np.asarray(position).reshape(3).copy(),
-                np.asarray(orientation).reshape(4).copy(),
-            )
-        target_position = np.asarray(position, dtype=np.float64).reshape(3)
-        target_orientation = np.asarray(orientation, dtype=np.float64).reshape(4)
-        key = f"pose:{label}"
-        sample = self._samples.get(key)
-        if sample is None:
-            position_delta = self._signed_vector(f"{key}:position", position_bounds)
-            rotation_delta = self._signed_vector(f"{key}:rotation", rotation_bounds)
-            sample = {
-                **{
-                    f"{name}_delta": float(value)
-                    for name, value in zip(position_names, position_delta)
-                },
-                **{
-                    f"{name}_delta": float(value)
-                    for name, value in zip(rotation_names, rotation_delta)
-                },
-                "semantic_position_delta": position_delta,
-                "semantic_rotation_delta": rotation_delta,
-            }
-            self._samples[key] = sample
-        position_axes = np.asarray(semantic_axes_world, dtype=np.float64).reshape(3, 3)
-        rotation_axes = np.asarray(
-            semantic_axes_world
-            if rotation_semantic_axes_world is None
-            else rotation_semantic_axes_world,
-            dtype=np.float64,
-        ).reshape(3, 3)
-        world_position_delta = position_axes @ sample["semantic_position_delta"]
-        world_rotation_delta = rotation_axes @ sample["semantic_rotation_delta"]
-        rotation_delta = _rotation_vector_quaternion(world_rotation_delta)
-        return (
-            (target_position + world_position_delta).astype(np.float32),
-            _quat_multiply(rotation_delta, target_orientation).astype(np.float32),
         )
 
     def positive_margin(self, label, maximum):

@@ -24,12 +24,12 @@ def test_probe_accepts_prepared_batch_and_individual_episode_files(tmp_path):
 
 
 @pytest.mark.parametrize("component_profile", [False, True])
+@pytest.mark.parametrize("task_type", ["pick_external", "pick_basket"])
 def test_stability_probe_dispatch_writes_traces_with_shared_reset_and_commands(
-    monkeypatch, tmp_path, component_profile
+    monkeypatch, tmp_path, component_profile, task_type
 ):
     import argparse
     import json
-    import math
     from pathlib import Path
 
     from gr00t.rl import task_runtime
@@ -39,7 +39,7 @@ def test_stability_probe_dispatch_writes_traces_with_shared_reset_and_commands(
     episodes = [
         {
             "seed": seed,
-            "task_type": "pick_basket",
+            "task_type": task_type,
             "scene_id": "fixture",
             "asset": {"name": "fixture"},
             "initial_arm_joints": [angle] * 6,
@@ -110,7 +110,8 @@ def test_stability_probe_dispatch_writes_traces_with_shared_reset_and_commands(
         def publish(self, current):
             assert current is buffers and current.base.eq(0).all() and current.arm_joint_mode.all()
             torch.testing.assert_close(current.arm_joint, expected)
-            torch.testing.assert_close(current.gripper, torch.full((2,), -math.pi / 3))
+            expected_gripper = 0.0
+            torch.testing.assert_close(current.gripper, torch.full((2,), expected_gripper))
 
         def step(self):
             self.physics_steps += 1
@@ -272,3 +273,26 @@ def test_distinct_initial_states_are_not_cloned_from_first_episode():
         torch.testing.assert_close(all_rows[0][i : i + 1], single[0])
         torch.testing.assert_close(all_rows[1][i : i + 1], single[1])
         torch.testing.assert_close(all_rows[2][0][i : i + 1], single[2][0])
+
+
+def test_reset_and_warmup_targets_keep_external_jaws_closed_per_episode():
+    from gr00t.rl.pick.scene_adapter import initial_gripper_targets
+
+    episodes = [
+        dict(
+            task_type=kind,
+            base_xy=[0, 0],
+            base_yaw=0,
+            initial_arm_joints=[0.0] * 6,
+            object_position=[1, 0, 0.1],
+            object_yaw=0,
+        )
+        for kind in ("pick_external", "pick_basket", "pick_external")
+    ]
+    default = torch.zeros(3, 7)
+    _, joints, _ = batch_reset_tensors(
+        episodes, torch.zeros(3, 3), default, torch.arange(6), torch.tensor([6])
+    )
+    expected = torch.zeros(3)
+    torch.testing.assert_close(joints[:, 6], expected)
+    torch.testing.assert_close(initial_gripper_targets(episodes, default), expected)

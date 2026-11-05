@@ -154,6 +154,39 @@ def test_through_route_uses_actual_depth_without_retreating():
 
 
 @pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("pull", [False, True])
+def test_through_lateral_offset_moves_alignment_and_entire_straight_segment(device, pull):
+    frame = torch.tensor([[2., 3.], [-4., 5.]], device=device)
+    forward = torch.tensor([[1., 0.], [-1., 0.]], device=device)
+    lateral = torch.stack((-forward[:, 1], forward[:, 0]), -1)
+    offset = torch.tensor([.07, -.06], device=device)
+    yaw = torch.tensor([0., math.pi], device=device)
+    start = torch.cat((frame - .6 * forward + .8 * lateral, (yaw + .3)[:, None]), -1)
+    finish = torch.cat((frame + 1.4 * forward + offset[:, None] * lateral, yaw[:, None]), -1)
+    anchor = torch.tensor([[.3, -.07], [.3, .07]], device=device) if pull else None
+    route = frame_traversal_waypoints(
+        start, frame, forward, finish, body_anchor_xy=anchor,
+        frame_half_width=torch.full((2,), .5, device=device) if pull else None,
+    )
+    torch.testing.assert_close(((route[:, -2:, :2] - frame[:, None]) * lateral[:, None]).sum(-1),
+                               offset[:, None].expand(-1, 2), atol=1e-6, rtol=0)
+    bank = BasePoseTrajectory(2, device)
+    rows = torch.arange(2, device=device)
+    bank.install(rows, start, route, .02, body_anchor_xy=anchor, prefix_segments=2 if pull else 1)
+    for i in range(2):
+        straight = bank.poses[i, bank.first_segment_end[i]:bank.length[i], :2]
+        actual = ((straight - frame[i]) * lateral[i]).sum(-1)
+        torch.testing.assert_close(actual, offset[i].expand_as(actual), atol=2e-6, rtol=0)
+    if pull:
+        shoulder_entry = route[:, 0, :2] + torch.stack((
+            start[:, 2].cos()*anchor[:, 0] - start[:, 2].sin()*anchor[:, 1],
+            start[:, 2].sin()*anchor[:, 0] + start[:, 2].cos()*anchor[:, 1],
+        ), -1)
+        side = ((shoulder_entry - frame) * lateral).sum(-1)
+        torch.testing.assert_close(side, torch.full_like(side, .5), atol=1e-6, rtol=0)
+
+
+@pytest.mark.parametrize("device", DEVICES)
 def test_panel_station_is_one_lateral_then_forward_trajectory(device):
     start = torch.tensor([[-1., .4, 0.], [1., -.4, math.pi]], device=device)
     forward = torch.tensor([[1., 0.], [-1., 0.]], device=device)
@@ -219,8 +252,6 @@ def test_through_builds_start_only_when_motion_is_released(device, pull_door):
     fsm.through_stop_latched = torch.zeros_like(fsm.through_motion_ready)
     fsm.through_command_xy = torch.tensor([[-1.4, 0.]], device=device)
     fsm.through_command_yaw = torch.tensor([math.pi], device=device)
-    fsm.through_station_xy = fsm.through_command_xy.clone()
-    fsm.through_station_yaw = fsm.through_command_yaw.clone()
     fsm.initial_door_root = torch.zeros(1, 3, device=device)
     fsm.door_forward = torch.tensor([[-1., 0., 0.]], device=device)
     fsm.dt = .02

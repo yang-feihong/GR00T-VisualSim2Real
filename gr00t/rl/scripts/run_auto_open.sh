@@ -45,7 +45,7 @@ if [[ ! -d /workspace/isaaclab ]]; then
     HEARTBEAT_PID="$!"
     docker_args=(exec -e "AUTO_OPEN_LAUNCH_LEASE=${CONTAINER_LEASE}")
     for name in SEED_START SEED_END DEBUG_SEEDS AUTO_OPEN_MODE AUTO_OPEN_TASK AUTO_OPEN_ENTRY_STARTED_NS DOOR_MOTION GPU_IDS EE_RECORDING_MODE \
-        STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE PULL_PANEL_CONTACT_BASELINE \
+        STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE RELEASE_HANDLE_HEIGHT_OFFSET_M \
         RANK_AFFINITY_MANIFEST PICK_EPISODE_MANIFEST \
         PICK_GEOMETRY_BACKEND USDC_USE_PREAD; do
         if [[ -v "${name}" ]]; then
@@ -102,7 +102,6 @@ if [[ "${AUTO_OPEN_TASK}" != door ]]; then
     FULL_TERMINAL_STAGE=SUCCESS
     TASK_LABEL="${AUTO_OPEN_TASK}"
 fi
-PULL_PANEL_CONTACT_BASELINE="${PULL_PANEL_CONTACT_BASELINE:-trunk_front_minus10}"
 if [[ "${AUTO_OPEN_TASK}" != door ]]; then
     MAX_STEPS="${MAX_STEPS:-5000}"
 elif [[ "${DOOR_MOTION}" == pull ]]; then
@@ -184,8 +183,10 @@ if [[ "${AUTO_OPEN_TASK}" == door && "${STOP_AFTER_STAGE}" != PASS_THROUGH_DOORW
     exit 2
 fi
 if [[ "${AUTO_OPEN_TASK}" != door && "${STOP_AFTER_STAGE}" != SUCCESS ]]; then
-    echo "Pick collection requires STOP_AFTER_STAGE=SUCCESS." >&2
-    exit 2
+    if [[ "${AUTO_OPEN_MODE}" != debug || "${STOP_AFTER_STAGE}" != MOVE_TO_GRASP && "${STOP_AFTER_STAGE}" != GRASP_OBJECT ]]; then
+        echo "Pick requires SUCCESS, or debug-only MOVE_TO_GRASP / GRASP_OBJECT." >&2
+        exit 2
+    fi
 fi
 if [[ "${DOOR_MOTION}" == push && ( "${STOP_AFTER_STAGE}" == MOVE_TO_GAP_STATION \
       || "${STOP_AFTER_STAGE}" == INSERT_INTO_DOOR_GAP \
@@ -327,13 +328,12 @@ run_phase() {
         --collection_camera_mode "${camera_mode}"
         --ee_recording_mode "${EE_RECORDING_MODE}"
         --task_kind "${AUTO_OPEN_TASK}"
+        --release_handle_height_offset_m "${RELEASE_HANDLE_HEIGHT_OFFSET_M:-0.01}"
         --doorman_door_open_io "${DOOR_OPEN_IO}"
-        --pull_panel_contact_baseline "${PULL_PANEL_CONTACT_BASELINE}"
         --pick_geometry_backend "${PICK_GEOMETRY_BACKEND:-native}"
     )
-    if [[ "${AUTO_OPEN_TASK}" == door ]]; then
-        common_args+=(--terminal_stage "${STOP_AFTER_STAGE}")
-    elif [[ -n "${PICK_EPISODE_MANIFEST:-}" ]]; then
+    common_args+=(--terminal_stage "${STOP_AFTER_STAGE}")
+    if [[ "${AUTO_OPEN_TASK}" != door && -n "${PICK_EPISODE_MANIFEST:-}" ]]; then
         common_args+=(--pick_episode_manifest "${PICK_EPISODE_MANIFEST}")
     fi
     if [[ "${AUTO_OPEN_MODE}" == debug ]]; then
@@ -413,7 +413,6 @@ if [[ "${AUTO_OPEN_MODE}" == debug ]]; then
         DEBUG_SEEDS="${DEBUG_SEEDS:-}" REQUESTED_DEBUG_EPISODES="${#ALL_SEEDS[@]}" \
         STOP_AFTER_STAGE="${STOP_AFTER_STAGE}" DOOR_MOTION="${DOOR_MOTION}" \
         AUTO_OPEN_TASK="${AUTO_OPEN_TASK}" FULL_TERMINAL_STAGE="${FULL_TERMINAL_STAGE}" \
-        PULL_PANEL_CONTACT_BASELINE="${PULL_PANEL_CONTACT_BASELINE}" \
         python - "${debug_pending_root}" <<'PY'
 import json
 import os
@@ -436,7 +435,8 @@ if terminal_stage == os.environ["FULL_TERMINAL_STAGE"]:
     result_label = "strict_acceptance"
     seed_file = "accepted_seeds.txt"
 else:
-    metadata_paths = sorted(root.glob("logs/rank*-control/seed_*/metadata.json"))
+    result_file = "metadata.json" if os.environ["AUTO_OPEN_TASK"] == "door" else "summary.json"
+    metadata_paths = sorted(root.glob(f"logs/rank*-control/seed_*/{result_file}"))
     metadata = [json.loads(path.read_text(encoding="utf-8")) for path in metadata_paths]
     requested = int(os.environ["REQUESTED_DEBUG_EPISODES"])
     if len(metadata) != requested:
@@ -472,7 +472,6 @@ else:
             "requested_episodes": int(report["total_episodes"]),
             "door_motion": os.environ["DOOR_MOTION"],
             "task_kind": os.environ["AUTO_OPEN_TASK"],
-            "pull_panel_contact_baseline": os.environ["PULL_PANEL_CONTACT_BASELINE"],
             "requested_terminal_stage": terminal_stage,
             "result_label": result_label,
             "completed_requested_terminal": len(completed),

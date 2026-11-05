@@ -25,15 +25,6 @@ def _base_points():
     )
 
 
-def test_contact_baseline_defaults_to_front_minus_ten_cm_and_rejects_unknown():
-    assert PullStationConfig().panel_contact_baseline == "trunk_front_minus10"
-    assert PullStationConfig().shoulder_hinge_radius_m == (0.4, 0.6)
-    for mode in ("base_forward", "trunk_front", "trunk_front_minus10"):
-        assert PullStationConfig(panel_contact_baseline=mode).panel_contact_baseline == mode
-    with pytest.raises(ValueError, match="baseline"):
-        PullStationConfig(panel_contact_baseline="unknown")
-
-
 @pytest.mark.parametrize("mirror", [-1.0, 1.0])
 @pytest.mark.parametrize("radius", [0.5, 0.65])
 def test_shoulder_curve_uses_arcsin_rule_and_switches_to_constant_radius(mirror, radius):
@@ -259,8 +250,6 @@ def _clearance_fsm():
     fsm.terminal_stage = Stage.MOVE_TO_GAP_STATION
     fsm.pull_base_trajectory = BasePoseTrajectory(1, "cpu")
     fsm.pull_base_trajectory.length[:] = 1
-    fsm.pull_base_path_index = torch.ones(1, dtype=torch.int64)
-    fsm.pull_base_path_length = torch.full((1,), 2, dtype=torch.int64)
     fsm.stage = torch.tensor([int(Stage.MOVE_TO_GAP_STATION)])
     fsm.stage_steps = torch.ones(1, dtype=torch.int32)
     fsm.hinge_world = torch.zeros(1, 3)

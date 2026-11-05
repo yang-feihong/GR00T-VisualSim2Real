@@ -42,6 +42,8 @@ def panel_candidate_bank(
     desired, orientation = desired.double(), orientation.double()
     normal, tangent, jaw_local = normal.double(), tangent.double(), jaw_local.double()
     depth_local, hinge, root = depth_local.double(), hinge.double(), root.double()
+    # Only the contact line and height matter; no preferred horizontal point.
+    desired = desired - ((desired - hinge) * tangent).sum(-1, keepdim=True) * tangent
     aligned = align_vectors(_quat_rotate(orientation, depth_local), -normal, orientation)
     yaw = torch.linspace(-30.0, 30.0, PANEL_YAW_SAMPLES, device=desired.device, dtype=desired.dtype)
     quats = _quat_multiply(
@@ -84,8 +86,6 @@ def panel_candidate_bank(
         torch.arange(PANEL_RADIAL_STRATA, device=desired.device, dtype=desired.dtype) + 0.5
     ) / PANEL_RADIAL_STRATA
     radial = lower[..., None] + (upper - lower)[..., None] * fractions
-    anchor = torch.minimum(torch.maximum(ee_radius, lower), upper)
-    radial = torch.cat((anchor[..., None], radial), -1)
     height_samples = PANEL_HEIGHT_SAMPLES + round((height_upper_offset_m - 0.20) / 0.05)
     heights = torch.linspace(
         -0.20, height_upper_offset_m, height_samples, device=desired.device, dtype=desired.dtype
@@ -111,7 +111,7 @@ def panel_candidate_bank(
         )
     )
     parameters = torch.zeros_like(positions)
-    parameters[..., 0] = radial[..., None] - ee_radius[:, :, None, None]
+    parameters[..., 0] = (radial + tip_shift[..., None])[..., None]
     parameters[..., 1] = heights
     parameters[..., 2] = yaw[None, :, None, None]
 
@@ -126,11 +126,9 @@ def panel_candidate_bank(
         geometry_valid=flatten(valid),
         parameters=flatten(parameters),
     )
-    distance = torch.linalg.vector_norm(result["targets"] - desired[:, None], dim=-1)
-    # Integer micrometer ranks keep symmetric ties stable across scene origins.
-    distance = torch.round(distance * 1.0e6)
+    height_distance = torch.round(result["parameters"][..., 1].abs() * 1.0e6)
     order = result["parameters"][..., 2].abs().argsort(dim=-1, stable=True)
-    order = order.gather(1, distance.gather(1, order).argsort(dim=-1, stable=True))
+    order = order.gather(1, height_distance.gather(1, order).argsort(dim=-1, stable=True))
     for name, value in result.items():
         index = order if value.ndim == 2 else order[..., None].expand_as(value)
         result[name] = value.gather(1, index)

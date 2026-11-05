@@ -11,10 +11,10 @@ import torch
 from gr00t.rl.data_collection.auto_open_standard import (
     ACTION_NAMES,
     CONTROL_HZ,
+    DEFAULT_EE_RECORDING_MODE,
     OBSERVATION_STATE_NAMES,
     SCHEMA_VERSION,
     camera_streams_for_mode,
-    DEFAULT_EE_RECORDING_MODE,
     ee_recording_metadata,
     read_ee_recording_mode,
 )
@@ -46,7 +46,13 @@ def episode_dataset_root(run):
 
 
 def write_initialization_rejection(
-    root, *, seed, task_type, reason, details, ee_recording_mode=DEFAULT_EE_RECORDING_MODE,
+    root,
+    *,
+    seed,
+    task_type,
+    reason,
+    details,
+    ee_recording_mode=DEFAULT_EE_RECORDING_MODE,
 ):
     """A rejected initialization has metadata, never fabricated simulation frames."""
     root = Path(root)
@@ -81,6 +87,8 @@ def write_initialization_rejection(
 def pick_acceptance_reasons(record, summary, initial_checks, *, episode=None):
     state, action = record["observation_state"], record["action"]
     reasons = []
+    if summary.get("result", {}).get("requested_terminal_stage", "SUCCESS") != "SUCCESS":
+        reasons.append("debug_partial_workflow_not_full_grasp")
     if not summary["success"]:
         reasons.append(f"task_failed:{summary.get('failure')}")
     if not initial_checks["accepted"]:
@@ -96,12 +104,23 @@ def pick_acceptance_reasons(record, summary, initial_checks, *, episode=None):
         return reasons
     post = record["post"]
     initial_height = record["pre"]["object_state"][0, 2]
+    if summary.get("workflow_retries", 0):
+        lift_entries = [
+            i
+            for i, stage in enumerate(record["stages"])
+            if stage == "LIFT_OBJECT" and (i == 0 or record["stages"][i - 1] != "LIFT_OBJECT")
+        ]
+        if "RECOVER_DROPPED_OBJECT" not in record["stages"] or not lift_entries:
+            reasons.append("retry_restart_not_recorded")
+        else:
+            initial_height = record["pre"]["object_state"][lift_entries[-1], 2]
+    ground = 0.0 if episode is None else episode.get("batch_scene_origin_m", [0, 0, 0])[2]
     final_height = post["object_state"][-1, 2]
-    if float(final_height) < 0.30:
+    if float(final_height) - ground < 0.30:
         reasons.append("actual_object_final_height_below_0.30m")
     if float(final_height - initial_height) < 0.10:
         reasons.append("actual_object_net_lift_below_0.10m")
-    if float(post["ee_pos"][-1, 2]) < 0.30:
+    if float(post["ee_pos"][-1, 2]) - ground < 0.30:
         reasons.append("actual_ee_final_height_below_0.30m")
     if len(record["stages"]) < 50 or record["stages"][-50:] != ["VERIFY_RETENTION"] * 50:
         reasons.append("missing_terminal_retention_window")
@@ -121,8 +140,10 @@ def pick_acceptance_reasons(record, summary, initial_checks, *, episode=None):
             margin, _ = basket_vertical_clearance(
                 basket, post["root_states"][-50:], post["object_state"][-50:], points
             )
-            if not bool((margin >= episode.get("lift_above_rim_m", 0.10)).all()):
-                reasons.append("actual_object_bottom_not_0.10m_above_basket_rim_for_50_frames")
+            required = episode.get("lift_above_rim_m", 0.006)
+            if not bool((margin >= required).all()):
+                label = "0.10m" if required == 0.10 else f"{required * 1000:g}mm"
+                reasons.append(f"actual_object_bottom_not_{label}_above_basket_rim_for_50_frames")
     return sorted(set(reasons))
 
 

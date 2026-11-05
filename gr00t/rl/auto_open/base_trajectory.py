@@ -52,9 +52,11 @@ def _rotate_xy(offset, yaw):
 def frame_traversal_waypoints(
     start, frame_xy, forward, finish, *, body_anchor_xy=None, frame_half_width=None,
 ):
-    """Align using trunk or shoulder depth, then cross along the frame centerline."""
+    """Align and cross on the parallel line selected by the endpoint's lateral offset."""
+    lateral = torch.stack((-forward[:, 1], forward[:, 0]), -1)
+    line_offset = ((finish[:, :2] - frame_xy) * lateral).sum(-1)
     depth = ((frame_xy - start[:, :2]) * forward).sum(-1)
-    alignment_xy = frame_xy - depth[:, None] * forward
+    alignment_xy = frame_xy + line_offset[:, None] * lateral - depth[:, None] * forward
     heading = torch.atan2(forward[:, 1], forward[:, 0])
     if body_anchor_xy is not None:
         initial_offset = _rotate_xy(body_anchor_xy, start[:, 2])
@@ -71,7 +73,6 @@ def frame_traversal_waypoints(
         dim=1,
     )
     if body_anchor_xy is not None and frame_half_width is not None:
-        lateral = torch.stack((-forward[:, 1], forward[:, 0]), -1)
         shoulder_start = start[:, :2] + initial_offset
         shoulder_end = alignment_xy + aligned_offset
         start_side = ((shoulder_start - frame_xy) * lateral).sum(-1)

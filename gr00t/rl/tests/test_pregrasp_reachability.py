@@ -9,8 +9,9 @@ from gr00t.rl.auto_open.geometry import _quat_axis_angle_np, _quat_mul_np
 from gr00t.rl.auto_open.pregrasp_reachability import (
     PREGRASP_SAMPLE_POSITION_STEP_M,
     PREGRASP_SAMPLE_ROTATION_STEP_RAD,
-    pregrasp_reachability_samples,
-    select_pregrasp_candidate_from_errors,
+)
+from gr00t.rl.tests.auto_open_pregrasp_reference import (
+    pregrasp_reachability_samples, select_pregrasp_candidate_from_errors,
 )
 
 
@@ -77,7 +78,7 @@ def test_pose_family_covers_three_rigid_rotations_with_bounded_spacing(hinge_ang
             )
     np.testing.assert_allclose(
         sorted({s["press_branch_rad"] for s in labels if s["stage"] == "push_pull_door"}),
-        [np.deg2rad(37.5), (np.deg2rad(37.5) + 0.74) / 2, 0.74],
+        [np.deg2rad(31.5), (np.deg2rad(31.5) + 0.74) / 2, 0.74],
     )
 
 
@@ -137,6 +138,8 @@ def _gpu_pregrasp_case(fail_all=False):
         "grasp_q": quat,
         "selected_pitch": torch.zeros(2, dtype=torch.int64),
         "pitch_deg": torch.tensor([0.0, 5.0]),
+        "actual_pitch_deg": torch.tensor([[0.0, 5.0], [0.0, 5.0]]),
+        "pregrasp_pitch_increment_rad": torch.zeros(2),
         "nominal_q": quat,
         "nominal": position,
     }
@@ -151,11 +154,9 @@ def _gpu_pregrasp_case(fail_all=False):
         hinge_axis_sign=torch.tensor([-1.0, 1.0]),
         turn_gap_angle=torch.tensor([0.1, 0.2]),
         turn_gap_margin=torch.zeros(2),
-        turn_target_margin=torch.zeros(2),
         hinge_world=torch.zeros((2, 3)),
         arm_align_path=PaddedPathBank(2, 512, "cpu"),
         arm_align_desired_target_world=torch.zeros((2, 3)),
-        arm_align_target_valid=torch.zeros(2, dtype=torch.bool),
         stage_steps=torch.zeros(2, dtype=torch.int64),
         arm_stability=SimpleNamespace(clear=lambda rows: None),
         transition=lambda *args: None,
@@ -228,7 +229,6 @@ def test_no_reachable_pitch_fails_without_installing_best_effort_path():
     coordinator.plan_pregrasp(fsm, state, torch.tensor([0, 1]))
     assert failures == [(0, 47), (1, 47)]
     assert len(calls) == 1
-    assert not fsm.arm_align_target_valid.any()
     assert fsm.arm_align_path.length.sum() == 0
 
 
@@ -246,6 +246,7 @@ def test_pregrasp_controller_metadata_is_materialized_offline_only():
     for _ in range(2):
         controller = SimpleNamespace(
             pregrasp_pitch_deg=-1.0,
+            target_noise=SimpleNamespace(config=SimpleNamespace(pregrasp_pitch_increment_rad=0.0)),
             open_template={"tip_capture_center": np.zeros(3, dtype=np.float32)},
         )
         for name in names:

@@ -1,7 +1,7 @@
 """Asset-only planning uses the same deployed colliders as the scene adapter."""
 
-from types import SimpleNamespace
 import json
+from types import SimpleNamespace
 
 import pytest
 import torch

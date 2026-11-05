@@ -24,6 +24,9 @@ def _batched_ray(
     label_offsets: wp.array(dtype=wp.int64),
     labels: wp.array(dtype=wp.int32),
     hit_types: wp.array(dtype=wp.int64),
+    support_offsets: wp.array(dtype=wp.int64),
+    support_ids: wp.array(dtype=wp.int32),
+    hit_support_ids: wp.array(dtype=wp.int64),
 ):
     i = wp.tid()
     row = i // stride
@@ -38,10 +41,12 @@ def _batched_ray(
     normals[i] = wp.vec3(0.0, 0.0, 0.0)
     distances[i] = length
     hit_types[i] = wp.int64(5)
+    hit_support_ids[i] = wp.int64(-1)
     if query.result:
         hits[i] = origins[i] + query.t * wp.normalize(world_delta)
         normals[i] = wp.quat_rotate(rotation, query.normal)
         distances[i] = query.t
+        hit_support_ids[i] = wp.int64(support_ids[support_offsets[row] + wp.int64(query.face)])
         if label_offsets[row] >= 0:
             hit_types[i] = wp.int64(labels[label_offsets[row] + wp.int64(query.face)])
 
@@ -206,6 +211,23 @@ class BatchedSceneGeometry:
         self.label_offsets = torch.tensor(label_offsets, device=self.device, dtype=torch.long)[
             scene_indices.long()
         ].contiguous()
+        support_parts, support_offsets, unique_support = [], [], {}
+        support_count = 0
+        for geometry in geometries:
+            identity = geometry.mesh.id
+            if identity not in unique_support:
+                values = getattr(geometry, "support_ids", None)
+                if values is None:
+                    values = torch.zeros(geometry.faces.numel() // 3, device=self.device, dtype=torch.int32)
+                values = values.to(device=self.device, dtype=torch.int32).flatten()
+                if values.numel() != geometry.faces.numel() // 3:
+                    raise ValueError("Support instance IDs must match scene faces")
+                unique_support[identity] = support_count
+                support_parts.append(values)
+                support_count += len(values)
+            support_offsets.append(unique_support[identity])
+        self.face_support_ids = torch.cat(support_parts)
+        self.support_offsets = torch.tensor(support_offsets, device=self.device, dtype=torch.long)[scene_indices.long()].contiguous()
         self.origins = origins.float().contiguous()
         if orientations is None:
             self.orientations = self.origins.new_zeros(len(origins), 4)
@@ -221,6 +243,8 @@ class BatchedSceneGeometry:
         selected = object.__new__(type(self))
         selected.geometries, selected.device = self.geometries, self.device
         selected.mesh_ids = self.mesh_ids[rows].contiguous()
+        selected.face_support_ids = self.face_support_ids
+        selected.support_offsets = self.support_offsets[rows].contiguous()
         selected.face_labels = self.face_labels
         selected.label_offsets = self.label_offsets[rows].contiguous()
         selected.origins = self.origins[rows].contiguous()
@@ -255,9 +279,11 @@ class BatchedSceneGeometry:
         hits, normals = torch.empty_like(points), torch.empty_like(points)
         distances = torch.empty(len(points), device=self.device)
         hit_types = torch.empty(len(points), device=self.device, dtype=torch.long)
+        hit_support_ids = torch.empty_like(hit_types)
         inputs = self._inputs(shape)
         if not len(points):
             self.last_hit_types = hit_types.reshape(shape)
+            self.last_hit_support_ids = hit_support_ids.reshape(shape)
             return hits.reshape(*shape, 3), normals.reshape(*shape, 3), distances.reshape(shape)
         self._launch(
             _batched_ray,
@@ -272,9 +298,13 @@ class BatchedSceneGeometry:
                 wp.from_torch(self.label_offsets),
                 wp.from_torch(self.face_labels),
                 wp.from_torch(hit_types),
+                wp.from_torch(self.support_offsets),
+                wp.from_torch(self.face_support_ids),
+                wp.from_torch(hit_support_ids),
             ],
         )
         self.last_hit_types = hit_types.reshape(shape)
+        self.last_hit_support_ids = hit_support_ids.reshape(shape)
         return hits.reshape(*shape, 3), normals.reshape(*shape, 3), distances.reshape(shape)
 
     def visible(self, origins, targets, tolerance_m=0.01):
@@ -400,6 +430,7 @@ class BatchedCompositeGeometry:
     def rays(self, origins, targets):
         hit, normal, distance = self.components[0].rays(origins, targets)
         labels = self.components[0].last_hit_types
+        support_ids = self.components[0].last_hit_support_ids
         for part in self.components[1:]:
             other_hit, other_normal, other_distance = part.rays(origins, targets)
             closer = other_distance < distance
@@ -407,7 +438,9 @@ class BatchedCompositeGeometry:
             normal = torch.where(closer[..., None], other_normal, normal)
             distance = torch.minimum(distance, other_distance)
             labels = torch.where(closer, part.last_hit_types, labels)
+            support_ids = torch.where(closer, part.last_hit_support_ids, support_ids)
         self.last_hit_types = labels
+        self.last_hit_support_ids = support_ids
         return hit, normal, distance
 
     def visible(self, origins, targets, tolerance_m=0.01):

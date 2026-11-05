@@ -10,10 +10,16 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 def test_rooms_reuse_standard_multi_asset_spawner_in_memory_stage():
     path = Path(__file__).resolve().parents[1] / "pick/environment.py"
     tree = ast.parse(path.read_text())
-    cls = next(node for node in tree.body if isinstance(node, ast.ClassDef)
-               and node.name == "PickEnvironment")
-    setup = next(node for node in cls.body if isinstance(node, ast.FunctionDef)
-                 and node.name == "_setup_scene")
+    cls = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PickEnvironment"
+    )
+    setup = next(
+        node
+        for node in cls.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_setup_scene"
+    )
     source = ast.unparse(setup)
     assert "MultiUsdFileCfg" in source
     assert "scenes.func('/World/envs/env_.*/VlnverseScene', scenes)" in source
@@ -53,27 +59,39 @@ def test_direct_room_references_match_template_copies_including_physics_and_tran
 def test_only_pick_opts_into_independent_environment_copies():
     root = Path(__file__).resolve().parents[1]
     base = ast.parse(
-        (root / "third_party/visual_wholebody_lowlevel/legged_gym/envs/base/legged_robot.py")
-        .read_text()
+        (
+            root / "third_party/visual_wholebody_lowlevel/legged_gym/envs/base/legged_robot.py"
+        ).read_text()
     )
     pick = ast.parse((root / "pick/environment.py").read_text())
     for tree, class_name, expected in (
         (base, "LeggedRobotIsaacLab", False),
         (pick, "PickEnvironment", True),
     ):
-        cls = next(node for node in tree.body if isinstance(node, ast.ClassDef)
-                   and node.name == class_name)
-        assignment = next(node for node in cls.body if isinstance(node, ast.Assign)
-                          and any(isinstance(target, ast.Name)
-                                  and target.id == "copy_environment_source"
-                                  for target in node.targets))
+        cls = next(
+            node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == class_name
+        )
+        assignment = next(
+            node
+            for node in cls.body
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "copy_environment_source"
+                for target in node.targets
+            )
+        )
         assert ast.literal_eval(assignment.value) is expected
-    clone_calls = [node for node in ast.walk(base) if isinstance(node, ast.Call)
-                   and isinstance(node.func, ast.Attribute)
-                   and node.func.attr == "clone_environments"]
+    clone_calls = [
+        node
+        for node in ast.walk(base)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "clone_environments"
+    ]
     assert len(clone_calls) == 1
-    copy_arg = next(keyword.value for keyword in clone_calls[0].keywords
-                    if keyword.arg == "copy_from_source")
+    copy_arg = next(
+        keyword.value for keyword in clone_calls[0].keywords if keyword.arg == "copy_from_source"
+    )
     assert ast.unparse(copy_arg) == "self.copy_environment_source"
 
 
@@ -110,8 +128,9 @@ def test_usd_source_inheritance_overrides_a_different_environment_asset_referenc
 
 def test_independent_environments_keep_real_asset_meshes_after_template_copy():
     asset_root = Path(__file__).resolve().parents[1] / "data/pick_assets"
-    paths = [asset_root / name / "object.usda" for name in
-             ("014_lemon", "gso_Android_Figure_Orange")]
+    paths = [
+        asset_root / name / "object.usda" for name in ("014_lemon", "gso_Android_Figure_Orange")
+    ]
     if not all(path.is_file() for path in paths):
         pytest.skip("downloaded heterogeneous target assets unavailable")
 

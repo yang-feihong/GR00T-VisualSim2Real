@@ -17,15 +17,18 @@ def test_stationary_spawn_condition_counts_in_recorded_scene(tmp_path):
     from gr00t.rl.simulator.isaacsim.vlnverse_scene import discover_vlnverse_scenes
 
     episode = json.loads(Path(os.environ["PICK_SPAWN_PROBE_EPISODE"]).read_text())
-    record = discover_vlnverse_scenes(Path(episode["scene_usd_path"]).parents[1],
-                                    scene_ids=[episode["scene_id"]])[0]
+    record = discover_vlnverse_scenes(
+        Path(episode["scene_usd_path"]).parents[1], scene_ids=[episode["scene_id"]]
+    )[0]
     geometry = PreparationSceneCache().get(record, Path(episode["geometry_cache_root"]))
     seeds = torch.tensor([1700, 1701, 1702, 1703], device="cuda")
     draws = episode_uniform(seeds, 0x4241534B, 4096, 3)
     report = {"scene_id": record.scene_id, "physics_simulated": False, "cases": {}}
     for radius in (0.75, 0.55, 0.40):
         try:
-            occupancy = Occupancy(record, geometry.device, PickRandomizationConfig(spawn_clearance_m=radius))
+            occupancy = Occupancy(
+                record, geometry.device, PickRandomizationConfig(spawn_clearance_m=radius)
+            )
         except NoSafeRobotSpawn:
             report["cases"][str(radius)] = {"occupancy_cells": 0}
             continue
@@ -34,8 +37,9 @@ def test_stationary_spawn_condition_counts_in_recorded_scene(tmp_path):
         roots = xy.new_zeros(*xy.shape[:2], 13)
         roots[..., :2], roots[..., 2] = xy, 0.55
         roots[..., 3], roots[..., 6] = (yaw / 2).cos(), (yaw / 2).sin()
-        local = xy.new_tensor([[0, 0, 0.8], [-0.3, -0.2, 0.8], [-0.3, 0.2, 0.8],
-                              [0.4, -0.2, 0.8], [0.4, 0.2, 0.8]])
+        local = xy.new_tensor(
+            [[0, 0, 0.8], [-0.3, -0.2, 0.8], [-0.3, 0.2, 0.8], [0.4, -0.2, 0.8], [0.4, 0.2, 0.8]]
+        )
         overhead = roots[..., None, :3] + _quat_rotate(roots[..., None, 3:7], local)
         ceiling = overhead.clone()
         ceiling[..., 2] += 0.55
@@ -47,7 +51,8 @@ def test_stationary_spawn_condition_counts_in_recorded_scene(tmp_path):
         ground = (hit[..., 2].abs() < 0.025) & (normal[..., 2].abs() > 0.97)
         report["cases"][str(radius)] = {
             "occupancy_cells": len(occupancy.positions),
-            "ground_counts": ground.sum(-1).tolist(), "overhead_counts": upper.sum(-1).tolist(),
+            "ground_counts": ground.sum(-1).tolist(),
+            "overhead_counts": upper.sum(-1).tolist(),
             "valid_counts": (ground & upper).sum(-1).tolist(),
             "ground_z_range": [hit[..., 2].min().item(), hit[..., 2].max().item()],
         }

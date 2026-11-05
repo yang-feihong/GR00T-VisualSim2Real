@@ -160,7 +160,6 @@ def apply_pregrasp_metadata(self, candidate):
     end_position = np.asarray(candidate["end_position"], dtype=np.float32)
     self.pregrasp_pitch_deg = float(candidate["pitch_deg"])
     self.grasp_orientation_quat = orientation.copy()
-    self.reachable_grasp_orientation_quat = orientation.copy()
     self.grasp_ee_offset_world = _quat_rotate_np(
         orientation, self.open_template["tip_capture_center"]
     )

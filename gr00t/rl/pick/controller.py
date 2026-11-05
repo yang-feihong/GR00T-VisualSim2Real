@@ -36,12 +36,6 @@ class PickController(StageExecutionMixin):
     ):
         self.env, self.episode, self.geometry = env, episode, geometry
         self.object_support_points = object_support_points
-        if episode.get("support_type") == "floor":
-            from gr00t.rl.pick.measured_station import MeasuredLowReachPlanner
-
-            self.measured_reach = MeasuredLowReachPlanner(
-                episode, getattr(env, "pick_policy_checkpoint_sha256", None)
-            )
         self.device, self.num_envs = env.device, env.num_envs
         self.rows = torch.arange(self.num_envs, device=self.device)
         self.stage = torch.full(
@@ -51,7 +45,6 @@ class PickController(StageExecutionMixin):
         self.reason = None
         self.planning_diagnostics = {}
         self.grasp_retries = 0
-        self.tried_grasp_orientations = torch.empty(0, 4, device=self.device)
         self.target = torch.tensor(episode["object_position"], device=self.device)[None]
         self.arm_induced_pitch = torch.full(
             (self.num_envs,), env.arm_induced_pitch, device=self.device
@@ -88,7 +81,6 @@ class PickController(StageExecutionMixin):
             setattr(self, "base_arrival_" + name, torch.zeros(self.num_envs, device=self.device))
         self.through_min_base_height = torch.full((self.num_envs,), 0.18, device=self.device)
         self.reset_base_arrival(self.rows, APPROACH_ARRIVAL)
-        self.min_grip_force_n = float(getattr(env, "pick_min_grip_force_n", 0.3))
         self.min_lift_m = 0.10
         sensor = getattr(env, "contact_sensor", None)
         names = list(getattr(sensor, "body_names", []))
@@ -110,10 +102,6 @@ class PickController(StageExecutionMixin):
             self.limits = torch.tensor(
                 read_arm_joint_limits(ROBOT_URDF).copy(), device=self.device, dtype=torch.float32
             )
-        self.paths = None
-        self.grasp_object_relative = None
-        self.initial_grasp_orientation = None
-        self.initial_grasp_joint_reference = None
         state = env.get_control_state()
         self.initial_object_z = state["object_state"][:, 2].clone()
         self.hold_xy = state["root_states"][:, :2].clone()

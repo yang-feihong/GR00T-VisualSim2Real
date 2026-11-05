@@ -16,11 +16,19 @@ from gr00t.rl.auto_open.planning_ik import solve_candidate_ik
 from gr00t.rl.auto_open.tensor_stage_planning import (
     align_vectors,
     _quat_rotate,
-    panel_forward_anchor_distance,
     panel_handle_height_mask,
 )
 from gr00t.rl.envs.door.b2z1_reset_geometry import quaternion_xyzw_to_matrix
 from legged_gym.utils.ee_steady_inverse_gpu import batched_steady_ee_inverse_no_gravity
+
+
+def panel_forward_anchor_distance(root, hinge, panel_tangent, forward_offset):
+    """Project the actual base's yaw-forward point onto the panel hinge radius."""
+    w, x, y, z = root[:, 3:7].unbind(-1)
+    yaw = torch.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+    forward = torch.stack((yaw.cos(), yaw.sin()), -1)
+    relative = root[:, :2] + forward_offset * forward - hinge[:, :2]
+    return relative[:, 0] * panel_tangent[:, 0] + relative[:, 1] * panel_tangent[:, 1]
 
 
 def main():

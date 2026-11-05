@@ -10,7 +10,8 @@ import torch
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
-def test_episode_reset_does_not_command_a_stale_arm_or_gripper_pose(device):
+@pytest.mark.parametrize("task_type", ["pick_external", "pick_basket"])
+def test_episode_reset_does_not_command_a_stale_arm_or_gripper_pose(device, task_type):
     if device == "cuda" and not torch.cuda.is_available():
         pytest.skip("CUDA required")
     source = Path(__file__).parents[1] / "pick/environment.py"
@@ -34,6 +35,7 @@ def test_episode_reset_does_not_command_a_stale_arm_or_gripper_pose(device):
     ]
     episodes = [
         {
+            "task_type": task_type,
             "base_xy": [i, 0],
             "base_yaw": 0,
             "object_position": [i + 1, 0, 0.03],
@@ -83,7 +85,8 @@ def test_episode_reset_does_not_command_a_stale_arm_or_gripper_pose(device):
     assert env.teleop_arm_joint_control_mask.tolist() == [True, False, True]
     assert env.teleop_cartesian_transition_active.tolist() == [False, True, False]
     torch.testing.assert_close(
-        env.gripper_actuator_targets[rows], torch.full((2, 1), -math.pi / 3, device=device)
+        env.gripper_actuator_targets[rows],
+        torch.full((2, 1), 0.0, device=device),
     )
     assert env.gripper_actuator_targets[1].eq(0).all()
     first_target = env.teleop_arm_joint_limited_targets[rows] + (

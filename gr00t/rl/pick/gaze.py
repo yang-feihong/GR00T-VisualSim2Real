@@ -256,13 +256,6 @@ def natural_gaze_candidates(
     return p, q, template, expanded_roots, shoulder, rolls
 
 
-def wrist_route_length(endpoint_joints, initial_joints, next_joints):
-    """Finite joint travel, without wrapping through the wrist's physical stop."""
-    return (endpoint_joints[..., 5] - initial_joints[:, None, 5]).abs() + (
-        next_joints[:, None, 5] - endpoint_joints[..., 5]
-    ).abs()
-
-
 def _plan_approach_gaze_dense(
     roots,
     initial_joints,
@@ -275,8 +268,6 @@ def _plan_approach_gaze_dense(
     *,
     roll_step_deg=45,
     extra_joint_seeds=0,
-    next_grasp_joints=None,
-    next_grasp_mask=None,
     config=ApproachGazeConfig(),
     lengths=None,
     max_requests=65536,
@@ -388,12 +379,6 @@ def _plan_approach_gaze_dense(
     )
     rows = torch.arange(batch, device=roots.device)
     endpoint_joints = joints.reshape(batch, candidates, count, 6)[rows, :, lengths - 1]
-    route = None
-    if next_grasp_joints is not None:
-        route = wrist_route_length(endpoint_joints, initial_joints, next_grasp_joints)
-        cost += (
-            route if next_grasp_mask is None else torch.where(next_grasp_mask[:, None], route, 0)
-        )
     selected = torch.where(valid, cost, torch.inf).argmin(-1)
     return (
         p.reshape(batch, candidates, count, 3)[rows, selected],
@@ -404,7 +389,6 @@ def _plan_approach_gaze_dense(
             "selected_q2_offset_deg": torch.rad2deg(shoulder[selected]),
             "selected_optical_roll_offset_deg": torch.rad2deg(rolls[selected]),
             "predicted_gaze_end_joints_rad": endpoint_joints[rows, selected],
-            "wrist_route_length_rad": route,
             "candidate_q2_offset_deg": torch.rad2deg(shoulder),
             "candidate_optical_roll_offset_deg": torch.rad2deg(rolls),
             "candidate_valid": valid,
@@ -507,8 +491,6 @@ def plan_approach_gaze_batch(
     *,
     roll_step_deg=45,
     extra_joint_seeds=0,
-    next_grasp_joints=None,
-    next_grasp_mask=None,
     config=ApproachGazeConfig(),
     lengths=None,
     max_requests=65536,
@@ -527,8 +509,6 @@ def plan_approach_gaze_batch(
             offsets,
             roll_step_deg=roll_step_deg,
             extra_joint_seeds=extra_joint_seeds,
-            next_grasp_joints=next_grasp_joints,
-            next_grasp_mask=next_grasp_mask,
             config=config,
             lengths=lengths,
             max_requests=max_requests,
@@ -596,11 +576,6 @@ def plan_approach_gaze_batch(
     cj, cc, ce, ca, cv, _, _, _ = evaluate(p, q, template, body, times, mask)
     cost = (shoulder.abs() + elbow.abs())[None] + 0.01 * rolls.abs()[None]
     cost = cost + ce.mean(-1).nan_to_num(posinf=100) * 10
-    if next_grasp_joints is not None:
-        route = wrist_route_length(cj[:, :, -1], initial_joints, next_grasp_joints)
-        cost += (
-            route if next_grasp_mask is None else torch.where(next_grasp_mask[:, None], route, 0)
-        )
     cost += (~cv).to(cost.dtype) * 1000
     choice = cost.topk(min(4, candidates), largest=False, sorted=True).indices
 
@@ -630,12 +605,6 @@ def plan_approach_gaze_batch(
     endpoint = joints[rows, :, lengths - 1]
     score = shoulder[choice].abs() + elbow[choice].abs() + 0.01 * rolls[choice].abs()
     score += error.masked_fill(~active, 0).sum(-1) / lengths[:, None] * 10
-    route = None
-    if next_grasp_joints is not None:
-        route = wrist_route_length(endpoint, initial_joints, next_grasp_joints)
-        score += (
-            route if next_grasp_mask is None else torch.where(next_grasp_mask[:, None], route, 0)
-        )
     selected = score.masked_fill(~valid, torch.inf).argmin(-1)
     original = choice[rows, selected]
     path, path_q = position[rows, selected], orientation[rows, selected]
@@ -651,7 +620,6 @@ def plan_approach_gaze_batch(
             "selected_q4_offset_deg": torch.rad2deg(elbow[original]),
             "selected_optical_roll_offset_deg": torch.rad2deg(rolls[original]),
             "predicted_gaze_end_joints_rad": endpoint[rows, selected],
-            "wrist_route_length_rad": route,
             "candidate_q2_offset_deg": torch.rad2deg(shoulder),
             "candidate_optical_roll_offset_deg": torch.rad2deg(rolls),
             "candidate_valid": dense_valid,
@@ -683,15 +651,3 @@ def plan_approach_gaze_batch(
             .amin(-1),
         },
     )
-
-
-def plan_approach_gaze(*args, **kwargs):
-    """Legacy scene-scoped diagnostic adapter; planning uses the shared batch implementation."""
-    position, orientation, diagnostics = plan_approach_gaze_batch(*args, **kwargs)
-    diagnostics = {
-        key: value.detach().cpu().tolist() if isinstance(value, torch.Tensor) else value
-        for key, value in diagnostics.items()
-    }
-    diagnostics["valid"] = all(diagnostics["valid"])
-    diagnostics["samples"] = position.shape[1]
-    return position, orientation, diagnostics

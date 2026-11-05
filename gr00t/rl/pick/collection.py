@@ -3,9 +3,10 @@
 import torch
 
 from gr00t.rl.data_collection.auto_open_standard import (
-    DEFAULT_EE_RECORDING_MODE, dataset_tool_rotation, validate_ee_recording_mode,
+    DEFAULT_EE_RECORDING_MODE,
+    dataset_tool_rotation,
+    validate_ee_recording_mode,
 )
-
 from gr00t.rl.envs.door.b2z1_reset_geometry import (
     b2z1_gripper_pose_and_jacobian,
     quaternion_xyzw_to_matrix,
@@ -20,6 +21,7 @@ class InitializationDebugRecorder:
 
         self.manager = runner.rgb_camera_manager
         self.seeds, self.output = tuple(seeds), output
+        self.task_kind = task_kind
         self.names = tuple(camera_streams_for_mode("six", task_kind=task_kind))
         self.encoders = {}
         self.frames = []
@@ -31,6 +33,7 @@ class InitializationDebugRecorder:
             StreamingVideoEncoder,
             compose_six_camera_mosaic,
         )
+        from gr00t.rl.pick.cameras import diagnostic_view_label
 
         images = self.manager.render_images_batch(
             list(range(len(self.seeds))), rig_names=self.names
@@ -43,10 +46,18 @@ class InitializationDebugRecorder:
                 )
             self.encoders[row].append(
                 compose_six_camera_mosaic(
-                    (f"INIT {cohort}:{step} {name}", images[row][name][0]) for name in self.names
+                    (
+                        (
+                            f"INIT {cohort}:{step} {diagnostic_view_label(name, self.task_kind)}",
+                            images[row][name][0],
+                        )
+                        for name in self.names
+                    ),
+                    seed=seed,
+                    frame_index=len(self.frames),
                 )
             )
-        self.frames.append({"cohort": cohort, "cohort_step": step})
+        self.frames.append({"frame_index": len(self.frames), "cohort": cohort, "cohort_step": step})
 
     def close(self):
         import json
@@ -159,7 +170,13 @@ class PickEpisodeCollector:
     )
 
     DEBUG_POST_KEYS = (
+        "workflow_retry_index",
+        "closing_gap_m",
+        "closing_lateral_offset_m",
+        "axial_phase",
         "ee_intended_goal_world",
+        "ee_published_goal_world",
+        "ee_tracking_offset_world",
         "ee_command_height_offset_m",
         "lowlevel_policy_observation",
         "lowlevel_policy_action",
@@ -287,11 +304,9 @@ class PickEpisodeCollector:
             return values[:count, env_id].clone(memory_format=torch.contiguous_format)
 
         if torch.is_tensor(self.stages[0]):
-            from gr00t.rl.pick.stages import BasketStage
+            from gr00t.rl.pick.stages import PickStage
 
-            stages = [
-                BasketStage(value).name for value in packed["stages"][:count, env_id].tolist()
-            ]
+            stages = [PickStage(value).name for value in packed["stages"][:count, env_id].tolist()]
         else:
             stages = self.stages[:count]
         return {

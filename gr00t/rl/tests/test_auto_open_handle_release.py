@@ -7,6 +7,7 @@ import torch
 
 from gr00t.rl.auto_open.motion_targets import PaddedPathBank
 from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
+from gr00t.rl.auto_open.control import release_handle_target_gpu
 
 
 @pytest.fixture(params=['cpu', 'cuda'])
@@ -14,6 +15,23 @@ def device(request):
     if request.param == 'cuda' and not torch.cuda.is_available():
         pytest.skip('CUDA unavailable')
     return torch.device(request.param)
+
+
+def test_release_height_sign_follows_hinge_side_for_push_pull_and_rotated_doors(device):
+    forward = torch.tensor([[-1., 0.], [-1., 0.], [1., 0.], [1., 0.], [0., 1.], [0., -1.]], device=device)
+    left = torch.stack((-forward[:, 1], forward[:, 0]), -1)
+    sign = torch.tensor([1., -1., 1., -1., 1., -1.], device=device)
+    frame = torch.tensor([[2., 3.]], device=device).expand(6, -1)
+    hinge = frame + sign[:, None] * .5 * left
+    current = torch.tensor([[4., 5., .7]], device=device).expand(6, -1)
+    height = torch.full((6,), .9, device=device)
+    offset = torch.tensor([.01, .01, .02, .02, 0., 0.], device=device)
+    target = release_handle_target_gpu(current, height, hinge, frame, forward, offset)
+    torch.testing.assert_close(target[:, 2], height + sign * offset)
+    torch.testing.assert_close(target[:, :2], current[:, :2])
+    order = torch.tensor([3, 0, 5], device=device)
+    sparse = release_handle_target_gpu(current[order], height[order], hinge[order], frame[order], forward[order], offset[order])
+    torch.testing.assert_close(target[order], sparse, atol=0, rtol=0)
 
 
 def test_grasp_entry_snapshots_actual_world_height_for_selected_envs(device):

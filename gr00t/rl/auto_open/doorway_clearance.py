@@ -1,10 +1,34 @@
-"""Door/centered-quadruped projection clearance, shared by push and pull."""
+"""Door/quadruped projection clearance for the selected traversal line."""
 
 import math
 
 import torch
 
 THROUGH_PROJECTION_CLEARANCE_M = 0.10
+
+
+def constrain_traversal_line(target_xy, frame_xy, forward, half_width, robot_y_bounds):
+    """Limit lateral translation to the centered robot envelope's available frame space."""
+    lateral = torch.stack((-forward[:, 1], forward[:, 0]), -1)
+    requested = ((target_xy - frame_xy) * lateral).sum(-1)
+    room = torch.minimum(
+        half_width + robot_y_bounds[:, 0], half_width - robot_y_bounds[:, 1]
+    ).clamp_min(0.0)
+    effective = requested.clamp(-room, room)
+    return target_xy + (effective - requested)[:, None] * lateral, effective
+
+
+def shared_passage_targets(panel_xy, through_xy, frame_xy, forward, half_width,
+                           robot_y_bounds, requested_offset):
+    """Apply one frame-limited lateral line to push station and traversal targets."""
+    lateral = torch.stack((-forward[:, 1], forward[:, 0]), -1)
+    through_xy, effective = constrain_traversal_line(
+        through_xy + requested_offset[:, None] * lateral,
+        frame_xy, forward, half_width, robot_y_bounds,
+    )
+    panel_offset = ((panel_xy - frame_xy) * lateral).sum(-1)
+    panel_xy = panel_xy + (effective - panel_offset)[:, None] * lateral
+    return panel_xy, through_xy, effective
 
 
 class DoorwayProjection:
@@ -15,7 +39,8 @@ class DoorwayProjection:
         self.robot_upper = robot_upper
 
     @classmethod
-    def from_world(cls, corners, hinge, tangent, hinge_sign, center, forward, robot_y_bounds):
+    def from_world(cls, corners, hinge, tangent, hinge_sign, center, forward, robot_y_bounds,
+                   lateral_offset=None):
         relative = corners[..., :2] - hinge[:, None, :2]
         cosine = (relative * tangent[:, None, :2]).sum(-1)
         perpendicular = torch.stack((-relative[..., 1], relative[..., 0]), -1)
@@ -24,6 +49,8 @@ class DoorwayProjection:
         direction = (left * tangent[:, :2]).sum(-1)
         offset = ((center[:, :2] - hinge[:, :2]) * tangent[:, :2]).sum(-1)
         bounds = offset[:, None] + direction[:, None] * robot_y_bounds
+        if lateral_offset is not None:
+            bounds = bounds + (direction * lateral_offset)[:, None]
         return cls(cosine, sine, bounds.amin(-1), bounds.amax(-1))
 
     def gap(self, angle, rows):

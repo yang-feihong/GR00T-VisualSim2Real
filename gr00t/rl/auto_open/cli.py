@@ -4,10 +4,13 @@ import argparse
 import json
 from pathlib import Path
 
-from gr00t.rl.data_collection.auto_open_standard import DEFAULT_EE_RECORDING_MODE, EE_RECORDING_MODES
-
 from legged_gym.utils.helpers import build_common_arg_parser
 from legged_gym.utils.isaaclab_app import add_app_launcher_args
+
+from gr00t.rl.data_collection.auto_open_standard import (
+    DEFAULT_EE_RECORDING_MODE,
+    EE_RECORDING_MODES,
+)
 
 SCRIPT_ROOT = Path(__file__).resolve().parents[1]
 LOWLEVEL_ROOT = SCRIPT_ROOT / "third_party" / "visual_wholebody_lowlevel"
@@ -24,6 +27,7 @@ DEFAULT_ARM_RETRACT_POSE_LOCAL = (
 )
 DEFAULT_ARM_RETRACT_POSITION_NOISE_RADIUS_M = 0.01
 DEFAULT_ARM_RETRACT_ROTATION_NOISE_DEG = 1.0
+DEFAULT_RELEASE_HANDLE_HEIGHT_OFFSET_M = 0.01
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -49,6 +53,8 @@ def _parser() -> argparse.ArgumentParser:
         teleop_mode=True,
         mount_deg=90,
         clear_stage_on_close=True,
+        # Shared live/replay cameras: reduce single-sample direct-light flicker.
+        rtx_direct_lighting_spp=16,
     )
     parser.add_argument(
         "--batched_envs",
@@ -70,7 +76,7 @@ def _parser() -> argparse.ArgumentParser:
         metavar="NAME=MAX_ABS",
         help=(
             "Set one episode-scoped task-semantic target variation bound. "
-            "Repeat for independent variables; omitted variables remain zero."
+            "Repeat for independent variables; omitted variables retain their defaults. Set a bound to 0 to disable it."
         ),
     )
     parser.add_argument(
@@ -101,6 +107,11 @@ def _parser() -> argparse.ArgumentParser:
             "Per-entry independent absolute XYZ Euler randomization bound "
             "for STOW_ARM_AND_CLOSE_GRIPPER and STOW_ARM_AFTER_PUSH."
         ),
+    )
+    parser.add_argument(
+        "--release_handle_height_offset_m", type=float,
+        default=DEFAULT_RELEASE_HANDLE_HEIGHT_OFFSET_M,
+        help="Fixed release-height offset magnitude: H+offset for a left hinge, H-offset for a right hinge, viewed from the robot approach side.",
     )
     parser.add_argument("--output_dir", type=Path, required=True)
     parser.add_argument(
@@ -175,12 +186,6 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--max_steps", type=int, default=3000)
     parser.add_argument(
-        "--pull_panel_contact_baseline",
-        choices=("base_forward", "trunk_front", "trunk_front_minus10"),
-        default="trunk_front_minus10",
-        help="Pull-door tangent search center: base +20cm, trunk front, or front -10cm.",
-    )
-    parser.add_argument(
         "--pitch_probe_output",
         type=str,
         default=None,
@@ -189,6 +194,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--terminal_stage",
         choices=(
+            "SUCCESS",
+            "MOVE_TO_GRASP",
+            "GRASP_OBJECT",
             "PASS_THROUGH_DOORWAY",
             "STOW_ARM_AND_CLOSE_GRIPPER",
             "MOVE_TO_GAP_STATION",

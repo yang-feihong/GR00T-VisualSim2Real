@@ -1,7 +1,6 @@
 """GPU convex-support contact estimates for a hinged two-jaw gripper."""
 
 import math
-from functools import lru_cache
 from pathlib import Path
 
 import torch
@@ -41,26 +40,6 @@ def load_grasp_support(usd_path, device):
         else torch.as_tensor(np.load(faces_path), device=device, dtype=torch.long)
     )
     return grasp_support_from_hull(points, faces)
-
-
-@lru_cache(maxsize=128)
-def load_grasp_center(usd_path, device):
-    """Uniform-density convex-hull centroid, reduced on the planning device."""
-    import numpy as np
-
-    directory = Path(usd_path).parent
-    points = torch.as_tensor(
-        np.load(directory / "collision_support.npy"), device=device, dtype=torch.float64
-    )
-    faces = torch.as_tensor(
-        np.load(directory / "collision_faces.npy"), device=device, dtype=torch.long
-    )
-    a, b, c = points[faces].unbind(1)
-    volume6 = (a * torch.cross(b, c, dim=-1)).sum(-1)
-    total = volume6.sum()
-    if not bool(torch.isfinite(total)) or abs(float(total)) < 1e-12:
-        raise ValueError("Closed convex hull required for a grasp center of mass")
-    return ((volume6[:, None] * (a + b + c)).sum(0) / (4 * total)).float()
 
 
 def first_closing_contact(open_angle, gap):
@@ -312,46 +291,3 @@ def convex_grasp_quality(
         ).squeeze(2)
         for key, value in values.items()
     }
-
-
-def main():
-    import argparse
-    import json
-    from pathlib import Path
-
-    import numpy as np
-
-    from gr00t.rl.pick.planning import grasp_approach_origin, grasp_pose_bank
-
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--run", type=Path, required=True)
-    parser.add_argument("--frame", type=int, default=-1)
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
-    episode = json.loads((args.run / "episode.json").read_text())
-    state = torch.load(args.run / "trajectory.pt", weights_only=False)[args.frame]
-    target = state["object_state"][:, :3].cuda()
-    root = state["root_states"].cuda()
-    heading = torch.atan2(target[:, 1] - root[:, 1], target[:, 0] - root[:, 0])
-    _, orientations, _ = grasp_pose_bank(
-        target, heading, episode["asset"]["size_m"], grasp_approach_origin(root)
-    )
-    path = Path(episode["asset"]["usd_path"]).with_name("collision_support.npy")
-    points = torch.tensor(np.load(path), device=target.device)
-    quality = convex_grasp_quality(orientations, state["object_state"][:, 3:7].cuda(), points)
-    report = {key: value.cpu().tolist() for key, value in quality.items()}
-    report["source_run"] = str(args.run)
-    report["source_frame"] = args.frame
-    report["support_vertex_count"] = len(points)
-    feasible = quality["pocket_fit"] & (quality["antipodal_margin"] >= 0)
-    report["feasible"] = feasible.cpu().tolist()
-    report["pocket_geometry"] = {
-        key: float(value) for key, value in gripper_pocket_geometry(str(target.device)).items()
-    }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2) + "\n")
-    print(json.dumps({"output": str(args.output), "feasible_count": int(feasible.sum())}))
-
-
-if __name__ == "__main__":
-    main()

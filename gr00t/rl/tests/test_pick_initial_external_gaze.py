@@ -6,13 +6,13 @@ import torch
 
 from gr00t.rl.pick import tensor_planning
 from gr00t.rl.pick.controller import PickStage
-from gr00t.rl.pick.gaze import plan_approach_gaze
+from gr00t.rl.pick.gaze import plan_approach_gaze_batch
 from gr00t.rl.pick.tensor_fsm import TensorPickFSM
 from gr00t.rl.pick.tensor_planning import TensorPickPlanningCoordinator
 from gr00t.rl.tests.test_pick_tensor_fsm import batch
 
 
-def test_deferred_gaze_pools_optional_wrist_routes_and_preserves_rejected_rows(monkeypatch):
+def test_deferred_gaze_batches_current_paths_and_preserves_rejected_rows(monkeypatch):
     env, controllers, state = batch(monkeypatch, count=4, defer_approach_gaze=True)
     assert all(c.arm_path.length.tolist() == [1] for c in controllers)
     assert all("approach_gaze" not in c.planning_diagnostics for c in controllers)
@@ -21,9 +21,6 @@ def test_deferred_gaze_pools_optional_wrist_routes_and_preserves_rejected_rows(m
         roots[..., 0] = row
         controllers[row].approach_root_path = roots
         controllers[row].approach_path_length = torch.tensor([length])
-        controllers[row].initial_grasp_joint_reference = (
-            torch.full((1, 6), float(row)) if row in (0, 2) else None
-        )
     del controllers[3].approach_root_path
     del controllers[3].approach_random_offsets
     fsm = TensorPickFSM(env, controllers)
@@ -39,10 +36,6 @@ def test_deferred_gaze_pools_optional_wrist_routes_and_preserves_rejected_rows(m
         for row in range(len(roots)):
             # Last-pose padding retains the actual scene's frame, including quaternion.
             torch.testing.assert_close(roots[row, -1], roots[row, lengths[row] - 1])
-        reference = kwargs["next_grasp_joints"]
-        if reference is not None:
-            mask = kwargs["next_grasp_mask"]
-            torch.testing.assert_close(reference[mask, 0], geometry[mask].float())
         valid = geometry != 2
         return (
             roots[..., :3] + 0.1,
@@ -89,11 +82,17 @@ def test_deferred_gaze_pools_optional_wrist_routes_and_preserves_rejected_rows(m
 
 def test_shared_initial_gaze_matches_single_scene_planner_and_no_retiming(monkeypatch):
     env, controllers, state = batch(monkeypatch, count=2, defer_approach_gaze=True)
+    state["root_states"][:, 0] = -1.0
+    for controller in controllers:
+        controller.episode["base_xy"] = [-1.0, 0.0]
+    fsm = TensorPickFSM(env, controllers)
+    planner = TensorPickPlanningCoordinator(controllers)
+    planner.install_initial_external_stations(fsm, state)
     # Different physical paths, but padding must not change either scene's timing.
     controllers[1].approach_root_path = controllers[1].approach_root_path[:, :2]
     controllers[1].approach_path_length = torch.tensor([2])
     expected = [
-        plan_approach_gaze(
+        plan_approach_gaze_batch(
             c.approach_root_path,
             c.initial_joints,
             c.target,
@@ -105,8 +104,6 @@ def test_shared_initial_gaze_matches_single_scene_planner_and_no_retiming(monkey
         )
         for c in controllers
     ]
-    fsm = TensorPickFSM(env, controllers)
-    planner = TensorPickPlanningCoordinator(controllers)
     planner.carry_geometry = SimpleNamespace(select=lambda rows: None)
     planner.install_initial_external_gaze(fsm)
     for row, (p, q, diagnostics) in enumerate(expected):

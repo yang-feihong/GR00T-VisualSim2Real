@@ -16,8 +16,6 @@ def sample_layouts(
     counts=None,
     gaps=None,
     return_tensors=False,
-    proposal_filter=None,
-    target_asset_indices=None,
     randomization_seeds=None,
 ):
     from gr00t.rl.pick.basket import NoValidBasketLayout
@@ -31,10 +29,7 @@ def sample_layouts(
     width = config.max_objects
     from gr00t.rl.auto_open.tensor_random import episode_uniform
 
-    targets = [None] * len(seeds) if target_asset_indices is None else target_asset_indices
-    if len(targets) != len(seeds):
-        raise ValueError("Layout target identities must match seeds")
-    for assets, count, target in zip(asset_rows, counts, targets, strict=True):
+    for assets, count in zip(asset_rows, counts, strict=True):
         maximum = min(config.max_objects, len(assets))
         if not assets or len({a["name"] for a in assets}) != len(assets):
             raise ValueError("Basket asset categories must be nonempty and unique")
@@ -42,8 +37,6 @@ def sample_layouts(
             raise ValueError("Invalid basket object count range")
         if count is not None and not config.min_objects <= count <= maximum:
             raise ValueError("Requested basket object count outside configured range")
-        if target is not None and (count != len(assets) or not 0 <= target < len(assets)):
-            raise ValueError("Fixed targets require all supplied assets and a valid asset index")
     device = basket.boxes.device
     if randomization_seeds is None:
         seed_tensor = torch.tensor(seeds, device=device, dtype=torch.int64)
@@ -119,32 +112,6 @@ def sample_layouts(
     valid = (supported | ~mask[:, None]).all(-1)
     valid &= (separation | diagonal | irrelevant[:, None]).all(dim=(-1, -2))
     target = (selection[:, 1] * counts_gpu).long()
-    if target_asset_indices is not None:
-        requested_targets = chosen.new_tensor(target_asset_indices)
-        if requested_targets.shape != (len(seeds),):
-            raise ValueError("Layout target identities must match the seed batch")
-        matches = (chosen == requested_targets[:, None]) & mask
-        torch._assert_async(matches.any(-1).all(), "Required target asset omitted from layout")
-        target = matches.long().argmax(-1)
-    filter_report = None
-    if proposal_filter is not None:
-        preferred, filter_report = proposal_filter(
-            {
-                "valid": valid,
-                "target": target,
-                "xy": xy,
-                "height": height,
-                "yaw": yaw,
-                "sizes": sizes,
-                "chosen": chosen,
-                "mask": mask,
-                "rim_z": basket.rim_z,
-                "lift_margin": config.lift_above_rim_m,
-            }
-        )
-        preferred &= valid
-        preferred_count = preferred.sum(-1)
-        valid = torch.where(preferred.any(-1)[:, None], preferred, valid)
     valid_count = valid.sum(-1)
     rank = (selection[:, 0] * valid_count).long()
     selected = (valid.cumsum(-1) > rank[:, None]).long().argmax(-1)
@@ -165,46 +132,6 @@ def sample_layouts(
             "rim": basket.rim_z,
             "boxes": basket.boxes,
             "randomization_seeds": seed_tensor,
-            **(
-                {}
-                if filter_report is None
-                else {
-                    "reachability_count": preferred_count,
-                    "reachability_evaluated": filter_report["evaluated"].sum(-1),
-                    "joint_queries": filter_report.get(
-                        "joint_queries_evaluated", filter_report["evaluated"].sum(-1)
-                    ),
-                    "selected_orientation": filter_report["orientation_local_wxyz"][
-                        owner, selected
-                    ],
-                    **(
-                        {
-                            "intrinsic_contact_counts": filter_report["intrinsic_contact_counts"],
-                            "intrinsic_contact_work": filter_report["intrinsic_contact_work"],
-                        }
-                        if "intrinsic_contact_counts" in filter_report
-                        else {}
-                    ),
-                    **(
-                        {
-                            "full_path_layouts_evaluated": filter_report[
-                                "full_path_layouts_evaluated"
-                            ],
-                            "full_path_layouts_passed": filter_report["full_path_layouts_passed"],
-                        }
-                        if "full_path_layouts_evaluated" in filter_report
-                        else {}
-                    ),
-                    **{
-                        key: filter_report[key]
-                        for key in (
-                            "full_path_hint_layouts_evaluated",
-                            "full_path_hint_layouts_passed",
-                        )
-                        if key in filter_report
-                    },
-                }
-            ),
         }
     )
     results = []
@@ -245,33 +172,6 @@ def sample_layouts(
             "wall_gap_m": config.wall_gap_m if gaps is None else gaps[row][1],
             "layout_seed": host["randomization_seeds"][row],
         }
-        if filter_report is not None:
-            diagnostics.update(
-                {
-                    key: host[key][row]
-                    for key in ("full_path_hint_layouts_evaluated", "full_path_hint_layouts_passed")
-                    if key in host
-                }
-            )
-            diagnostics.update(
-                reachable_proposals=host["reachability_count"][row],
-                reachability_evaluated=host["reachability_evaluated"][row],
-                reachability_joint_queries=host["joint_queries"][row],
-                reachability_fallback=host["reachability_count"][row] == 0,
-                grasp_seed_orientation_local_wxyz=host["selected_orientation"][row],
-            )
-            if "intrinsic_contact_counts" in host:
-                diagnostics.update(
-                    intrinsic_contact_candidates=host["intrinsic_contact_counts"][row],
-                    intrinsic_contact_fallback=host["intrinsic_contact_counts"][row] == 0,
-                    intrinsic_contact_work=host["intrinsic_contact_work"],
-                )
-            if "full_path_layouts_evaluated" in host:
-                diagnostics.update(
-                    full_path_layouts_evaluated=host["full_path_layouts_evaluated"][row],
-                    full_path_layouts_passed=host["full_path_layouts_passed"][row],
-                    preflight_definition="nominal_flat_basket_original_meshes_current_height_plus_minus_1cm_physical_revalidation_required",
-                )
         results.append((descriptors, host["target"][row], diagnostics))
     if return_tensors:
         return results, {

@@ -9,11 +9,6 @@ from gr00t.rl.auto_open.panel_motion import (
     PullPanelConfig,
     hinge_speed_target,
     outside_comfort_workspace,
-    rotate_base_station,
-    base_move_clearance,
-    base_station_waypoints,
-    follow_station_rotation,
-    base_station_candidate_paths,
     fingertip_arc_position,
     panel_fingertip_reference,
     PUSH_TIP_MAX_ANGULAR_LEAD_RAD,
@@ -21,7 +16,6 @@ from gr00t.rl.auto_open.panel_motion import (
 from gr00t.rl.auto_open.tensor_fsm import (
     TensorDoorFSM,
     PullTensorHistory,
-    _pull_station_history_record,
 )
 from gr00t.rl.auto_open.motion_targets import PaddedPathBank
 from gr00t.rl.scripts.doorman_auto_open import Stage
@@ -91,7 +85,6 @@ def test_command_push_uses_four_degree_tip_limit_and_fixed_attitude(sign, hinge_
         torch.tensor([sign * (hinge_angle + PUSH_TIP_MAX_ANGULAR_LEAD_RAD)]),
     )
     fsm.q_closed = torch.zeros(1)
-    fsm.push_previous_finger_clearance = torch.zeros(1)
     fsm._base_hold_command = lambda state, rows, buffers=None: (torch.zeros(1, 3), None, None)
     fsm.arm_pose_target = lambda *args: None
     buffers = SimpleNamespace(base=torch.zeros(1, 3), gripper=torch.zeros(1, 1))
@@ -173,7 +166,6 @@ def test_pull_position_arc_holds_world_orientation_and_stops_at_workspace_bounda
         setattr(fsm, name, torch.zeros(1, dtype=torch.int32))
     fsm.push_goal_hinge_angle = torch.tensor([math.pi / 2])
     fsm.push_comfort_reach_radius = torch.tensor([0.7])
-    fsm.pull_move_start_hinge = torch.zeros(1)
     fsm.hinge_axis_sign, fsm.hinge_idx = torch.ones(1), 0
     fsm.hinge_world = torch.zeros(1, 3)
     fsm.pull_open_path = PaddedPathBank(1, 256, "cpu")
@@ -282,6 +274,8 @@ def test_workspace_boundary_requires_thirty_degree_opening_before_retraction():
     fsm.pull_panel_config = PullPanelConfig()
     fsm.terminal_stage = Stage.PASS_THROUGH_DOORWAY
     fsm.stage = torch.tensor([int(Stage.PRY_DOOR_OPEN)] * 2)
+    fsm.stage_visit = torch.zeros((2, max(Stage) + 1), dtype=torch.int32)
+    fsm.stage_visit[:, int(Stage.PRY_DOOR_OPEN)] = 1
     fsm.stage_steps = torch.zeros(2, dtype=torch.int32)
     fsm.hinge_idx = 0
     fsm.push_max_angular_speed = torch.full((2,), 0.5)
@@ -296,7 +290,6 @@ def test_workspace_boundary_requires_thirty_degree_opening_before_retraction():
     fsm.pull_open_path.length[:] = 181
     fsm.ee_command_world = torch.zeros(2, 3)
     fsm.pull_finished_for_reposition = torch.zeros(2, dtype=torch.bool)
-    fsm.pull_door_opened = torch.zeros(2, dtype=torch.bool)
     state = {
         "door_joint_position": torch.tensor([[0.2], [0.1]]),
         "door_joint_velocity": torch.full((2, 1), 0.1),
@@ -313,25 +306,6 @@ def test_workspace_boundary_requires_thirty_degree_opening_before_retraction():
     assert fsm.advance_pry_door_open(state).tolist() == []
     fsm.ee_command_world[:, 0] = 0.01
     assert fsm.advance_pry_door_open(state).tolist() == [0, 1]
-
-
-def test_small_progress_station_noise_stays_in_range_and_cannot_cancel_reposition():
-    limit = math.radians(5.0)
-    progress = torch.full((3,), math.radians(0.218))
-    noise = torch.tensor([-limit, 0.0, limit])
-    radius = torch.full((3,), 1.6)
-    angle, effective, feasible = follow_station_rotation(
-        progress, noise, radius, max_noise_rad=limit, inner_distance_m=0.05, inner_yaw_rad=0.05
-    )
-    assert feasible.all() and (effective.abs() <= limit + 1e-7).all()
-    assert (2.0 * radius * torch.sin(angle / 2.0) > 0.1).all()
-    assert (angle > 0.05).all()
-    ordinary = torch.full((3,), math.radians(20.0))
-    angle, effective, feasible = follow_station_rotation(
-        ordinary, noise, radius, max_noise_rad=limit, inner_distance_m=0.05, inner_yaw_rad=0.05
-    )
-    assert feasible.all() and torch.equal(effective, noise)
-    assert torch.equal(angle, ordinary + noise)
 
 
 def test_pull_insertion_accepts_stable_standoff_without_any_contact_input():
@@ -378,86 +352,6 @@ def test_cycle_draws_are_seed_and_visit_scoped():
     assert ((first >= 0.0) & (first < 1.0)).all()
 
 
-def test_follow_station_rotates_position_and_yaw_about_same_hinge():
-    root = torch.tensor([[2.0, 1.0, 0.5, 1.0, 0.0, 0.0, 0.0]])
-    xy, yaw = rotate_base_station(
-        root, torch.tensor([[1.0, 1.0, 0.0]]), torch.tensor([math.pi / 2])
-    )
-    torch.testing.assert_close(xy, torch.tensor([[1.0, 2.0]]))
-    torch.testing.assert_close(yaw, torch.tensor([math.pi / 2]))
-
-
-def test_station_sweep_rejects_crossing_wall_outside_frame():
-    body = torch.tensor([[x, y, 0.0] for x in (-0.1, 0.1) for y in (-0.1, 0.1)])
-    root = torch.tensor([[1.0, 2.0, 0.5, 1.0, 0.0, 0.0, 0.0]]).repeat(2, 1)
-    assert base_move_clearance(
-        root,
-        torch.tensor([[0.8, 2.0], [-0.2, 2.0]]),
-        torch.zeros(2),
-        body,
-        hinge=torch.zeros(2, 3),
-        normal=torch.tensor([[1.0, 0.0, 0.0]]).repeat(2, 1),
-        tangent=torch.tensor([[0.0, 1.0, 0.0]]).repeat(2, 1),
-        frame_edge=torch.ones(2),
-        wall_front=torch.full((2,), 0.01),
-        panel_center=torch.tensor([[0.0, 0.5, 1.0]]).repeat(2, 1),
-        panel_normal=torch.tensor([[1.0, 0.0, 0.0]]).repeat(2, 1),
-        panel_tangent=torch.tensor([[0.0, 1.0, 0.0]]).repeat(2, 1),
-        panel_width=torch.ones(2),
-        panel_half_thickness=torch.full((2,), 0.02),
-    ).tolist() == [True, False]
-
-
-def test_station_sweep_preserves_empty_space_between_separate_colliders():
-    part = torch.tensor(
-        [[x, y, z] for x in (-0.05, 0.05) for y in (-0.05, 0.05) for z in (0.0, 0.1)]
-    )
-    separate = torch.stack(
-        (part + torch.tensor([-0.3, 0.5, 0.0]), part + torch.tensor([0.3, 0.5, 0.0]))
-    )[None]
-    root = torch.tensor([[0.0, 0.0, 0.5, 1.0, 0.0, 0.0, 0.0]])
-    geometry = dict(
-        hinge=torch.zeros(1, 3),
-        normal=torch.tensor([[1.0, 0.0, 0.0]]),
-        tangent=torch.tensor([[0.0, 1.0, 0.0]]),
-        frame_edge=torch.ones(1),
-        wall_front=torch.zeros(1),
-        panel_center=torch.tensor([[0.0, 0.5, 1.0]]),
-        panel_normal=torch.tensor([[1.0, 0.0, 0.0]]),
-        panel_tangent=torch.tensor([[0.0, 1.0, 0.0]]),
-        panel_width=torch.ones(1),
-        panel_half_thickness=torch.full((1,), 0.02),
-    )
-    assert base_move_clearance(root, root[:, :2], torch.zeros(1), separate, **geometry).item()
-    combined = torch.tensor(
-        [[x, y, z] for x in (-0.35, 0.35) for y in (0.45, 0.55) for z in (0.0, 0.1)]
-    )
-    assert not base_move_clearance(root, root[:, :2], torch.zeros(1), combined, **geometry).item()
-
-
-def test_station_pose_resampling_selects_safe_target_instead_of_reusing_bad_one():
-    root = torch.tensor([[1.0, 2.0, 0.5, 1.0, 0.0, 0.0, 0.0]])
-    body = torch.tensor([[x, y, 0.0] for x in (-0.1, 0.1) for y in (-0.1, 0.1)])
-    result = base_station_candidate_paths(
-        root,
-        torch.tensor([[[-0.2, 2.0], [0.8, 2.0]]]),
-        torch.zeros(1, 2),
-        body,
-        hinge=torch.zeros(1, 3),
-        normal=torch.tensor([[1.0, 0.0, 0.0]]),
-        tangent=torch.tensor([[0.0, 1.0, 0.0]]),
-        frame_edge=torch.ones(1),
-        wall_front=torch.zeros(1),
-        panel_center=torch.tensor([[0.0, 0.5, 1.0]]),
-        panel_normal=torch.tensor([[1.0, 0.0, 0.0]]),
-        panel_tangent=torch.tensor([[0.0, 1.0, 0.0]]),
-        panel_width=torch.ones(1),
-        panel_half_thickness=torch.full((1,), 0.02),
-    )
-    assert result[2].item() and result[4].item() == 1
-    torch.testing.assert_close(result[0][0, -1, :2], torch.tensor([0.8, 2.0]))
-
-
 def test_door_coasting_open_during_insertion_returns_a_retract_planning_request():
     fsm = _station_fsm([Stage.INSERT_INTO_DOOR_GAP])
     fsm.terminal_stage = Stage.PASS_THROUGH_DOORWAY
@@ -499,7 +393,6 @@ def test_retract_completion_selects_follow_station_or_direct_through():
     fsm.stage = torch.full((2,), int(Stage.STOW_ARM_AFTER_PULL))
     fsm.stage_steps = torch.ones(2, dtype=torch.int32)
     fsm.pull_panel_config = PullPanelConfig()
-    fsm.pull_door_opened = torch.zeros(2, dtype=torch.bool)
     fsm.front_shoulder_body_indices = torch.tensor([0])
     fsm.pull_shoulder_anchor = torch.zeros(2, 2)
     fsm.pull_shoulder_local = torch.zeros(2, 2)
@@ -521,16 +414,11 @@ def test_retract_completion_selects_follow_station_or_direct_through():
     fsm.begin_pass_through_doorway = through
     fsm.hinge_idx, fsm.hinge_axis_sign = 0, -torch.ones(2)
     fsm.hinge_world = torch.zeros(2, 3)
-    fsm.pull_move_start_hinge = torch.tensor([0.1, 0.1])
-    fsm.pull_cycle_samples = torch.zeros(2, 4)
     fsm.door_forward = torch.tensor([[-1.0, 0.0, 0.0]]).repeat(2, 1)
     fsm.door_normal = -fsm.door_forward
     fsm.initial_door_root = torch.zeros(2, 3)
     fsm.pull_station_xy, fsm.pull_station_yaw = torch.zeros(2, 2), torch.zeros(2)
-    fsm.pull_station_history = PullTensorHistory(2, _pull_station_history_record)
     fsm.pull_base_path = torch.zeros(2, 2, 3)
-    fsm.pull_base_path_length = torch.zeros(2, dtype=torch.int64)
-    fsm.pull_base_path_index = torch.zeros(2, dtype=torch.int64)
     fsm.align_panel_arm_joint_target = torch.zeros(2, 6)
     fsm.env = SimpleNamespace(arm_joint_ids=torch.arange(6))
     fsm.reset_base_arrival = lambda rows, profile: None
@@ -563,14 +451,11 @@ def _station_fsm(stages):
     n = len(stages)
     fsm.stage_steps = torch.ones(n, dtype=torch.int32)
     fsm.hinge_idx, fsm.pull_panel_config = 0, PullPanelConfig()
-    fsm.pull_door_opened = torch.zeros(n, dtype=torch.bool)
     fsm.base_arrival_confirmed = torch.zeros(n, dtype=torch.bool)
     fsm.base_stability_confirmed = torch.zeros(n, dtype=torch.bool)
     fsm.base_arrival_settle_steps = torch.zeros(n, dtype=torch.int32)
     fsm.base_stability_steps = torch.zeros(n, dtype=torch.int32)
     fsm.base_arrival_required_frames = torch.full((n,), 25)
-    fsm.pull_base_path_index = torch.zeros(n, dtype=torch.int64)
-    fsm.pull_base_path_length = torch.ones(n, dtype=torch.int64)
     fsm.pending_station_distance = torch.full((n,), 0.04)
     fsm.pending_yaw_error = torch.full((n,), 0.03)
     fsm.record_acceptance = lambda *args, **kwargs: None
@@ -600,56 +485,6 @@ def test_open_door_hands_off_without_stationary_window_or_alignment():
     )
     assert handoff == [([0, 1], True)]
     assert not fsm.base_stability_confirmed.any()
-
-
-@pytest.mark.parametrize(
-    "device",
-    [
-        "cpu",
-        pytest.param(
-            "cuda",
-            marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable"),
-        ),
-    ],
-)
-def test_free_edge_bridge_avoids_leg_collision_and_is_batch_independent(device):
-    root = torch.tensor(
-        [[-6.3821716, 8.6028814, 0.5119839, -0.4024237, -0.0159009, 0.0104338, 0.9152560]]
-    )
-    xy, yaw = torch.tensor([[-7.23, 8.0]]), torch.tensor([-math.pi])
-    body = torch.tensor([[x, y, 0.0] for x in (-0.665482, 0.53) for y in (-0.315258, 0.288757)])
-    geometry = {
-        key: torch.tensor(value)
-        for key, value in {
-            "hinge": [[-7.98, 8.507818, 0.0]],
-            "normal": [[1.0, 0.0, 0.0]],
-            "tangent": [[0.0, -1.0, 0.0]],
-            "frame_edge": [1.015636],
-            "wall_front": [0.01],
-            "panel_center": [[-7.472034, 8.5236, 1.026306]],
-            "panel_normal": [[-0.07036424, 0.9975214, 0.0]],
-            "panel_tangent": [[0.9975214, 0.07036424, 0.0]],
-            "panel_width": [1.013636],
-            "panel_half_thickness": [0.02],
-        }.items()
-    }
-    root, xy, yaw, body = (value.to(device) for value in (root, xy, yaw, body))
-    geometry = {key: value.to(device) for key, value in geometry.items()}
-    assert not base_move_clearance(root, xy, yaw, body, **geometry).item()
-    path, lengths, safe, margins = base_station_waypoints(root, xy, yaw, body, **geometry)
-    assert safe.item() and lengths.item() == 2
-    assert all(value.item() >= 0.0 for value in margins.values())
-    torch.testing.assert_close(path[0, -1], torch.cat((xy[0], yaw)))
-    repeated = {key: value.expand(2, *value.shape[1:]) for key, value in geometry.items()}
-    batched = base_station_waypoints(
-        root.expand(2, -1),
-        xy.expand(2, -1),
-        yaw.expand(2),
-        body[None].expand(2, -1, -1),
-        **repeated,
-    )
-    assert torch.equal(batched[0][0], path[0])
-    assert torch.equal(batched[0][1], path[0])
 
 
 @pytest.mark.parametrize("rolling", [False, True])

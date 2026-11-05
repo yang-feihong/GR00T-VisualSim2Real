@@ -14,14 +14,6 @@ from gr00t.rl.tests.test_pick_workflow import fake_controller
 
 
 def fixture(monkeypatch, *, layout_valid):
-    class Validator:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def __call__(self, data, preferred, report, rows, joints):
-            return preferred, report
-
-    monkeypatch.setattr(initial, "BasketLayoutPathValidator", Validator)
     config, state = fake_controller(monkeypatch)
     state["distractor_states"] = torch.zeros(1, 0, 13)
     state["contact_forces_w"] = torch.zeros(1, 1, 3)
@@ -59,7 +51,6 @@ def fixture(monkeypatch, *, layout_valid):
     monkeypatch.setattr(
         initial, "read_arm_joint_limits", lambda *args: np.zeros((6, 2), dtype=np.float64)
     )
-    monkeypatch.setattr(initial, "BasketArmCollisionSamples", lambda value: value)
     monkeypatch.setattr(
         initial,
         "basket_object_checks_batch",
@@ -112,27 +103,6 @@ def fixture(monkeypatch, *, layout_valid):
 
     monkeypatch.setattr(initial, "ArmCollisionSamples", collision)
 
-    def access(state, *args, **kwargs):
-        assert args[11].dtype == state["root_states"].dtype
-        count = len(state["root_states"])
-        path = (
-            (state["ee_pos"] + 0.02)[:, None].expand(-1, 4096, -1),
-            state["ee_orn"][:, None].expand(-1, 4096, -1),
-            torch.full((count,), 3),
-        )
-        return (
-            torch.ones(count, dtype=torch.bool),
-            {
-                "direct_path_available": torch.ones(count, dtype=torch.bool),
-                "initial_reposition_required": torch.zeros(count, dtype=torch.bool),
-                "direct_full_path.selected": torch.zeros(count, dtype=torch.long),
-                "direct_full_path.entry_orientation_world_wxyz": state["ee_orn"],
-                "direct_full_path.required_object_lift_m": 0.1,
-            },
-            path,
-        )
-
-    monkeypatch.setattr(initial, "basket_grasp_access_batch", access)
     episode = {
         "seed": 1700,
         "task_type": "pick_basket",
@@ -189,9 +159,7 @@ def test_admission_preserves_static_room_and_reuses_the_validated_grasp(monkeypa
     assert runner.env.admission_reset_events == ["reset", "forward"]
     assert runner.obs.shape == (1, 18)
     assert planning[0].basket_static_scene is room
-    path = planning[0].initial_grasp_plan["paths"]["approach"]
-    assert path[2].tolist() == [3]
-    torch.testing.assert_close(path[0][0, 2], runner.env.get_control_state()["ee_pos"][0] + 0.02)
+    assert not hasattr(planning[0], "initial_grasp_plan")
     assert not hasattr(initial, "basket_grasp_access")
 
 
@@ -211,19 +179,8 @@ def test_layout_hint_is_rotated_to_world_and_revalidated(monkeypatch, tmp_path):
         "reachability_fallback": False,
         "grasp_seed_orientation_local_wxyz": [2**-0.5, 0, 2**-0.5, 0],
     }
-    original, calls = initial.basket_grasp_access_batch, []
-
-    def access(state, *args, **kwargs):
-        calls.append(kwargs)
-        return original(state, *args, **kwargs)
-
-    monkeypatch.setattr(initial, "basket_grasp_access_batch", access)
     _, _, _, checks, _ = initial.admit_pick_batch(runner, [episode], [object()], tmp_path)
-    assert len(calls) == 1 and calls[0]["direct_only"]
-    torch.testing.assert_close(
-        calls[0]["candidate_orientations"][0, 0], torch.tensor([0.5, -0.5, 0.5, 0.5])
-    )
-    assert checks[0]["cached_grasp_revalidation"]["direct_path_available"]
+    assert checks[0]["accepted"]
 
 
 def test_basket_admission_uses_pose_window_and_keeps_raw_twists(monkeypatch, tmp_path):
@@ -323,15 +280,29 @@ def batch_fixture(monkeypatch):
     return runner, [episode, other], state, calls, resets
 
 
+@pytest.mark.parametrize("visible", [True, False])
 def test_external_admission_submits_support_checks_once_and_keeps_failure_metrics(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, visible
 ):
     runner, episodes, state, calls, resets = batch_fixture(monkeypatch)
+    from gr00t.rl.pick import external_initialization
+
+    real_support = external_initialization.asset_rule_support
+    monkeypatch.setattr(
+        external_initialization,
+        "asset_rule_support",
+        lambda assets, device: real_support(
+            [{"size_m": asset["size_m"]} for asset in assets], device
+        ),
+    )
     state["root_states"][:, 0] = -1
+    state["object_state"][:, 2] = episodes[0]["asset"]["size_m"][2] / 2
     for row, episode in enumerate(episodes):
         episode["task_type"] = "pick_external"
         episode["scene_usd_path"] = "room.usd"
         episode["support_type"] = "floor" if row == 0 else "table"
+    # Ten newtons is below the shared 20N limit, including external picking.
+    state["contact_forces_w"][:, 0, 0] = 10
     queries = []
     robot_updates, visibility_queries = [], []
 
@@ -340,7 +311,7 @@ def test_external_admission_submits_support_checks_once_and_keeps_failure_metric
 
         def visible(self, origins, ends):
             visibility_queries.append(origins.shape)
-            return torch.ones(origins.shape[:-1], dtype=torch.bool)
+            return torch.full(origins.shape[:-1], visible, dtype=torch.bool)
 
         def select(self, rows):
             return self
@@ -352,6 +323,7 @@ def test_external_admission_submits_support_checks_once_and_keeps_failure_metric
             normals = torch.zeros_like(origins)
             normals[..., 2] = 1
             self.last_hit_types = torch.zeros(origins.shape[:-1], dtype=torch.long)
+            self.last_hit_support_ids = torch.zeros(origins.shape[:-1], dtype=torch.long)
             return hits, normals, origins[..., 2]
 
     room = Room()
@@ -374,7 +346,7 @@ def test_external_admission_submits_support_checks_once_and_keeps_failure_metric
         runner, episodes, [room, room], tmp_path, attempts=1
     )
     assert len(calls) == 32 and resets == [[0, 1]]
-    assert queries == [torch.Size([2, 1, 3])]
+    assert queries == [torch.Size([2, 2, 3])]
     assert visibility_queries == [torch.Size([2, 3]), torch.Size([2, 3])]
     assert robot_updates == [torch.Size([2, 1, 13])]
     assert checks[0]["accepted"] and not checks[1]["accepted"]
@@ -386,13 +358,13 @@ def test_external_admission_submits_support_checks_once_and_keeps_failure_metric
         assert check["all_object_angular_speeds_rad_s"] == [[0.0]]
         assert check["distractor_states"] == [[]]
         values = check["initial_acceptance_values"]
-        assert values["nonfoot_contact_force_n"] == 0
+        assert values["nonfoot_contact_force_n"] == 10
         assert values["target_support_error_m"] == 0
         assert values["base_stable_frames"] >= 25
         assert values["root_state_world"][0] == -1
     assert plans == [room, room]
     assert plans[0].external_geometry_factory.rooms is room
-    assert checks[0]["initial_visibility"]["robot_not_occluding"]
+    assert checks[0]["initial_visibility"]["robot_not_occluding"] == visible
     assert not hasattr(initial, "scene_object_checks")
 
 
@@ -523,18 +495,6 @@ def test_accepted_rows_are_not_reset_but_revalidated_if_waiting_changes_their_po
             row: {**episodes[row], "resampled": True} for row in rows
         },
     )
-    calls_access = []
-    access = initial.basket_grasp_access_batch
-
-    def planned(local, *args, **kwargs):
-        calls_access.append(len(local["root_states"]))
-        accepted, report, path = access(local, *args, **kwargs)
-        if cached_rejected and kwargs.get("direct_only", False):
-            accepted.fill_(False)
-            report["direct_path_available"].fill_(False)
-        return accepted, report, path
-
-    monkeypatch.setattr(initial, "basket_grasp_access_batch", planned)
     _, _, _, checks, plans = initial.admit_pick_batch(
         runner, episodes, [object(), object()], tmp_path
     )
@@ -543,21 +503,7 @@ def test_accepted_rows_are_not_reset_but_revalidated_if_waiting_changes_their_po
     assert len(calls) == 64
     history = json.loads((tmp_path / "seed_1700/initial_attempts.json").read_text())
     assert len(history) == (2 if delta > 0.001 else 1)
-    expected_access = [1, 1]
-    if delta > 0.001:
-        expected_access += [1, 1] if cached_rejected else [1]
-    assert calls_access == expected_access
-    if delta > 0.001:
-        assert (
-            checks[0]["cached_grasp_revalidation"]["direct_path_available"] is not cached_rejected
-        )
-        torch.testing.assert_close(
-            plans[0].initial_grasp_plan["state"]["root_states"], state["root_states"][:1]
-        )
-    else:
-        assert (
-            plans[0].initial_grasp_plan["state"]["root_states"][0, 0] != state["root_states"][0, 0]
-        )
+    assert not hasattr(plans[0], "initial_grasp_plan")
 
 
 def test_physical_basket_checks_are_submitted_once_for_the_complete_shared_batch(
@@ -741,4 +687,4 @@ def test_revalidation_reference_tracks_last_plan_not_each_waiting_round(monkeypa
     history = json.loads((tmp_path / "seed_1700/initial_attempts.json").read_text())
     assert [entry["attempt"] for entry in history] == [0, 0]
     assert [entry["shared_physics_step"] for entry in history] == [32, 96]
-    assert plans[0].initial_grasp_plan["state"]["root_states"][0, 0] == pytest.approx(0.0012)
+    assert not hasattr(plans[0], "initial_grasp_plan")

@@ -11,6 +11,7 @@ import torch
 from PIL import Image
 
 from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+from gr00t.rl.pick.grasp_rules import asset_rule_support, mode_rules, placement_profile
 from gr00t.rl.pick.scene_geometry import SURFACE_NAMES, read_support_regions
 from gr00t.rl.pick.support_features import asset_support_features, supported_contact_margin
 from gr00t.rl.simulator.isaacsim.vlnverse_scene import _clearance_mask
@@ -78,11 +79,6 @@ def _proposal_inputs(record, geometry, config):
     return geometry.pick_proposal_inputs[key]
 
 
-def sample_candidates(record, asset, geometry, seed, config=PickRandomizationConfig()):
-    """Single-seed tools use the same GPU batch implementation."""
-    return sample_candidates_batch(record, [asset], geometry, [seed], config)[0]
-
-
 def sample_candidates_batch(record, assets, geometry, seeds, config=PickRandomizationConfig()):
     """One proposal and geometry batch per scene; no per-environment device dispatch."""
     from gr00t.rl.auto_open.tensor_random import episode_uniform
@@ -94,6 +90,15 @@ def sample_candidates_batch(record, assets, geometry, seeds, config=PickRandomiz
     random = episode_uniform(seed_tensor, 0x504C4143, config.candidates, 12)
     sizes = random.new_tensor([asset["size_m"] for asset in assets])[:, None]
     contacts, centers = asset_support_features(assets, geometry)
+    rule_points, rule_mask = asset_rule_support(assets, geometry.device)
+    identity = sizes.new_tensor([1, 0, 0, 0]).expand(len(assets), -1)
+    shape_profiles = placement_profile(
+        rule_points,
+        rule_mask,
+        sizes.new_zeros(len(assets), 3),
+        identity,
+        sizes.new_zeros(len(assets)),
+    )
     station = occupancy.station_positions[
         (random[..., 8] * len(occupancy.station_positions)).long()
     ]
@@ -137,6 +142,10 @@ def sample_candidates_batch(record, assets, geometry, seeds, config=PickRandomiz
         occupancy,
         proposals,
         config,
+        shape_profiles={
+            key: value[:, None].expand(-1, config.candidates, *value.shape[1:]).flatten(0, 1)
+            for key, value in shape_profiles.items()
+        },
         support_contacts=contacts[:, None].expand(-1, config.candidates, -1, -1).flatten(0, 1),
         support_centers=centers[:, None].expand(-1, config.candidates, -1).flatten(0, 1),
     )
@@ -159,7 +168,14 @@ def sample_candidates_batch(record, assets, geometry, seeds, config=PickRandomiz
 
 
 def _evaluate_candidates(
-    geometry, occupancy, proposals, config, *, support_contacts=None, support_centers=None
+    geometry,
+    occupancy,
+    proposals,
+    config,
+    *,
+    support_contacts=None,
+    support_centers=None,
+    shape_profiles=None,
 ):
     random, station, heading, forward, target_xy, sizes = proposals
     count, device = len(random), geometry.device
@@ -268,7 +284,19 @@ def _evaluate_candidates(
         & (camera_distance >= config.camera_distance_min_m)
         & (camera_distance <= config.camera_distance_max_m)
     )
+    top_height = target[:, 2] + half_height
+    rules = mode_rules(sizes[:, 2], top_height)
+    if shape_profiles is None:
+        footprint_long = sizes[:, :2].amax(-1)
+        footprint_short = sizes[:, :2].amin(-1)
+        sensitive = footprint_long / footprint_short.clamp_min(1e-8) >= 2
+    else:
+        footprint_long = shape_profiles["top_long_m"]
+        footprint_short = shape_profiles["top_short_m"]
+        sensitive = shape_profiles["direction_sensitive"]
+    valid &= rules["mode_available"]
     checks = {
+        "grasp_mode_available": rules["mode_available"],
         "furniture_surface": support_z >= 0.12,
         "furniture_support": support & (support_z >= 0.12),
         "accessible_furniture_edge": support & near_edge & (support_z >= 0.12),
@@ -283,6 +311,14 @@ def _evaluate_candidates(
         "valid": valid,
     }
     return {
+        "grasp_direction_sensitive": sensitive,
+        "grasp_side_allowed": rules["side_allowed"],
+        "grasp_top_allowed": rules["top_allowed"],
+        "grasp_preferred_mode": rules["preferred_mode"],
+        "grasp_top_height_m": top_height,
+        "grasp_object_height_m": sizes[:, 2],
+        "grasp_footprint_long_m": footprint_long,
+        "grasp_footprint_short_m": footprint_short,
         "object_position": target,
         "object_yaw": random[:, 4] * 2 * math.pi,
         "support_z": support_z,
@@ -351,6 +387,14 @@ def select_and_serialize_batch(candidates, record, assets, seeds, supports, conf
         "station_yaw",
         "camera_distance",
         "heading_error",
+        "grasp_direction_sensitive",
+        "grasp_side_allowed",
+        "grasp_top_allowed",
+        "grasp_preferred_mode",
+        "grasp_top_height_m",
+        "grasp_object_height_m",
+        "grasp_footprint_long_m",
+        "grasp_footprint_short_m",
     )
     host = to_host(
         {
@@ -376,6 +420,17 @@ def select_and_serialize_batch(candidates, record, assets, seeds, supports, conf
         values = {key: value[row] for key, value in host["fields"].items()}
         episodes.append(
             {
+                "grasp_rules": {
+                    "direction_sensitive": values["grasp_direction_sensitive"],
+                    "side_allowed": values["grasp_side_allowed"],
+                    "top_allowed": values["grasp_top_allowed"],
+                    "preferred_mode": "top" if values["grasp_preferred_mode"] == 0 else "side",
+                    "object_top_above_ground_m": values["grasp_top_height_m"],
+                    "object_height_m": values["grasp_object_height_m"],
+                    "top_long_m": values["grasp_footprint_long_m"],
+                    "top_short_m": values["grasp_footprint_short_m"],
+                    "direction_ratio_threshold": 2.0,
+                },
                 "seed": seed,
                 "scene_id": record.scene_id,
                 "scene_usd_path": str(record.usd_path),

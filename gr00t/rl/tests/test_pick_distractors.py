@@ -1,18 +1,11 @@
 """Nearby object proposals preserve label uniqueness and admitted walking geometry."""
 
-import math
 from types import SimpleNamespace
 
-import numpy as np
 import pytest
 import torch
 
-from gr00t.rl.pick.distractors import (
-    augment_scene_geometry,
-    build_distractor_mesh,
-    sample_nearby_objects,
-    target_semantics,
-)
+from gr00t.rl.pick.distractors import sample_nearby_objects, target_semantics
 from gr00t.rl.pick.external_initialization import ExternalAdmissionInputs, scene_object_checks_batch
 
 
@@ -26,6 +19,7 @@ class Surfaces:
         normals = torch.zeros_like(points)
         normals[..., 2] = 1
         self.last_hit_types = table.long()
+        self.last_hit_support_ids = table.long()
         return points, normals, (points - origins).norm(dim=-1)
 
     def visible(self, origins, targets, **kwargs):
@@ -132,62 +126,8 @@ def test_resampling_preserves_installed_asset_slots_and_rechecks_actual_support(
     checks, _ = scene_object_checks_batch(state, Surfaces(), metadata)
     assert all(bool(value.all()) for value in checks.values())
     state["distractor_states"][0, 0, 0] = 0.1
-    checks, _ = scene_object_checks_batch(state, Surfaces(), metadata)
+    checks, metrics = scene_object_checks_batch(state, Surfaces(), metadata)
     assert not bool(checks["object_support_labels_match"].all())
-    assert not bool(checks["object_category_support_pairs_unique"].all())
+    assert not bool(metrics["object_category_support_pairs_unique"].all())
     with pytest.raises(ValueError, match="fixed asset sequence"):
         sample_nearby_objects(scene, assets, Surfaces(), count=2, fixed_sequence=True)
-
-
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU obstacle geometry")
-def test_measured_distractors_are_real_gpu_planning_obstacles(tmp_path):
-    from gr00t.rl.pick.scene_geometry import SceneGeometry
-
-    vertices = np.array(
-        [
-            [-0.1, -0.2, -0.1],
-            [-0.1, -0.2, 0.1],
-            [-0.1, 0.2, -0.1],
-            [-0.1, 0.2, 0.1],
-            [0.1, -0.2, -0.1],
-            [0.1, -0.2, 0.1],
-            [0.1, 0.2, -0.1],
-            [0.1, 0.2, 0.1],
-        ],
-        dtype=np.float32,
-    )
-    faces = np.array(
-        [
-            [0, 1, 3],
-            [0, 3, 2],
-            [4, 6, 7],
-            [4, 7, 5],
-            [0, 4, 5],
-            [0, 5, 1],
-            [2, 3, 7],
-            [2, 7, 6],
-            [0, 2, 6],
-            [0, 6, 4],
-            [1, 5, 7],
-            [1, 7, 3],
-        ],
-        dtype=np.int32,
-    )
-    np.save(tmp_path / "collision_support.npy", vertices)
-    np.save(tmp_path / "collision_faces.npy", faces)
-    states = torch.tensor(
-        [[[0.5, 0, 0.2, math.sqrt(0.5), 0, 0, math.sqrt(0.5), 0, 0, 0, 0, 0, 0]]], device="cuda:0"
-    )
-    mesh = build_distractor_mesh([{"asset": {"usd_path": str(tmp_path / "object.usda")}}], states)
-    torch.testing.assert_close(mesh["points"][0], states.new_tensor([0.7, -0.1, 0.1]))
-    ground = SceneGeometry(
-        np.array([[-2, -2, 0], [2, -2, 0], [2, 2, 0], [-2, 2, 0]], dtype=np.float32),
-        np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int32),
-        labels=np.zeros(2, dtype=np.int32),
-    )
-    start, end = states.new_tensor([[0, 0, 0.2]]), states.new_tensor([[1, 0, 0.2]])
-    assert bool(ground.visible(start, end).all())
-    augmented = augment_scene_geometry(ground, mesh)
-    assert augmented.points.is_cuda
-    assert not bool(augmented.visible(start, end).all())
-    assert augmented.last_hit_types.item() == 5

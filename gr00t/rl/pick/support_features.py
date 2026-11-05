@@ -1,7 +1,6 @@
 """GPU shape features and exact linear support reductions, without dense contact grids."""
 
 import torch
-import warp as wp
 
 
 def asset_support_features(assets, geometry, *, contact_band_m=0.002):
@@ -90,27 +89,6 @@ def asset_support_features(assets, geometry, *, contact_band_m=0.002):
     )
 
 
-def bottom_contact_extrema(points, mask, *, contact_band_m):
-    """Eight actual contact-band points, retaining shape rather than inventing AABB corners."""
-    bottom = points[..., 2].masked_fill(~mask, torch.inf).amin(-1)
-    contact = mask & (points[..., 2] <= bottom[:, None] + contact_band_m)
-    directions = points.new_tensor(
-        [
-            [1, 0],
-            [1, 1],
-            [0, 1],
-            [-1, 1],
-            [-1, 0],
-            [-1, -1],
-            [0, -1],
-            [1, -1],
-        ]
-    )
-    score = (points[..., :2, None] * directions.T).sum(-2)
-    choice = score.masked_fill(~contact[..., None], -torch.inf).argmax(1)
-    return points.gather(1, choice[..., None].expand(-1, -1, 3))
-
-
 def supported_contact_margin(points, supported, center):
     """Minimum COM distance to the convex support polygon, in metres on device."""
     start = points[:, :, None, :2]
@@ -125,48 +103,3 @@ def supported_contact_margin(points, supported, center):
     distance /= length.clamp_min(1e-7)
     margin = distance.masked_fill(~boundary, torch.inf).amin((-2, -1))
     return torch.where(boundary.any((-2, -1)), margin, torch.full_like(margin, -torch.inf))
-
-
-@wp.kernel
-def _minimum_projection(
-    points: wp.array(dtype=wp.vec3),
-    directions: wp.array(dtype=wp.vec3),
-    result: wp.array(dtype=float),
-):
-    row, chunk, lane = wp.tid()
-    index = chunk * 128 + lane
-    value = float(wp.inf)
-    if index < points.shape[0]:
-        value = wp.dot(points[index], directions[row])
-    minimum = wp.tile_min(wp.tile(value))[0]
-    if lane == 0:
-        wp.atomic_min(result, row, minimum)
-
-
-def minimum_projection(points, directions):
-    if not points.is_cuda:
-        return (directions @ points.T).amin(-1)
-    wp.init()
-    output = directions.new_full(directions.shape[:-1], torch.inf)
-    wp.launch_tiled(
-        _minimum_projection,
-        dim=(output.numel(), (len(points) + 127) // 128),
-        inputs=[
-            wp.from_torch(points.contiguous(), dtype=wp.vec3),
-            wp.from_torch(directions.reshape(-1, 3).contiguous(), dtype=wp.vec3),
-            wp.from_torch(output.flatten()),
-        ],
-        block_dim=128,
-        stream=wp.stream_from_torch(torch.cuda.current_stream(points.device)),
-    )
-    return output
-
-
-def uniform_surface_support(points, mask, count=2048):
-    lengths = mask.sum(-1)
-    fraction = torch.linspace(0, 1, count, device=points.device)
-    indices = ((lengths - 1)[:, None] * fraction[None]).long()
-    valid = torch.cat(
-        (torch.ones_like(indices[:, :1], dtype=torch.bool), indices[:, 1:] != indices[:, :-1]), 1
-    )
-    return points.gather(1, indices[..., None].expand(-1, -1, 3)), valid

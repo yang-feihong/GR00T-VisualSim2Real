@@ -52,7 +52,11 @@ def test_manifest_preserves_full_descriptors_rejections_and_snapshot_paths(tmp_p
 def test_shared_preparer_accepts_snapshot_rows_without_resampling_rejections(tmp_path, monkeypatch):
     from gr00t.rl.pick import prepare_batch
 
-    episode = {"seed": 0, "scene_usd_path": "unused.usdc"}
+    episode = {
+        "seed": 0,
+        "scene_usd_path": "unused.usdc",
+        "asset": {"size_m": [0.03, 0.03, 0.03], "mass_kg": 0.1, "grip_aperture_bound_rad": 1.0},
+    }
     descriptors = [
         {"seed": 0, "episode": episode},
         {"seed": 1, "rejection": {"reason": "initial_sampling_failed", "details": {"count": 0}}},

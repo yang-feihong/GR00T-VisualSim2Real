@@ -32,6 +32,7 @@ def local_episode_descriptor(episode):
     return episode
 
 
+
 def main():
     from gr00t.rl.batch_workflow import bind_rank_parent_lifetime
 
@@ -95,6 +96,7 @@ def main():
             rows.append(
                 {"seed": seed, "rejection": {"reason": str(error), "details": error.details}}
             )
+            output.write_text(json.dumps(rows[-1], indent=2) + "\n")
     args.output.write_text(json.dumps(rows, indent=2) + "\n")
 
 

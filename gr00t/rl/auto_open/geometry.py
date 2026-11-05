@@ -211,10 +211,6 @@ class ColliderGeometry:
         quat = np.asarray(body_pose[3:7], dtype=np.float32)
         return _quat_rotate_points_np(quat, self.points_body) + pos
 
-    def world_parts(self, body_pose):
-        pos, quat = np.asarray(body_pose[:3]), np.asarray(body_pose[3:7])
-        return [_quat_rotate_points_np(quat, part) + pos for part in self.convex_parts_body]
-
     def bounds(self):
         return self.points_body.min(axis=0), self.points_body.max(axis=0)
 

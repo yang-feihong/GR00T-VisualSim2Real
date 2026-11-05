@@ -105,14 +105,18 @@ def test_deployed_robot_collider_loading_requires_no_dynamic_environment_state(m
     UsdGeom.SetStageMetersPerUnit(stage, UsdGeom.GetStageMetersPerUnit(source))
     stage.DefinePrim("/World/envs/env_0/Robot").GetReferences().AddReference(str(ROBOT_USD))
     module = ModuleType("omni.usd")
+
     def wrong_context():
         raise AssertionError("Visibility must use the simulation-owned stage")
+
     module.get_context = wrong_context
     monkeypatch.setitem(sys.modules, "omni.usd", module)
     monkeypatch.setattr(omni, "usd", module, raising=False)
     # Reversed body order detects accidentally using traversal order as the body index.
     env = SimpleNamespace(
-        num_envs=2, device="cuda:0", body_names=["gripperMover", "link06"],
+        num_envs=2,
+        device="cuda:0",
+        body_names=["gripperMover", "link06"],
         sim=SimpleNamespace(stage=stage),
     )
     factory = RobotOcclusionGeometryBatch(env)

@@ -21,6 +21,7 @@ import numpy as np
 
 from gr00t.rl.pick.assets import ASSET_ROOT, prepare_mesh_asset
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M
+from gr00t.rl.pick.grasp_size import GRASP_WIDTH_MIN_M
 
 GSO_REVISION = "6139aa33f6163a9f1c7352dd386760f40691ce0d"
 GSO_ROOT = "https://huggingface.co/datasets/suvadityamuk/google-scanned-objects-raw"
@@ -32,7 +33,7 @@ def target_shape_eligible(size_m):
     return bool(
         size.shape == (3,)
         and np.isfinite(size).all()
-        and size[0] >= 0.012
+        and size[0] >= GRASP_WIDTH_MIN_M
         and size[1] <= 0.10
         and size[2] <= 0.22
         and size[0] >= 0.35 * size[1]

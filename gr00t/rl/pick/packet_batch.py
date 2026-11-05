@@ -17,6 +17,7 @@ class Scene:
     indices: wp.array(dtype=int)
     priorities: wp.array(dtype=int)
     labels: wp.array(dtype=int)
+    support_ids: wp.array(dtype=int)
     has_labels: int
     packet_size: int
     triangles: int
@@ -113,6 +114,9 @@ def batched_ray(
     unused_offsets: wp.array(dtype=wp.int64),
     faces: wp.array(dtype=int),
     hit_types: wp.array(dtype=wp.int64),
+    unused_support_offsets: wp.array(dtype=wp.int64),
+    unused_support_ids: wp.array(dtype=wp.int32),
+    hit_support_ids: wp.array(dtype=wp.int64),
 ):
     i = wp.tid()
     row = i // stride
@@ -128,10 +132,13 @@ def batched_ray(
     hits[i] = origins[i] + ray[0] * wp.normalize(world_delta)
     normals[i] = wp.quat_rotate(rotation, wp.vec3(ray[1], ray[2], ray[3]))
     hit_types[i] = wp.int64(5)
+    hit_support_ids[i] = wp.int64(-1)
     if faces[i] < 0:
         hits[i] = targets[i]
-    elif scene.has_labels != 0:
-        hit_types[i] = wp.int64(scene.labels[faces[i]])
+    else:
+        hit_support_ids[i] = wp.int64(scene.support_ids[faces[i]])
+        if scene.has_labels != 0:
+            hit_types[i] = wp.int64(scene.labels[faces[i]])
 
 
 @wp.kernel
@@ -230,6 +237,9 @@ class BatchedPacketGeometry(native.BatchedSceneGeometry):
             self.orientations = native.fixed_normalize(orientations, eps=1e-8).float().contiguous()
         self.label_offsets = torch.zeros(len(origins), device=self.device, dtype=torch.long)
         self.face_labels = torch.zeros(1, device=self.device, dtype=torch.int32)
+        self.support_offsets = self.label_offsets
+        self.face_support_ids = self.face_labels
+        self.support_storage = []
         self.dummy_indices = self.face_labels
         self.label_storage, descriptors = [], []
         label_cache = {}
@@ -258,6 +268,9 @@ class BatchedPacketGeometry(native.BatchedSceneGeometry):
             label = label_cache[key]
             self.label_storage.append(label)
             descriptor.labels = wp.from_torch(label)
+            support = geometry.support_ids.to(dtype=torch.int32).contiguous()
+            self.support_storage.append(support)
+            descriptor.support_ids = wp.from_torch(support)
             descriptor.packet_size = geometry.packet_size if descriptor.packet else 0
             descriptor.triangles = geometry.faces.numel() // 3
             descriptor.upper = wp.from_torch(
@@ -274,6 +287,7 @@ class BatchedPacketGeometry(native.BatchedSceneGeometry):
         selected.origins = self.origins[rows].contiguous()
         selected.orientations = self.orientations[rows].contiguous()
         selected.label_offsets = self.label_offsets[rows].contiguous()
+        selected.support_offsets = selected.label_offsets
         return selected
 
     def _inputs(self, shape):
@@ -296,5 +310,5 @@ class BatchedPacketGeometry(native.BatchedSceneGeometry):
         if kernel is native._batched_ray:
             # Native API passes the concatenated label array in this slot.
             self.face_labels = torch.empty(dim, device=self.device, dtype=torch.int32)
-            inputs[-2] = wp.from_torch(self.face_labels)
+            inputs[-5] = wp.from_torch(self.face_labels)
         super()._launch(kernels[kernel], dim, inputs)

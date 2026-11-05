@@ -143,6 +143,7 @@ def test_first_panel_station_is_one_path_with_only_final_acceptance():
     state['ee_orn'] = torch.tensor([[1., 0., 0., 0.]])
     fsm._initialize_first_push_reference = lambda *args: None
     fsm.panel_station_command_xy = torch.zeros(1, 2)
+    fsm.panel_station_command_yaw = torch.tensor([.08])
     fsm.panel_station_trajectory = BasePoseTrajectory(1, fsm.device)
     fsm.dt = .02
     fsm.turn_release_max_hinge_speed = torch.tensor([.05])
@@ -173,6 +174,8 @@ def test_first_panel_station_is_one_path_with_only_final_acceptance():
     torch.testing.assert_close(fsm.panel_station_trajectory.poses[0, 0, :2], state['root_states'][0, :2])
     final = fsm.panel_station_trajectory.poses[0, fsm.panel_station_trajectory.length[0] - 1].clone()
     assert final[0] > .8
+    torch.testing.assert_close(final[2], fsm.panel_station_command_yaw[0])
+    torch.testing.assert_close(fsm.base_hold_nominal_yaw, fsm.panel_station_command_yaw)
     fsm.panel_station_trajectory.index[:] = fsm.panel_station_prefix_steps - 1
     fsm.command_move_to_panel_station(state, SimpleNamespace())
     fsm.push_reengage_reachable[:] = True

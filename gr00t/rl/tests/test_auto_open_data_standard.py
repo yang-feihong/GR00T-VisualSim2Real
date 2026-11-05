@@ -122,6 +122,8 @@ def test_six_camera_debug_mosaic_is_published_per_seed(tmp_path):
             "fps": 50,
             "layout": "3x2",
             "path": "six_camera_mosaics/seed1700_six_camera_mosaic.mp4",
+            "frame_index_base": 0,
+            "frame_identifier": "seed + camera label + frame index",
             "cameras": [
                 "door_world_diagnostic",
                 "door_panel_diagnostic",
@@ -134,6 +136,15 @@ def test_six_camera_debug_mosaic_is_published_per_seed(tmp_path):
     ]
     output = root / manifest[0]["path"]
     _verify_video(output, (720, 1440, 3), 2)
+    import av
+
+    with av.open(str(output)) as container:
+        for frame in container.decode(video=0):
+            image = frame.to_ndarray(format="rgb24")
+            for row in range(2):
+                for col in range(3):
+                    footer = image[row * 360 + 315:row * 360 + 352, col * 480:col * 480 + 300]
+                    assert (footer > 200).all(-1).any()
     saved_manifest = json.loads((root / "six_camera_mosaics/manifest.json").read_text())
     assert saved_manifest == {"episodes": manifest}
 

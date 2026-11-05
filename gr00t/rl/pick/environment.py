@@ -1,7 +1,5 @@
 """Pick-specific scene/rigid-object integration; door environments are unchanged."""
 
-import math
-
 import isaaclab.sim as sim_utils
 import torch
 from isaaclab.assets import RigidObject, RigidObjectCfg
@@ -9,7 +7,7 @@ from isaaclab.sensors import ContactSensor, ContactSensorCfg
 from legged_gym.envs.manip_loco.manip_loco import ManipLocoIsaacLab
 from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
 
-from gr00t.rl.pick.planning import minimum_grip_normal_force
+from gr00t.rl.auto_open.acceptance import BILATERAL_CONTACT_FORCE_N
 from gr00t.rl.pick.pocket import (
     GRIP_DYNAMIC_FRICTION,
     GRIP_STATIC_FRICTION,
@@ -66,7 +64,10 @@ class PickEnvironment(ManipLocoIsaacLab):
         if name not in DIAGNOSTIC_VIEWS or not hasattr(self, "pick_object"):
             return super()._update_rgb_camera_world_poses(rig, env_id)
         position, orientation = diagnostic_pose(
-            name, self.robot.data.root_state_w[env_id], self.pick_object.data.root_state_w[env_id]
+            name,
+            self.robot.data.root_state_w[env_id],
+            self.pick_object.data.root_state_w[env_id],
+            task_kind=self.pick_episode[env_id].get("task_type", "pick_external"),
         )
         positions, orientations = self._fill_rgb_camera_pose_arrays(
             rig, position.detach().cpu().numpy(), orientation.detach().cpu().numpy()
@@ -79,19 +80,8 @@ class PickEnvironment(ManipLocoIsaacLab):
         if not isinstance(episode, list) or not episode:
             raise ValueError("Pick scenes require a nonempty list of environment descriptors")
         episodes = episode
-        forces = [
-            minimum_grip_normal_force(
-                asset["size_m"],
-                asset["mass_kg"],
-                aperture_angle_rad=asset.get("grip_aperture_bound_rad"),
-            )
-            for asset in (item["asset"] for item in episodes)
-        ]
-        self.pick_min_grip_force_n = torch.tensor(
-            forces, device=cfg.sim.device, dtype=torch.float32
-        )[:, None]
         self.gripper_control_options = {
-            "contact_force_threshold": self.pick_min_grip_force_n,
+            "contact_force_threshold": BILATERAL_CONTACT_FORCE_N,
         }
         super().__init__(cfg)
         self._arm_raw_pos_targets_for_step = None
@@ -250,7 +240,7 @@ class PickEnvironment(ManipLocoIsaacLab):
             self.teleop_arm_joint_limited_targets[env_ids] = arm
             self.teleop_cartesian_transition_targets[env_ids] = arm
             self.teleop_arm_joint_control_mask[env_ids] = True
-            self.gripper_pos_targets[env_ids] = -math.pi / 3
+            self.gripper_pos_targets[env_ids] = joints[env_ids][:, self.gripper_joint_ids]
             self.gripper_actuator_targets[env_ids] = self.gripper_pos_targets[env_ids]
 
     def reset_payload_rows(self, env_ids):

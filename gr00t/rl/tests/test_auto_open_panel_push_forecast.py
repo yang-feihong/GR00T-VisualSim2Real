@@ -7,7 +7,7 @@ import pytest
 from gr00t.rl.auto_open.panel_push_forecast import select_panel_arc
 
 
-def _pull_bank(batch=1, translate=0.0, far=False, mixed=False, **options):
+def _pull_bank(batch=1, translate=0.0, far=False, mixed=False, horizontal_shift=0.0, **options):
     from gr00t.rl.auto_open.panel_push_forecast import panel_candidate_bank
 
     def tensor(value):
@@ -21,6 +21,7 @@ def _pull_bank(batch=1, translate=0.0, far=False, mixed=False, **options):
     root[:, :2] += translate
     desired = tensor([[0.4, 0.45, 1.0]])
     desired[:, :2] += translate
+    desired[:, 1] += horizontal_shift
     hinge = tensor([[0.0, 0.0, 0.0]])
     hinge[:, :2] += translate
     scalar = lambda x: torch.full((batch,), x, dtype=torch.float64)
@@ -51,7 +52,7 @@ def _pull_bank(batch=1, translate=0.0, far=False, mixed=False, **options):
 def test_push_height_extension_preserves_original_uniform_layers():
     old = _pull_bank()
     extended = _pull_bank(height_upper_offset_m=0.30)
-    assert extended["targets"].shape == (1, 770, 3)
+    assert extended["targets"].shape == (1, 693, 3)
     levels = torch.unique(extended["parameters"][..., 1])
     torch.testing.assert_close(levels, torch.linspace(-0.2, 0.3, 11, dtype=torch.float64))
     old_parameters = torch.round(old["parameters"][0] * 1.0e6).long()
@@ -64,7 +65,7 @@ def test_push_height_extension_preserves_original_uniform_layers():
 
 def test_pull_bank_is_a_bounded_region_grid():
     bank = _pull_bank()
-    assert bank["targets"].shape == (1, 630, 3)
+    assert bank["targets"].shape == (1, 567, 3)
     assert bank["geometry_valid"].any()
     assert bank["parameters"][..., 2].unique().tolist() == [
         -30.0,
@@ -95,6 +96,27 @@ def test_pull_region_grid_is_batch_and_origin_independent():
     torch.testing.assert_close(single["geometry_valid"], shifted["geometry_valid"])
 
 
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_horizontal_reference_does_not_change_candidates_or_order(device):
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    with torch.device(device):
+        original = _pull_bank()
+        shifted = _pull_bank(horizontal_shift=.23)
+    for key in ("targets", "quats", "tip_surface", "geometry_valid", "parameters", "radial_bounds"):
+        torch.testing.assert_close(original[key], shifted[key], atol=1e-10, rtol=1e-10)
+
+
+def test_horizontal_candidates_are_exactly_nine_uniform_stratum_midpoints():
+    bank = _pull_bank()
+    mask = (bank["parameters"][0, :, 1].abs() < 1e-12) & (bank["parameters"][0, :, 2] == 0.)
+    radius = bank["targets"][0, mask, 1]
+    assert len(radius) == 9
+    lower, upper = bank["radial_bounds"][0, 3]
+    expected = lower + (torch.arange(9, dtype=torch.float64) + .5) / 9 * (upper - lower)
+    torch.testing.assert_close(radius, expected)
+
+
 def test_pull_region_reports_empty_workspace_intersection():
     bank = _pull_bank(far=True)
     assert not bank["geometry_valid"].any()
@@ -103,7 +125,7 @@ def test_pull_region_reports_empty_workspace_intersection():
 
 def test_panel_search_is_small_and_yaw_bounded():
     bank = _pull_bank()
-    assert bank["targets"].shape[1] == 630
+    assert bank["targets"].shape[1] == 567
     assert bank["parameters"][..., 2].abs().max() <= 30.0
 
 
@@ -178,7 +200,7 @@ def test_padding_does_not_reject_valid_workspace_exit():
 
 
 @pytest.mark.parametrize("radius", [0.36, 0.5])
-def test_forecast_batches_candidates_and_keeps_original_when_full_arc_is_safe(radius):
+def test_forecast_batches_uniform_candidates_when_full_arc_is_safe(radius):
     from gr00t.rl.auto_open.tensor_stage_planning import GPUStagePlanningMixin
 
     class Coordinator(GPUStagePlanningMixin):
@@ -192,7 +214,7 @@ def test_forecast_batches_candidates_and_keeps_original_when_full_arc_is_safe(ra
             )
 
         def _inverse_pose_bank(self, fsm, state, rows, positions, orientations, lengths):
-            assert len(rows) == 770
+            assert len(rows) == 693
             owner, sample = torch.where(torch.arange(positions.shape[1])[None] < lengths[:, None])
             count = len(owner)
             return (
@@ -255,6 +277,8 @@ def test_forecast_batches_candidates_and_keeps_original_when_full_arc_is_safe(ra
     )
     assert rows.tolist() == [0]
     assert not failed
-    assert torch.allclose(actual, desired, atol=1.0e-6)
+    torch.testing.assert_close(actual[:, 2], desired[:, 2])
+    distance_from_hinge = (actual * tangent).sum(-1)
+    assert (distance_from_hinge >= .20).all() and (distance_from_hinge <= .70).all()
     assert torch.allclose(fsm.push_planned_stop_hinge, fsm.through_goal_hinge, atol=1.0e-6)
     assert coordinator.path_diagnostics[-1][2]["candidate_geometry_valid"].any()

@@ -16,9 +16,9 @@ def test_original_room_static_replication_queries(tmp_path):
     launcher = AppLauncher(headless=True, device="cuda:0", enable_cameras=False)
     import isaaclab.sim as sim_utils
     import omni.physx
-    from gr00t.rl.pick.scene_replication import register_static_room_replication
     from pxr import Gf, Usd, UsdGeom, UsdPhysics
 
+    from gr00t.rl.pick.scene_replication import register_static_room_replication
     from gr00t.rl.pick.scene_selection import disable_embedded_physics_scenes
 
     records = Path(os.environ["PICK_REPLICATION_PROBE"])

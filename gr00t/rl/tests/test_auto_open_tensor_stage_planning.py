@@ -2,7 +2,6 @@
 
 import ast
 import inspect
-import math
 from types import SimpleNamespace
 
 import numpy as np
@@ -10,12 +9,11 @@ import pytest
 import torch
 
 from gr00t.rl.auto_open.motion_targets import PaddedPathBank
-from gr00t.rl.auto_open.pregrasp_reachability import pregrasp_reachability_samples
+from gr00t.rl.tests.auto_open_pregrasp_reference import pregrasp_reachability_samples
 from gr00t.rl.auto_open.tensor_stage_planning import (
     GPUStagePlanningMixin,
     align_vectors,
     center_vertical_shift,
-    panel_forward_anchor_distance,
     panel_handle_height_mask,
     path_samples,
     pregrasp_pitch_constants,
@@ -57,39 +55,6 @@ def test_panel_handle_height_margin_and_current_handle_band(device):
     assert panel_handle_height_mask(height, jaw, band, clearance_m=0.0).all()
     lower_handle = band - 0.10
     assert panel_handle_height_mask(height, jaw, lower_handle).all()
-
-
-@pytest.mark.parametrize("device", DEVICES)
-def test_panel_forward_anchor_uses_actual_yaw_and_is_batch_independent(device):
-    from gr00t.rl.auto_open.motion_math import _euler_xyz_quat
-
-    angles = torch.tensor(
-        [[0.2, -0.3, 0.0], [-0.1, 0.4, math.pi / 2]], device=device, dtype=torch.float64
-    )
-    root = torch.zeros((2, 13), device=device, dtype=torch.float64)
-    root[:, :3] = torch.tensor([[1.0, 2.0, 0.5], [3.0, 4.0, 0.6]], device=device)
-    root[:, 3:7] = _euler_xyz_quat(angles)
-    hinge = torch.tensor([[0.5, 2.0, 0.0], [3.0, 3.5, 0.0]], device=device, dtype=root.dtype)
-    tangent = torch.tensor([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], device=device, dtype=root.dtype)
-    distance = panel_forward_anchor_distance(root, hinge, tangent, 0.2)
-    torch.testing.assert_close(distance, torch.full_like(distance, 0.7))
-    for i in range(2):
-        torch.testing.assert_close(
-            distance[i : i + 1],
-            panel_forward_anchor_distance(
-                root[i : i + 1], hinge[i : i + 1], tangent[i : i + 1], 0.2
-            ),
-            rtol=0,
-            atol=0,
-        )
-    shift = torch.tensor([5.0, -7.0, 0.0], device=device, dtype=root.dtype)
-    root[:, :3] += shift
-    torch.testing.assert_close(
-        distance, panel_forward_anchor_distance(root, hinge + shift, tangent, 0.2)
-    )
-    torch.testing.assert_close(
-        -distance, panel_forward_anchor_distance(root, hinge + shift, -tangent, 0.2)
-    )
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -199,7 +164,6 @@ class Planner(GPUStagePlanningMixin):
         self.path_diagnostics = []
         self.calls = []
         self.gpu_stage_constants = {
-            "release_delta": torch.zeros((3, 3), device=device),
             "retreat_delta": torch.zeros((3, 3), device=device),
         }
 
@@ -237,6 +201,10 @@ def make_fsm(device):
         release_stable_steps=torch.ones(3, device=device),
         grasp_preclose_height_world=torch.tensor([0.81, 0.92, 1.03], device=device),
         release_open_target_world=torch.zeros((3, 3), device=device),
+        release_handle_height_offset_m=torch.zeros(3, device=device),
+        hinge_world=torch.tensor([[0., -0.5, 0.], [0., 0.5, 0.], [0., -0.5, 0.]], device=device),
+        initial_door_root=torch.zeros((3, 3), device=device),
+        door_forward=torch.tensor([[-1., 0., 0.]], device=device).expand(3, -1),
         door_normal=torch.tensor([[1.0, 0, 0]], device=device).expand(3, -1),
         release_retreat_target_world=torch.zeros((3, 3), device=device),
     )
@@ -260,8 +228,9 @@ def test_pull_push_retraction_reuses_entry_inverse_restore(device):
     rows = torch.tensor([2, 0], device=device)
     calls = []
 
-    def restore(selected_fsm, selected_state, selected_rows):
+    def restore(selected_fsm, selected_state, selected_rows, *, continue_push_target=False):
         assert selected_fsm is fsm and selected_state is state
+        assert continue_push_target
         assert (fsm.stage[selected_rows] == fsm.Stage.STOW_ARM_AFTER_PULL).all()
         calls.append(selected_rows.clone())
 
@@ -270,6 +239,56 @@ def test_pull_push_retraction_reuses_entry_inverse_restore(device):
     planner.plan_push_retract(fsm, state, rows)
     assert len(calls) == 1
     torch.testing.assert_close(calls[0], rows)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("continue_push_target", [True, False])
+@pytest.mark.parametrize("drop_candidate", [True, False])
+def test_restore_preserves_push_boundary_command_after_sampling(
+    device, continue_push_target, drop_candidate
+):
+    planner = Planner(device)
+    fsm, state = make_fsm(device)
+    rows = torch.tensor([2, 0], device=device)
+    selected = rows[:1] if drop_candidate else rows
+    planner._sample_gpu_retract = lambda *args: selected
+    fsm.env = SimpleNamespace(
+        get_goal_reference_origin=lambda: torch.zeros((3, 3), device=device),
+        get_goal_reference_quat=lambda: torch.tensor(
+            [[1., 0., 0., 0.]], device=device
+        ).expand(3, -1),
+        get_goal_center_offset_local=lambda: torch.zeros((3, 3), device=device),
+    )
+    fsm.active_arm_retract_pose_local = torch.tensor(
+        [[.3, 0., .8, 0., 0., 0.]], device=device
+    ).repeat(3, 1)
+    fsm.ee_command_world = torch.tensor(
+        [[.5, -.1, 1.], [.4, 0., .9], [.6, .1, 1.1]], device=device
+    )
+    fsm.ee_orientation_command = torch.tensor(
+        [[.8, .6, 0., 0.]], device=device
+    ).repeat(3, 1)
+    fsm.release_endpoint_world = torch.zeros((3, 3), device=device)
+    fsm.release_endpoint_quat = torch.zeros((3, 4), device=device)
+    fsm.arm_stability = SimpleNamespace(clear=lambda rows: None)
+    fsm.stage[:] = fsm.Stage.STOW_ARM_AFTER_PULL
+    previous_position = fsm.ee_command_world.clone()
+    previous_orientation = fsm.ee_orientation_command.clone()
+    planner.plan_restore(fsm, state, rows, continue_push_target=continue_push_target)
+    path = fsm.release_restore_path
+    if continue_push_target:
+        # The fake inverse perturbs positions by 1 mm. The boundary must
+        # still retain the exact published command, including orientation.
+        torch.testing.assert_close(path.positions[selected, 0], previous_position[selected], rtol=0, atol=0)
+        torch.testing.assert_close(path.orientations[selected, 0], previous_orientation[selected], rtol=0, atol=0)
+    else:
+        torch.testing.assert_close(path.positions[selected, 0], state["ee_pos"][selected] + .001)
+        torch.testing.assert_close(path.orientations[selected, 0], state["ee_orn"][selected])
+    assert path.length[1] == 0
+    if drop_candidate:
+        assert path.length[0] == 0
+    torch.testing.assert_close(fsm.ee_command_world, previous_position, rtol=0, atol=0)
+    torch.testing.assert_close(fsm.ee_orientation_command, previous_orientation, rtol=0, atol=0)
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -314,13 +333,24 @@ def test_release_restores_absolute_preclose_height_despite_reset_drift(device):
     planner = Planner(device)
     fsm, state = make_fsm(device)
     state["ee_pos"][:, 2] = torch.tensor([0.60, 1.50, 0.20], device=device)
-    planner.gpu_stage_constants["release_delta"][:, 2] = torch.tensor(
-        [0.0, 0.002, -0.001], device=device
-    )
     planner.plan_release_open(fsm, state, torch.arange(3, device=device))
-    expected = fsm.grasp_preclose_height_world + planner.gpu_stage_constants["release_delta"][:, 2]
+    expected = fsm.grasp_preclose_height_world
     torch.testing.assert_close(fsm.release_open_target_world[:, 2], expected)
+    torch.testing.assert_close(fsm.release_open_target_world[:, :2], state["ee_pos"][:, :2])
     torch.testing.assert_close(fsm.release_open_path.positions[:, 35, 2], expected + 0.001)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_release_uses_configured_signed_height_for_plan_and_acceptance_target(device):
+    planner = Planner(device)
+    fsm, state = make_fsm(device)
+    fsm.release_handle_height_offset_m[:] = 0.01
+    # Rows 0/2 have a left hinge; row 1 has a right hinge, seen from approach.
+    planner.plan_release_open(fsm, state, torch.arange(3, device=device))
+    expected = fsm.grasp_preclose_height_world + torch.tensor([.01, -.01, .01], device=device)
+    torch.testing.assert_close(fsm.release_open_target_world[:, 2], expected)
+    torch.testing.assert_close(fsm.release_open_path.positions[:, 35, 2], expected + .001)
+    torch.testing.assert_close(fsm.release_open_target_world[:, :2], state["ee_pos"][:, :2])
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -349,7 +379,8 @@ def test_runtime_has_no_host_materialization_or_controller_access():
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_pitch_constants_match_frozen_reference(device):
+@pytest.mark.parametrize("increment", [0.0, 0.02])
+def test_pitch_increment_is_added_before_grasp_geometry(device, increment):
     from gr00t.rl.auto_open.target_noise import EpisodeTargetNoise, SemanticTargetNoiseConfig
 
     controller = SimpleNamespace(
@@ -375,25 +406,16 @@ def test_pitch_constants_match_frozen_reference(device):
                 grasp_depth_m=0.003,
                 grasp_handle_axis_m=0.002,
                 grasp_closing_m=0.001,
-                grasp_roll_rad=0.02,
+                pregrasp_pitch_increment_rad=0.02,
             ),
         ),
     )
-    import json
-    from pathlib import Path
-
-    expected = json.loads(
-        (Path(__file__).parent / "fixtures/auto_open_pose_reference.json").read_text()
-    )["pitch"]
     noise = controller.target_noise
     config = noise.config
     noise._samples["pose:grasp_chain"] = dict(
         semantic_position_delta=noise._signed_vector(
             "pose:grasp_chain:position",
             (config.grasp_depth_m, config.grasp_handle_axis_m, config.grasp_closing_m),
-        ),
-        semantic_rotation_delta=noise._signed_vector(
-            "pose:grasp_chain:rotation", (config.grasp_roll_rad, 0.0, 0.0)
         ),
     )
     sample = controller.target_noise._samples["pose:grasp_chain"]
@@ -413,11 +435,22 @@ def test_pitch_constants_match_frozen_reference(device):
             (controller.open_template["fixed_points"], controller.open_template["moving_points"])
         ),
         grasp_position_noise=sample["semantic_position_delta"],
-        grasp_rotation_noise=sample["semantic_rotation_delta"],
+        pregrasp_pitch_increment_rad=increment,
     ).items():
         cache[key] = torch.tensor(np.asarray(value), dtype=torch.float32, device=device)[None]
     result = pregrasp_pitch_constants(
         cache, torch.tensor([0.0, 5.0, 10.0, 15.0, 20.0], device=device)
     )
-    for key in ("nominal", "nominal_q", "position", "quat", "grasp"):
-        np.testing.assert_allclose(result[key].cpu()[0], expected[key], atol=1.0e-7)
+    angle = np.deg2rad([0., 5., 10., 15., 20.]) + increment
+    c, s = np.cos(angle), np.sin(angle)
+    expected_q = np.column_stack((np.cos(angle / 2), np.zeros(5), np.sin(angle / 2), np.zeros(5)))
+    nominal = np.column_stack((np.full(5, .6), np.zeros(5), .73 + .03 * s - .01 * c))
+    depth, axis, closing = sample["semantic_position_delta"]
+    delta = np.column_stack((depth * c + closing * s, np.full(5, axis), -depth * s + closing * c))
+    grasp = nominal.copy()
+    grasp[:, 0] = .5 - .02 * c
+    expected = dict(nominal=nominal, nominal_q=expected_q, quat=expected_q,
+                    position=nominal + delta, grasp=grasp + delta, grasp_q=expected_q)
+    for key, value in expected.items():
+        np.testing.assert_allclose(result[key].cpu()[0], value, atol=1.0e-7)
+    np.testing.assert_allclose(result["actual_pitch_deg"].cpu()[0], np.rad2deg(angle), atol=2e-6)

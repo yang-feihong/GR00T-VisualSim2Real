@@ -376,8 +376,8 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         if not len(rows):
             return
         cycle = fsm.pull_cycle[rows].clone()
-        draws = fsm.sample_pull_cycle_candidates(rows)
-        sample_names = ("height_m", "insertion_m", "yaw_rad", "station_angle_rad")
+        draws = fsm.pull_insert_candidates(rows)
+        sample_names = ("height_m", "insertion_m")
         samples = dict(zip(sample_names, draws.unbind(-1)))
         first_entry = cycle == 0
         geometry = {}
@@ -570,7 +570,6 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         accepted_rows = rows[accepted]
         chosen_attempt = selected[accepted]
         chosen_owner = local_rows[accepted]
-        fsm.pull_cycle_samples[accepted_rows] = draws[chosen_owner, chosen_attempt]
         final_positions = solved_positions[chosen].clone()
         final_orientations = solved_orientations[chosen].clone()
         final_lengths = lengths[chosen].clone()

@@ -113,11 +113,19 @@ class TensorJointStabilityWindow:
         return (self.count[rows] >= self.window_size) & (span < self.max_span_rad), span
 
 
+# Door-handle and object picking use the same bilateral contact standard.
+BILATERAL_CONTACT_FORCE_N = 1.0
+BILATERAL_CONTACT_MEMORY_FRAMES = 5
+GRASP_JOINT_SPEED_LIMIT_RAD_S = 0.08
+GRASP_CONTACT_FORCE_LIMIT_N = 50.0
+
+
 class TensorContactWindow:
     """Target contact recency, independent of task stages and instantaneous solver zeros."""
 
-    def __init__(self, num_envs, count, device, *, memory_frames=5, min_force_n=0.3):
+    def __init__(self, num_envs, count, device, *, memory_frames=5, min_force_n=0.3, inclusive=False):
         self.memory_frames, self.min_force_n = memory_frames, min_force_n
+        self.inclusive = inclusive
         self.clock = torch.zeros((), dtype=torch.int32, device=device)
         self.last_seen = torch.full((num_envs, count), -1000000, dtype=torch.int32, device=device)
         self.last_force = torch.zeros(num_envs, count, device=device)
@@ -126,7 +134,7 @@ class TensorContactWindow:
     def update(self, forces, points=None):
         self.clock += 1
         magnitudes = forces.norm(dim=-1)
-        present = magnitudes > self.min_force_n
+        present = magnitudes >= self.min_force_n if self.inclusive else magnitudes > self.min_force_n
         if points is not None:
             present &= torch.isfinite(points).all(-1)
             self.last_points = torch.where(present[..., None], points, self.last_points)

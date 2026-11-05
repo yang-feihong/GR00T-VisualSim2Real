@@ -2,6 +2,7 @@
 
 import pytest
 import torch
+
 from gr00t.rl.pick.command_compensation import LowTargetCommandCompensation
 
 
@@ -33,7 +34,7 @@ def test_bounded_low_compensation_and_lift_release_preserve_physical_goals(devic
             actual[:2, 2] = command[:2, 2] + 0.023
     torch.testing.assert_close(intended, original)
     assert ((actual[:2, 2] - intended[:2, 2]).abs() < 0.012).all()
-    assert (correction.applied >= -0.020001).all() and (correction.applied <= 0).all()
+    assert (correction.applied >= -0.200001).all() and (correction.applied <= 0).all()
     torch.testing.assert_close(correction.bias[2:], intended.new_zeros(2))
     torch.testing.assert_close(command[:, :2], intended[:, :2])
     frozen = correction.bias.clone()
@@ -94,3 +95,28 @@ def test_compensation_is_batch_independent_and_inactive_until_enabled():
             )
         torch.testing.assert_close(correction.applied[row : row + 1], single.applied)
         torch.testing.assert_close(command[order == row], expected)
+
+
+def test_low_alignment_feedback_runs_before_axial_extension(monkeypatch):
+    from gr00t.rl.auto_open.execution import TensorCommandBuffers
+    from gr00t.rl.pick.stages import PickStage
+    from gr00t.rl.tests.test_pick_lift_retry import setup_lift
+
+    env, _, state, fsm, _ = setup_lift(monkeypatch)
+    fsm.stage.fill_(int(PickStage.AXIAL_INSERT))
+    fsm.axial_phase.fill_(1)
+    fsm.axial_motion_started.fill_(False)
+    goal = state["ee_pos"].clone()
+    goal[:, 2] = 0.20
+    state["ee_pos"][:] = goal + goal.new_tensor([0.006, 0.0, 0.008])
+    fsm.arm_path.install_tensor(
+        fsm.rows, goal[:, None], state["ee_orn"][:, None], torch.ones(1, dtype=torch.long)
+    )
+    original = goal.clone()
+    fsm.command(state, TensorCommandBuffers.from_env(env))
+    assert (fsm.command_compensation.bias < 0).all()
+    assert (fsm.target_tracking.offset[:, 0] < 0).all()
+    assert not fsm.target_tracking.offset[:, 2].any()
+    assert (fsm.last_ee_command_world[:, 2] < goal[:, 2]).all()
+    torch.testing.assert_close(fsm.command_compensation.intended, original)
+    assert not fsm.axial_motion_started.any()

@@ -11,6 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
+from gr00t.rl.pick.grasp_size import GRASP_WIDTH_MAX_M, GRASP_WIDTH_MIN_M
+
 OBJECTS = ("014_lemon", "015_peach", "018_plum", "012_strawberry")
 ASSET_ROOT = Path(__file__).resolve().parents[1] / "data/pick_assets"
 SOURCE = "https://ycb-benchmarks.s3.amazonaws.com/data/google/{name}_google_16k.tgz"
@@ -86,7 +88,7 @@ def prepare_mesh_asset(name, directory, mesh_path, *, provenance, mass_kg=0.10, 
     vertices = np.asarray(mesh.vertices, dtype=np.float64)
     dimensions = np.ptp(vertices, axis=0)
     if not np.isfinite(vertices).all() or not (
-        0.012 <= dimensions.min() <= 0.075
+        GRASP_WIDTH_MIN_M <= dimensions.min() <= GRASP_WIDTH_MAX_M
         and np.sort(dimensions)[1] <= 0.10
         and dimensions.max() <= 0.22
     ):

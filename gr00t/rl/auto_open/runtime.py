@@ -15,8 +15,7 @@ from legged_gym.scripts.manip_loco_interface import ManipLoco_Policy
 from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
 from gr00t.rl.auto_open.cli import LOWLEVEL_ROOT
 from gr00t.rl.auto_open.control import (
-    _approach_base_target,
-    _perturb_base_target,
+    approach_targets_gpu,
 )
 from gr00t.rl.auto_open.execution import TensorCommandBuffers
 from gr00t.rl.auto_open.geometry import (
@@ -177,6 +176,7 @@ def _write_batched_episode_result(
         "acceptance_diagnostics": controller.last_acceptance_diagnostics,
         "stage_exit_diagnostics": controller.stage_exit_diagnostics,
         "target_noise": controller.target_noise.metadata(),
+        "release_handle_height_offset_m": controller.release_handle_height_offset_m,
         "arm_retract_randomization": {
             "base_pose_local": controller.arm_retract_pose_local.tolist(),
             "position_radius_m": float(controller.arm_retract_position_noise_radius_m),
@@ -291,7 +291,7 @@ def _run_tensor_fsm_loop(
     geometry_cache,
     device_state,
     approach_command_targets,
-    approach_nominal_targets,
+    approach_noise_record,
     initial_root_states,
     initial_dof_positions,
     initial_policy_observations,
@@ -311,15 +311,10 @@ def _run_tensor_fsm_loop(
         stage_enum=Stage,
         controllers=controllers,
         env=env,
-        approach_command_xy=np.stack([target[0] for target in approach_command_targets]),
-        approach_command_yaw=np.asarray([target[1] for target in approach_command_targets]),
-        approach_nominal_xy=np.stack([target[0] for target in approach_nominal_targets]),
-        approach_nominal_yaw=np.asarray([target[1] for target in approach_nominal_targets]),
+        approach_command_xy=approach_command_targets[0],
+        approach_command_yaw=approach_command_targets[1],
         terminal_stage=Stage[args.terminal_stage],
         pull_door=args.doorman_door_open_io == "out",
-        pull_panel_contact_baseline=getattr(
-            args, "pull_panel_contact_baseline", "trunk_front_minus10"
-        ),
     )
     buffers = TensorCommandBuffers.from_env(env)
     planner = TensorPlanningCoordinator(controllers, Stage)
@@ -564,6 +559,42 @@ def _run_tensor_fsm_loop(
                 break
 
     planner.finalize_diagnostics()
+    # Output-only materialization; samples never return to CPU for planning.
+    approach_noise_host = {
+        name: value.detach().cpu().numpy() for name, value in approach_noise_record.items()
+    }
+    latch_extra_host = fsm.press_handle_latch_extra_m.detach().cpu().tolist()
+    through_offset_host = fsm.through_lateral_offset.detach().cpu().tolist()
+    passage_requested_host = fsm.passage_requested_offset.detach().cpu().tolist()
+    through_forward_host = fsm.through_forward_delta.detach().cpu().tolist()
+    for env_id, controller in enumerate(controllers):
+        config = controller.target_noise.config
+        if config.through_forward_m:
+            delta = through_forward_host[env_id]
+            controller.target_noise._samples["base:through"] = {
+                "normal_delta_m": delta,
+                "tangent_delta_m": 0.0,
+                "yaw_delta_rad": 0.0,
+                "world_position_delta_m": delta * np.asarray(controller.door_forward[:2]),
+            }
+        if config.passage_tangent_m:
+            controller.target_noise._samples["shared:passage_tangent_m"] = {
+                "tangent_delta_m": passage_requested_host[env_id],
+                "effective_tangent_delta_m": through_offset_host[env_id],
+            }
+        if config.press_handle_latch_extra_m:
+            controller.target_noise._samples["positive:press_handle_latch_extra_m"] = {
+                "delta": latch_extra_host[env_id],
+            }
+        if config.approach_normal_m or config.approach_tangent_m or config.approach_yaw_rad:
+            delta = approach_noise_host["semantic_delta"][env_id]
+            controller.target_noise._samples["base:approach"] = {
+                "normal_delta_m": float(delta[0]),
+                "tangent_delta_m": float(delta[1]),
+                "yaw_delta_rad": float(delta[2]),
+                "world_position_delta_m": approach_noise_host["world_position_delta_m"][env_id],
+                "pivot_world_xy_m": approach_noise_host["pivot_world_xy_m"][env_id],
+            }
 
     if args.pitch_probe_output:
         planned = (fsm.arm_align_path.length > 0).detach().cpu().tolist()
@@ -603,6 +634,7 @@ def _run_tensor_fsm_loop(
         20: "push_door_overspeed_for_3_frames",
         21: "push_door_no_progress_for_300_frames",
         22: "door_hinge_angle_exceeded_94_deg",
+        23: "panel_push_goal_not_reached_after_3_attempts",
         30: "through_robot_fallen",
         31: "through_door_swung_back_before_tail_clearance",
         32: "through_base_made_no_progress_for_150_frames",
@@ -614,13 +646,10 @@ def _run_tensor_fsm_loop(
         45: "panel_contact_inverse_mapping_failed",
         46: "arm_retract_pose_sampling_failed",
         47: "pregrasp_no_reachable_pitch",
-        48: "pull_no_frame_and_wall_safe_target_at_requested_gap_distance",
         49: "panel_path_inverse_residual_exceeded",
         50: "pull_panel_entry_geometry_invalid",
         51: "pull_panel_arc_no_progress",
         52: "pull_panel_door_overspeed",
-        53: "pull_base_station_sweep_intersects_wall_or_panel",
-        54: "pull_no_distinct_next_station_within_approved_angle_noise",
         55: "pull_initial_station_no_clearance_and_full_insertion_feasible_candidate",
     }
 
@@ -688,7 +717,6 @@ def _run_tensor_fsm_loop(
             if int(fsm.stage_visit[env_id, int(Stage.INSERT_INTO_DOOR_GAP)].item()):
                 controller.last_acceptance_diagnostics["pull_panel_result"] = {
                     "cycles": fsm.pull_cycle_history[env_id],
-                    "base_stations": fsm.pull_station_history[env_id],
                     "needs_base_reposition": bool(fsm.pull_finished_for_reposition[env_id].item()),
                     "comfort_radius_m": float(fsm.push_comfort_reach_radius[env_id].item()),
                     "max_angular_lead_rad": float(fsm.push_max_angular_lead[env_id].item()),
@@ -972,6 +1000,7 @@ def _run_batched(args, *, controller_cls, stage_enum):
                 arm_retract_pose_local=args.arm_retract_pose_local,
                 arm_retract_position_noise_radius_m=(args.arm_retract_position_noise_radius_m),
                 arm_retract_rotation_noise_deg=args.arm_retract_rotation_noise_deg,
+                release_handle_height_offset_m=args.release_handle_height_offset_m,
             )
             reset_controller(
                 controller,
@@ -1065,11 +1094,22 @@ def _run_batched(args, *, controller_cls, stage_enum):
         flush=True,
     )
 
-    approach_nominal_targets = [_approach_base_target(controller) for controller in controllers]
-    approach_command_targets = [
-        _perturb_base_target(controller, "approach", *target)
-        for controller, target in zip(controllers, approach_nominal_targets, strict=True)
-    ]
+    approach_seeds = torch.tensor(
+        [int(seed) & 0x7FFFFFFFFFFFFFFF for seed in episode_seeds],
+        dtype=torch.int64, device=env.device,
+    )
+    approach_bounds = torch.tensor(
+        [
+            (c.target_noise.config.approach_normal_m,
+             c.target_noise.config.approach_tangent_m,
+             c.target_noise.config.approach_yaw_rad)
+            for c in controllers
+        ], dtype=station_xy.dtype, device=env.device,
+    )
+    approach_xy, approach_yaw, _, approach_noise_record = approach_targets_gpu(
+        device_state, station_xy, geometry_cache["door_normal"][:, :2],
+        approach_seeds, approach_bounds,
+    )
     if controller_stdout is not None:
         controller_stdout.close()
     return _run_tensor_fsm_loop(
@@ -1079,8 +1119,8 @@ def _run_batched(args, *, controller_cls, stage_enum):
         controllers=controllers,
         geometry_cache=geometry_cache,
         device_state=device_state,
-        approach_command_targets=approach_command_targets,
-        approach_nominal_targets=approach_nominal_targets,
+        approach_command_targets=(approach_xy, approach_yaw),
+        approach_noise_record=approach_noise_record,
         initial_root_states=initial_root_states,
         initial_dof_positions=initial_dof_positions,
         initial_policy_observations=initial_policy_observations,

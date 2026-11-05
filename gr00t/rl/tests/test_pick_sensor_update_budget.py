@@ -20,7 +20,11 @@ def test_recorded_current_only_sensor_equivalence(tmp_path):
     before = json.loads((baseline / "summary.json").read_text())
     after = json.loads((candidate / "summary.json").read_text())
     for key in (
-        "seeds", "scene_ids", "asset_names", "initial_root_states", "initial_object_states"
+        "seeds",
+        "scene_ids",
+        "asset_names",
+        "initial_root_states",
+        "initial_object_states",
     ):
         assert before[key] == after[key], key
     old = torch.load(baseline / "stability_history.pt", map_location="cuda", weights_only=True)

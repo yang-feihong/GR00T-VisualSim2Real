@@ -9,389 +9,6 @@ import numpy as np
 import torch
 
 from gr00t.rl.auto_open.planning_geometry import _quat_rotate
-from gr00t.rl.envs.door.b2z1_reset_geometry import quaternion_xyzw_to_matrix
-from gr00t.rl.pick.gaze import camera_pose
-from gr00t.rl.pick.pocket import gripper_pocket_geometry, jaw_distal_limits
-
-
-def closure_timing(angles, dt):
-    angles = angles.reshape(-1)
-    travel = angles[-1] - angles[0]
-    if len(angles) < 2 or float(travel) <= 0:
-        return {"closing_travel_rad": float(travel), "motion_10_to_90_s": None}
-    fraction = (angles - angles[0]) / travel
-    first10 = int(torch.where(fraction >= 0.1)[0][0])
-    first90 = int(torch.where(fraction >= 0.9)[0][0])
-    return {
-        "closing_travel_rad": float(travel),
-        "motion_10_to_90_s": (first90 - first10) * dt,
-        "entry_to_90_percent_s": first90 * dt,
-        "peak_finite_difference_speed_rad_s": float((angles.diff() / dt).abs().max()),
-    }
-
-
-def inspect(run, gripper_joint_index=None, *, mosaic_times_s=()):
-    if not (run / "trajectory.pt").is_file():
-        return inspect_control_record(run, mosaic_times_s=mosaic_times_s)
-    summary = json.loads((run / "summary.json").read_text())
-    episode = json.loads((run / "episode.json").read_text())
-    trace = torch.load(run / "trajectory.pt", weights_only=False)
-    basket_task = episode.get("task_type") == "pick_basket"
-    approach = next(
-        (event["step"] for event in summary["transitions"] if event["from"] == "APPROACH_OBJECT"),
-        0 if basket_task else len(trace),
-    )
-    states = trace[:approach] if approach else trace
-
-    def values(key):
-        return torch.cat([state[key] for state in states]).cuda()
-
-    goal, actual = values("ee_goal_cart_world"), values("ee_pos")
-    goal_q, actual_q = values("ee_goal_orn_quat_world"), values("ee_orn")
-    target = goal.new_tensor(episode["object_position"])[None].expand_as(goal)
-
-    def angles(p, q):
-        eye, forward = camera_pose(p, quaternion_xyzw_to_matrix(q[..., [1, 2, 3, 0]]))
-        direction = target - eye
-        cosine = (forward * direction).sum(-1) / direction.norm(dim=-1).clamp_min(1e-6)
-        return torch.rad2deg(torch.acos(cosine.clamp(-1, 1)))
-
-    desired_angle, actual_angle = angles(goal, goal_q), angles(actual, actual_q)
-    if (run / "collision_model.pt").exists():
-        model = torch.load(run / "collision_model.pt", weights_only=False)
-    else:
-        record = torch.load(run / "control_record.pt", weights_only=False)
-        model = {"arm_joint_ids": record["arm_joint_ids"]}
-    joints = values("dof_pos")[:, model["arm_joint_ids"].cuda()]
-    report = {
-        "seed": summary["seed"],
-        "success": summary["success"],
-        "failure": summary["failure"],
-        "approach_frames": approach,
-        "minimum_command_height_above_object_m": float((goal[:, 2] - target[:, 2]).min()),
-        "command_camera_angle_last50_deg_max": float(desired_angle[-50:].max()),
-        "actual_camera_angle_last50_deg_max": float(actual_angle[-50:].max()),
-        "actual_camera_angle_last_deg": float(actual_angle[-1]),
-        "last_actual_minus_command_ee_m": (actual[-1] - goal[-1]).tolist(),
-        "maximum_ee_tracking_error_m": float((actual - goal).norm(dim=-1).max()),
-        "actual_arm_joint_max_change_deg": torch.rad2deg(
-            (joints - joints[:1]).abs().amax(0)
-        ).tolist(),
-        "videos": {},
-    }
-    if "arm_position_target" in trace[-1]:
-        from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
-        from gr00t.rl.envs.door.b2z1_reset_geometry import b2z1_gripper_pose_and_jacobian
-        from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
-
-        terminal = trace[-1]
-        root = terminal["root_states"].cuda()
-        arm_target = terminal["arm_position_target"].cuda()
-        target_fk, _, _ = b2z1_gripper_pose_and_jacobian(
-            root[:, :3], root[:, [4, 5, 6, 3]], arm_target
-        )
-        limits = root.new_tensor(read_arm_joint_limits(ROBOT_URDF).copy())
-        w, x, y, z = root[:, 3:7].unbind(-1)
-        rpy = torch.stack(
-            (
-                torch.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)),
-                (2 * (w * y - z * x)).clamp(-1, 1).asin(),
-                torch.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)),
-            ),
-            -1,
-        )
-        command = terminal["ee_goal_cart_world"].cuda()
-        report["terminal_tracking"] = {
-            "root_position_world_m": root[:, :3].tolist(),
-            "root_rpy_deg": torch.rad2deg(rpy).tolist(),
-            "ee_command_world_m": command.tolist(),
-            "ee_actual_world_m": terminal["ee_pos"].tolist(),
-            "arm_target_fk_world_m": target_fk.tolist(),
-            "arm_target_fk_minus_ee_command_m": (target_fk - command).tolist(),
-            "actual_ee_minus_arm_target_fk_m": (terminal["ee_pos"].cuda() - target_fk).tolist(),
-            "arm_joint_target_rad": arm_target.tolist(),
-            "arm_joint_target_limit_margin_rad": torch.minimum(
-                arm_target - limits[:, 0], limits[:, 1] - arm_target
-            ).tolist(),
-        }
-    if basket_task:
-        for name in (
-            "command_camera_angle_last50_deg_max",
-            "actual_camera_angle_last50_deg_max",
-            "actual_camera_angle_last_deg",
-        ):
-            report.pop(name)
-    if "distractors" in episode:
-        from gr00t.rl.pick.distractors import object_category, target_semantics
-
-        initial = json.loads((run / "initial_acceptance.json").read_text())
-        pairs = [
-            (object_category(item["asset"]), item["support_type"])
-            for item in [episode, *episode["distractors"]]
-        ]
-        report["scene_semantics"] = {
-            "target": target_semantics(episode),
-            "distractor_count": len(episode["distractors"]),
-            "category_support_pairs": pairs,
-            "unique_pairs": len(pairs) == len(set(pairs)),
-            "measured_support_labels_match": (
-                initial["checks"]["all_objects_inside_basket"]
-                and initial["checks"]["all_objects_supported"]
-                if basket_task
-                else initial["checks"]["object_support_labels_match"]
-            ),
-        }
-        obstacles = torch.load(run / "planning_obstacles.pt", weights_only=False)
-        report["scene_semantics"]["planning_obstacle_vertices"] = len(obstacles["points"])
-        if episode["distractors"]:
-            poses = torch.cat([row["distractor_states"] for row in trace]).cuda()
-            report["scene_semantics"]["maximum_distractor_drift_m"] = float(
-                (poses[..., :3] - poses[:1, :, :3]).norm(dim=-1).max()
-            )
-            if not len(obstacles["points"]):
-                raise RuntimeError("Distractors are missing from recorded planning geometry")
-        if not report["scene_semantics"]["unique_pairs"] or (
-            summary["initial_accepted"]
-            and not report["scene_semantics"]["measured_support_labels_match"]
-        ):
-            raise RuntimeError("Target object/support semantics were not unambiguous at admission")
-    dt = summary["simulation_dt_s"]
-    durations = {}
-    entry_frame, grasp_frame = 0, None
-    for event in summary["transitions"]:
-        durations[event["from"]] = durations.get(event["from"], 0.0) + event["step"] * dt
-        entry_frame += event["step"]
-        if event["to"] == "GRASP_OBJECT":
-            grasp_frame = entry_frame
-    if summary["failure"] and isinstance(summary["failure"], dict):
-        failure = summary["failure"]
-        durations[failure["stage"]] = (
-            durations.get(failure["stage"], 0.0) + failure["stage_step"] * dt
-        )
-    report["stage_duration_s"] = durations
-    from gr00t.rl.pick.probe_workspace import wrist_route_metrics
-
-    wrist = torch.cat([row["dof_pos"][:, model["arm_joint_ids"][-1]] for row in trace]).cuda()
-    lengths = torch.tensor(
-        [event["step"] for event in summary["transitions"]], device=wrist.device, dtype=torch.long
-    )
-    boundaries = torch.cat(
-        (lengths.new_zeros(1), lengths.cumsum(0) - 1, lengths.new_tensor([len(trace) - 1]))
-    ).clamp(0, len(trace) - 1)
-    report["episode_wrist_route"] = {
-        key: value.tolist() for key, value in wrist_route_metrics(wrist, boundaries).items()
-    }
-    if grasp_frame is not None:
-        wrist = torch.cat(
-            [state["dof_pos"] for state in trace[max(0, approach - 1) : grasp_frame + 1]]
-        )[:, model["arm_joint_ids"][-1]]
-        report["grasp_move_q6_max_change_deg"] = float(
-            torch.rad2deg((wrist - wrist[:1]).abs().max())
-        )
-        start_q = trace[max(0, approach - 1)]["ee_goal_orn_quat_world"]
-        end_q = trace[grasp_frame]["ee_goal_orn_quat_world"]
-        report["grasp_move_ee_goal_rotation_deg"] = float(
-            torch.rad2deg(2 * (start_q * end_q).sum(-1).abs().clamp_max(1).acos())[0]
-        )
-    object_positions = torch.cat([state["object_state"][:, :3] for state in trace]).cuda()
-    report["final_ee_height_world_m"] = float(trace[-1]["ee_pos"][0, 2])
-    report["object_net_lift_m"] = float(object_positions[-1, 2] - object_positions[0, 2])
-    report["object_max_lift_m"] = float(object_positions[:, 2].max() - object_positions[0, 2])
-    report["final_object_height_world_m"] = float(object_positions[-1, 2])
-    report["strict_lift_pass"] = bool(
-        (object_positions[-1, 2] >= 0.30)
-        & (object_positions[-1, 2] - object_positions[0, 2] >= 0.10)
-        & (trace[-1]["ee_pos"][0, 2] >= 0.30)
-    )
-    if basket_task:
-        from types import SimpleNamespace
-
-        from gr00t.rl.pick.basket_controller import basket_vertical_clearance
-
-        corners = episode["basket_sampling"]["collider_corners_local_m"]
-        points = object_positions.new_tensor(
-            np.load(Path(episode["asset"]["usd_path"]).with_name("collision_support.npy"))
-        )
-        roots = torch.cat([row["root_states"] for row in trace]).cuda()
-        poses = torch.cat([row["object_state"] for row in trace]).cuda()
-        clearance, _ = basket_vertical_clearance(
-            SimpleNamespace(boxes=roots.new_tensor(corners)), roots, poses, points
-        )
-        record = torch.load(run / "control_record.pt", weights_only=False)
-        report["basket"] = {
-            "final_object_bottom_above_rim_m": float(clearance[-1]),
-            "last50_minimum_object_bottom_above_rim_m": float(clearance[-50:].min()),
-            "maximum_dispatched_base_command": float(record["post"]["base_command"].abs().max()),
-        }
-        report["strict_lift_pass"] &= bool(
-            (clearance[-50:] >= episode.get("lift_above_rim_m", 0.10)).all()
-        )
-    elapsed = 0
-    for event in summary["transitions"]:
-        elapsed += event["step"]
-        if event["from"] != "GRASP_OBJECT":
-            continue
-        candidates = trace[max(0, elapsed - 20) : min(elapsed, len(trace))]
-        forces = torch.cat([state["object_finger_forces"] for state in candidates]).norm(dim=-1)
-        frame = max(0, elapsed - 20) + int(forces.amin(-1).argmax())
-        state = trace[frame]
-        inverse = state["ee_orn"].cuda().clone()
-        inverse[:, 1:] *= -1
-        center = _quat_rotate(inverse, (state["object_state"][:, :3] - state["ee_pos"]).cuda())
-        contacts = _quat_rotate(
-            inverse[:, None],
-            (state["object_finger_contact_points"] - state["ee_pos"][:, None]).cuda(),
-        )
-        pocket = gripper_pocket_geometry("cuda:0")
-        depth = pocket["open_tip_midpoint_x"] - contacts[..., 0]
-        physical_limits = None
-        if gripper_joint_index is None and "gripper_joint_ids" in model:
-            gripper_joint_index = int(model["gripper_joint_ids"][0])
-        if gripper_joint_index is not None:
-            aperture = -state["dof_pos"][:, gripper_joint_index].cuda()
-            physical_limits = jaw_distal_limits(aperture)
-            depth = physical_limits - contacts[..., 0]
-            closing_states = trace[max(0, elapsed - event["step"] - 1) : elapsed]
-            closing_angles = torch.cat([row["dof_pos"] for row in closing_states])[
-                :, gripper_joint_index
-            ]
-            report["gripper_closure"] = closure_timing(closing_angles, dt)
-            report["gripper_closure"]["stage_duration_s"] = event["step"] * dt
-        report["grasp_geometry"] = {
-            "frame": frame,
-            "object_center_local_m": center[0].tolist(),
-            "contact_points_local_m": contacts[0].tolist(),
-            "contact_depth_behind_mouth_m": depth[0].tolist(),
-            "legacy_open_tip_midpoint_x_m": float(pocket["open_tip_midpoint_x"]),
-            "contacts_inside_pocket": None
-            if physical_limits is None
-            else bool(
-                torch.isfinite(depth).all()
-                & (depth >= 0).all()
-                & (contacts[..., 1].abs() <= pocket["half_width"]).all()
-            ),
-            "center_inside_pocket": None
-            if physical_limits is None
-            else bool(
-                (center[..., 0] >= pocket["back_x"]).all()
-                & (center[..., 0] <= physical_limits.amin(-1)).all()
-                & (center[..., 1].abs() <= pocket["half_width"]).all()
-            ),
-            "finger_normal_force_n": state["object_finger_forces"].norm(dim=-1)[0].tolist(),
-            "distal_edge_definition": "actual_individual_jaw_edges"
-            if physical_limits is not None
-            else "legacy_average_open_jaw_projection",
-            "jaw_distal_limits_m": None if physical_limits is None else physical_limits[0].tolist(),
-            "gripper_joint_index": gripper_joint_index,
-            "actual_ee_lift_m": float(
-                trace[-1]["ee_pos"][0, 2] - trace[elapsed - 1]["ee_pos"][0, 2]
-            ),
-        }
-        if gripper_joint_index is not None and elapsed < len(trace):
-            carried = trace[elapsed:]
-            ee = torch.cat([row["ee_pos"] for row in carried]).cuda()
-            inverse = torch.cat([row["ee_orn"] for row in carried]).cuda()
-            inverse[:, 1:] *= -1
-            centers = _quat_rotate(inverse, object_positions[elapsed:] - ee)
-            contact_points = torch.cat(
-                [row["object_finger_contact_points"] for row in carried]
-            ).cuda()
-            contact_local = _quat_rotate(inverse[:, None], contact_points - ee[:, None])
-            aperture = -torch.cat([row["dof_pos"] for row in carried])[
-                :, gripper_joint_index
-            ].cuda()
-            edges = jaw_distal_limits(aperture)
-            forces = torch.cat([row["object_finger_forces"] for row in carried]).cuda().norm(dim=-1)
-            bilateral = (forces > 1e-3).all(-1)
-            center_inside = (
-                (centers[:, 0] >= pocket["back_x"])
-                & (centers[:, 0] <= edges.amin(-1))
-                & (centers[:, 1].abs() <= pocket["half_width"])
-            )
-            contacts_inside = (
-                torch.isfinite(contact_local).all(dim=(-1, -2))
-                & (contact_local[..., 0] <= edges).all(-1)
-                & (contact_local[..., 1].abs() <= pocket["half_width"]).all(-1)
-            )
-            report["carry_geometry"] = {
-                "first_frame": elapsed,
-                "frames": len(carried),
-                "center_outside_pocket_frames": int((~center_inside).sum()),
-                "bilateral_contact_missing_frames": int((~bilateral).sum()),
-                "bilateral_contact_outside_pocket_frames": int(
-                    (bilateral & ~contacts_inside).sum()
-                ),
-                "maximum_center_drift_m": float((centers - centers[:1]).norm(dim=-1).max()),
-                "minimum_center_depth_behind_jaws_m": float((edges - centers[:, :1]).min()),
-                "minimum_finger_force_n": forces.amin(0).tolist(),
-            }
-    for path in sorted(run.glob("*.mp4")):
-        capture = cv2.VideoCapture(str(path))
-        count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
-        fps = capture.get(cv2.CAP_PROP_FPS)
-        frames = []
-        for index in (0, count // 2, count - 1):
-            capture.set(cv2.CAP_PROP_POS_FRAMES, index)
-            ok, frame = capture.read()
-            if not ok:
-                raise RuntimeError(f"Undecodable frame {index}: {path}")
-            frames.append(frame)
-        delta = float(np.abs(frames[1].astype(float) - frames[0]).mean())
-        motion_expected = (
-            len(trace) > 5
-            and summary["initial_accepted"]
-            and not (basket_task and path.name == "base_0_rgb.mp4")
-        )
-        if count < 1 or frames[-1].std() < 1 or (motion_expected and (count < 2 or delta < 0.1)):
-            raise RuntimeError(f"Blank/static video: {path}")
-        report["videos"][path.name] = {
-            "frames": count,
-            "duration_s": count / fps,
-            "motion_mae": delta,
-            "motion_expected": motion_expected,
-        }
-        if path.name == "six_camera_mosaic.mp4":
-            cv2.imwrite(str(run / "views_check.png"), frames[-1])
-            for seconds in mosaic_times_s:
-                if not np.isfinite(seconds) or not 0 <= seconds < count / fps:
-                    raise ValueError(f"Mosaic time is outside the recording: {seconds}")
-                capture.set(cv2.CAP_PROP_POS_FRAMES, min(count - 1, round(seconds * fps)))
-                ok, selected_frame = capture.read()
-                if not ok:
-                    raise RuntimeError(f"Undecodable requested mosaic frame: {seconds}")
-                output = run / f"mosaic_{seconds:.3f}s.png"
-                cv2.imwrite(str(output), selected_frame)
-                report.setdefault("requested_mosaic_frames", {})[str(seconds)] = str(output)
-            capture.set(
-                cv2.CAP_PROP_POS_FRAMES,
-                min(count - 1, int(max(0.08, (approach - 20) * 0.02) * fps)),
-            )
-            ok, frame = capture.read()
-            if ok:
-                cv2.imwrite(str(run / "approach_check.png"), frame)
-        capture.release()
-    if len(report["videos"]) != 7:
-        raise RuntimeError("Expected six camera streams and a mosaic")
-    from gr00t.rl.pick.dataset import episode_dataset_root
-
-    dataset = episode_dataset_root(run)
-    if dataset.exists():
-        from gr00t.rl.data_collection.auto_open_standard import camera_streams_for_mode
-        from gr00t.rl.data_collection.auto_open_writer import _verify_video
-
-        report["training_videos"] = {}
-        for stream in camera_streams_for_mode("dual").values():
-            paths = list(dataset.rglob(f"{stream['key']}/chunk-000/episode_000000.mp4"))
-            if len(paths) != 1:
-                raise RuntimeError(f"Missing/duplicate training stream: {stream['key']}")
-            _verify_video(paths[0], stream["shape"], len(trace))
-            report["training_videos"][stream["key"]] = {
-                "frames": len(trace),
-                "fps": 50,
-                "shape": stream["shape"],
-            }
-    (run / "inspection.json").write_text(json.dumps(report, indent=2) + "\n")
-    print(json.dumps({key: value for key, value in report.items() if key != "videos"}))
 
 
 def inspect_control_record(run, *, mosaic_times_s=()):
@@ -687,17 +304,8 @@ def inspect_terminal_inverse(run):
 
 def inspect_goal_bounds(run, limits):
     """Audit supplied publication bounds against recorded effective EE goals."""
-    record_path = run / "control_record.pt"
-    record = (
-        torch.load(record_path, map_location="cpu", weights_only=False)
-        if record_path.is_file()
-        else None
-    )
-    if record is not None and "ee_goal_cart_local" in record["post"]:
-        goals = record["post"]["ee_goal_cart_local"]
-    else:
-        trace = torch.load(run / "trajectory.pt", map_location="cpu", weights_only=False)
-        goals = torch.cat([state["ee_goal_cart_local"] for state in trace])
+    record = torch.load(run / "control_record.pt", map_location="cpu", weights_only=False)
+    goals = record["post"]["ee_goal_cart_local"]
     bounds = goals.new_tensor(limits).reshape(3, 2)
     violation = torch.maximum(bounds[:, 0] - goals, goals - bounds[:, 1]).clamp_min(0)
     outside = violation > 1e-5
@@ -722,20 +330,11 @@ def inspect_floor_tracking(run):
     from gr00t.rl.pick.collision import ArmCollisionSamples
 
     keys = ("ee_pos", "ee_orn", "ee_goal_cart_world", "ee_goal_orn_quat_world")
-    record_path = run / "control_record.pt"
-    record = (
-        torch.load(record_path, map_location="cpu", weights_only=False)
-        if record_path.is_file()
-        else None
-    )
-    if record is not None and all(key in record["post"] for key in keys):
-        states = {key: record["post"][key].cuda() for key in keys}
-    else:
-        if not (run / "trajectory.pt").is_file():
-            missing = [key for key in keys if key not in record["post"]]
-            raise ValueError(f"Recording has no raw debug targets for this audit: {missing}")
-        trace = torch.load(run / "trajectory.pt", map_location="cpu", weights_only=False)
-        states = {key: torch.cat([state[key] for state in trace]).cuda() for key in keys}
+    record = torch.load(run / "control_record.pt", map_location="cpu", weights_only=False)
+    missing = [key for key in keys if key not in record["post"]]
+    if missing:
+        raise ValueError(f"Recording has no raw debug targets for this audit: {missing}")
+    states = {key: record["post"][key].cuda() for key in keys}
     model = torch.load(run / "collision_model.pt", weights_only=False)
     collision = ArmCollisionSamples.__new__(ArmCollisionSamples)
     collision.gripper_surface = [points.cuda() for points in model["gripper_surface"]]
@@ -1038,7 +637,8 @@ def compare_door_runs(run, other):
             detail = {"action_frame_index": index}
             if numeric:
                 delta = np.where(
-                    equal[index], 0,
+                    equal[index],
+                    0,
                     np.abs(values[0][index].astype(float) - values[1][index].astype(float)),
                 )
                 detail["max_absolute_difference_at_first_frame"] = float(np.nanmax(delta))
@@ -1054,15 +654,20 @@ def compare_door_runs(run, other):
                         reference=values[1][index].tolist(),
                     )
             else:
-                detail.update(current=values[0][index].tolist(), reference=values[1][index].tolist())
+                detail.update(
+                    current=values[0][index].tolist(), reference=values[1][index].tolist()
+                )
             first[key] = detail
-        rows.append({
-            "episode": name, "compared_frames": count,
-            "frame_counts": [len(table["frame_index"]) for table in tables],
-            "first_exact_difference": first,
-            "fields_missing_in_reference": sorted(tables[0].keys() - tables[1].keys()),
-            "outcomes_current_reference": outcomes,
-        })
+        rows.append(
+            {
+                "episode": name,
+                "compared_frames": count,
+                "frame_counts": [len(table["frame_index"]) for table in tables],
+                "first_exact_difference": first,
+                "fields_missing_in_reference": sorted(tables[0].keys() - tables[1].keys()),
+                "outcomes_current_reference": outcomes,
+            }
+        )
     report = {"current": str(run), "reference": str(other), "episodes": rows}
     (run / "door_comparison.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report), flush=True)
@@ -1072,9 +677,6 @@ def compare_door_runs(run, other):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", type=Path, required=True)
-    parser.add_argument(
-        "--gripper-joint-index", type=int, help="Explicit metadata for older recordings"
-    )
     parser.add_argument("--mosaic-times-s", type=float, nargs="*", default=[])
     parser.add_argument("--floor-tracking", action="store_true")
     parser.add_argument("--force-stage", help="Export measured contact/force/slip history")
@@ -1107,7 +709,7 @@ def main():
     elif args.floor_tracking:
         inspect_floor_tracking(args.run)
     else:
-        inspect(args.run, args.gripper_joint_index, mosaic_times_s=args.mosaic_times_s)
+        inspect_control_record(args.run, mosaic_times_s=args.mosaic_times_s)
 
 
 if __name__ == "__main__":

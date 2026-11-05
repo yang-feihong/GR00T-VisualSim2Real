@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 import torch
-from gr00t.rl.pick.admission_schedule import AdmissionSchedule
 
+from gr00t.rl.pick.admission_schedule import AdmissionSchedule
 from gr00t.rl.pick.basket import BasketConfig
 from gr00t.rl.pick.basket_initialization import resample_basket_payloads
 from gr00t.rl.pick.basket_layout import sample_layouts

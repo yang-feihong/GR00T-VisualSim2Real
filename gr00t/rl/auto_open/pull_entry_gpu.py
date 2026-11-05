@@ -686,8 +686,8 @@ class PullEntryGPU:
         normal, tangent = _yaw_rotate(angle, base_normal), _yaw_rotate(angle, base_tangent)
         midplane = hinge + _yaw_rotate(angle, repeat(self.panel_center[rows]) - hinge)
         width, half = repeat(self.panel_width[rows]), repeat(self.panel_half_thickness[rows])
-        height, insertion, yaw_noise = (
-            samples[key].reshape(-1) for key in ("height_m", "insertion_m", "yaw_rad")
+        height, insertion = (
+            samples[key].reshape(-1) for key in ("height_m", "insertion_m")
         )
         depth = torch.zeros_like(ee)
         depth[:, 0] = 1.0
@@ -696,7 +696,7 @@ class PullEntryGPU:
         side_norm = torch.linalg.vector_norm(side, dim=-1)
         side = F.normalize(side, dim=-1)
         forward = quat_rotate(repeat(state["root_states"][rows, 3:7]), depth)
-        yaw = torch.atan2(forward[:, 1], forward[:, 0]) + yaw_noise
+        yaw = torch.atan2(forward[:, 1], forward[:, 0])
         shaft = torch.stack((yaw.cos(), yaw.sin(), torch.zeros_like(yaw)), -1)
         outside = normal - shaft * (normal * shaft).sum(-1, keepdim=True)
         outside_norm = torch.linalg.vector_norm(outside, dim=-1)

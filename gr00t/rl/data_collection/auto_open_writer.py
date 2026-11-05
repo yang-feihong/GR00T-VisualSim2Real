@@ -386,7 +386,7 @@ def _verify_video(path: Path, expected_shape, expected_frames: int):
         raise ValueError(f"decoded {decoded} frames from {path}, expected {expected_frames}")
 
 
-def compose_six_camera_mosaic(labeled_images):
+def compose_six_camera_mosaic(labeled_images, *, seed=None, frame_index=None):
     """Shared six-view review layout for task control and admission diagnostics."""
     from PIL import Image, ImageDraw
 
@@ -398,6 +398,13 @@ def compose_six_camera_mosaic(labeled_images):
         width, height = box[2] - box[0], box[3] - box[1]
         draw.rectangle((8, 8, 20 + width, 18 + height), fill=(0, 0, 0))
         draw.text((14, 12), label, fill=(255, 255, 255))
+        if frame_index is not None:
+            identifier = f"seed={seed} frame={frame_index:06d}"
+            box = draw.textbbox((0, 0), identifier)
+            width, height = box[2] - box[0], box[3] - box[1]
+            top = tile.height - height - 24
+            draw.rectangle((8, top, 20 + width, tile.height - 8), fill=(0, 0, 0))
+            draw.text((14, top + 4), identifier, fill=(255, 255, 255))
         tiles.append(np.asarray(tile, dtype=np.uint8))
     if len(tiles) != 6:
         raise ValueError("A six-camera mosaic requires exactly six views")
@@ -434,6 +441,7 @@ def write_six_camera_mosaics(dataset_root: Path):
         candidates = (episode_root / "videos", episode_root / "quarantine" / "videos")
         info = json.loads((episode_root / "meta/info.json").read_text())
         task_kind = info.get("task_type", "door")
+        from gr00t.rl.pick.cameras import diagnostic_view_label
         streams = camera_streams_for_mode("six", task_kind=task_kind)
         names = (
             preferred_sources
@@ -498,8 +506,15 @@ def write_six_camera_mosaics(dataset_root: Path):
                         raise ValueError(f"seed {seed} camera videos have unequal lengths")
 
                     mosaic = compose_six_camera_mosaic(
-                        (label, frame.to_ndarray(format="rgb24"))
-                        for (label, _), frame in zip(camera_rows, decoded)
+                        (
+                            (
+                                diagnostic_view_label(label, task_kind),
+                                frame.to_ndarray(format="rgb24"),
+                            )
+                            for (label, _), frame in zip(camera_rows, decoded)
+                        ),
+                        seed=seed,
+                        frame_index=frame_count,
                     )
                     encoder.append(mosaic)
                     frame_count += 1
@@ -519,6 +534,8 @@ def write_six_camera_mosaics(dataset_root: Path):
                 "layout": "3x2",
                 "path": str(output_path.relative_to(dataset_root)),
                 "cameras": [name for name, _ in camera_rows],
+                "frame_index_base": 0,
+                "frame_identifier": "seed + camera label + frame index",
             }
         )
 

@@ -154,8 +154,7 @@ for index in range(32):
                       np.array([marker], dtype=np.int32))
 """
     workers = [
-        subprocess.Popen([sys.executable, "-c", script, str(cache), str(row)])
-        for row in range(4)
+        subprocess.Popen([sys.executable, "-c", script, str(cache), str(row)]) for row in range(4)
     ]
     reads, deadline = 0, time.monotonic() + 60
     try:
@@ -174,3 +173,22 @@ for index in range(32):
             if worker.poll() is None:
                 worker.kill()
             worker.wait()
+
+
+def test_support_instance_cache_groups_table_parts_and_distinguishes_tables(tmp_path):
+    source = tmp_path / "supports.usda"
+    stage = Usd.Stage.CreateNew(str(source))
+    for name in ("table_1/top", "table_1/part", "table_2/top", "floor/mesh"):
+        mesh = UsdGeom.Mesh.Define(stage, "/World/" + name)
+        mesh.CreatePointsAttr([(0, 0, 0), (1, 0, 0), (0, 1, 0)])
+        mesh.CreateFaceVertexCountsAttr([3])
+        mesh.CreateFaceVertexIndicesAttr([0, 1, 2])
+        UsdPhysics.CollisionAPI.Apply(mesh.GetPrim())
+    stage.GetRootLayer().Save()
+    arrays = scene_geometry.read_scene_triangles(source, tmp_path / "cache", return_support_ids=True)
+    assert arrays[3][0] == arrays[3][1]
+    assert len(set(arrays[3].tolist())) == 3
+    assert arrays[2].tolist() == [1, 1, 1, 0]
+    cached = scene_geometry.read_scene_triangles(source, tmp_path / "cache", return_support_ids=True)
+    for left, right in zip(arrays, cached):
+        np.testing.assert_array_equal(left, right)

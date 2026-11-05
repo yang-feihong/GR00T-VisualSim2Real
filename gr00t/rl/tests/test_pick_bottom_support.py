@@ -3,11 +3,7 @@
 import pytest
 import torch
 
-from gr00t.rl.pick.support_features import (
-    asset_support_features,
-    bottom_contact_extrema,
-    supported_contact_margin,
-)
+from gr00t.rl.pick.support_features import asset_support_features
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
@@ -58,36 +54,3 @@ def test_asset_features_are_batched_cached_and_keep_true_centroid(tmp_path, monk
     torch.testing.assert_close(reordered[0], contact[[1, 0]])
     torch.testing.assert_close(reordered[1], center[[1, 0]])
     assert len(geometry.pick_asset_support_cache) == 2
-
-
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
-def test_contact_polygon_rejects_missing_support_without_using_upper_overhang(device):
-    if device == "cuda" and not torch.cuda.is_available():
-        pytest.skip("CUDA required")
-    points = torch.tensor(
-        [
-            [
-                [-0.01, -0.01, 0],
-                [0.01, -0.01, 0],
-                [0.01, 0.01, 0],
-                [-0.01, 0.01, 0],
-                [0.08, 0.08, 0.02],
-            ],
-        ],
-        device=device,
-    )
-    contacts = bottom_contact_extrema(
-        points, torch.ones(1, 5, device=device, dtype=torch.bool), contact_band_m=0.002
-    )
-    assert (contacts[..., :2].abs() <= 0.01).all()
-    mask = torch.ones(1, 8, device=device, dtype=torch.bool)
-    center = points.new_zeros(1, 3)
-    torch.testing.assert_close(
-        supported_contact_margin(contacts, mask, center), points.new_tensor([0.01])
-    )
-    mask &= contacts[..., 0] > 0
-    assert (supported_contact_margin(contacts, mask, center) < 0).all()
-    torch.testing.assert_close(
-        supported_contact_margin(contacts + 3, torch.ones_like(mask), center + 3),
-        points.new_tensor([0.01]),
-    )

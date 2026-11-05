@@ -48,57 +48,6 @@ def stable_pose_bank(points, faces, *, max_poses=8):
     return rotations[selected].copy(), basin[selected].tolist()
 
 
-def static_resting_pose_bank(points, faces, *, device="cuda:0", max_poses=8):
-    """Bounded GPU support-face proposals with the hull COM above the face.
-
-    These are statically stable resting faces, not dynamic basin probabilities.
-    Existing measured resting banks remain preferable when available.
-    """
-    if max_poses < 1:
-        raise ValueError("At least one stable pose must be requested")
-    vertices = torch.as_tensor(points, device=device, dtype=torch.float64)
-    triangles = vertices[torch.as_tensor(faces, device=device, dtype=torch.long)]
-    a, b, c = triangles.unbind(1)
-    volume6 = (a * torch.cross(b, c, dim=-1)).sum(-1)
-    total = volume6.sum()
-    if not bool(torch.isfinite(total)) or abs(float(total)) < 1e-12:
-        raise ValueError("A closed convex hull is required")
-    center = (volume6[:, None] * (a + b + c)).sum(0) / (4 * total)
-    v, w = b - a, c - a
-    normal = torch.cross(v, w, dim=-1)
-    area2 = normal.norm(dim=-1)
-    normal = normal / area2[:, None].clamp_min(1e-20)
-    # Orient outwards even for a globally reversed hull winding.
-    normal *= torch.where(((a - center) * normal).sum(-1) >= 0, 1.0, -1.0)[:, None]
-    projected = center - (((center - a) * normal).sum(-1))[:, None] * normal
-    relative = projected - a
-    vv, vw, ww = (v * v).sum(-1), (v * w).sum(-1), (w * w).sum(-1)
-    rv, rw = (relative * v).sum(-1), (relative * w).sum(-1)
-    determinant = vv * ww - vw.square()
-    u = (rv * ww - rw * vw) / determinant.clamp_min(1e-30)
-    t = (rw * vv - rv * vw) / determinant.clamp_min(1e-30)
-    remaining = (area2 > 1e-14) & (u >= -1e-8) & (t >= -1e-8) & (u + t <= 1 + 1e-8)
-    rotations = []
-    for _ in range(max_poses):
-        if not bool(remaining.any()):
-            break
-        index = area2.masked_fill(~remaining, -torch.inf).argmax()
-        up = -normal[index]
-        axis = torch.eye(3, device=device, dtype=vertices.dtype)[up.abs().argmin()]
-        x = torch.cross(axis, up, dim=-1)
-        x = x / x.norm()
-        rotations.append(torch.stack((x, torch.cross(up, x, dim=-1), up)))
-        remaining &= normal @ normal[index] < math.cos(math.radians(20))
-    return [
-        {
-            "rotation": rotation.cpu().tolist(),
-            "resting_basin_probability": None,
-            "resting_pose_evidence": "convex_hull_COM_projection_inside_support_triangle",
-        }
-        for rotation in rotations
-    ]
-
-
 @lru_cache(maxsize=4)
 def gripper_collision_clouds(device):
     from pxr import Usd
@@ -195,9 +144,9 @@ def audit_asset(
     else:
         rotations = [np.asarray(p["rotation"]) for p in pose_bank]
         basin = [p["resting_basin_probability"] for p in pose_bank]
-    from gr00t.rl.pick.planning import object_frame_grasp_bank
+    from gr00t.rl.pick.asset_grasp_sampling import asset_orientation_bank
 
-    tool = object_frame_grasp_bank(torch.tensor([[1.0, 0, 0, 0]], device=device), size)[0]
+    tool = asset_orientation_bank(torch.tensor([[1.0, 0, 0, 0]], device=device), size)[0]
     if placement_profile == "basket":
         axis = _quat_rotate(tool, tool.new_tensor([1, 0, 0]))
         tool = tool[axis[:, 2] <= -math.cos(math.radians(30))]

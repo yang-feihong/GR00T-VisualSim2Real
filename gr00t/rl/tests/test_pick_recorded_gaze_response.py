@@ -121,12 +121,6 @@ def test_recorded_walking_gaze_height_band_counterfactual(monkeypatch, tmp_path)
         [s["planning"]["approach_gaze"]["samples"] for s in summaries]
     )
     torch.testing.assert_close(base.length, expected_lengths)
-    references = roots.new_tensor(
-        [s["planning"]["initial_station"]["selected_endpoint_joints_rad"][0] for s in summaries]
-    ).nan_to_num()
-    reference_mask = torch.tensor(
-        [s["planning"]["approach_gaze"]["wrist_route_enabled"] for s in summaries], device="cuda"
-    )
     original = gaze._gaze_inverse_samples
     report = {"physics_simulated": False, "seeds": state["episode_seed"].tolist(), "cases": {}}
     actual_roots = torch.stack(
@@ -151,8 +145,6 @@ def test_recorded_walking_gaze_height_band_counterfactual(monkeypatch, tmp_path)
                 geometry,
                 offsets[:, 1:],
                 lengths=base.length,
-                next_grasp_joints=references,
-                next_grasp_mask=reference_mask,
             )
             from gr00t.rl.auto_open.pose_planning import solve_pose_grid
 
