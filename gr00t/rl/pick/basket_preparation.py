@@ -14,6 +14,7 @@ from gr00t.rl.pick.distractors import target_semantics
 from gr00t.rl.pick.prepare import NoValidInitialScene
 from gr00t.rl.pick.randomization import NoSafeRobotSpawn, Occupancy, PickRandomizationConfig
 from gr00t.rl.pick.scene_selection import scene_selection_metadata, select_pick_scene
+from gr00t.rl.pick.support_surfaces import support_rays, upward_support
 from gr00t.rl.simulator.isaacsim.vlnverse_scene import discover_vlnverse_scenes
 from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
 
@@ -128,9 +129,9 @@ def prepare_basket_batch(
         floor = torch.cat((xy, xy.new_full((*xy.shape[:2], 1), 0.2)), -1)
         below = floor.clone()
         below[..., 2] = -0.2
-        hit, normal, _ = geometry.rays(floor, below)
+        hit, normal, _ = support_rays(geometry, floor, below)
         valid = geometry.visible(overhead, ceiling).all(-1)
-        valid &= (hit[..., 2].abs() < 0.025) & (normal[..., 2].abs() > 0.97)
+        valid &= (hit[..., 2].abs() < 0.025) & upward_support(normal)
         selected = priority.masked_fill(~valid, torch.inf).argmin(-1)
         owner = torch.arange(len(group), device=device)
         root = roots[owner, selected]
@@ -190,7 +191,6 @@ def prepare_basket_batch(
                 "basket_sampling": diagnostics,
                 "scene_rejections": [],
                 "scene_selection": scene_selection_metadata(seed, fixed=scene_id is not None),
-                "lift_above_rim_m": config.lift_above_rim_m,
                 "initial_admission_required": True,
             }
             episode["target_semantics"] = target_semantics(episode)

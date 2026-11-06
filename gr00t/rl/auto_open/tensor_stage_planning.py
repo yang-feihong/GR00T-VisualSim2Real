@@ -28,7 +28,7 @@ from gr00t.rl.auto_open.planning_geometry import (
     _slerp,
     align_vectors,
 )
-from gr00t.rl.auto_open.pose_planning import first_feasible, pose_bank_errors
+from gr00t.rl.auto_open.pose_planning import PLANNING_POSITION_TOLERANCE_M, first_feasible, pose_bank_errors
 from gr00t.rl.auto_open.pregrasp_reachability import (
     PRESS_HANDLE_LATCH_RELEASE_M, PRESS_HANDLE_TARGET_ANGLE_RAD,
 )
@@ -584,7 +584,7 @@ class GPUStagePlanningMixin:
         bad = (
             ~torch.isfinite(position_error)
             | ~torch.isfinite(rotation_error)
-            | (position_error > 1.0e-4)
+            | (position_error > PLANNING_POSITION_TOLERANCE_M)
             | (rotation_error > 1.0e-4)
         )
         failed = torch.zeros(len(candidate_rows), device=fsm.device, dtype=torch.int64)
@@ -649,7 +649,7 @@ class GPUStagePlanningMixin:
             end_q,
             failure_code=40,
             samples=(positions[:, :capacity], orientations[:, :capacity], lengths),
-            inverse_tolerance_m=1.0e-4,
+            inverse_tolerance_m=PLANNING_POSITION_TOLERANCE_M,
         )
         pitch = selected[valid]
         self.gpu_stage_metadata.append(
@@ -796,7 +796,7 @@ class GPUStagePlanningMixin:
             damping=0.03,
         )
         margin = torch.minimum(solution - lower, upper - solution).amin(-1)
-        reachable = (position_error <= 1.0e-4) & (orientation_error <= 2.0e-4) & (margin >= 0.002)
+        reachable = (position_error <= PLANNING_POSITION_TOLERANCE_M) & (orientation_error <= 2.0e-4) & (margin >= 0.002)
         return reachable, position_error, orientation_error, margin
 
     def _panel_handle_bounds(self, fsm, device_state, rows):
@@ -887,7 +887,7 @@ class GPUStagePlanningMixin:
                 orientation[:, None],
                 torch.ones_like(rows),
             )
-            exact = (torch.linalg.vector_norm(result.position_error, dim=-1) <= 0.010) & (
+            exact = (torch.linalg.vector_norm(result.position_error, dim=-1) <= PLANNING_POSITION_TOLERANCE_M) & (
                 torch.linalg.vector_norm(result.orientation_error, dim=-1) <= 1.0e-4
             )
             fsm.fail(rows[owner[~exact]], 45)
@@ -1011,7 +1011,7 @@ class GPUStagePlanningMixin:
         ).amin(-1)
         good = (
             torch.isfinite(errors)
-            & (errors <= 0.001)
+            & (errors <= PLANNING_POSITION_TOLERANCE_M)
             & (rotation_error <= 0.01)
             & (joint_margin >= PANEL_PUSH_JOINT_MARGIN_RAD)
         )
@@ -1148,7 +1148,7 @@ class GPUStagePlanningMixin:
             )
             margin = torch.minimum(solution - lower, upper - solution).amin(-1)
             reachable = (
-                (position_error <= 1.0e-4) & (orientation_error <= 2.0e-4) & (margin >= 0.002)
+                (position_error <= PLANNING_POSITION_TOLERANCE_M) & (orientation_error <= 2.0e-4) & (margin >= 0.002)
             ).reshape(-1, 64)
             self.gpu_stage_metadata.append(
                 (
@@ -1296,7 +1296,7 @@ class GPUStagePlanningMixin:
                         failed = np.flatnonzero(
                             ~np.isfinite(position_error)
                             | ~np.isfinite(orientation_error)
-                            | (position_error > 1.0e-4)
+                            | (position_error > PLANNING_POSITION_TOLERANCE_M)
                             | (orientation_error > 1.0e-4)
                         )
                         first = int(failed[0]) if len(failed) else None

@@ -405,7 +405,7 @@ class B2Z1CommandBase(LeggedRobotBase):
         self._b2z1_disable_arm_ik = bool(cmd_cfg.get("lowlevel_disable_arm_ik", False))
         self._b2z1_leg_control_mode = str(cmd_cfg.get("lowlevel_leg_control_mode", "effort"))
         self._b2z1_goal_center_offset = torch.tensor(
-            cmd_cfg.get("lowlevel_goal_center_offset", [0.2, 0.0, 0.7]),
+            cmd_cfg.get("lowlevel_goal_center_offset", [0.22, 0.0, 0.7]),
             device=self.device,
             dtype=torch.float32,
         ).view(1, 3)

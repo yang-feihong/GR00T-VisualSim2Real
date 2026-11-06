@@ -1137,30 +1137,8 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                     self._apply_rgb_camera_lens_calibration(eye["prim_path"], spec)
 
     @staticmethod
-    def _reset_rgb_camera_render_product(camera):
-        """Allocate fresh render history when a pooled camera changes episode."""
-        import omni.replicator.core as rep
-
-        resolution = (camera.cfg.width, camera.cfg.height)
-        generation = getattr(camera, "_rgb_episode_render_generation", 0) + 1
-        for index, prim in enumerate(camera._view.prims):
-            path = str(prim.GetPath())
-            rep.create.render_product(path, resolution=resolution).destroy()
-            product = rep.create.render_product(
-                path,
-                resolution=resolution,
-                force_new=True,
-                name=f"{path.replace('/', '_')}_Episode{generation}",
-            )
-            camera.render_product_paths[index] = product.path
-            for readers in camera._rep_registry.values():
-                old = readers[index]
-                reader = rep.AnnotatorRegistry.get_annotator(
-                    old._name, init_params=old._init_params, device=old._device
-                )
-                reader.attach([product.path])
-                readers[index] = reader
-        camera._rgb_episode_render_generation = generation
+    def _reset_rgb_camera_history(camera):
+        """Invalidate sensor buffers while retaining the shared render graph."""
         camera.reset()
 
     def _render_rgb_camera_frame(self, env_ids, rig_names=None):
@@ -1173,6 +1151,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         previous = getattr(self, "_rgb_render_env_by_camera", {})
         pending = []
         selected_rigs = []
+        history_changed = False
         for name, rig in self._rgb_camera_rigs.items():
             if selected is not None and name not in selected:
                 continue
@@ -1193,8 +1172,8 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                         if key in previous and (
                             previous[key] != owner or rig.get("render_configuration_dirty", False)
                         ):
-                            self._reset_rgb_camera_render_product(camera)
-                            annotators.pop(key, None)
+                            self._reset_rgb_camera_history(camera)
+                            history_changed = True
                         if key not in annotators:
                             params = rep.AnnotatorRegistry.get_annotator("CameraParams")
                             params.attach(camera.render_product_paths)
@@ -1248,6 +1227,32 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             # state on the next application update. Drain it while poses are
             # still fixed and rendering is blocking, before Camera.update().
             self.sim.render()
+            if history_changed:
+                # Keep the shared graph alive. Accumulate the new episode at
+                # fixed poses until temporal RGB history has been flushed.
+                for _ in range(32):
+                    self.sim.render()
+            # CameraParams can already be current while RGB is still empty,
+            # so verify readback before Camera.update() assigns it.
+            cameras = {
+                id(camera): camera
+                for rig in selected_rigs if rig.get("backend") == "camera"
+                for env_id in env_ids
+                for camera in rig["cameras_by_env"][int(env_id)].values()
+            }
+            for attempt in range(9):
+                missing = []
+                for camera in cameras.values():
+                    for reader in getattr(camera, "_rep_registry", {}).get("rgb", ()):
+                        shape = tuple(reader.get_data().shape)
+                        if (len(shape) != 3 or shape[:2] != (camera.cfg.height, camera.cfg.width)
+                                or shape[2] not in (3, 4)):
+                            missing.append((camera.cfg.prim_path, shape))
+                if not missing:
+                    break
+                if attempt == 8:
+                    raise RuntimeError(f"RGB render readback remained empty or invalid: {missing}")
+                self.sim.render()
         finally:
             self.sim.set_block_on_render(block_on_render)
         previous.update(assignments)

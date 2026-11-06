@@ -28,7 +28,7 @@ def test_endpoint_limit_uses_goal_centered_xy_not_height_or_world_origin(device)
         dtype=torch.float64,
         device=device,
     ).expand(2, -1, -1)
-    offset = roots.new_tensor([[0.2, 0.0, 0.7]]).expand(2, -1)
+    offset = roots.new_tensor([[0.22, 0.0, 0.7]]).expand(2, -1)
     endpoint = roots[:, None, :3] + quat_rotate(reference[:, None], local + offset[:, None])
     radius = insertion_endpoint_radius(endpoint, roots, (roots[:, :3], reference, offset))
     torch.testing.assert_close(radius, local[..., :2].norm(dim=-1))

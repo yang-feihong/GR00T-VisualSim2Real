@@ -74,7 +74,6 @@ def fixture(monkeypatch, *, layout_valid):
             support_mask=torch.ones(count, 1, dtype=torch.bool),
             supports=[torch.zeros(1, 3) for _ in episodes],
             centers=torch.zeros(count, 3),
-            lift_margin=torch.full((count,), 0.1),
         )
 
     monkeypatch.setattr(initial, "BasketAdmissionInputs", metadata)
@@ -362,6 +361,9 @@ def test_external_admission_submits_support_checks_once_and_keeps_failure_metric
         assert values["target_support_error_m"] == 0
         assert values["base_stable_frames"] >= 25
         assert values["root_state_world"][0] == -1
+        assert values["payload_pose_reference_frame"] == "world"
+        assert values["payload_position_spans_world_m"][0] == 0
+        assert "payload_position_spans_relative_to_base_m" not in values
     assert plans == [room, room]
     assert plans[0].external_geometry_factory.rooms is room
     assert checks[0]["initial_visibility"]["robot_not_occluding"] == visible

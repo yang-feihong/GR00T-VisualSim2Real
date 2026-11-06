@@ -93,11 +93,19 @@ class PickEnvironment(ManipLocoIsaacLab):
 
         hide_auxiliary_ground_mesh(stage, self.cfg.terrain.prim_path)
         episode = self.pick_episode
+        from gr00t.rl.simulator.isaacsim.vlnverse_corrections import (
+            corrected_scene_path, scope_scene_lights,
+        )
+
         scenes = sim_utils.MultiUsdFileCfg(
-            usd_path=[item["scene_usd_path"] for item in episode],
+            usd_path=[str(corrected_scene_path(item["scene_usd_path"])) for item in episode],
             random_choice=False,
         )
         scenes.func("/World/envs/env_.*/VlnverseScene", scenes)
+        scope_scene_lights(stage, [
+            (f"/World/envs/env_{row}/VlnverseScene", item["scene_usd_path"])
+            for row, item in enumerate(episode)
+        ])
         from gr00t.rl.pick.scene_selection import disable_embedded_physics_scenes
 
         disable_embedded_physics_scenes(

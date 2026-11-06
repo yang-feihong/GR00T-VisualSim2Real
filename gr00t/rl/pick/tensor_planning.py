@@ -9,12 +9,12 @@ from gr00t.rl.auto_open.control import APPROACH_ARRIVAL
 from gr00t.rl.auto_open.motion_math import _quat_multiply
 from gr00t.rl.auto_open.planning_geometry import _quat_rotate
 from gr00t.rl.auto_open.stages import StagePlanningEvents
+from gr00t.rl.pick.whole_body_reachability import validate_pick_pose_path
 from gr00t.rl.pick.approach_station import approach_station
 from gr00t.rl.pick.basket_geometry import BasketGeometryBatch
 from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
 from gr00t.rl.pick.gaze import plan_approach_gaze_batch
 from gr00t.rl.pick.grasp_rules import placement_profile
-from gr00t.rl.pick.lift import plan_continuous_lift, vertical_command_path
 from gr00t.rl.pick.planning import retime_grasp_approach_batch
 from gr00t.rl.pick.rule_grasp import plan_axial_insertion, plan_rule_grasp
 from gr00t.rl.pick.stages import PickStage
@@ -124,6 +124,43 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         self.carry_diagnostics = []
         self.grasp_metadata = None
 
+    def _install_arm_path(self, fsm, state, rows, positions, orientations, lengths,
+                          *, label, roots=None, joints=None, inherited_until_z=None, physical_positions=None):
+        """The sole publication gate for precomputed pick command trajectories."""
+        live = fsm.stage[rows] != int(PickStage.FAILURE)
+        accepted = torch.zeros(len(rows), device=rows.device, dtype=torch.bool)
+        selected = rows[live]
+        if not len(selected):
+            return accepted
+        env = fsm.env
+        feedback_options = {}
+        if fsm.basket is None and label in ("axial_alignment", "axial_extension"):
+            feedback_options["feedback_ground_z"] = fsm.command_compensation.ground_z[selected]
+            if hasattr(fsm, "axial_goal"):
+                feedback_options["descent_target_z"] = fsm.axial_goal[selected, 2]
+        if label in ("lift", "pregrasp", "drop_recovery", "axial_alignment", "axial_extension"):
+            feedback_options["start_residual_fade_m"] = .05
+        valid, diagnostics = validate_pick_pose_path(
+            positions[live], orientations[live], lengths[live],
+            state["root_states"][selected] if roots is None else roots[live],
+            state["dof_pos"][selected][:, env.arm_joint_ids] if joints is None else joints[live],
+            env.dof_pos_limits[env.arm_joint_ids],
+            **({"inherited_until_z": inherited_until_z[live]}
+               if inherited_until_z is not None else {}),
+            **({"physical_positions": physical_positions[live]}
+               if physical_positions is not None else {}),
+            **feedback_options,
+        )
+        fsm.fail(selected[~valid], 17)
+        fsm.arm_path.install_tensor(
+            selected[valid], positions[live][valid], orientations[live][valid], lengths[live][valid]
+        )
+        accepted[live] = valid
+        self.carry_diagnostics.append(
+            (selected.clone(), "trajectory_reachability." + label, valid, diagnostics)
+        )
+        return accepted
+
     def _external_scene_geometry(self, state=None):
         if getattr(self.controllers[0], "basket", None) is not None:
             if self.basket_geometry is None:
@@ -181,9 +218,14 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             fsm.gaze_offsets[rows],
             lengths=lengths,
         )
-        fsm.arm_path.install_tensor(rows, position, orientation, lengths)
-        fsm.approach_gaze_valid[rows] = diagnostics["valid"]
         fsm.fail(rows[~diagnostics["valid"]], 7)
+        reachable = self._install_arm_path(
+            fsm, fsm.env.get_control_state(), rows, position, orientation, lengths,
+            label="approach_gaze", roots=roots,
+            joints=torch.cat([c.initial_joints for _, c in configured]),
+        )
+        diagnostics["valid"] &= reachable
+        fsm.approach_gaze_valid[rows] = diagnostics["valid"]
         for key in ("candidate_q2_offset_deg", "candidate_optical_roll_offset_deg"):
             diagnostics[key] = diagnostics[key][None].expand(len(rows), -1)
         offsets = torch.cat([c.approach_random_offsets for _, c in configured])
@@ -302,6 +344,7 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         if factory is not None:
             transit_geometry, _ = factory.with_target(state)
             transit_geometry = transit_geometry.select(rows)
+        local["arm_joint_positions"] = local["dof_pos"][:, fsm.env.arm_joint_ids]
         path, diagnostics = plan_rule_grasp(
             local,
             hulls[rows],
@@ -313,6 +356,7 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             float(fsm.env.dt),
             capacity=fsm.arm_path.capacity,
             force_top_down=fsm.basket is not None,
+            require_reachability=True,
             pregrasp_standoff_m=0.04 if fsm.basket is not None else 0.08,
             **({"transit_geometry": transit_geometry} if transit_geometry is not None else {}),
         )
@@ -325,12 +369,14 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         fsm.hold_xy[rows] = local["root_states"][:, :2]
         w, x, y, z = local["root_states"][:, 3:7].unbind(-1)
         fsm.hold_yaw[rows] = torch.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
-        fsm.arm_path.install_tensor(rows, *path)
+        route_found = diagnostics.get("transit_collision_free_route_found")
+        if route_found is not None:
+            fsm.fail(rows[~route_found], 18)
+        published = self._install_arm_path(fsm, state, rows, *path, label="pregrasp")
         fsm.stage_steps[rows] = 0
         fsm.settled[rows] = 0
         fsm.grasp_retry_steps[rows] = 0
         fsm.arm_stability.clear(rows)
-        published = torch.ones(len(rows), dtype=torch.bool, device=rows.device)
         self.carry_diagnostics.append((rows.clone(), "grasp", published, diagnostics))
 
     def begin_axial_insert(self, fsm, state, rows):
@@ -345,11 +391,12 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             _, hulls, mask = self.grasp_metadata
             local = {k: state[k][rows] for k in ("ee_pos", "ee_orn", "object_state")}
             fsm.axial_open_angle[rows] = object_opening_angle(local, hulls[rows], mask[rows])
-        fsm.arm_path.install_tensor(
-            rows,
+        self._install_arm_path(
+            fsm, state, rows,
             state["ee_pos"][rows, None],
             state["ee_orn"][rows, None],
             torch.ones(len(rows), device=rows.device, dtype=torch.long),
+            label="open_hold",
         )
         fsm.arm_stability.clear(rows)
 
@@ -363,15 +410,26 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             key: state[key][rows]
             for key in ("root_states", "ee_pos", "ee_orn", "object_state", "dof_pos")
         }
-        if fsm.basket is not None:
-            from gr00t.rl.auto_open.planning_geometry import _quat_rotate
-
-            object_points = _quat_rotate(local["object_state"][:, None, 3:7], hulls[rows])
-            fsm.support_z[rows] = local["object_state"][:, 2] + object_points[..., 2].masked_fill(
-                ~hull_mask[rows], torch.inf
-            ).amin(-1)
+        # The target can settle or fall onto a different support during a retry.
+        # Refresh the conservative support height at the actual insertion state,
+        # just as basket entry does; scene geometry still checks the true surface.
+        object_points = _quat_rotate(local["object_state"][:, None, 3:7], hulls[rows])
+        fsm.support_z[rows] = local["object_state"][:, 2] + object_points[..., 2].masked_fill(
+            ~hull_mask[rows], torch.inf
+        ).amin(-1)
         local["support_z"] = fsm.support_z[rows]
         local["open_angle"] = fsm.axial_open_angle[rows]
+        from gr00t.rl.pick.insertion import nominal_insertion_direction
+
+        local["insertion_axis_world"] = nominal_insertion_direction(local["ee_orn"])
+        if fsm.basket is not None:
+            local["insertion_axis_world"][:] = local["ee_pos"].new_tensor([0, 0, -1])
+        local["arm_joint_positions"] = local["dof_pos"][:, fsm.env.arm_joint_ids]
+        local["arm_joint_limits"] = fsm.env.dof_pos_limits[fsm.env.arm_joint_ids][None].expand(
+            len(rows), -1, -1
+        )
+        if fsm.basket is None:
+            local["low_target_feedback_ground_z"] = fsm.command_compensation.ground_z[rows]
         self._external_scene_geometry(state)
         path, diagnostics = plan_axial_insertion(
             local,
@@ -390,11 +448,10 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         fsm.axial_orientation[rows] = diagnostics["grasp_orientation_world_wxyz"]
         fsm.axial_phase[rows] = 1
         fsm.closing_hulls, fsm.closing_hull_mask = hulls, hull_mask
-        fsm.arm_path.install_tensor(rows, *path)
+        published = self._install_arm_path(fsm, state, rows, *path, label="axial_alignment")
         fsm.stage_steps[rows] = 0
         fsm.settled[rows] = 0
         fsm.arm_stability.clear(rows)
-        published = torch.ones(len(rows), dtype=torch.bool, device=rows.device)
         self.carry_diagnostics.append((rows.clone(), "axial_insertion", published, diagnostics))
 
     def plan_axial_extend(self, fsm, state, rows):
@@ -402,8 +459,13 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             return
         goal = fsm.axial_goal[rows]
         q = fsm.axial_orientation[rows]
+        # Continue the accepted alignment reference. Reconnecting the measured
+        # pose to the goal would turn transverse tracking error into a diagonal
+        # insertion, despite the planner having checked a fixed-direction path.
+        end = (fsm.arm_path.length[rows] - 1).long()
+        start = fsm.arm_path.positions[rows, end].clone()
         path, _ = retime_grasp_approach_batch(
-            torch.stack((state["ee_pos"][rows], goal), 1),
+            torch.stack((start, goal), 1),
             q[:, None].expand(-1, 2, -1),
             goal,
             float(fsm.env.dt),
@@ -411,7 +473,7 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             transit_speed_m_s=0.035,
             capture_speed_m_s=0.035,
         )
-        fsm.arm_path.install_tensor(rows, *path)
+        published = self._install_arm_path(fsm, state, rows, *path, label="axial_extension")
         fsm.axial_phase[rows] = 2
         fsm.axial_motion_started[rows] = True
         fsm.stage_steps[rows] = 0
@@ -444,18 +506,6 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         )
         self.grasp_metadata = eligible, hulls, mask
 
-    def basket_lift_height(self, fsm, state):
-        from gr00t.rl.pick.basket_controller import basket_vertical_clearance
-
-        clearance, _ = basket_vertical_clearance(
-            fsm.basket,
-            state["root_states"],
-            state["object_state"],
-            fsm.object_support,
-            support_mask=fsm.object_support_mask,
-        )
-        return state["object_state"][:, 2] - clearance + fsm.basket_lift_margin
-
     def plan_lift(self, fsm, state, rows):
         if not len(rows):
             return
@@ -467,8 +517,10 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             physical[:, :2] = command[:, :2]
         end_xy = None
         if fsm.basket is not None:
+            from gr00t.rl.utils.b2z1_asset import read_arm_mount
+
             root = state["root_states"][rows]
-            mount = root[:, :3] + _quat_rotate(root[:, 3:7], root.new_tensor([0.22, 0, 0.17]))
+            mount = root[:, :3] + _quat_rotate(root[:, 3:7], root.new_tensor(read_arm_mount()[0]))
             inward = mount[:, :2] - command[:, :2]
             distance = inward.norm(dim=-1, keepdim=True).clamp_min(0.001)
             end_xy = command[:, :2] + inward / distance * (distance * 0.15).clamp_max(0.05)
@@ -481,22 +533,35 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             torch.maximum(fsm.initial_object_z[rows], local["object_state"][:, 2]),
         )
         minimum_height = lift_origin_z + fsm.min_lift_m[rows]
-        if fsm.basket is not None:
-            minimum_height = torch.maximum(
-                minimum_height, self.basket_lift_height(fsm, state)[rows]
-            )
-        path, intended, diagnostics = plan_continuous_lift(
-            local,
-            command,
-            physical,
-            orientation,
-            fsm.command_compensation.ground_z[rows],
-            float(fsm.env.dt),
-            capacity=fsm.arm_path.capacity,
-            minimum_object_height=minimum_height,
-            end_xy=end_xy,
+        from gr00t.rl.pick.lift_routes import plan_reachable_lift
+        from gr00t.rl.utils.b2z1_asset import read_arm_mount
+
+        root = state["root_states"][rows]
+        mount = root[:, :3] + _quat_rotate(root[:, 3:7], root.new_tensor(read_arm_mount()[0]))
+        local["root_states"] = root
+        local["arm_joint_positions"] = state["dof_pos"][rows][:, fsm.env.arm_joint_ids]
+        local["arm_joint_limits"] = fsm.env.dof_pos_limits[fsm.env.arm_joint_ids]
+        local["gripper_aperture"] = -state["dof_pos"][rows, fsm.env.gripper_joint_ids[0]]
+        if self.grasp_metadata is None:
+            self._cache_grasp_metadata(fsm)
+        _, support, support_mask = self.grasp_metadata
+        path, intended, diagnostics = plan_reachable_lift(
+            local, command, physical, orientation, fsm.command_compensation.ground_z[rows],
+            float(fsm.env.dt), end_xy=end_xy, toward_mount=mount[:, :2] - command[:, :2],
+            minimum_object_height=minimum_height, capacity=fsm.arm_path.capacity,
+            collision=self.controllers[0].collision,
+            geometry=lambda: self._external_scene_geometry(state).select(rows),
+            object_points=support[rows], object_mask=support_mask[rows],
+            external_feedback=fsm.basket is None,
         )
-        fsm.arm_path.install_tensor(rows, *path)
+        too_long = diagnostics.get("trajectory_capacity_exceeded")
+        if too_long is not None:
+            fsm.fail(rows[too_long], 20)
+        published = self._install_arm_path(
+            fsm, state, rows, *path, label="lift",
+            inherited_until_z=fsm.command_compensation.ground_z[rows] + 0.30,
+            physical_positions=intended if fsm.basket is None else None,
+        )
         fsm.lift_physical_path.install_tensor(rows, intended, path[1], path[2])
         fsm.initial_object_z[rows] = lift_origin_z
         diagnostics["acceptance_lift_origin_world_z_m"] = lift_origin_z.clone()
@@ -507,7 +572,7 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         )
         fsm.drop_steps[rows] = 0
         self.carry_diagnostics.append(
-            (rows.clone(), "lift", torch.ones_like(rows, dtype=torch.bool), diagnostics)
+            (rows.clone(), "lift", published, diagnostics)
         )
 
     def plan_drop_recovery(self, fsm, state, rows):
@@ -515,25 +580,45 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             return
         command = fsm.last_ee_command_world[rows].clone()
         q = fsm.last_ee_command_orientation[rows].clone()
-        end_z = torch.maximum(command[:, 2], fsm.command_compensation.ground_z[rows] + 0.315)
-        path, _, diagnostics = vertical_command_path(
-            command,
-            command,
-            q,
-            end_z,
-            float(fsm.env.dt),
-            capacity=fsm.arm_path.capacity,
-            speed=0.05,
+        from gr00t.rl.pick.drop_recovery import plan_drop_retreat
+
+        self._external_scene_geometry(state)
+        factory = self.basket_geometry if fsm.basket is not None else self.external_geometry
+        geometry, _ = factory.with_target(state)
+        local = {key: state[key][rows] for key in ('ee_pos', 'ee_orn', 'root_states', 'dof_pos')}
+        local['arm_joint_positions'] = local['dof_pos'][:, fsm.env.arm_joint_ids]
+        path, intended, diagnostics = plan_drop_retreat(
+            local, command, q, fsm.command_compensation.ground_z[rows], float(fsm.env.dt),
+            limits=fsm.env.dof_pos_limits[fsm.env.arm_joint_ids],
+            collision=self.controllers[0].collision, geometry=geometry.select(rows),
+            capacity=fsm.arm_path.capacity, low_target_feedback=fsm.basket is None,
         )
-        fsm.arm_path.install_tensor(rows, *path)
+        found = diagnostics['recovery_retreat_found']
+        fsm.fail(rows[~found], 19)
+        published = self._install_arm_path(
+            fsm, state, rows, *path, label="drop_recovery",
+            inherited_until_z=fsm.command_compensation.ground_z[rows] + 0.30,
+            physical_positions=intended if fsm.basket is None else None,
+        )
+        fsm.recovery_clearance_query = self.drop_recovery_clearance
         fsm.command_compensation.bias[rows] = 0
         fsm.command_compensation.applied[rows] = 0
         fsm.object_stability.clear(rows)
         fsm.arm_stability.clear(rows)
         diagnostics["workflow_retry"] = fsm.workflow_retries[rows].clone()
         self.carry_diagnostics.append(
-            (rows.clone(), "drop_recovery", torch.ones_like(rows, dtype=torch.bool), diagnostics)
+            (rows.clone(), "drop_recovery", published, diagnostics)
         )
+
+    def drop_recovery_clearance(self, fsm, state, rows):
+        """Check the measured open-jaw pose before permitting a new grasp plan."""
+        self._external_scene_geometry(state)
+        factory = self.basket_geometry if fsm.basket is not None else self.external_geometry
+        geometry, _ = factory.with_target(state)
+        return self.controllers[0].collision.gripper_clearance(
+            geometry.select(rows), state['ee_pos'][rows, None], state['ee_orn'][rows, None],
+            maximum_distance_m=.010,
+        )[:, 0]
 
     def plan_retry_approach(self, fsm, state, rows):
         if not len(rows):
@@ -574,6 +659,15 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             destination[:, None],
             float(fsm.env.dt),
         )
+        fsm.hold_xy[rows], fsm.hold_yaw[rows] = destination[:, :2], destination[:, 2]
+        fsm.approach_entry_pending[rows] = True
+        fsm.begin_approach_arrival(state, rows)
+        held = rows[fsm.approach_keep_arm[rows]]
+        fsm.arm_path.install_tensor(
+            held, fsm.last_ee_command_world[held, None],
+            fsm.last_ee_command_orientation[held, None],
+            torch.ones(len(held), device=rows.device, dtype=torch.long),
+        )
         count = int(fsm.base_path.length[rows].max())
         poses = fsm.base_path.poses[rows, :count]
         root_path = roots[:, None].expand(-1, count, -1).clone()
@@ -581,20 +675,29 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         delta = poses[..., 2] - yaw[:, None]
         turn = torch.stack(((delta / 2).cos(), delta * 0, delta * 0, (delta / 2).sin()), -1)
         root_path[..., 3:7] = _quat_multiply(turn, root_path[..., 3:7])
-        self._external_scene_geometry(state)
         target = state["object_state"][rows, :3]
-        positions, orientations, gaze = plan_approach_gaze_batch(
-            root_path,
-            state["dof_pos"][rows][:, fsm.env.arm_joint_ids],
-            target,
-            self.controllers[0].limits,
-            float(fsm.env.dt),
-            self.controllers[0].collision,
-            self.carry_geometry.select(rows),
-            fsm.gaze_offsets[rows],
-            lengths=fsm.base_path.length[rows],
-        )
-        fsm.arm_path.install_tensor(rows, positions, orientations, fsm.base_path.length[rows])
+        moving = ~fsm.approach_keep_arm[rows]
+        valid = torch.ones(len(rows), device=rows.device, dtype=torch.bool)
+        if bool(moving.any()):
+            active = rows[moving]
+            self._external_scene_geometry(state)
+            positions, orientations, gaze = plan_approach_gaze_batch(
+                root_path[moving],
+                state["dof_pos"][active][:, fsm.env.arm_joint_ids],
+                target[moving],
+                self.controllers[0].limits,
+                float(fsm.env.dt),
+                self.controllers[0].collision,
+                self.carry_geometry.select(active),
+                fsm.gaze_offsets[active],
+                lengths=fsm.base_path.length[active],
+            )
+            fsm.fail(active[~gaze["valid"]], 7)
+            reachable = self._install_arm_path(
+                fsm, state, active, positions, orientations, fsm.base_path.length[active],
+                label="retry_approach_gaze", roots=root_path[moving],
+            )
+            valid[moving] = gaze["valid"] & reachable
         fsm.target[rows] = target
         fsm.hold_xy[rows], fsm.hold_yaw[rows] = destination[:, :2], destination[:, 2]
         fsm.initial_object_z[rows] = state["object_state"][rows, 2]
@@ -602,13 +705,14 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         fsm.awaiting_axial_open[rows] = False
         fsm.axial_motion_started[rows] = False
         fsm.axial_phase[rows] = 0
-        fsm.reset_base_arrival(rows, APPROACH_ARRIVAL)
-        fsm.approach_gaze_valid[rows] = gaze["valid"]
-        fsm.fail(rows[~gaze["valid"]], 7)
+        fsm.approach_gaze_valid[rows] = valid
         diagnostics.update(profile)
+        diagnostics["adjustment_required"] = moving
+        diagnostics["arrival_inner_distance_m"] = APPROACH_ARRIVAL.inner_distance_m
+        diagnostics["arrival_outer_distance_m"] = APPROACH_ARRIVAL.outer_distance_m
         diagnostics["workflow_retry"] = fsm.workflow_retries[rows].clone()
         diagnostics["object_pose_world"] = state["object_state"][rows, :7].clone()
-        self.carry_diagnostics.append((rows.clone(), "retry_approach", gaze["valid"], diagnostics))
+        self.carry_diagnostics.append((rows.clone(), "retry_approach", valid, diagnostics))
 
     def finish_diagnostics(self):
         """Serialize current approach, pregrasp, insertion, lift and retry diagnostics."""
@@ -624,7 +728,11 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
                     for key, value in host.items()
                 }
                 if not accepted[offset]:
-                    report["failure"] = "approach_gaze_no_collision_free_aimed_trajectory"
+                    report["failure"] = (
+                        "precomputed_arm_trajectory_unreachable"
+                        if name.startswith("trajectory_reachability.") or name != "approach_gaze"
+                        else "approach_gaze_no_collision_free_aimed_trajectory"
+                    )
                 if name == "approach_gaze":
                     report["random_offsets_rad"] = {
                         key.split(".", 1)[1]: report.pop(key)

@@ -184,6 +184,7 @@ class BatchedSceneGeometry:
         if not geometries or origins.ndim != 2 or origins.shape[1] != 3:
             raise ValueError("Scene batch requires BVHs and (environments, 3) origins")
         self.geometries = tuple(geometries)
+        self.scene_indices = scene_indices.long().contiguous()
         self.device = origins.device
         ids = torch.tensor([g.mesh.id for g in geometries], device=self.device, dtype=torch.int64)
         self.mesh_ids = ids[scene_indices.long()].contiguous()
@@ -242,6 +243,7 @@ class BatchedSceneGeometry:
     def select(self, rows):
         selected = object.__new__(type(self))
         selected.geometries, selected.device = self.geometries, self.device
+        selected.scene_indices = self.scene_indices[rows].contiguous()
         selected.mesh_ids = self.mesh_ids[rows].contiguous()
         selected.face_support_ids = self.face_support_ids
         selected.support_offsets = self.support_offsets[rows].contiguous()
@@ -269,6 +271,22 @@ class BatchedSceneGeometry:
             device=str(self.device),
             stream=wp.stream_from_torch(torch.cuda.current_stream(self.device)),
         )
+
+    def support_rays(self, origins, targets):
+        from gr00t.rl.pick.support_surfaces import support_geometry
+
+        geometry = getattr(self, "_support_surface_batch", None)
+        if geometry is None:
+            geometry = BatchedSceneGeometry(
+                [support_geometry(part) for part in self.geometries],
+                self.scene_indices, self.origins, self.orientations,
+            )
+            self._support_surface_batch = geometry
+        geometry.origins, geometry.orientations = self.origins, self.orientations
+        result = geometry.rays(origins, targets)
+        self.last_hit_types = geometry.last_hit_types
+        self.last_hit_support_ids = geometry.last_hit_support_ids
+        return result
 
     def rays(self, origins, targets):
         if origins.shape != targets.shape:
@@ -416,6 +434,11 @@ class BatchedSceneGeometry:
 
 
 class BatchedCompositeGeometry:
+    def support_rays(self, origins, targets):
+        from gr00t.rl.pick.support_surfaces import composite_support_rays
+
+        return composite_support_rays(self, origins, targets)
+
     """A fixed set of batch-wide BVH layers, with independent selection per row."""
 
     supports_query_mask = True

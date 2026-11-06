@@ -282,6 +282,7 @@ class BatchedPacketGeometry(native.BatchedSceneGeometry):
     def select(self, rows):
         selected = object.__new__(type(self))
         selected.__dict__.update(self.__dict__)
+        selected.__dict__.pop("_support_surface_batch", None)
         selected.scene_indices = self.scene_indices[rows].contiguous()
         selected.mesh_ids = selected.scene_indices
         selected.origins = self.origins[rows].contiguous()

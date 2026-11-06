@@ -172,7 +172,9 @@ def _write_scene_cache(cache, points, faces, labels, support_ids=None):
 
 def read_scene_triangles(usd_path: Path, cache_root: Path, *, return_labels=False, return_support_ids=False):
     """Publish complete caches once across ranks; runtime queries stay on GPU."""
+    from gr00t.rl.simulator.isaacsim.vlnverse_corrections import corrected_scene_path
 
+    usd_path = corrected_scene_path(usd_path)
     identity = f"{usd_path}:{usd_path.stat().st_mtime_ns}:collision-v4-labels"
     if return_support_ids:
         identity += ":support-instances-v1"
@@ -316,6 +318,15 @@ def static_scene_geometry(
 
 class SceneGeometry:
     supports_query_mask = True
+
+    def support_rays(self, origins, targets):
+        from gr00t.rl.pick.support_surfaces import support_geometry
+
+        geometry = support_geometry(self)
+        result = geometry.rays(origins, targets)
+        self.last_hit_types = geometry.last_hit_types
+        self.last_hit_support_ids = geometry.last_hit_support_ids
+        return result
 
     def __init__(self, points, faces, device="cuda:0", labels=None):
         wp.init()

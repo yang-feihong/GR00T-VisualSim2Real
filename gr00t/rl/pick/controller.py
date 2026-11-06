@@ -9,6 +9,7 @@ from gr00t.rl.auto_open.execution import StageExecutionMixin
 from gr00t.rl.auto_open.motion_targets import PaddedPathBank
 from gr00t.rl.pick.collision import ArmCollisionSamples
 from gr00t.rl.pick.gaze import sample_approach_offsets
+from gr00t.rl.pick.lift import LIFT_TARGET_MIN_M
 from gr00t.rl.pick.stages import PickStage
 from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
 
@@ -81,7 +82,7 @@ class PickController(StageExecutionMixin):
             setattr(self, "base_arrival_" + name, torch.zeros(self.num_envs, device=self.device))
         self.through_min_base_height = torch.full((self.num_envs,), 0.18, device=self.device)
         self.reset_base_arrival(self.rows, APPROACH_ARRIVAL)
-        self.min_lift_m = 0.10
+        self.min_lift_m = LIFT_TARGET_MIN_M
         sensor = getattr(env, "contact_sensor", None)
         names = list(getattr(sensor, "body_names", []))
         self.contact_body_names = names

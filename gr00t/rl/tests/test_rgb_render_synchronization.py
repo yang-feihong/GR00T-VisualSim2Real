@@ -32,6 +32,7 @@ def renderer(monkeypatch):
     state = {"block": False, "renders": 0, "lag": 2}
     calibration = {"cameraFocalLength": 24.0, "cameraAperture": [20.0, 20.0]}
     params = SimpleNamespace(
+        detach=lambda: calls.append(("detach_params",)),
         attach=lambda paths: calls.append(("attach", paths)),
         get_data=lambda: {
             **calibration,
@@ -79,7 +80,7 @@ def renderer(monkeypatch):
     rig = {"backend": "camera", "cameras_by_env": [{"mono": camera}] * 2}
     env = SimpleNamespace(
         _rgb_camera_rigs={"wrist": rig},
-        _reset_rgb_camera_render_product=lambda camera: calls.append(("reset",)),
+        _reset_rgb_camera_history=lambda camera: calls.append(("reset",)),
         sim=SimpleNamespace(
             get_block_on_render=lambda: state["block"],
             set_block_on_render=block,
@@ -105,8 +106,8 @@ def test_rgb_capture_follows_current_camera_configuration(renderer):
     state["lag"] = 0
     env.render([0])
     env.render([1])
-    assert state["renders"] == 4
-    assert len([call for call in calls if call[0] == "attach"]) == 2
+    assert state["renders"] == 36
+    assert len([call for call in calls if call[0] == "attach"]) == 1
 
 
 def test_unsynchronized_camera_cannot_escape_to_encoder(renderer):
@@ -209,55 +210,59 @@ def test_history_is_rebuilt_only_on_reassignment_or_calibration_change(renderer)
     assert not rig["render_configuration_dirty"]
 
 
-def test_product_reset_destroys_old_history_and_rebinds_equivalent_readers(renderer):
-    _, _, _, _, _, _ = renderer
-    rep = sys.modules["omni.replicator.core"]
-    calls = []
-    rep.create = SimpleNamespace(
-        render_product=lambda path, **kw: (
-            SimpleNamespace(path="/Render/New", destroy=lambda: calls.append("destroy"))
-            if not kw.get("force_new")
-            else (calls.append(("create", kw)) or SimpleNamespace(path="/Render/New"))
-        )
-    )
-    rep.AnnotatorRegistry.get_annotator = lambda name, **kw: (
-        calls.append(("reader", name, kw))
-        or SimpleNamespace(attach=lambda paths: calls.append(("attach", paths)))
-    )
-    old = SimpleNamespace(_name="rgb", _init_params={"colorize": False}, _device="cuda")
+def test_history_reset_preserves_render_products_and_readers(renderer):
     camera = SimpleNamespace(
-        cfg=SimpleNamespace(width=640, height=480),
-        render_product_paths=["/Render/Old"],
-        _rep_registry={"rgb": [old]},
-        _view=SimpleNamespace(prims=[SimpleNamespace(GetPath=lambda: "/World/Slot/Camera")]),
+        render_product_paths=["/Render/Existing"],
+        _rep_registry={"rgb": [object()]},
         reset=lambda: calls.append("reset"),
     )
+    products = camera.render_product_paths
+    readers = camera._rep_registry
+    calls = []
     tree = ast.parse(SOURCE.read_text())
-    node = next(
-        n
-        for c in tree.body
-        if isinstance(c, ast.ClassDef)
-        for n in c.body
-        if isinstance(n, ast.FunctionDef) and n.name == "_reset_rgb_camera_render_product"
-    )
+    node = next(n for c in tree.body if isinstance(c, ast.ClassDef)
+                for n in c.body if isinstance(n, ast.FunctionDef)
+                and n.name == "_reset_rgb_camera_history")
     node.decorator_list = []
     namespace = {}
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(SOURCE), "exec"), namespace)
-    for generation in (1, 2):
-        calls.clear()
-        namespace[node.name](camera)
-        assert calls[0] == "destroy"
-        assert calls[1] == (
-            "create",
-            dict(
-                resolution=(640, 480),
-                force_new=True,
-                name=f"_World_Slot_Camera_Episode{generation}",
-            ),
-        )
-        assert calls[2] == ("reader", "rgb", dict(init_params={"colorize": False}, device="cuda"))
-        assert calls[3:] == [("attach", ["/Render/New"]), "reset"]
-        assert camera.render_product_paths == ["/Render/New"]
-        assert camera._rep_registry["rgb"][0] is not old
-        # Keep the next mocked reader equivalent to the SDK's initialized reader.
-        camera._rep_registry["rgb"][0].__dict__.update(old.__dict__)
+    namespace[node.name](camera)
+    assert calls == ["reset"]
+    assert camera.render_product_paths is products
+    assert camera._rep_registry is readers
+
+
+
+def test_empty_rgb_waits_even_when_camera_metadata_is_current(renderer):
+    env, rig, _, state, _, _ = renderer
+    camera = rig["cameras_by_env"][0]["mono"]
+    camera.cfg = SimpleNamespace(height=4, width=6, prim_path="/World/Slot/Camera")
+    camera._rep_registry = {"rgb": [SimpleNamespace(
+        get_data=lambda: np.zeros((4, 6, 3) if state["renders"] >= 6 else (0,), dtype=np.uint8)
+    )]}
+    env.render([0])
+    assert state["renders"] == 6
+    assert not state["block"]
+
+
+def test_permanently_empty_rgb_fails_with_bounded_wait(renderer):
+    env, rig, _, state, _, _ = renderer
+    camera = rig["cameras_by_env"][0]["mono"]
+    camera.cfg = SimpleNamespace(height=4, width=6, prim_path="/World/Slot/Camera")
+    camera._rep_registry = {"rgb": [SimpleNamespace(get_data=lambda: np.zeros((0,)))]}
+    with pytest.raises(RuntimeError, match="RGB render readback remained empty"):
+        env.render([0])
+    assert state["renders"] == 12
+    assert not state["block"]
+
+
+def test_slot_change_flushes_history_without_rebinding_metadata(renderer):
+    env, rig, calls, state, _, _ = renderer
+    env.render([0])
+    before = state["renders"]
+    calls.clear()
+    rig["render_configuration_dirty"] = True
+    env.render([0])
+    assert ("reset",) in calls
+    assert not any(c[0] in ("detach_params", "attach") for c in calls)
+    assert state["renders"] - before == 34

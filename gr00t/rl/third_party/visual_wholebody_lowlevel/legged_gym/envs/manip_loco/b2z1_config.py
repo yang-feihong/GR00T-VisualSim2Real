@@ -216,7 +216,7 @@ class B2Z1IsaacLabCfg(LeggedRobotIsaacLabCfg):
             arm_shoulder_offset_z = 0.045
 
         class sphere_center:
-            x_offset = 0.2
+            x_offset = 0.22
             y_offset = 0.0
             z_invariant_offset = 0.7
             mixed_height_reference = False # If false, omit the policy mode bit, but keep both height-reference modes available for deployment.

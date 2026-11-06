@@ -2,6 +2,8 @@
 
 import torch
 
+from gr00t.rl.scene_layout import PICK_ENV_SPACING_M
+
 
 def initial_gripper_targets(episodes, reference):
     """Both pick tasks keep jaws closed until accepted pregrasp."""
@@ -159,7 +161,7 @@ def main():
     args.enable_doorman_scene = False
     args.disable_rgb_cameras = True
     _default_paths(args)
-    args.env_spacing = 32.0
+    args.env_spacing = PICK_ENV_SPACING_M
     args.output_dir.mkdir(parents=True, exist_ok=False)
     app = launch_app(args)
     runner = None
@@ -249,7 +251,10 @@ def main():
                         value = state[key]
                         physical_history[key] = value.new_empty((args.max_steps, *value.shape))
                 stable, base_steps, object_steps, other_steps, _, _ = update_pick_pose_stability(
-                    state, base_steps, object_steps, other_steps, mask, window
+                    state, base_steps, object_steps, other_steps, mask, window,
+                    reference_frame=(
+                        "base" if episodes[0].get("task_type") == "pick_basket" else "world"
+                    ),
                 )
                 ready_history[step] = stable & (object_steps >= 15) & (other_steps >= 15)
                 for key, values in physical_history.items():

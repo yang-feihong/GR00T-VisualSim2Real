@@ -36,7 +36,7 @@ def _pull_bank(batch=1, translate=0.0, far=False, mixed=False, horizontal_shift=
         tensor([[1.0, 0.0, 0.0]]),
         hinge,
         root,
-        tensor([[0.2, 0.0, 0.7]]),
+        tensor([[0.22, 0.0, 0.7]]),
         scalar(0.03),
         scalar(1.0),
         scalar(0.0),

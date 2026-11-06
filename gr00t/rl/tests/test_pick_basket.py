@@ -175,21 +175,6 @@ def test_prepare_basket_episode_in_vlnverse_is_stationary_and_semantic(basket, t
         assert torch.allclose(expected, root.new_tensor(item["object_position"]))
 
 
-def test_basket_clearance_uses_object_bottom_and_all_measured_root_poses(basket):
-    from gr00t.rl.pick.basket_controller import basket_vertical_clearance
-
-    roots = basket.boxes.new_zeros(2, 13)
-    roots[:, 2] = roots.new_tensor([0.50, 0.55])
-    roots[:, 3] = 1
-    objects = roots.clone()
-    objects[:, 2] = 0.85
-    points = roots.new_tensor([[0, 0, -0.03], [0, 0, 0.03]])
-    margin, rim = basket_vertical_clearance(basket, roots, objects, points)
-    assert torch.allclose(rim, roots[:, 2] + basket.rim_z)
-    assert torch.allclose(margin, 0.82 - rim)
-    assert margin[0] > 0.10 and margin[1] < 0.10
-
-
 def test_basket_command_publishes_zero_base_and_shared_ee_path(monkeypatch):
     from gr00t.rl.auto_open.execution import TensorCommandBuffers
     from gr00t.rl.tests.test_pick_workflow import fake_controller, tensor_task

@@ -13,6 +13,7 @@ from gr00t.rl.auto_open.planning_geometry import _quat_rotate
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M
 from gr00t.rl.pick.prepare import NoValidInitialScene, reject_preparation
 from gr00t.rl.pick.scene_geometry import SceneGeometry
+from gr00t.rl.pick.support_surfaces import support_rays
 from gr00t.rl.utils.b2z1_asset import ROBOT_USD
 
 
@@ -26,7 +27,6 @@ class BasketConfig:
     arm_joint_noise_rad: float = 0.05
     placement_candidates: int = 1024
     base_candidates: int = 4096
-    lift_above_rim_m: float = GRASP_CLEARANCE_M
 
 
 BASKET_GRASP_CLEARANCE_M = GRASP_CLEARANCE_M
@@ -125,8 +125,8 @@ class BasketGeometry:
         origins = torch.cat((xy, torch.ones_like(xy[..., :1]) * (self.rim_z + 0.1)), -1)
         ends = origins.clone()
         ends[..., 2] = self.floor_lower[2] - 0.1
-        hits, normals, _ = self.geometry.rays(origins, ends)
-        return hits[..., 2], normals[..., 2].abs()
+        hits, normals, _ = support_rays(self.geometry, origins, ends)
+        return hits[..., 2], normals[..., 2]
 
     def world_mesh(self, root):
         points = self.boxes.reshape(-1, 3)

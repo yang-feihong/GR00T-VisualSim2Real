@@ -55,7 +55,7 @@ def test_opening_uses_hinge_radius_and_static_search_uses_the_commanded_aperture
     torch.testing.assert_close(state["open_angle"], torch.asin(points.new_tensor([0.52])))
     apertures = []
 
-    def clearance(scene, positions, orientations, angle):
+    def clearance(scene, positions, orientations, angle, **kwargs):
         apertures.append(angle.clone())
         return angle.new_full(angle.shape, 0.02)
 
@@ -83,7 +83,7 @@ def test_deepest_of_50_with_root_and_environment_margins(monkeypatch, device):
     p = boxes([[0.04, 0.03, 0.04]], device)
     m = torch.ones(1, 8, dtype=torch.bool, device=device)
 
-    def clearance(g, positions, q, angle):
+    def clearance(g, positions, q, angle, **kwargs):
         # A support excludes the deepest half of the grid.
         return torch.where(positions[..., 0] < 0.16, 0.02, 0.0)
 
@@ -235,3 +235,90 @@ def test_entry_depth_is_object_overlap_beyond_tip_not_ee_travel(monkeypatch, dev
     torch.testing.assert_close(report["object_entry_depth_m"], expected)
     torch.testing.assert_close(report["object_axis_extent_m"], expected.new_tensor([.04]))
     assert (report["object_entry_depth_m"] < report["insertion_distance_m"]).all()
+
+
+@pytest.mark.parametrize("top", [False, True])
+@pytest.mark.parametrize("tilt_degrees", [0.0, 20.0])
+def test_wrist_tilt_does_not_rotate_insertion_translation(monkeypatch, top, tilt_degrees):
+    from gr00t.rl.auto_open.motion_math import _quat_multiply
+    from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+
+    planar_profiles(monkeypatch)
+    pitch = torch.tensor([(90.0 if top else 0.0) * torch.pi / 360])
+    nominal = torch.stack((pitch.cos(), pitch * 0, pitch.sin(), pitch * 0), -1)
+    half = torch.tensor([tilt_degrees * torch.pi / 360])
+    delta = torch.stack((half.cos(), half * 0, half.sin(), half * 0), -1)
+    q = _quat_multiply(nominal, delta)
+    axis = insertion.nominal_insertion_direction(nominal)
+    ee = torch.tensor([[0.0, 0.0, 0.5]])
+    obj = torch.zeros(1, 13)
+    obj[:, :3] = ee + _quat_rotate(q, torch.tensor([[0.25, 0, 0]]))
+    obj[:, 3:7] = q
+    state = dict(ee_pos=ee, ee_orn=q, object_state=obj,
+                 insertion_axis_world=axis, path_start_orn=nominal)
+    points = boxes([[0.04, 0.03, 0.04]], "cpu")
+    mask = torch.ones(1, 8, dtype=torch.bool)
+    end, start, report = insertion.search_insertion_depth(state, points, mask)
+    assert report["depth_search_found"].all()
+    torch.testing.assert_close(report["insertion_axis_world"], axis)
+    torch.testing.assert_close(
+        ((start - ee) * axis).sum(-1), torch.zeros(1), atol=1e-7, rtol=0
+    )
+    torch.testing.assert_close(
+        end - start, report["insertion_distance_m"][:, None] * axis
+    )
+    positions, orientations = insertion.insertion_path_samples(
+        state, torch.tensor([0]), end, start
+    )
+    alignment_motion = positions[:, :65] - ee[:, None]
+    torch.testing.assert_close(
+        (alignment_motion * axis[:, None]).sum(-1), torch.zeros(1, 65), atol=1e-7, rtol=0
+    )
+    extension = positions[:, 65:]
+    displacement = extension - extension[:, :1]
+    transverse = displacement - (displacement * axis[:, None]).sum(-1, keepdim=True) * axis[:, None]
+    torch.testing.assert_close(transverse, torch.zeros_like(transverse), atol=1e-7, rtol=0)
+    torch.testing.assert_close(orientations[:, 65:], q[:, None].expand(-1, 65, -1))
+    if top:
+        assert (axis[:, 2] == -1).all()
+        torch.testing.assert_close(extension[..., :2], start[:, None, :2].expand(-1, 65, -1))
+    else:
+        assert (axis[:, 2] == 0).all()
+        torch.testing.assert_close(extension[..., 2], start[:, None, 2].expand(-1, 65))
+
+
+@pytest.mark.parametrize("top", [False, True])
+def test_every_tilted_depth_uses_transverse_alignment_and_fixed_extension(monkeypatch, top):
+    from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+
+    planar_profiles(monkeypatch)
+    half = torch.tensor([(90.0 if top else 0.0) * torch.pi / 360])
+    q = torch.stack((half.cos(), half * 0, half.sin(), half * 0), -1)
+    obj = torch.zeros(1, 13)
+    ee = torch.tensor([[0.1, -0.2, 0.5]])
+    obj[:, :3] = ee + _quat_rotate(q, torch.tensor([[0.25, 0, 0]]))
+    obj[:, 3:7] = q
+    state = dict(ee_pos=ee, ee_orn=q, object_state=obj)
+    original = insertion.search_insertion_depth
+    checked = []
+
+    def inspect(candidate, points, mask, **options):
+        end, start, report = original(candidate, points, mask, **options)
+        axis = candidate["insertion_axis_world"]
+        good = report["depth_search_found"]
+        assert good.any()
+        torch.testing.assert_close(
+            ((start[good] - candidate["ee_pos"][good]) * axis[good]).sum(-1),
+            torch.zeros(int(good.sum())), atol=1e-7, rtol=0,
+        )
+        torch.testing.assert_close(
+            end[good] - start[good], report["insertion_distance_m"][good, None] * axis[good],
+            atol=1e-7, rtol=0,
+        )
+        checked.append(len(axis))
+        return end, start, report
+
+    monkeypatch.setattr(insertion, "search_insertion_depth", inspect)
+    points = boxes([[0.04, 0.03, 0.04]], "cpu")
+    insertion.search_insertion_with_tilt(state, points, torch.ones(1, 8, dtype=torch.bool))
+    assert checked == [65]

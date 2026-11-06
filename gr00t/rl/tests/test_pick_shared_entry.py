@@ -1,6 +1,7 @@
 """Pick tasks use the door launcher's modes and process lease."""
 
 from pathlib import Path
+import re
 
 import pytest
 
@@ -43,7 +44,9 @@ def test_pick_collection_defaults_to_non_mmap_usd_reader_before_rank_launch():
     assert setting in launcher
     assert launcher.index(setting) < launcher.index("-m gr00t.rl.batch_workflow")
     assert 'if [[ "${AUTO_OPEN_TASK}" != door ]]; then\n' in launcher
-    assert "USDC_USE_PREAD; do" in launcher
+    forwarded = re.search(r"for name in ([\s\S]*?); do", launcher).group(1)
+    assert "USDC_USE_PREAD" in forwarded.split()
+    assert "AUTO_OPEN_DERIVED_CACHE_ROOT" in forwarded.split()
 
 
 @pytest.mark.parametrize(

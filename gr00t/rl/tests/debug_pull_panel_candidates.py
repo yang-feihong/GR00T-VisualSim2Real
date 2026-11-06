@@ -347,7 +347,7 @@ def main():
         hinge_world=tensor([r["hinge"] for r in records]).float(),
         depth_axis_local=tensor([r["depth"] for r in records]).float(),
         push_comfort_reach_radius=torch.full((n,), 0.7, device=args.device),
-        env=SimpleNamespace(get_goal_center_offset_local=lambda: tensor([[0.2, 0.0, 0.7]] * n)),
+        env=SimpleNamespace(get_goal_center_offset_local=lambda: tensor([[0.22, 0.0, 0.7]] * n)),
         push_planned_stop_hinge=torch.zeros(n, device=args.device),
         panel_push_tip_offset_local=torch.zeros((n, 3), device=args.device),
         panel_push_tip_surface_world=torch.zeros((n, 3), device=args.device),

@@ -275,7 +275,7 @@ robot:
     lowlevel_action_clip: 100.0
     lowlevel_ik_damping: 0.05
     lowlevel_arm_induced_pitch: 0.38
-    lowlevel_goal_center_offset: [0.2, 0.0, 0.7]
+    lowlevel_goal_center_offset: [0.22, 0.0, 0.7]
     lowlevel_default_ee_goal_cart: [0.4619397663, 0.0, 0.1913417162]
     # [radius, pitch, yaw], copied from the low-level checkpoint metadata.
     lowlevel_ee_goal_sphere_lower: [0.4, -1.5707963268, -1.5707963268]

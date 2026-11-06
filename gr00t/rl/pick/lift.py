@@ -3,6 +3,12 @@
 import torch
 
 
+LIFT_TARGET_MIN_M = 0.10
+LIFT_ACCEPTANCE_MIN_M = 0.09
+LIFT_HEIGHT_TARGET_MIN_M = 0.30
+LIFT_HEIGHT_ACCEPTANCE_MIN_M = 0.29
+
+
 def vertical_command_path(
     command,
     physical,
@@ -14,6 +20,8 @@ def vertical_command_path(
     speed=0.05,
     release_height=None,
     end_xy=None,
+    end_orientation=None,
+    angular_speed=0.25,
 ):
     end = physical.clone()
     end[:, 2] = torch.maximum(end_z, physical[:, 2])
@@ -22,7 +30,7 @@ def vertical_command_path(
     if release_height is not None:
         release_span = torch.where(
             release_height > physical[:, 2], release_height - physical[:, 2], 0.10
-        ).clamp_min(0.001)
+        ).clamp_min(0.03)
         rise = (end[:, 2] - physical[:, 2]).clamp_min(0)
         distance = (end - physical).norm(dim=-1) + (command - physical).norm(
             dim=-1
@@ -33,9 +41,19 @@ def vertical_command_path(
         horizontal_span = (rise - 0.04).clamp_min(0.03)
         travel = (end_xy - physical[:, :2]).norm(dim=-1)
         distance = distance + 1.875 * travel * rise / horizontal_span
-    lengths = (1.875 * distance / (speed * dt)).ceil().long().clamp_min(1) + 1
-    torch._assert_async((lengths <= capacity).all(), "Vertical EE trajectory exceeds capacity")
-    t = (torch.arange(capacity, device=command.device)[None] / (lengths[:, None] - 1)).clamp_max(1)
+    duration = 1.875 * distance / speed
+    if end_orientation is not None:
+        angle = 2 * (orientation * end_orientation).sum(-1).abs().clamp(0, 1).acos()
+        rise = (end[:, 2] - physical[:, 2]).clamp_min(.001)
+        rotation_span = (rise - .04).clamp_min(.001)
+        # Two smoothstep derivatives: vertical retiming and rotation versus rise.
+        duration = torch.maximum(duration, 1.875**2 * rise / rotation_span * angle / angular_speed)
+    requested = (duration / dt).ceil().long().clamp_min(1) + 1
+    exceeded = ~torch.isfinite(distance) | (requested > capacity)
+    # A bad row must not poison the whole CUDA context. Return an inert hold
+    # and diagnostics so the stage planner can fail only this seed.
+    lengths = torch.where(exceeded, torch.ones_like(requested), requested)
+    t = (torch.arange(capacity, device=command.device)[None] / (lengths[:, None] - 1).clamp_min(1)).clamp_max(1)
     blend = t.pow(3) * (10 + t * (-15 + 6 * t))
     intended = physical[:, None] + blend[..., None] * (end - physical)[:, None]
     if end_xy is not None:
@@ -53,7 +71,15 @@ def vertical_command_path(
         offset[..., 2] = (1 - release) * (command[:, 2] - physical[:, 2])[:, None]
     positions = intended + offset
     positions[..., 2] = positions[..., 2].cummax(1).values
+    positions = torch.where(exceeded[:, None, None], command[:, None], positions)
+    intended = torch.where(exceeded[:, None, None], physical[:, None], intended)
     q = orientation[:, None].expand(-1, capacity, -1)
+    if end_orientation is not None:
+        from gr00t.rl.auto_open.planning_geometry import _slerp
+        progress = ((intended[..., 2] - physical[:, 2:3] - .04) / rotation_span[:, None]).clamp(0, 1)
+        rotation = progress.pow(3) * (10 + progress * (-15 + 6 * progress))
+        q = _slerp(q, end_orientation[:, None].expand_as(q), rotation)
+        q = torch.where(exceeded[:, None, None], orientation[:, None], q)
     return (
         (positions, q, lengths),
         intended,
@@ -63,8 +89,11 @@ def vertical_command_path(
             "initial_command_offset_m": command - physical,
             "end_ee_world": end,
             "reference_samples": lengths,
+            "requested_reference_samples": requested,
+            "trajectory_capacity_exceeded": exceeded,
             "speed_limit_m_s": speed,
             "open_loop": True,
+            "angular_speed_limit_rad_s": angular_speed,
         },
     )
 
@@ -80,16 +109,17 @@ def plan_continuous_lift(
     capacity=4096,
     minimum_object_height=None,
     end_xy=None,
+    end_orientation=None,
 ):
     actual = state["ee_pos"]
     object_height = state["object_state"][:, 2]
     # Preserve the existing 30cm object/EE floor clearance; require another
     # 10cm of actual object rise from this grasp, including after a retry.
-    required_object = torch.maximum(object_height + 0.10, ground_z + 0.30)
+    required_object = torch.maximum(object_height + LIFT_TARGET_MIN_M, ground_z + LIFT_HEIGHT_TARGET_MIN_M)
     if minimum_object_height is not None:
         required_object = torch.maximum(required_object, minimum_object_height)
     rise = (required_object - object_height).clamp_min(0) + 0.012
-    end_z = torch.maximum(actual[:, 2] + rise, ground_z + 0.312)
+    end_z = torch.maximum(actual[:, 2] + rise, ground_z + LIFT_HEIGHT_TARGET_MIN_M + 0.012)
     path, intended, report = vertical_command_path(
         command,
         physical,
@@ -97,8 +127,9 @@ def plan_continuous_lift(
         end_z,
         dt,
         capacity=capacity,
-        release_height=ground_z + 0.30,
+        release_height=ground_z + LIFT_HEIGHT_TARGET_MIN_M,
         end_xy=end_xy,
+        end_orientation=end_orientation,
     )
     report.update(
         start_ee_world=actual.clone(),

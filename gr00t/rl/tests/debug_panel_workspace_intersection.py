@@ -38,7 +38,7 @@ def main():
             t("depth"),
             hinge,
             root,
-            torch.tensor([[0.2, 0.0, 0.7]], device=args.device).expand(len(chunk), -1),
+            torch.tensor([[0.22, 0.0, 0.7]], device=args.device).expand(len(chunk), -1),
             scalar(0.03),
             t("edge"),
             t("bottom"),
@@ -57,7 +57,7 @@ def main():
         heading = torch.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
         center = root[:, :3] + _quat_rotate(
             _yaw_quat(heading),
-            torch.tensor([[0.2, 0.0, 0.7]], device=args.device, dtype=torch.float64).expand(
+            torch.tensor([[0.22, 0.0, 0.7]], device=args.device, dtype=torch.float64).expand(
                 len(chunk), -1
             ),
         )

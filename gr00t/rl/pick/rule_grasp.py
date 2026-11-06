@@ -1,4 +1,4 @@
-"""External pregrasp and axial insertion generation, without post-plan rejection."""
+"""Rule-constrained grasp targets and reachability-aware staging trajectories."""
 
 import torch
 
@@ -35,6 +35,7 @@ def plan_rule_grasp(
     transit_geometry=None,
     force_top_down=False,
     pregrasp_standoff_m=0.08,
+    require_reachability=False,
 ):
     """Generate only the pregrasp path; do not compute an insertion endpoint here."""
     profile = placement_profile(
@@ -65,26 +66,70 @@ def plan_rule_grasp(
         profile["top_allowed"], (ground_z + 0.30 - pregrasp[:, 2]).clamp_min(0), 0
     )
     pregrasp[:, 2] += extra_standoff
+    reachability = {}
+    transit_scene = geometry if transit_geometry is None else transit_geometry
+    if require_reachability:
+        from gr00t.rl.pick.reachable_pregrasp import reachable_pregrasp_position
+
+        pregrasp, reachability = reachable_pregrasp_position(
+            state, pregrasp, q, limits, collision, transit_scene
+        )
     knots, rotations, waypoint_count, found, turns = plan_pregrasp_path(
         state,
         pregrasp,
         q,
         limits,
         collision,
-        geometry if transit_geometry is None else transit_geometry,
+        transit_scene,
         rotation_rule=angles,
+        **({"require_reachability": True} if require_reachability else {}),
     )
+    if require_reachability:
+        candidates = reachability.pop("candidate_positions")
+        costs = reachability.pop("candidate_cost").clone()
+        chosen = reachability["pregrasp_selected_candidate"].clone()
+        owner = torch.arange(len(pregrasp), device=pregrasp.device)
+        costs[owner, chosen.clamp_min(0)] = torch.inf
+        # A reachable endpoint can still have a blocked transit. Try the next
+        # staging choices in pooled batches before declaring planning failure.
+        for _ in range(3):
+            rows = torch.where(~found & torch.isfinite(costs).any(-1))[0]
+            if not len(rows):
+                break
+            choice = costs[rows].argmin(-1)
+            goal = candidates[rows, choice]
+            local = {key: value[rows] for key, value in state.items()}
+            scene = transit_scene.select(rows)
+            alternate = plan_pregrasp_path(
+                local, goal, q[rows], limits, collision, scene,
+                rotation_rule={key: value[rows] for key, value in angles.items()},
+                require_reachability=True,
+            )
+            kp, kq, length, ok, progress = alternate
+            good = rows[ok]
+            knots[good], rotations[good], waypoint_count[good], turns[good] = (
+                kp[ok], kq[ok], length[ok], progress[ok]
+            )
+            pregrasp[good] = goal[ok]
+            chosen[good] = choice[ok]
+            found[good] = True
+            costs[rows, choice] = torch.inf
+        reachability["pregrasp_selected_candidate"] = chosen
+        reachability["pregrasp_position_adjustment_m"] = (
+            pregrasp - reachability["nominal_pregrasp_position_world_m"]
+        )
     path = retime_pregrasp(knots, turns, angles, dt, capacity=capacity)
     return path, {
         **profile,
         **angles,
+        **reachability,
         "pregrasp_position_world_m": pregrasp,
         "pregrasp_orientation_world_wxyz": q,
         "pregrasp_tip_standoff_m": pregrasp_standoff_m + extra_standoff,
         "transit_collision_free_route_found": found,
         "transit_waypoint_count": waypoint_count,
         "selected_mode": angles["mode"],
-        "selection_policy": "placement_rules_generate_and_execute_no_post_plan_filters",
+        "selection_policy": "placement_rules_with_reachable_staging_and_transit",
     }
 
 

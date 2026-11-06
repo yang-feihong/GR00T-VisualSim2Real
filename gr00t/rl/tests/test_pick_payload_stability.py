@@ -1,4 +1,4 @@
-"""Basket admission uses the shared pose window, not instantaneous twists."""
+"""External and basket admission use task-appropriate pose reference frames."""
 
 import os
 
@@ -9,14 +9,15 @@ from gr00t.rl.auto_open.acceptance import TensorStabilityWindow
 from gr00t.rl.pick.task_initialization import payload_pose_stability
 
 
-def replay(states, device):
+def replay(states, device, *, reference_frame="base"):
     states = {name: value.to(device) for name, value in states.items()}
     count, frames = states["root_states"].shape[:2]
     slots = states["distractor_states"].shape[2] + 1
     window = TensorStabilityWindow(count * slots, device)
     for frame in range(frames):
         result = payload_pose_stability(
-            window, {name: value[:, frame] for name, value in states.items()}
+            window, {name: value[:, frame] for name, value in states.items()},
+            reference_frame=reference_frame,
         )
     return result
 
@@ -40,6 +41,45 @@ def test_pose_stability_rejects_rotation_and_ignores_common_base_translation():
         "cpu",
     )
     assert stable[:, 0].tolist() == [True, False, False]
+
+
+def test_external_world_stability_ignores_robot_motion_but_rejects_object_motion():
+    root = torch.zeros(3, 30, 13)
+    root[..., 3] = 1
+    root[:, :, 0] = torch.arange(30) * 0.01
+    angle = torch.arange(30) * 0.01
+    root[:, :, 3] = torch.cos(angle / 2)
+    root[:, :, 6] = torch.sin(angle / 2)
+    target = torch.zeros_like(root)
+    target[..., 3] = 1
+    target[..., 0] = 1
+    target[..., 2] = 0.5
+    target[1, :, 0] += torch.arange(30) * 0.01
+    target[2, :, 3] = torch.cos(angle / 2)
+    target[2, :, 6] = torch.sin(angle / 2)
+    distractors = torch.zeros(3, 30, 1, 13)
+    distractors[..., 3] = 1
+    distractors[..., 0] = 2
+    distractors[0, :, 0, 0] += torch.arange(30) * 0.002
+    states = {"root_states": root, "object_state": target, "distractor_states": distractors}
+    stable, positions, angles = replay(states, "cpu", reference_frame="world")
+    assert stable.tolist() == [[True, False], [False, True], [False, True]]
+    assert positions[0, 0] == 0
+    assert angles[0, 0] == 0
+    base_stable, _, _ = replay(states, "cpu", reference_frame="base")
+    assert not base_stable[0, 0]
+
+
+def test_world_stability_rejects_payload_translating_with_robot():
+    root = torch.zeros(1, 30, 13)
+    root[..., 3] = 1
+    root[0, :, 0] = torch.arange(30) * 0.01
+    target = root.clone()
+    target[..., 2] += 0.1
+    states = {"root_states": root, "object_state": target,
+              "distractor_states": torch.empty(1, 30, 0, 13)}
+    assert replay(states, "cpu", reference_frame="base")[0].all()
+    assert not replay(states, "cpu", reference_frame="world")[0].any()
 
 
 @pytest.mark.skipif(

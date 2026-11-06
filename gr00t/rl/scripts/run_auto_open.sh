@@ -47,7 +47,7 @@ if [[ ! -d /workspace/isaaclab ]]; then
     for name in SEED_START SEED_END DEBUG_SEEDS AUTO_OPEN_MODE AUTO_OPEN_TASK AUTO_OPEN_ENTRY_STARTED_NS DOOR_MOTION GPU_IDS EE_RECORDING_MODE \
         STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE RELEASE_HANDLE_HEIGHT_OFFSET_M \
         RANK_AFFINITY_MANIFEST PICK_EPISODE_MANIFEST \
-        PICK_GEOMETRY_BACKEND USDC_USE_PREAD; do
+        PICK_GEOMETRY_BACKEND USDC_USE_PREAD AUTO_OPEN_DERIVED_CACHE_ROOT; do
         if [[ -v "${name}" ]]; then
             docker_args+=(-e "${name}=${!name}")
         fi
@@ -94,6 +94,7 @@ fi
 if [[ "${AUTO_OPEN_TASK}" != door ]]; then
     # Heterogeneous room layers can exceed Linux's per-process mmap count.
     export USDC_USE_PREAD="${USDC_USE_PREAD:-1}"
+    export AUTO_OPEN_DERIVED_CACHE_ROOT="${AUTO_OPEN_DERIVED_CACHE_ROOT:-${REPO_ROOT}/datasets/pick/.cache/derived_data}"
     echo "[workflow] USD asset I/O: USDC_USE_PREAD=${USDC_USE_PREAD}"
 fi
 FULL_TERMINAL_STAGE=PASS_THROUGH_DOORWAY

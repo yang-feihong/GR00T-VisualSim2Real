@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 import torch
 
+from gr00t.rl.auto_open.pose_planning import PLANNING_POSITION_TOLERANCE_M
+
 from gr00t.rl.third_party.visual_wholebody_lowlevel.legged_gym.utils.batch_invariant_math import (
     fixed_norm,
 )
@@ -73,7 +75,7 @@ class PullPanelConfig:
     height_nominal_m: float = 1.0
     height_offsets_m: tuple[float, ...] = (-0.20, -0.15, -0.10, -0.05, 0.0, 0.05, 0.10, 0.15, 0.20)
     contact_standoff_m: float = 0.002
-    position_tolerance_m: float = 0.004
+    position_tolerance_m: float = PLANNING_POSITION_TOLERANCE_M
     hardware_clearance_m: float = 0.01
     first_entry_radial_clearance_m: float = 0.03
     closed_tip_offset_m: float = 0.101

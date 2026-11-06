@@ -24,6 +24,14 @@ class TranslatedGeometry:
         self.last_hit_support_ids = self.source.last_hit_support_ids
         return hit + self.origin, normal, distance
 
+    def support_rays(self, origins, targets):
+        from gr00t.rl.pick.support_surfaces import support_rays
+
+        hit, normal, distance = support_rays(self.source, origins - self.origin, targets - self.origin)
+        self.last_hit_types = self.source.last_hit_types
+        self.last_hit_support_ids = self.source.last_hit_support_ids
+        return hit + self.origin, normal, distance
+
     def visible(self, origins, targets, tolerance_m=0.01):
         return self.rays(origins, targets)[2] >= (targets - origins).norm(dim=-1) - tolerance_m
 
@@ -42,6 +50,11 @@ class TranslatedGeometry:
 
 
 class CompositeGeometry:
+    def support_rays(self, origins, targets):
+        from gr00t.rl.pick.support_surfaces import composite_support_rays
+
+        return composite_support_rays(self, origins, targets)
+
     def __init__(self, components):
         self.components = tuple(components)
         self.device = self.components[0].device

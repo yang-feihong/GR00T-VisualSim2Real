@@ -7,6 +7,7 @@ from gr00t.rl.pick.admission_policy import SUPPORT_TOLERANCE_M
 from gr00t.rl.pick.distractors import object_category
 from gr00t.rl.pick.grasp_rules import asset_rule_support, placement_profile
 from gr00t.rl.pick.scene_geometry import SURFACE_NAMES
+from gr00t.rl.pick.support_surfaces import support_rays, upward_support
 
 
 class ExternalAdmissionInputs:
@@ -67,7 +68,8 @@ def scene_object_checks_batch(state, geometry, metadata):
     sampled = torch.where(active[..., None], metadata.initial_positions, positions)
     sampled_ends = sampled.clone()
     sampled_ends[..., 2] = -0.20
-    all_hits, _, _ = geometry.rays(
+    all_hits, all_normals, _ = support_rays(
+        geometry,
         torch.cat((positions, sampled), 1), torch.cat((ends, sampled_ends), 1)
     )
     slots = positions.shape[1]
@@ -76,6 +78,8 @@ def scene_object_checks_batch(state, geometry, metadata):
     actual_support_ids = geometry.last_hit_support_ids[:, :slots]
     expected_support_ids = geometry.last_hit_support_ids[:, slots:]
     sampled_hits = all_hits[:, slots:]
+    actual_upward = upward_support(all_normals[:, :slots])
+    sampled_upward = upward_support(all_normals[:, slots:])
     sampled_labels = geometry.last_hit_types[:, slots:].long()
     sampled_labels = torch.where(
         (sampled_labels == 5) & (sampled_hits[..., 2] < 0.12), 0, sampled_labels
@@ -88,6 +92,7 @@ def scene_object_checks_batch(state, geometry, metadata):
         & ((hits[..., 2] - sampled_hits[..., 2]).abs() < SUPPORT_TOLERANCE_M)
     )
     same_support = ((actual_support_ids == expected_support_ids) | same_floor_level) & (expected_support_ids >= 0)
+    same_support &= actual_upward & sampled_upward
     labels = torch.where((labels == 5) & (hits[..., 2] < 0.12), 0, labels)
     pairs = metadata.category_ids * len(SURFACE_NAMES) + labels
     duplicated = (
@@ -112,7 +117,7 @@ def scene_object_checks_batch(state, geometry, metadata):
         "original_support_instance_preserved": (same_support | ~active).all(-1),
         "target_grasp_mode_available": profile["mode_available"],
         "object_support_labels_match": ((labels == metadata.expected_support) | ~active).all(-1),
-        "all_objects_supported": ((error.abs() < SUPPORT_TOLERANCE_M) | ~active).all(-1),
+        "all_objects_supported": (((error.abs() < SUPPORT_TOLERANCE_M) & actual_upward) | ~active).all(-1),
     }, {
         **{"grasp_rule." + key: value for key, value in profile.items()},
         "object_category_support_pairs_unique": ~duplicated.any(dim=(-1, -2)),
@@ -120,6 +125,14 @@ def scene_object_checks_batch(state, geometry, metadata):
         "expected_support_instance_ids": expected_support_ids.masked_fill(~active, -1),
         "actual_support_instance_ids": actual_support_ids.masked_fill(~active, -1),
         "actual_support_type_ids": labels.masked_fill(~active, -1),
+        "actual_support_height_m": hits[..., 2].masked_fill(~active, torch.nan),
+        "sampled_support_height_m": sampled_hits[..., 2].masked_fill(~active, torch.nan),
+        "actual_support_normals_world": all_normals[:, :slots].masked_fill(
+            ~active[..., None], torch.nan
+        ),
+        "sampled_support_normals_world": all_normals[:, slots:].masked_fill(
+            ~active[..., None], torch.nan
+        ),
         "object_support_error_m": error.masked_fill(~active, torch.nan),
         "all_object_speeds_m_s": speed.masked_fill(~active, torch.nan),
         "all_object_angular_speeds_rad_s": angular_speed.masked_fill(~active, torch.nan),

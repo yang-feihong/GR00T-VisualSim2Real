@@ -13,7 +13,14 @@ from PIL import Image
 from gr00t.rl.auto_open.planning_geometry import _quat_rotate
 from gr00t.rl.pick.grasp_rules import asset_rule_support, mode_rules, placement_profile
 from gr00t.rl.pick.scene_geometry import SURFACE_NAMES, read_support_regions
-from gr00t.rl.pick.support_features import asset_support_features, supported_contact_margin
+from gr00t.rl.pick.support_features import (
+    MIN_FLAT_SUPPORT_WIDTH_M,
+    asset_support_features,
+    flat_support_probe_mask,
+    flat_support_probe_origins,
+    supported_contact_margin,
+)
+from gr00t.rl.pick.support_surfaces import support_rays, upward_support
 from gr00t.rl.simulator.isaacsim.vlnverse_scene import _clearance_mask
 
 
@@ -27,6 +34,7 @@ class PickRandomizationConfig:
     edge_setback_max_m: float = 0.16
     support_height_max_m: float = 1.05
     support_flatness_m: float = 0.006
+    support_min_width_m: float = MIN_FLAT_SUPPORT_WIDTH_M
     arm_joint_noise_rad: float = 0.05
     candidates: int = 1000
 
@@ -182,7 +190,7 @@ def _evaluate_candidates(
     down_from = torch.cat((target_xy, torch.full((count, 1), 1.35, device=device)), -1)
     down_to = down_from.clone()
     down_to[:, 2] = -0.2
-    surface, normal, _ = geometry.rays(down_from, down_to)
+    surface, normal, _ = support_rays(geometry, down_from, down_to)
     support_z = surface[:, 2]
     support_type = geometry.last_hit_types.clone()
     support_type = torch.where((support_type == 5) & (support_z < 0.12), 0, support_type)
@@ -200,11 +208,19 @@ def _evaluate_candidates(
         offsets = _quat_rotate(rotation[:, None], stencil)[..., :2]
     corners = down_from[:, None, :].expand(-1, offsets.shape[1], -1).clone()
     corners[..., :2] += offsets
-    ends = corners.clone()
+    contact_count = corners.shape[1]
+    width_probes = flat_support_probe_origins(down_from, config.support_min_width_m)
+    support_probes = torch.cat((corners, width_probes), 1)
+    ends = support_probes.clone()
     ends[..., 2] = -0.2
-    corner_hits, corner_normals, _ = geometry.rays(corners, ends)
+    probe_hits, probe_normals, _ = support_rays(geometry, support_probes, ends)
+    corner_hits, corner_normals = probe_hits[:, :contact_count], probe_normals[:, :contact_count]
+    wide_support = flat_support_probe_mask(
+        probe_hits[:, contact_count:], probe_normals[:, contact_count:], support_z,
+        flatness_m=config.support_flatness_m,
+    )
     hit_supported = (corner_hits[..., 2] - support_z[:, None]).abs() < config.support_flatness_m
-    hit_supported &= corner_normals[..., 2].abs() > 0.97
+    hit_supported &= upward_support(corner_normals)
     supported = (
         hit_supported.all(-1)
         if support_contacts is None
@@ -215,16 +231,17 @@ def _evaluate_candidates(
         & hit_supported[:, -1]
     )
     support = (
-        (normal[:, 2].abs() > 0.97)
+        upward_support(normal)
         & (support_z >= -0.02)
         & (support_z <= config.support_height_max_m)
         & supported
+        & wide_support
     )
     edge_probe = down_from.clone()
     edge_probe[:, :2] -= forward * config.edge_setback_max_m
     edge_end = edge_probe.clone()
     edge_end[:, 2] = -0.2
-    edge_hit, _, _ = geometry.rays(edge_probe, edge_end)
+    edge_hit, _, _ = support_rays(geometry, edge_probe, edge_end)
     floor = support_z < 0.12
     near_edge = floor | (edge_hit[:, 2] < support_z - 0.15)
     offsets = target.new_tensor(
@@ -267,8 +284,8 @@ def _evaluate_candidates(
     robot_floor_from = torch.cat((start, torch.full((count, 1), 0.2, device=device)), -1)
     robot_floor_to = robot_floor_from.clone()
     robot_floor_to[:, 2] = -0.2
-    ground, ground_normal, _ = geometry.rays(robot_floor_from, robot_floor_to)
-    ground_valid = (ground[:, 2].abs() < 0.025) & (ground_normal[:, 2].abs() > 0.97)
+    ground, ground_normal, _ = support_rays(geometry, robot_floor_from, robot_floor_to)
+    ground_valid = (ground[:, 2].abs() < 0.025) & upward_support(ground_normal)
     visible = geometry.visible(camera, target)
     valid = (
         support
@@ -301,6 +318,7 @@ def _evaluate_candidates(
         "furniture_support": support & (support_z >= 0.12),
         "accessible_furniture_edge": support & near_edge & (support_z >= 0.12),
         "flat_supported": support,
+        "flat_support_width_at_least_5cm": wide_support,
         "near_accessible_edge_or_floor": near_edge,
         "gripper_overhead_volume_clear": overhead_clear,
         "spawn_footprint_clear": occupancy.free(start),

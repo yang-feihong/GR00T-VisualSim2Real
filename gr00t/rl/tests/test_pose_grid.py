@@ -105,3 +105,34 @@ def test_invalid_shared_limits_are_rejected_before_gpu_solver_dispatch():
             p.new_zeros(5, 2),
             solver=lambda *a, **kw: pytest.fail("Malformed inverse limits"),
         )
+
+
+@pytest.mark.parametrize('shared_limits', [False, True])
+def test_exact_duplicate_requests_preserve_every_inverse_output(shared_limits):
+    from dataclasses import fields
+    from gr00t.rl.auto_open.pose_planning import solve_pose_targets
+    from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
+    from gr00t.rl.envs.door.b2z1_reset_geometry import b2z1_gripper_pose_and_jacobian
+    from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
+    from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
+
+    limits = torch.tensor(read_arm_joint_limits(ROBOT_URDF).copy(), device='cuda', dtype=torch.float64)
+    joints = limits.mean(-1)[None].expand(130, -1).clone()
+    root = joints.new_zeros(130, 3)
+    root[:, 2] = .5
+    quat = joints.new_tensor([0, 0, 0, 1]).expand(130, -1)
+    p, r, _ = b2z1_gripper_pose_and_jacobian(root, quat, joints)
+    q = _matrix_to_quaternion_wxyz(r)
+    # Each complete request includes body pose, joint seed and per-row bounds.
+    p[64, 0] += .001
+    root[65, 1] += .002
+    joints[66, 5] += .003
+    if not shared_limits:
+        limits = limits.expand(130, -1, -1).clone()
+        limits[67, 0, 1] -= .1
+    kwargs = dict(base_position_world=root, base_orientation_world_xyzw=quat,
+                  initial_arm_joint_positions=joints, joint_limits=limits)
+    expected = solve_pose_targets(p, q, **kwargs)
+    actual = solve_pose_targets(p, q, **kwargs, deduplicate_requests=True)
+    for f in fields(expected):
+        torch.testing.assert_close(getattr(actual, f.name), getattr(expected, f.name), rtol=0, atol=0)

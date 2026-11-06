@@ -101,7 +101,7 @@ def _candidate(pitch, count):
 def test_ragged_selection_rejects_rotation_failure_and_preserves_pregrasp_target():
     candidates = [_candidate(0, 3), _candidate(5, 5)]
     selected, exact, diagnostics = select_pregrasp_candidate_from_errors(
-        candidates, [[0, 0.002, 0], np.zeros(5)], [np.zeros(3), np.zeros(5)]
+        candidates, [[0, 0.005, 0], np.zeros(5)], [np.zeros(3), np.zeros(5)]
     )
     assert exact and selected["pitch_deg"] == 5
     assert selected["end_position"] == [0.03, 0, 0]
@@ -265,3 +265,20 @@ def test_pregrasp_controller_metadata_is_materialized_offline_only():
             assert len(candidate["position_errors_m"]) == candidate["sample_count"]
             assert len(candidate["orientation_errors"]) == candidate["sample_count"]
     assert not coordinator.gpu_stage_metadata
+
+
+@pytest.mark.parametrize("residual,passes", [(0.0016, True), (0.0039, True), (0.0041, False)])
+def test_door_pregrasp_candidate_and_selected_path_share_four_mm(residual, passes):
+    coordinator, fsm, state, _, failures = _gpu_pregrasp_case()
+    original = coordinator._inverse_pose_bank
+
+    def inverse(*args):
+        result, owner, sample = original(*args)
+        result.position_error.zero_()
+        result.position_error[:, 0] = residual
+        return result, owner, sample
+
+    coordinator._inverse_pose_bank = inverse
+    coordinator.plan_pregrasp(fsm, state, torch.tensor([0, 1]))
+    assert (not failures) == passes
+    assert bool((fsm.arm_align_path.length > 0).all()) == passes

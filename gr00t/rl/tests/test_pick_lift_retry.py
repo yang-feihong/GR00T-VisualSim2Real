@@ -77,7 +77,6 @@ def setup_lift(monkeypatch, count=1, basket=False):
                 floor_lower=torch.tensor([-2.0, -2.0, 0.0]),
                 floor_upper=torch.tensor([2.0, 2.0, 0.2]),
             )
-            control.lift_margin = 0.006
             control.object_support_points = boxes([[0.12, 0.06, 0.04]], "cpu")[0]
     fsm = TensorPickFSM(env, controls)
     planner = TensorPickPlanningCoordinator(controls)
@@ -86,6 +85,19 @@ def setup_lift(monkeypatch, count=1, basket=False):
     fsm.last_ee_command_world[:] = state["ee_pos"] - state["ee_pos"].new_tensor([0, 0, 0.025])
     planner.plan_lift(fsm, state, fsm.rows)
     return env, controls, state, fsm, planner
+
+
+def mock_retreat_scene(monkeypatch, planner):
+    from gr00t.rl.pick import drop_recovery
+
+    scene = SimpleNamespace(select=lambda rows: scene)
+    factory = SimpleNamespace(update=lambda live: scene, with_target=lambda live: (scene, None))
+    planner.external_geometry = planner.basket_geometry = factory
+    monkeypatch.setattr(planner, '_external_scene_geometry', lambda *a: scene)
+    monkeypatch.setattr(planner.controllers[0].collision, 'gripper_clearance',
+                        lambda geometry, p, q, **kw: p.new_full(p.shape[:-1], .02), raising=False)
+    monkeypatch.setattr(drop_recovery, 'validate_pick_pose_path',
+                        lambda p, q, n, *a, **kw: (torch.ones_like(n, dtype=torch.bool), {}))
 
 
 def test_lift_does_not_apply_height_feedback_or_jump_to_measured_state(monkeypatch):
@@ -112,6 +124,7 @@ def test_first_drop_recovers_and_second_drop_fails_without_another_retry(monkeyp
     assert fsm.workflow_retries.tolist() == [1] and fsm.failure_code.tolist() == [0]
     assert events["recover_dropped_object_plan"].tolist() == [0]
     previous = fsm.last_ee_command_world.clone()
+    mock_retreat_scene(monkeypatch, planner)
     planner.plan_events(fsm, state, events)
     torch.testing.assert_close(fsm.arm_path.positions[:, 0], previous)
     # A subsequent full attempt gets no second workflow restart.
@@ -128,9 +141,11 @@ def test_recovery_waits_for_actual_arm_height_and_object_stability(monkeypatch, 
     _, _, state, fsm, planner = setup_lift(monkeypatch, basket=basket)
     fsm.workflow_retries[:] = 1
     fsm.transition(fsm.rows, PickStage.RECOVER_DROPPED_OBJECT)
+    mock_retreat_scene(monkeypatch, planner)
     planner.plan_drop_recovery(fsm, state, fsm.rows)
     fsm.arm_path.index[:] = fsm.arm_path.length - 1
     state["ee_pos"] = fsm.arm_path.positions[fsm.rows, fsm.arm_path.index].clone()
+    state["dof_pos"][:, fsm.env.gripper_joint_ids] = -fsm.axial_open_angle[:, None]
     # The object continues moving: completed arm commands are insufficient.
     for i in range(40):
         state["object_state"][:, 0] += 0.006
@@ -223,7 +238,7 @@ def test_dataset_counts_success_after_retry_from_the_new_grasp_height():
     summary = {"success": True, "workflow_retries": 1}
     assert not pick_acceptance_reasons(record, summary, {"accepted": True})
     record["post"]["object_state"][-1, 2] = 0.08
-    assert "actual_object_net_lift_below_0.10m" in pick_acceptance_reasons(
+    assert "actual_object_net_lift_below_0.09m" in pick_acceptance_reasons(
         record, summary, {"accepted": True}
     )
 
@@ -234,6 +249,7 @@ def test_low_drop_recovery_raises_to_30cm_from_command_and_waits_for_actual_pose
     fsm.last_ee_command_world[:, 2] = 0.08
     state["ee_pos"][:, 2] = 0.11
     fsm.transition(fsm.rows, PickStage.RECOVER_DROPPED_OBJECT)
+    mock_retreat_scene(monkeypatch, planner)
     planner.plan_drop_recovery(fsm, state, fsm.rows)
     assert fsm.arm_path.positions[0, 0, 2] == pytest.approx(0.08)
     end = int(fsm.arm_path.length[0]) - 1
@@ -242,6 +258,30 @@ def test_low_drop_recovery_raises_to_30cm_from_command_and_waits_for_actual_pose
     for _ in range(60):
         fsm.advance(state)
     assert fsm.stage.tolist() == [int(PickStage.RECOVER_DROPPED_OBJECT)]
+
+
+@pytest.mark.parametrize("basket", [False, True])
+@pytest.mark.parametrize("height,clearance,expected_retry", [(.329, .01, True), (.299, .01, False), (.329, .005, False)])
+def test_safe_recovery_does_not_require_arbitrary_endpoint_precision(monkeypatch, basket, height, clearance, expected_retry):
+    _, _, state, fsm, planner = setup_lift(monkeypatch, basket=basket)
+    fsm.workflow_retries[:] = 1
+    fsm.transition(fsm.rows, PickStage.RECOVER_DROPPED_OBJECT)
+    mock_retreat_scene(monkeypatch, planner)
+    planner.plan_drop_recovery(fsm, state, fsm.rows)
+    fsm.arm_path.index[:] = fsm.arm_path.length - 1
+    state['ee_pos'] = fsm.arm_path.positions[fsm.rows, fsm.arm_path.index].clone()
+    # A low recovery endpoint is nominally 315mm; safe measured overshoot is
+    # common after releasing the inherited low command compensation.
+    fsm.arm_path.positions[:, :, 2] = .315
+    state['ee_pos'][:, 2] = height
+    state['dof_pos'][:, fsm.env.gripper_joint_ids] = -fsm.axial_open_angle[:, None]
+    fsm.recovery_clearance_query = lambda fsm, state, rows: state['ee_pos'].new_full((len(rows),), clearance)
+    for _ in range(80):
+        fsm.advance(state)
+        if fsm.stage[0] != int(PickStage.RECOVER_DROPPED_OBJECT):
+            break
+    expected = (PickStage.MOVE_TO_GRASP if basket else PickStage.APPROACH_OBJECT) if expected_retry else PickStage.RECOVER_DROPPED_OBJECT
+    assert fsm.stage.tolist() == [int(expected)]
 
 
 def test_basket_retry_replans_current_pose_without_base_approach(monkeypatch):
@@ -301,3 +341,168 @@ def test_lift_meets_initial_and_seated_height_without_reusing_old_retry_origin(m
     torch.testing.assert_close(diagnostics["acceptance_lift_origin_world_z_m"], expected_origin)
     assert (diagnostics["target_object_height_world_m"] >= expected_origin + 0.10).all()
     torch.testing.assert_close(fsm.arm_path.positions[:, 0], fsm.last_ee_command_world)
+
+
+def test_recovery_does_not_retry_until_measured_gripper_is_clear(monkeypatch):
+    _, _, state, fsm, planner = setup_lift(monkeypatch, basket=True)
+    mock_retreat_scene(monkeypatch, planner)
+    fsm.workflow_retries[:] = 1
+    fsm.transition(fsm.rows, PickStage.RECOVER_DROPPED_OBJECT)
+    planner.plan_drop_recovery(fsm, state, fsm.rows)
+    fsm.arm_path.index[:] = fsm.arm_path.length - 1
+    state['ee_pos'] = fsm.arm_path.positions[fsm.rows, fsm.arm_path.index].clone()
+    state['dof_pos'][:, fsm.env.gripper_joint_ids] = -fsm.axial_open_angle[:, None]
+    fsm.recovery_clearance_query = lambda fsm, state, rows: state['ee_pos'].new_zeros(len(rows))
+    retreat_events = []
+    for _ in range(60):
+        events = fsm.advance(state)
+        retreat_events.extend(events.get('recover_dropped_object_plan', []).tolist())
+    assert retreat_events and set(retreat_events) == {0}
+    assert fsm.workflow_retries.tolist() == [1]
+    assert fsm.stage.tolist() == [int(PickStage.RECOVER_DROPPED_OBJECT)]
+    fsm.recovery_clearance_query = (
+        lambda fsm, state, rows: state['ee_pos'].new_full((len(rows),), .01)
+    )
+    for _ in range(30):
+        fsm.advance(state)
+        if fsm.stage[0] != int(PickStage.RECOVER_DROPPED_OBJECT):
+            break
+    assert fsm.stage.tolist() == [int(PickStage.MOVE_TO_GRASP)]
+
+
+def test_external_insertion_refreshes_support_height_after_target_falls(monkeypatch):
+    from gr00t.rl.pick import tensor_planning
+    from gr00t.rl.tests.test_pick_tensor_fsm import mock_insertion_geometry
+
+    env, controls, state = batch(monkeypatch, count=1)
+    controls[0].object_support_points = boxes([[.06, .06, .04]], 'cpu')[0]
+    fsm = TensorPickFSM(env, controls)
+    planner = TensorPickPlanningCoordinator(controls)
+    mock_insertion_geometry(monkeypatch, planner)
+    original = tensor_planning.plan_axial_insertion
+    captured = []
+
+    def insertion(local, *args, **kw):
+        captured.append(local['support_z'].clone())
+        return original(local, *args, **kw)
+
+    monkeypatch.setattr(tensor_planning, 'plan_axial_insertion', insertion)
+    fsm.support_z[:] = .52
+    state['object_state'][:, 2] = .02
+    state['object_state'][:, 3:7] = torch.tensor([[1., 0., 0., 0.]])
+    fsm.stage.fill_(int(PickStage.AXIAL_INSERT))
+    planner.plan_axial_insert(fsm, state, fsm.rows)
+    torch.testing.assert_close(captured[0], torch.zeros(1), atol=1e-7, rtol=0)
+
+
+@pytest.mark.parametrize("rise, accepted", [(0.095, True), (0.085, False)])
+def test_online_lift_acceptance_has_10mm_margin_from_planned_rise(monkeypatch, rise, accepted):
+    _, _, state, fsm, _ = setup_lift(monkeypatch)
+    before = state["ee_pos"].clone()
+    fsm.arm_path.index[:] = fsm.arm_path.length - 1
+    state["ee_pos"] = fsm.arm_path.positions[fsm.rows, fsm.arm_path.index].clone()
+    state["object_state"][:, 2] += state["ee_pos"][:, 2] - before[:, 2]
+    fsm.initial_object_z[:] = state["object_state"][:, 2] - rise
+    for _ in range(40):
+        fsm.advance(state)
+        if fsm.stage[0] != int(PickStage.LIFT_OBJECT):
+            break
+    assert (fsm.stage[0] == int(PickStage.VERIFY_RETENTION)).item() == accepted
+    assert (fsm.min_lift_m >= 0.10).all()
+
+
+@pytest.mark.parametrize("rise, accepted", [(0.095, True), (0.085, False)])
+def test_dataset_net_lift_uses_same_90mm_acceptance(rise, accepted):
+    from gr00t.rl.pick.dataset import pick_acceptance_reasons
+    from gr00t.rl.tests.test_pick_collection import dataset_record
+
+    record = dataset_record(frames=70)
+    record["pre"]["object_state"][:, 2] = 0.4
+    record["post"]["object_state"][:, 2] = 0.4 + rise
+    record["post"]["ee_pos"][:, 2] = 0.6
+    reasons = pick_acceptance_reasons(record, {"success": True}, {"accepted": True})
+    assert ("actual_object_net_lift_below_0.09m" not in reasons) == accepted
+
+
+@pytest.mark.parametrize("height, accepted", [(0.295, True), (0.285, False)])
+def test_online_lift_ground_height_has_10mm_acceptance_margin(monkeypatch, height, accepted):
+    _, _, state, fsm, _ = setup_lift(monkeypatch)
+    before = state["ee_pos"].clone()
+    fsm.arm_path.index[:] = fsm.arm_path.length - 1
+    state["ee_pos"] = fsm.arm_path.positions[fsm.rows, fsm.arm_path.index].clone()
+    state["object_state"][:, 2] += state["ee_pos"][:, 2] - before[:, 2]
+    fsm.command_compensation.ground_z[:] = state["object_state"][:, 2] - height
+    for _ in range(40):
+        fsm.advance(state)
+        if fsm.stage[0] != int(PickStage.LIFT_OBJECT):
+            break
+    assert (fsm.stage[0] == int(PickStage.VERIFY_RETENTION)).item() == accepted
+
+
+@pytest.mark.parametrize("key", ["object_state", "ee_pos"])
+@pytest.mark.parametrize("height, accepted", [(0.295, True), (0.285, False)])
+def test_dataset_ground_height_uses_290mm_acceptance(key, height, accepted):
+    from gr00t.rl.pick.dataset import pick_acceptance_reasons
+    from gr00t.rl.tests.test_pick_collection import dataset_record
+
+    record = dataset_record(frames=70)
+    record["pre"]["object_state"][:, 2] = 0.1
+    record["post"]["object_state"][:, 2] = 0.4
+    record["post"]["ee_pos"][:, 2] = 0.5
+    record["post"][key][:, 2] = height
+    reasons = pick_acceptance_reasons(record, {"success": True}, {"accepted": True})
+    label = "object" if key == "object_state" else "ee"
+    assert (f"actual_{label}_final_height_below_0.29m" not in reasons) == accepted
+
+
+def test_retry_inside_high_threshold_keeps_body_and_arm_without_gaze_replan(monkeypatch):
+    from gr00t.rl.pick import tensor_planning
+
+    env, controls, state = batch(monkeypatch, count=1)
+    controls[0].object_support_points = boxes([[0.04, 0.03, 0.04]], "cpu")[0]
+    fsm = TensorPickFSM(env, controls)
+    planner = TensorPickPlanningCoordinator(controls)
+    fsm.workflow_retries[:] = 1
+    root = state["root_states"][:, :2]
+    destination = torch.cat((root + torch.tensor([[0.03374, 0]]), torch.tensor([[0.04204]])), -1)
+    state["root_states"][:, 3:7] = torch.tensor([[1.0, 0, 0, 0]])
+    old_ee, old_q = fsm.last_ee_command_world.clone(), fsm.last_ee_command_orientation.clone()
+    monkeypatch.setattr(tensor_planning, "approach_station", lambda *a, **k: (destination, {}))
+
+    def forbidden(*a, **k):
+        pytest.fail("Small retry error must hold, without a new gaze trajectory")
+
+    monkeypatch.setattr(tensor_planning, "plan_approach_gaze_batch", forbidden)
+    planner.plan_retry_approach(fsm, state, fsm.rows)
+    buffers = TensorCommandBuffers.from_env(env)
+    fsm.command(state, buffers)
+    assert buffers.base.eq(0).all()
+    assert not fsm.approach_adjusting.any()
+    torch.testing.assert_close(fsm.last_ee_command_world, old_ee)
+    torch.testing.assert_close(fsm.last_ee_command_orientation, old_q)
+
+
+@pytest.mark.parametrize("height", [.299, .29999, .30001])
+def test_compensation_near_30cm_has_finite_smooth_release(height):
+    from gr00t.rl.pick.lift import vertical_command_path
+    physical=torch.tensor([[.6,0,height]])
+    command=physical-torch.tensor([[0,0,.025]])
+    q=torch.tensor([[1.,0,0,0]])
+    (positions,_,lengths),reference,report=vertical_command_path(
+        command,physical,q,physical[:,2]+.112,.02,release_height=torch.tensor([.3])
+    )
+    assert not report["trajectory_capacity_exceeded"].any()
+    n=int(lengths[0]);assert n<1000
+    torch.testing.assert_close(positions[:,0],command)
+    assert (positions[:,1:n]-positions[:,:n-1]).norm(dim=-1).max() <= .001001
+    torch.testing.assert_close(positions[:,n-1],reference[:,n-1])
+
+
+def test_oversized_lift_fails_one_row_without_cuda_assert_or_speed_compression(monkeypatch):
+    _,_,state,fsm,planner=setup_lift(monkeypatch,count=2)
+    fsm.initial_object_z[0]=100
+    planner.plan_lift(fsm,state,fsm.rows)
+    assert fsm.failure_code.tolist()==[20,0]
+    assert fsm.stage[0]==int(PickStage.FAILURE)
+    assert fsm.stage[1]==int(PickStage.LIFT_OBJECT)
+    assert fsm.arm_path.length[1]>1

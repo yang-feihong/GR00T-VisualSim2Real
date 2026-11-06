@@ -17,6 +17,7 @@ def batch(monkeypatch, count=2, **options):
     controllers = [pair[0] for pair in pairs]
     env = SimpleNamespace(**vars(controllers[0].env))
     env.num_envs = count
+    env.dof_pos_limits = torch.tensor([[-3.0, 3.0]] * 6)
     for name, value in vars(env).copy().items():
         if (
             name not in ("arm_joint_ids", "gripper_joint_ids")
@@ -77,6 +78,36 @@ def test_batch_approach_publishes_same_references_as_single_task_configuration(m
         single_fsm.command(local, single)
         for name in ("base", "ee_cart", "ee_quat", "gripper", "arm_joint_mode"):
             torch.testing.assert_close(getattr(buffers, name)[row : row + 1], getattr(single, name))
+
+
+def test_retry_keeps_jaws_open_and_updates_aperture_without_reclosing(monkeypatch):
+    env, controllers, state = batch(monkeypatch, count=2)
+    fsm = TensorPickFSM(env, controllers)
+    buffers = TensorCommandBuffers.from_env(env)
+    # Mixed first-attempt/retry batch must preserve each row's own jaw command.
+    fsm.workflow_retries[:] = torch.tensor([0, 1])
+    fsm.axial_open_angle[:] = 0.8
+    fsm.arm_path.install_tensor(
+        fsm.rows, state["ee_pos"][:, None], state["ee_orn"][:, None],
+        torch.ones(2, dtype=torch.long),
+    )
+    for stage in (PickStage.APPROACH_OBJECT, PickStage.MOVE_TO_GRASP):
+        fsm.stage.fill_(int(stage))
+        fsm.command(state, buffers)
+        torch.testing.assert_close(buffers.gripper.flatten(), torch.tensor([0.0, -0.8]))
+    # A newly computed opening may increase or decrease; apply it directly.
+    for aperture in (1.0, 0.6):
+        fsm.axial_open_angle[1] = aperture
+        fsm.command(state, buffers)
+        torch.testing.assert_close(
+            buffers.gripper.flatten(), torch.tensor([0.0, -aperture])
+        )
+    fsm.stage.fill_(int(PickStage.AXIAL_INSERT))
+    fsm.command(state, buffers)
+    torch.testing.assert_close(buffers.gripper.flatten(), torch.tensor([-0.8, -0.6]))
+    fsm.stage.fill_(int(PickStage.LIFT_OBJECT))
+    fsm.command(state, buffers)
+    assert buffers.gripper.eq(0).all()
 
 
 def test_one_rows_collision_does_not_fail_other_rows(monkeypatch):
@@ -255,7 +286,6 @@ def test_basket_dispatch_uses_shared_stages_without_legacy_search_or_reposition(
     env, controllers, state = batch(monkeypatch)
     for control in controllers:
         control.basket = SimpleNamespace(boxes=torch.zeros(1, 8, 3))
-        control.lift_margin = 0.1
         control.object_support_points = torch.zeros(8, 3)
     fsm = TensorPickFSM(env, controllers)
     planner = TensorPickPlanningCoordinator(controllers)
@@ -277,7 +307,6 @@ def test_basket_pregrasp_uses_one_shared_batch_and_current_target_geometry(monke
     env, controls, state = batch(monkeypatch)
     for control in controls:
         control.basket = SimpleNamespace(boxes=torch.zeros(1, 8, 3))
-        control.lift_margin = 0.1
         control.object_support_points = torch.zeros(8, 3)
     fsm = TensorPickFSM(env, controls)
     planner = TensorPickPlanningCoordinator(controls)
@@ -312,7 +341,6 @@ def test_basket_closure_uses_shared_lateral_feedback_and_no_low_target_bias(monk
     env, controls, state = batch(monkeypatch)
     for control in controls:
         control.basket = SimpleNamespace(boxes=torch.zeros(1, 8, 3))
-        control.lift_margin = 0.1
         control.object_support_points = torch.zeros(8, 3)
     fsm = TensorPickFSM(env, controls)
     fsm.stage.fill_(int(PickStage.GRASP_OBJECT))
@@ -544,3 +572,112 @@ def test_each_row_waits_for_its_actual_jaws_to_open_before_insertion(monkeypatch
     assert fsm.arm_path.index.tolist() == [1, 0]
     assert fsm.stage.tolist() == [int(PickStage.AXIAL_INSERT)] * 2
     assert (buffers.gripper < -1).all()
+
+
+def test_pregrasp_budget_covers_generated_path_before_arrival_timeout(monkeypatch):
+    env, controls, state = batch(monkeypatch, count=1)
+    fsm = TensorPickFSM(env, controls)
+    fsm.transition(fsm.rows, PickStage.MOVE_TO_GRASP)
+    fsm.arm_path.install_tensor(
+        fsm.rows, state['ee_pos'][:, None].expand(-1, 901, -1),
+        state['ee_orn'][:, None].expand(-1, 901, -1), torch.tensor([901]),
+    )
+    fsm.stage_steps[:] = 701
+    fsm.advance(state)
+    assert fsm.stage.tolist() == [int(PickStage.MOVE_TO_GRASP)]
+    fsm.stage_steps[:] = 1052
+    fsm.advance(state)
+    assert fsm.failure_code.tolist() == [4]
+
+
+def test_extension_continues_aligned_reference_without_diagonal_reconnection(monkeypatch):
+    env, controllers, state = batch(monkeypatch, count=1)
+    fsm = TensorPickFSM(env, controllers)
+    planner = TensorPickPlanningCoordinator(controllers)
+    fsm.stage.fill_(int(PickStage.AXIAL_INSERT))
+    alignment = state["ee_pos"].clone()
+    fsm.arm_path.install_tensor(
+        fsm.rows, alignment[:, None], state["ee_orn"][:, None],
+        torch.ones(1, dtype=torch.long),
+    )
+    fsm.axial_goal[:] = alignment + torch.tensor([[0, 0, -0.05]])
+    fsm.axial_orientation[:] = state["ee_orn"]
+    # Accepted measured pose still has small lateral tracking error.
+    state["ee_pos"] = alignment + torch.tensor([[0.002, -0.001, 0]])
+    captured = []
+    monkeypatch.setattr(
+        planner, "_install_arm_path",
+        lambda fsm, live, rows, p, q, n, **kw: captured.append((p, n)),
+    )
+    planner.plan_axial_extend(fsm, state, fsm.rows)
+    positions, lengths = captured[0]
+    live = positions[:, :int(lengths[0])]
+    torch.testing.assert_close(live[:, 0], alignment)
+    torch.testing.assert_close(live[:, -1], fsm.axial_goal)
+    torch.testing.assert_close(live[..., :2], alignment[:, None, :2].expand_as(live[..., :2]))
+
+
+@pytest.mark.parametrize("dimension", ["position", "yaw"])
+def test_approach_high_threshold_starts_and_low_threshold_finishes_correction(monkeypatch, dimension):
+    from gr00t.rl.auto_open.motion_math import _euler_xyz_quat
+
+    env, controls, state = batch(monkeypatch, count=1)
+    fsm = TensorPickFSM(env, controls)
+    fsm.hold_xy[:] = 0
+    fsm.hold_yaw[:] = 0
+    state["root_states"][:, :2] = 0
+    state["root_states"][:, 3:7] = torch.tensor([[1.0, 0, 0, 0]])
+    state["root_states"][:, 7:13] = 0
+    fsm.base_path.install(fsm.rows, torch.zeros(1, 3), torch.zeros(1, 1, 3), env.dt)
+    buffers = TensorCommandBuffers.from_env(env)
+    saved_ee = fsm.last_ee_command_world.clone()
+    saved_q = fsm.last_ee_command_orientation.clone()
+    low, band, high = (0.019, 0.04, 0.101) if dimension == "position" else (0.049, 0.08, 0.151)
+
+    def command(error):
+        if dimension == "position":
+            state["root_states"][:, 0] = error
+        else:
+            state["root_states"][:, 3:7] = _euler_xyz_quat(torch.tensor([[0.0, 0.0, error]]))
+        fsm.command(state, buffers)
+
+    command(band)
+    assert not fsm.approach_adjusting.any()
+    assert buffers.base.eq(0).all()
+    torch.testing.assert_close(fsm.last_ee_command_world, saved_ee)
+    torch.testing.assert_close(fsm.last_ee_command_orientation, saved_q)
+    assert not fsm.base_stability_confirmed.any()
+    command(high)
+    assert fsm.approach_adjusting.all() and buffers.base.abs().sum() > 0
+    command(band)
+    assert fsm.approach_adjusting.all() and buffers.base.abs().sum() > 0
+    command(low)
+    assert buffers.base.eq(0).all() and not fsm.approach_adjusting.any()
+    assert fsm.base_path.index[0] == fsm.base_path.length[0] - 1
+    # After reaching low, normal braking drift within high must NOT restart
+    # motion. Physical speed/upright stability is still required for arrival.
+    command(band)
+    assert buffers.base.eq(0).all() and not fsm.approach_adjusting.any()
+    for _ in range(30):
+        command(band)
+    assert fsm.base_stability_confirmed.all()
+    assert not fsm.approach_adjusting.any()
+    command(band)
+    assert buffers.base.eq(0).all() and not fsm.approach_adjusting.any()
+    command(high)
+    assert fsm.approach_adjusting.all()
+
+
+def test_approach_stop_overrides_previous_reversal_lock(monkeypatch):
+    env, controls, state = batch(monkeypatch, count=1)
+    fsm = TensorPickFSM(env, controls)
+    fsm.hold_xy[:] = state["root_states"][:, :2]
+    fsm.hold_yaw[:] = 0
+    state["root_states"][:, 3:7] = torch.tensor([[1.0, 0, 0, 0]])
+    fsm.base_command_previous[:] = 0.3
+    fsm.base_reversal_lock_steps[:] = 3
+    buffers = TensorCommandBuffers.from_env(env)
+    fsm.command(state, buffers)
+    assert buffers.base.eq(0).all()
+    assert fsm.base_command_previous.eq(0).all()
+    assert fsm.base_reversal_lock_steps.eq(0).all()

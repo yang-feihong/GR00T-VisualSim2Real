@@ -20,14 +20,25 @@ class InitializationDebugRecorder:
         from gr00t.rl.data_collection.auto_open_standard import camera_streams_for_mode
 
         self.manager = runner.rgb_camera_manager
+        self.env = runner.env
         self.seeds, self.output = tuple(seeds), output
         self.task_kind = task_kind
         self.names = tuple(camera_streams_for_mode("six", task_kind=task_kind))
         self.encoders = {}
         self.frames = []
+        self.state_frames = []
+        self.sampling_stride = 5
 
     def capture(self, cohort, step):
-        if step % 10:
+        state = self.env.get_control_state()
+        self.state_frames.append({
+            "cohort": cohort,
+            "cohort_step": step,
+            **{key: state[key].detach().clone() for key in (
+                "root_states", "object_state", "distractor_states",
+            )},
+        })
+        if step % self.sampling_stride:
             return
         from gr00t.rl.data_collection.auto_open_writer import (
             StreamingVideoEncoder,
@@ -64,8 +75,15 @@ class InitializationDebugRecorder:
 
         for encoder in self.encoders.values():
             encoder.close()
+        torch.save({
+            "seeds": self.seeds,
+            "control_dt_s": 0.02,
+            "frames": [{key: value.cpu() if isinstance(value, torch.Tensor) else value
+                        for key, value in frame.items()} for frame in self.state_frames],
+        }, self.output / "initialization_states.pt")
         (self.output / "initialization_video_frames.json").write_text(
-            json.dumps({"sampling_stride": 10, "playback_speed": 10, "frames": self.frames}) + "\n"
+            json.dumps({"sampling_stride": self.sampling_stride,
+                        "playback_speed": self.sampling_stride, "frames": self.frames}) + "\n"
         )
 
 

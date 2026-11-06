@@ -68,3 +68,19 @@ def test_cached_bounds_follow_source_mutation():
     points += 3
     second = worklist._bounds(points, active, 0, None)
     torch.testing.assert_close(second[0], first[0] + 3)
+
+
+def test_threshold_sized_distance_query_preserves_six_mm_collision_decisions():
+    mesh=trimesh.creation.box(extents=[1.,1.,.02])
+    points=torch.tensor(mesh.vertices,device='cuda',dtype=torch.float32)
+    scene=SceneGeometry(points,torch.tensor(mesh.faces,device='cuda',dtype=torch.int32))
+    batch=BatchedSceneGeometry.from_views([scene])
+    # Surfaces just below/above the threshold, embedded points, and TCP rays
+    # that cross the support although their endpoints are outside the cap.
+    cloud=points.new_tensor([[0,0,0],[0,0,.02],[.01,0,.08]])
+    positions=points.new_tensor([[[0,0,.0159],[0,0,.0161],[0,0,.005],[0,0,-.04],[2,2,2]]])
+    q=points.new_tensor([1,0,0,0]).expand(1,5,4)
+    full=batch.rigid_surface_clearance(positions,q,cloud,maximum_distance_m=2.)
+    bounded=batch.rigid_surface_clearance(positions,q,cloud,maximum_distance_m=.0061)
+    assert torch.equal(full>=.006,bounded>=.006)
+    assert (bounded>=.006).tolist()==[[False,True,False,False,True]]

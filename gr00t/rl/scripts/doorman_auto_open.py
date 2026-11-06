@@ -588,6 +588,9 @@ def main():
 
         if not prepare_shared_rank(args):
             return
+    from gr00t.rl.auto_open.runtime_cache import configure_derived_cache
+
+    configure_derived_cache(args)
     simulation_app = launch_app(args)
     try:
         if args.task_kind != "door":
@@ -606,6 +609,12 @@ def main():
         return
     except BaseException:
         traceback.print_exc()
+        if args.headless:
+            # Renderer teardown can deadlock after an error just as on success.
+            # Report failure immediately so the workflow can terminate peers/retry.
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(1)
         raise
     finally:
         # Isaac Sim 5.1 can deadlock in the headless render callback during

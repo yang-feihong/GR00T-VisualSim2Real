@@ -1,0 +1,28 @@
+{
+  "seeds": [
+    {
+      "seed": 1700,
+      "status": "selected",
+      "pitch_deg": 10.0,
+      "candidates": null
+    },
+    {
+      "seed": 1701,
+      "status": "selected",
+      "pitch_deg": 0.0,
+      "candidates": null
+    },
+    {
+      "seed": 1702,
+      "status": "selected",
+      "pitch_deg": 15.0,
+      "candidates": null
+    },
+    {
+      "seed": 1703,
+      "status": "selected",
+      "pitch_deg": 0.0,
+      "candidates": null
+    }
+  ]
+}

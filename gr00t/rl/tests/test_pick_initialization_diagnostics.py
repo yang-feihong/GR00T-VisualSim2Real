@@ -76,8 +76,16 @@ def test_initialization_video_is_a_passive_throttled_observer(monkeypatch, tmp_p
         }
 
     monkeypatch.setattr(auto_open_writer, "StreamingVideoEncoder", Encoder)
+    state = {
+        "root_states": torch.zeros(2, 13),
+        "object_state": torch.zeros(2, 13),
+        "distractor_states": torch.zeros(2, 0, 13),
+    }
     recorder = InitializationDebugRecorder(
-        SimpleNamespace(rgb_camera_manager=SimpleNamespace(render_images_batch=render)),
+        SimpleNamespace(
+            rgb_camera_manager=SimpleNamespace(render_images_batch=render),
+            env=SimpleNamespace(get_control_state=lambda: state),
+        ),
         [3, 7],
         tmp_path,
         "pick_basket",
@@ -90,5 +98,7 @@ def test_initialization_video_is_a_passive_throttled_observer(monkeypatch, tmp_p
     assert all(len(encoder.frames) == 2 and encoder.closed for encoder in encoders)
     assert (
         json.loads((tmp_path / "initialization_video_frames.json").read_text())["playback_speed"]
-        == 10
+        == 5
     )
+    trace = torch.load(tmp_path / "initialization_states.pt", weights_only=True)
+    assert len(trace["frames"]) == 3

@@ -40,21 +40,29 @@ from gr00t.rl.task_runtime import BatchedTaskLoop, reset_task_rows
 from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
 
 
-def payload_pose_stability(window, state):
-    """Use the shared pose window in the moving basket's reference frame."""
+def payload_pose_stability(window, state, *, reference_frame="base"):
+    """Measure external objects in world space and basket payloads relative to base."""
     root = state["root_states"]
     payload = torch.cat((state["object_state"][:, None], state["distractor_states"]), 1)
-    inverse = root[:, None, 3:7].expand_as(payload[..., 3:7]).clone()
-    inverse[..., 1:] *= -1
-    inverse = inverse.reshape(-1, 4)
-    positions = _quat_rotate(inverse, (payload[..., :3] - root[:, None, :3]).reshape(-1, 3))
-    orientations = _quat_multiply(inverse, payload[..., 3:7].reshape(-1, 4))
+    if reference_frame == "world":
+        positions = payload[..., :3].reshape(-1, 3)
+        orientations = payload[..., 3:7].reshape(-1, 4)
+    elif reference_frame == "base":
+        inverse = root[:, None, 3:7].expand_as(payload[..., 3:7]).clone()
+        inverse[..., 1:] *= -1
+        inverse = inverse.reshape(-1, 4)
+        positions = _quat_rotate(inverse, (payload[..., :3] - root[:, None, :3]).reshape(-1, 3))
+        orientations = _quat_multiply(inverse, payload[..., 3:7].reshape(-1, 4))
+    else:
+        raise ValueError(f"Unknown payload stability reference frame: {reference_frame}")
     rows = torch.arange(positions.shape[0], device=root.device)
     result = window.update({"ee_pos": positions, "ee_orn": orientations}, rows)
     return tuple(value.reshape(payload.shape[:2]) for value in result)
 
 
-def update_pick_pose_stability(state, base_steps, object_steps, other_steps, mask, payload_window):
+def update_pick_pose_stability(
+    state, base_steps, object_steps, other_steps, mask, payload_window, *, reference_frame="base"
+):
     """Shared physical settle predicates for admission and its diagnostic probe."""
     stable, base_steps, _ = update_robot_stability(
         state["root_states"],
@@ -65,7 +73,9 @@ def update_pick_pose_stability(state, base_steps, object_steps, other_steps, mas
         min_base_height_m=0.45,
         min_upright_cos=0.95,
     )
-    payload_stable, position_spans, orientation_spans = payload_pose_stability(payload_window, state)
+    payload_stable, position_spans, orientation_spans = payload_pose_stability(
+        payload_window, state, reference_frame=reference_frame
+    )
     counts = payload_window.count.reshape(len(base_steps), mask.shape[1] + 1)
     object_steps = torch.where(payload_stable[:, 0], counts[:, 0], 0)
     other_steps = torch.where((payload_stable[:, 1:] | ~mask).all(-1), counts[:, 0], 0)
@@ -86,7 +96,11 @@ def _external_resample_proposals(episodes, rows, cache, attempt):
         grouped.setdefault(episode["scene_usd_path"], []).append(row)
     for path, group in grouped.items():
         episode = episodes[group[0]]
-        record = discover_vlnverse_scenes(Path(path).parents[1], scene_ids=[episode["scene_id"]])[0]
+        from gr00t.rl.simulator.isaacsim.vlnverse_corrections import original_scene_path
+
+        record = discover_vlnverse_scenes(
+            original_scene_path(path).parents[1], scene_ids=[episode["scene_id"]]
+        )[0]
         geometry = cache.get(record, None)
         seeds = [
             int(
@@ -160,6 +174,7 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, obser
         if episodes[0].get("task_type") == "pick_basket"
         else None
     )
+    payload_reference_frame = "world" if basket is None else "base"
     collision = None
     state = env.get_control_state()
     limits = torch.tensor(
@@ -363,7 +378,8 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, obser
             schedule.advance()
             (stable, base_steps, object_steps, other_steps, position_spans, orientation_spans) = (
                 update_pick_pose_stability(
-                    state, base_steps, object_steps, other_steps, mask, payload_window
+                    state, base_steps, object_steps, other_steps, mask, payload_window,
+                    reference_frame=payload_reference_frame,
                 )
             )
             pose_stable_now = stable & (object_steps >= 15) & (other_steps >= 15)
@@ -441,14 +457,18 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, obser
         if "dof_vel" in state:
             initial_values["actual_joint_velocities_rad_s"] = state["dof_vel"]
         if payload_window is not None:
+            suffix = "world" if basket is None else "relative_to_base"
             initial_values.update(
-                payload_position_spans_relative_to_base_m=position_spans.masked_fill(
-                    ~active_payloads, torch.nan
-                ),
-                payload_orientation_spans_relative_to_base_rad=orientation_spans.masked_fill(
-                    ~active_payloads, torch.nan
-                ),
-                payload_pose_window_frames=payload_window.count.reshape(count, maximum + 1),
+                {
+                    "payload_pose_reference_frame": [payload_reference_frame] * count,
+                    f"payload_position_spans_{suffix}_m": position_spans.masked_fill(
+                        ~active_payloads, torch.nan
+                    ),
+                    f"payload_orientation_spans_{suffix}_rad": orientation_spans.masked_fill(
+                        ~active_payloads, torch.nan
+                    ),
+                    "payload_pose_window_frames": payload_window.count.reshape(count, maximum + 1),
+                }
             )
         for name in (
             "payload_linear_speeds_world_m_s",

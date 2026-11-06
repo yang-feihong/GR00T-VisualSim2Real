@@ -5,6 +5,8 @@ import math
 import torch
 
 from gr00t.rl.pick.scene_geometry import SURFACE_NAMES
+from gr00t.rl.pick.support_features import flat_support_probe_mask, flat_support_probe_origins
+from gr00t.rl.pick.support_surfaces import support_rays, upward_support
 
 
 def object_category(asset):
@@ -101,19 +103,25 @@ def sample_nearby_objects_batch(
     origin = torch.cat((xy, torch.full_like(xy[..., :1], 1.35)), -1)
     end = origin.clone()
     end[..., 2] = -0.20
-    surface, normals, _ = geometry.rays(origin, end)
+    surface, normals, _ = support_rays(geometry, origin, end)
     support = geometry.last_hit_types.clone()
     support = torch.where((support == 5) & (surface[..., 2] < 0.12), 0, support)
     margin = sizes[..., :2].amax(-1) / 2 + 0.008
     offsets = sizes.new_tensor([[1, 0], [-1, 0], [0, 1], [0, -1], [0, 0]])
     corners = origin[..., None, :].expand(-1, -1, len(offsets), -1).clone()
     corners[..., :2] += margin[..., None, None] * offsets
-    corner_ends = corners.clone()
+    contact_count = corners.shape[-2]
+    support_probes = torch.cat((corners, flat_support_probe_origins(origin)), -2)
+    corner_ends = support_probes.clone()
     corner_ends[..., 2] = -0.20
-    hits, corner_normals, _ = geometry.rays(corners, corner_ends)
+    probe_hits, probe_normals, _ = support_rays(geometry, support_probes, corner_ends)
+    hits, corner_normals = probe_hits[..., :contact_count, :], probe_normals[..., :contact_count, :]
     valid = ((hits[..., 2] - surface[..., 2, None]).abs() < 0.006).all(-1)
-    valid &= (corner_normals[..., 2].abs() > 0.97).all(-1)
-    valid &= (normals[..., 2].abs() > 0.97) & (surface[..., 2] >= -0.02)
+    valid &= upward_support(corner_normals).all(-1)
+    valid &= flat_support_probe_mask(
+        probe_hits[..., contact_count:, :], probe_normals[..., contact_count:, :], surface[..., 2]
+    )
+    valid &= upward_support(normals) & (surface[..., 2] >= -0.02)
     valid &= surface[..., 2] <= 1.05
     positions = surface.clone()
     positions[..., 2] += sizes[..., 2] / 2 + 0.003

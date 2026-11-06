@@ -91,7 +91,7 @@ def main():
             values("depth"),
             values("hinge"),
             roots,
-            t([[0.2, 0.0, 0.7]]).expand(len(chunk), -1),
+            t([[0.22, 0.0, 0.7]]).expand(len(chunk), -1),
             scalar(0.03),
             values("edge"),
             values("bottom"),

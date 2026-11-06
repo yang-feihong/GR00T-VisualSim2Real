@@ -29,12 +29,15 @@ def bind_methods(target, path, names, namespace):
         static = name in (
             "_activate_rgb_camera_env",
             "_apply_rgb_camera_valid_circle_mask",
-            "_reset_rgb_camera_render_product",
+            "_reset_rgb_camera_history",
         )
         setattr(target, name, function if static else MethodType(function, target))
 
 
 def main():
+    import faulthandler
+    faulthandler.enable()
+    faulthandler.dump_traceback_later(120, repeat=True)
     parser = argparse.ArgumentParser(__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--switches", type=int, default=40)
@@ -42,6 +45,7 @@ def main():
     parser.add_argument("--legacy", action="store_true")
     parser.add_argument("--fisheye", action="store_true")
     parser.add_argument("--single", action="store_true")
+    parser.add_argument("--staggered", action="store_true")
     parser.add_argument("--resolution", type=int, default=128)
     parser.add_argument("--height", type=int)
     from isaaclab.app import AppLauncher
@@ -132,7 +136,7 @@ def main():
         bind_methods(
             env,
             source / "envs/base/legged_robot.py",
-            ["_render_rgb_camera_frame", "_reset_rgb_camera_render_product"],
+            ["_render_rgb_camera_frame", "_reset_rgb_camera_history"],
             namespace,
         )
     bind_methods(
@@ -247,7 +251,10 @@ def main():
     started = time.perf_counter()
     for switch in range(args.switches):
         group = switch % 3
-        rows = [group * args.pool_size + slot for slot in range(args.pool_size)]
+        rows = [
+            ((switch // (slot + 1)) % 3 if args.staggered else group) * args.pool_size + slot
+            for slot in range(args.pool_size)
+        ]
         try:
             if args.single:
                 images = {row: manager.render_images(row, update=False) for row in rows}
@@ -266,7 +273,7 @@ def main():
                     args.resolution // 4 : args.resolution * 3 // 4,
                 ].astype(np.float32)
                 mean = roi.mean(axis=(0, 1))
-                expected = group
+                expected = (row // args.pool_size) % 3
                 correct = (
                     mean[expected] > 50 and mean[expected] > max(np.delete(mean, expected)) + 50
                 )
@@ -300,7 +307,7 @@ def main():
                 args.height // 4 : args.height * 3 // 4,
                 args.resolution // 4 : args.resolution * 3 // 4,
             ].mean(axis=(0, 1))
-            group = frame_index % 3
+            group = ((frame_index // (key[1] + 1)) if args.staggered else frame_index) % 3
             if not (mean[group] > 50 and mean[group] > max(np.delete(mean, group)) + 50):
                 failures.append(
                     dict(video=str(encoder.path), frame=frame_index, mean_rgb=mean.tolist())

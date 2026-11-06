@@ -7,7 +7,7 @@ All scene rows, graph connections and parent chains remain on the input device.
 import torch
 
 from gr00t.rl.auto_open.planning_geometry import _slerp
-from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M
+from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M, path_clearance_with_escape
 from gr00t.rl.pick.grasp_rules import grasp_orientation_at, grasp_rotation_travel
 
 
@@ -28,6 +28,7 @@ def check_edges(
     rotation_rule=None,
     progress0=None,
     progress1=None,
+    require_reachability=False,
 ):
     """Sample each connection at <=5 mm translation and <=0.05 rad rotation."""
     distance = (p1 - p0).norm(dim=-1)
@@ -51,8 +52,21 @@ def check_edges(
     gap = collision.gripper_clearance(
         geometry, p, q, maximum_distance_m=GRASP_CLEARANCE_M + 0.0001, **options
     )
-    clear = (gap >= GRASP_CLEARANCE_M) | ~active
-    return (steps <= 256) & clear.all(-1)
+    original_start = (((p0 - state["ee_pos"]).norm(dim=-1) < 1e-6)
+                      & ((q0 * state["ee_orn"]).sum(-1).abs() > 1 - 1e-6))
+    valid = (steps <= 256) & path_clearance_with_escape(
+        gap, p, active, allow_escape=original_start
+    )
+    if require_reachability:
+        from gr00t.rl.auto_open.pose_planning import validate_pose_path
+
+        reachable, _ = validate_pose_path(
+            p, q, (steps + 1).clamp_max(257), state["root_states"],
+            state["arm_joint_positions"], limits,
+            start_residual_fade_m=original_start.to(p.dtype) * .05,
+        )
+        valid &= reachable
+    return valid
 
 
 def _halton(count, base, reference):
@@ -66,7 +80,8 @@ def _halton(count, base, reference):
     return result
 
 
-def plan_pregrasp_path(state, end, end_q, limits, collision, geometry, *, rotation_rule=None):
+def plan_pregrasp_path(state, end, end_q, limits, collision, geometry, *, rotation_rule=None,
+                       require_reachability=False):
     """Try a direct connection; otherwise connect a bounded deterministic pose roadmap."""
     start, start_q = state["ee_pos"], state["ee_orn"]
     count = len(start)
@@ -89,6 +104,7 @@ def plan_pregrasp_path(state, end, end_q, limits, collision, geometry, *, rotati
         rotation_rule=rotation_rule,
         progress0=end.new_zeros(count),
         progress1=end.new_ones(count),
+        require_reachability=require_reachability,
     )
     lengths = torch.full((count,), 2, dtype=torch.long, device=end.device)
     connected = direct.clone()
@@ -157,6 +173,7 @@ def plan_pregrasp_path(state, end, end_q, limits, collision, geometry, *, rotati
             else {k: v[batch] for k, v in local_rule.items()},
             progress0=node_turn[batch, src[sl]],
             progress1=node_turn[batch, dst[sl]],
+            require_reachability=require_reachability,
         )
     if local_rule is not None:
         allowed &= node_turn[owner, dst] >= node_turn[owner, src] - 1e-7

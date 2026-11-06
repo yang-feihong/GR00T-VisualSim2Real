@@ -2,6 +2,8 @@
 
 import torch
 
+from gr00t.rl.auto_open.pose_planning import PLANNING_POSITION_TOLERANCE_M
+
 
 def panel_standing_height_preference(coordinator, fsm, state, rows, bank):
     from gr00t.rl.auto_open.pose_planning import solve_pose_targets
@@ -32,7 +34,7 @@ def panel_standing_height_preference(coordinator, fsm, state, rows, bank):
         result.arm_joint_positions - limits[:, 0], limits[:, 1] - result.arm_joint_positions
     ).amin(-1)
     good = (
-        (result.position_error.norm(dim=-1) <= 0.001)
+        (result.position_error.norm(dim=-1) <= PLANNING_POSITION_TOLERANCE_M)
         & (result.orientation_error.norm(dim=-1) <= 0.005)
         & (margin >= 0.05)
     )
@@ -245,13 +247,13 @@ def validate_panel_arrivals(
         )
         good = (
             torch.isfinite(result.position_error).all(-1)
-            & (torch.linalg.vector_norm(result.position_error, dim=-1) <= 0.001)
+            & (torch.linalg.vector_norm(result.position_error, dim=-1) <= PLANNING_POSITION_TOLERANCE_M)
             & (torch.linalg.vector_norm(result.orientation_error, dim=-1) <= 0.005)
             & (margin >= 0.05)
             & (gap >= 0.003)
         )
         checks = dict(
-            position=torch.linalg.vector_norm(result.position_error, dim=-1) > 0.001,
+            position=torch.linalg.vector_norm(result.position_error, dim=-1) > PLANNING_POSITION_TOLERANCE_M,
             orientation=torch.linalg.vector_norm(result.orientation_error, dim=-1) > 0.005,
             joint_margin=margin < 0.05,
             panel=gap < 0.003,

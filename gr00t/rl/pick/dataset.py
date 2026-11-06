@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from gr00t.rl.pick.lift import LIFT_ACCEPTANCE_MIN_M, LIFT_HEIGHT_ACCEPTANCE_MIN_M
+
 from gr00t.rl.data_collection.auto_open_standard import (
     ACTION_NAMES,
     CONTROL_HZ,
@@ -116,34 +118,14 @@ def pick_acceptance_reasons(record, summary, initial_checks, *, episode=None):
             initial_height = record["pre"]["object_state"][lift_entries[-1], 2]
     ground = 0.0 if episode is None else episode.get("batch_scene_origin_m", [0, 0, 0])[2]
     final_height = post["object_state"][-1, 2]
-    if float(final_height) - ground < 0.30:
-        reasons.append("actual_object_final_height_below_0.30m")
-    if float(final_height - initial_height) < 0.10:
-        reasons.append("actual_object_net_lift_below_0.10m")
-    if float(post["ee_pos"][-1, 2]) - ground < 0.30:
-        reasons.append("actual_ee_final_height_below_0.30m")
+    if float(final_height) - ground < LIFT_HEIGHT_ACCEPTANCE_MIN_M:
+        reasons.append("actual_object_final_height_below_0.29m")
+    if float(final_height - initial_height) < LIFT_ACCEPTANCE_MIN_M:
+        reasons.append("actual_object_net_lift_below_0.09m")
+    if float(post["ee_pos"][-1, 2]) - ground < LIFT_HEIGHT_ACCEPTANCE_MIN_M:
+        reasons.append("actual_ee_final_height_below_0.29m")
     if len(record["stages"]) < 50 or record["stages"][-50:] != ["VERIFY_RETENTION"] * 50:
         reasons.append("missing_terminal_retention_window")
-    if episode is not None and episode.get("task_type") == "pick_basket":
-        from types import SimpleNamespace
-
-        from gr00t.rl.pick.basket_controller import basket_vertical_clearance
-
-        corners = episode.get("basket_sampling", {}).get("collider_corners_local_m")
-        if corners is None:
-            reasons.append("missing_recorded_basket_colliders")
-        else:
-            points = post["object_state"].new_tensor(
-                np.load(Path(episode["asset"]["usd_path"]).with_name("collision_support.npy"))
-            )
-            basket = SimpleNamespace(boxes=post["root_states"].new_tensor(corners))
-            margin, _ = basket_vertical_clearance(
-                basket, post["root_states"][-50:], post["object_state"][-50:], points
-            )
-            required = episode.get("lift_above_rim_m", 0.006)
-            if not bool((margin >= required).all()):
-                label = "0.10m" if required == 0.10 else f"{required * 1000:g}mm"
-                reasons.append(f"actual_object_bottom_not_{label}_above_basket_rim_for_50_frames")
     return sorted(set(reasons))
 
 

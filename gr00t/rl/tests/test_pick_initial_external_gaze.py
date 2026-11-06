@@ -26,6 +26,7 @@ def test_deferred_gaze_batches_current_paths_and_preserves_rejected_rows(monkeyp
     fsm = TensorPickFSM(env, controllers)
     fsm.fail(torch.tensor([3]), 10)
     base = fsm.base_path.poses.clone()
+    previous_arm = fsm.arm_path.positions.clone()
     planner = TensorPickPlanningCoordinator(controllers)
     planner.carry_geometry = SimpleNamespace(select=lambda rows: rows)
     requests = []
@@ -61,7 +62,8 @@ def test_deferred_gaze_batches_current_paths_and_preserves_rejected_rows(monkeyp
     assert [rows.tolist() for rows, _ in requests] == [[0, 1, 2]]
     assert [length.tolist() for _, length in requests] == [[3, 5, 2]]
     assert fsm.failure_code.tolist() == [0, 0, 7, 10]
-    assert fsm.arm_path.length.tolist() == [3, 5, 2, 1]
+    assert fsm.arm_path.length.tolist() == [3, 5, 1, 1]
+    torch.testing.assert_close(fsm.arm_path.positions[2:], previous_arm[2:])
     torch.testing.assert_close(fsm.arm_path.positions[1, 4], torch.tensor([1.1, 0.1, 0.636]))
     torch.testing.assert_close(fsm.base_path.poses, base)
     assert not fsm.grasp_retries.any() and not fsm.stage_steps.any()

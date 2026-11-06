@@ -73,6 +73,13 @@
     },
     {
       "file": "pick/collection.py",
+      "scope": "close",
+      "operation": "cpu",
+      "count": 1,
+      "reason": "debug_initialization_trace_export_after_recording_not_control_or_canonical"
+    },
+    {
+      "file": "pick/collection.py",
       "scope": "finish",
       "operation": "tolist",
       "count": 1,

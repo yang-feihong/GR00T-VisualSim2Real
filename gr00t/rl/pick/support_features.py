@@ -1,6 +1,27 @@
-"""GPU shape features and exact linear support reductions, without dense contact grids."""
+"""GPU shape features, support reductions, and batched placement-surface probes."""
 
 import torch
+
+from gr00t.rl.pick.support_surfaces import upward_support
+
+
+MIN_FLAT_SUPPORT_WIDTH_M = 0.05
+
+
+def flat_support_probe_origins(origins, minimum_width_m=MIN_FLAT_SUPPORT_WIDTH_M):
+    """Probe a 5cm square around each proposed placement, including its interior."""
+    offsets = torch.linspace(-0.5, 0.5, 9, device=origins.device, dtype=origins.dtype)
+    x, y = torch.meshgrid(offsets, offsets, indexing="ij")
+    xy = torch.stack((x.flatten(), y.flatten()), -1) * minimum_width_m
+    probes = origins[..., None, :].expand(*origins.shape[:-1], len(xy), 3).clone()
+    probes[..., :2] += xy
+    return probes
+
+
+def flat_support_probe_mask(hits, normals, surface_z, *, flatness_m=0.006):
+    """Sampling condition only; retain the existing flatness and normal limits."""
+    return (((hits[..., 2] - surface_z[..., None]).abs() < flatness_m)
+            & upward_support(normals)).all(-1)
 
 
 def asset_support_features(assets, geometry, *, contact_band_m=0.002):

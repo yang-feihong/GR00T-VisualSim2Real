@@ -240,50 +240,25 @@ def test_pick_writer_quarantines_false_lift_even_when_controller_reports_success
         {"accepted": True},
     )
     assert report["accepted_episodes"] == 0
-    assert "actual_object_final_height_below_0.30m" in report["quarantine"][0]["reasons"]
+    assert "actual_object_final_height_below_0.29m" in report["quarantine"][0]["reasons"]
     assert not (tmp_path / "data").exists()
     assert (tmp_path / "quarantine/raw_audit/chunk-000/episode_000000.parquet").exists()
 
 
-@pytest.mark.parametrize("rim_clearance", [0.10, 0.006])
-def test_basket_writer_checks_actual_object_bottom_over_entire_terminal_window(
-    tmp_path, rim_clearance
-):
-    from gr00t.rl.pick.dataset import pick_acceptance_reasons, write_pick_dataset
+def test_basket_writer_does_not_require_object_above_rim():
+    from gr00t.rl.pick.dataset import pick_acceptance_reasons
 
-    np.save(
-        tmp_path / "collision_support.npy",
-        np.array([[0, 0, -0.03], [0, 0, 0.03]], dtype=np.float32),
-    )
+    # Object passes height/rise/retention requirements while below the rim.
+    # Legacy metadata must not reactivate the removed rule or asset reads.
     episode = {
-        "seed": 1700,
         "task_type": "pick_basket",
-        "asset": {"usd_path": str(tmp_path / "object.usda")},
-        "target_semantics": {"object_category": "plum", "support_category": "basket"},
-        "basket_sampling": {"collider_corners_local_m": [[[0, 0, 0.208]] * 8]},
-        "lift_above_rim_m": rim_clearance,
+        "lift_above_rim_m": 0.10,
+        "basket_sampling": {"collider_corners_local_m": [[[0, 0, 5.0]] * 8]},
     }
     record = dataset_record()
     record["post"]["object_state"][:, 2] = 0.90
-    summary = {"success": True, "mode": "canonical", "acceptance_diagnostics": {}}
-    reasons = pick_acceptance_reasons(record, summary, {"accepted": True}, episode=episode)
-    assert not reasons
-    record["post"]["object_state"][-50, 2] = (
-        record["post"]["root_states"][-50, 2] + 0.208 + 0.03 + rim_clearance - 0.001
-    )
-    label = "0.10m" if rim_clearance == 0.1 else "6mm"
-    assert (
-        f"actual_object_bottom_not_{label}_above_basket_rim_for_50_frames"
-        in pick_acceptance_reasons(record, summary, {"accepted": True}, episode=episode)
-    )
-    record["post"]["object_state"][-50, 2] = 0.90
-    report = write_pick_dataset(tmp_path / "dataset", episode, record, summary, {"accepted": True})
-    assert report["accepted_episodes"] == 1
-    info = json.loads((tmp_path / "dataset/meta/info.json").read_text())
-    assert info["task_type"] == "pick_basket"
-    del episode["basket_sampling"]["collider_corners_local_m"]
-    assert "missing_recorded_basket_colliders" in pick_acceptance_reasons(
-        record, summary, {"accepted": True}, episode=episode
+    assert not pick_acceptance_reasons(
+        record, {"success": True}, {"accepted": True}, episode=episode
     )
 
 

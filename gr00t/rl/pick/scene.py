@@ -10,6 +10,8 @@ from pathlib import Path
 
 import torch
 
+from gr00t.rl.scene_layout import PICK_ENV_SPACING_M
+
 
 def _write(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -153,7 +155,7 @@ def run_shared_rank(args):
     episodes = [row["episode"] for row in args.prepared_scenes if "episode" in row]
     seeds = [item["seed"] for item in episodes]
     args.num_envs = len(episodes)
-    args.env_spacing = 32.0
+    args.env_spacing = PICK_ENV_SPACING_M
     if args.replay_source_dataset_dir is not None:
         if args.replay_render_batch_size < 1:
             raise ValueError("Replay render batch size must be positive")

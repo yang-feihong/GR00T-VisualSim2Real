@@ -180,13 +180,13 @@ def basket_object_checks_batch(basket, state, points, point_mask, payload_mask):
     ).amin(-1)
     centers = _quat_rotate(inverse[:, None], poses[..., :3] - root[:, None, :3])
     xy = torch.where(payload_mask[..., None], centers[..., :2], 0)
-    height, _ = basket.support(xy)
+    height, normal_z = basket.support(xy)
     errors = low[..., 2] - height
     checks = {
         "all_objects_inside_basket": ((margins >= 0) & valid_points.any(-1) | ~payload_mask).all(
             -1
         ),
-        "all_objects_supported": ((errors.abs() < SUPPORT_TOLERANCE_M) & valid_points.any(-1) | ~payload_mask).all(
+        "all_objects_supported": ((errors.abs() < SUPPORT_TOLERANCE_M) & (normal_z > 0.97) & valid_points.any(-1) | ~payload_mask).all(
             -1
         ),
     }
