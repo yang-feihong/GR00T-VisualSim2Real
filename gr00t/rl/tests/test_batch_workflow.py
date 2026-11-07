@@ -14,6 +14,48 @@ import pytest
 from gr00t.rl.batch_workflow import BatchRankError, bind_rank_parent_lifetime, run_rank_batches
 
 
+def test_bounded_replay_waves_keep_both_gpus_busy_and_finalize_every_seed(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr("gr00t.rl.batch_workflow.os.killpg", lambda *args: None)
+
+    def popen(command, **kwargs):
+        begin = command.index("--episode_seeds") + 1
+        end = command.index("--batched_envs")
+        assigned = list(map(int, command[begin:end]))
+        calls.append((kwargs["env"]["CUDA_VISIBLE_DEVICES"], assigned))
+        for seed in assigned:
+            report = tmp_path / "shards" / f"episode-seed{seed}/meta/acceptance_report.json"
+            report.parent.mkdir(parents=True)
+            report.write_text("{}")
+        return SimpleNamespace(pid=1000000000 + len(calls), poll=lambda: 0, wait=lambda **kw: 0)
+
+    run_rank_batches(tmp_path, range(11), [0, 1], entry="task.py", require_summary=False,
+                     max_envs_per_rank=2, popen=popen)
+    assert calls == [("0", [0, 2]), ("1", [1, 3]), ("0", [4, 6]),
+                     ("1", [5, 7]), ("0", [8, 10]), ("1", [9])]
+    assert sorted(seed for _, assigned in calls for seed in assigned) == list(range(11))
+    manifest = json.loads((tmp_path / "rank_assignment.json").read_text())
+    assert [r["simultaneous_environments"] for r in manifest["ranks"]] == [2, 2]
+
+
+def test_later_replay_wave_cannot_succeed_with_missing_seed_data(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr("gr00t.rl.batch_workflow.os.killpg", lambda *args: None)
+
+    def popen(command, **kwargs):
+        calls.append(command)
+        if len(calls) == 1:
+            for seed in [0, 1]:
+                report = tmp_path / "shards" / f"episode-seed{seed}/meta/acceptance_report.json"
+                report.parent.mkdir(parents=True)
+                report.write_text("{}")
+        return SimpleNamespace(pid=1000000000 + len(calls), poll=lambda: 0, wait=lambda **kw: 0)
+
+    with pytest.raises(BatchRankError, match="seed=2 has no finalized acceptance shard"):
+        run_rank_batches(tmp_path, range(4), [0], entry="task.py", require_summary=False,
+                         max_envs_per_rank=2, popen=popen)
+
+
 def test_1000_seeds_start_exactly_four_persistent_rank_processes(tmp_path):
     calls = []
 

@@ -267,6 +267,7 @@ def test_official_rank_replays_unequal_lengths_and_repartitioned_scenes_without_
 
     args = SimpleNamespace(
         replay_source_dataset_dir=sources,
+        replay_render_batch_size=8,
         output_dir=tmp_path / "render",
         standard_dataset_dir=tmp_path / "shards",
         camera_mount_randomizations={100: {"seed": 100}, 101: {"seed": 101}},

@@ -43,6 +43,10 @@ def prepare_shared_rank(args):
         str(args.pick_scenes_root),
         "--support",
         args.pick_support,
+        "--basket-appearance",
+        getattr(args, "basket_appearance_randomization", "on"),
+        "--arm-color",
+        getattr(args, "arm_color_randomization", "on"),
     ]
     for flag, value in (
         ("--episodes-manifest", args.pick_episode_manifest),
@@ -62,7 +66,7 @@ def prepare_shared_rank(args):
             supplied[str(seed)] = str(matches[0])
         source_manifest = args.output_dir / "replay_scenes.json"
         _write(source_manifest, supplied)
-        command += ["--episodes-manifest", str(source_manifest)]
+        command += ["--episodes-manifest", str(source_manifest), "--replay"]
     usd_libraries = next(Path("/workspace/isaaclab/_isaac_sim/extscache").glob("omni.usd.libs-*"))
     environment = dict(os.environ)
     environment["AUTO_OPEN_MANAGED_RANK_PARENT_PID"] = str(os.getpid())
@@ -159,6 +163,7 @@ def run_shared_rank(args):
     if args.replay_source_dataset_dir is not None:
         if args.replay_render_batch_size < 1:
             raise ValueError("Replay render batch size must be positive")
+        args.rgb_camera_shared_sidecar = True
         args.rgb_camera_sidecar_pool_size = min(args.replay_render_batch_size, len(episodes))
 
     class SceneRunner(ManipLoco_Policy):

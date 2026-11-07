@@ -97,9 +97,7 @@ def prepare_basket_batch(
     for record, group in groups.values():
         geometry = scene_cache.get(record, cache_root)
         try:
-            occupancy = Occupancy(
-                record, device, PickRandomizationConfig(spawn_clearance_m=config.spawn_gap_m)
-            )
+            occupancy = Occupancy(record, device, PickRandomizationConfig())
         except NoSafeRobotSpawn as error:
             for seed in group:
                 results[seed] = NoValidInitialScene(

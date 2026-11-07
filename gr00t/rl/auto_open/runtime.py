@@ -194,6 +194,7 @@ def _write_batched_episode_result(
         "scene": {
             "door_prim_path": door_path,
             "robot_side": controller.robot_side,
+            "arm_appearance": getattr(args, "arm_appearances", {}).get(int(seed)),
             "door_randomization": door_randomization,
         },
         "robot_state": {
@@ -249,6 +250,7 @@ def _finish_standard_collection(
         acceptance_reasons=reasons,
         provenance={
             "seed": episode_seed,
+            "arm_appearance": getattr(args, "arm_appearances", {}).get(int(episode_seed)),
             "initial_root_pose_w": initial_root_state.tolist(),
             "initial_dof_position": initial_dof_position.tolist(),
             "initial_gripper_position": float(initial_gripper_position),
@@ -944,7 +946,13 @@ def _run_batched(args, *, controller_cls, stage_enum):
         raise ValueError("--episode_seeds must not contain duplicates")
     torch.manual_seed(base_seed)
     np.random.seed(base_seed)
+    from gr00t.rl.auto_open.robot_appearance import (
+        configure_door_arm_appearances, apply_door_arm_appearances,
+    )
+
+    configure_door_arm_appearances(args, episode_seeds)
     runner = ManipLoco_Policy(args)
+    apply_door_arm_appearances(args, runner, episode_seeds)
     env = runner.env
     if args.collection_camera_mode != "none":
         manager = runner.rgb_camera_manager

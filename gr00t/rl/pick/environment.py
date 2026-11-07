@@ -102,10 +102,6 @@ class PickEnvironment(ManipLocoIsaacLab):
             random_choice=False,
         )
         scenes.func("/World/envs/env_.*/VlnverseScene", scenes)
-        scope_scene_lights(stage, [
-            (f"/World/envs/env_{row}/VlnverseScene", item["scene_usd_path"])
-            for row, item in enumerate(episode)
-        ])
         from gr00t.rl.pick.scene_selection import disable_embedded_physics_scenes
 
         disable_embedded_physics_scenes(
@@ -197,6 +193,35 @@ class PickEnvironment(ManipLocoIsaacLab):
                 )
                 self.scene.sensors[f"basket_support_{name}"] = sensor
                 self.basket_support_sensors.append(sensor)
+
+        if self._rgb_camera_rigs:
+            from gr00t.rl.pick.basket_appearance import apply_appearance
+            from gr00t.rl.auto_open.robot_appearance import (
+                apply_arm_appearance, isolate_arm_material_bindings,
+            )
+
+            if any(not item.get("arm_appearance", {"original": True})["original"] for item in episode):
+                isolate_arm_material_bindings(
+                    stage, [f"/World/envs/env_{row}/Robot" for row in range(len(episode))]
+                )
+            for row, item in enumerate(episode):
+                arm = item.get("arm_appearance")
+                if arm is not None:
+                    apply_arm_appearance(stage, f"/World/envs/env_{row}/Robot", arm)
+                appearance = item.get("basket_appearance")
+                if appearance is not None:
+                    apply_appearance(stage, f"/World/envs/env_{row}/Robot", appearance)
+
+        # Resolve geometry membership after target/distractor meshes exist.
+        # Physics-only collection keeps the original ancestor-based links.
+        scope_scene_lights(
+            stage,
+            [
+                (f"/World/envs/env_{row}/VlnverseScene", item["scene_usd_path"])
+                for row, item in enumerate(episode)
+            ],
+            explicit_renderables=bool(self._rgb_camera_rigs),
+        )
 
     def close(self):
         replication = getattr(self, "_static_room_replication", None)

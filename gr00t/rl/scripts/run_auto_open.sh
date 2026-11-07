@@ -47,7 +47,7 @@ if [[ ! -d /workspace/isaaclab ]]; then
     for name in SEED_START SEED_END DEBUG_SEEDS AUTO_OPEN_MODE AUTO_OPEN_TASK AUTO_OPEN_ENTRY_STARTED_NS DOOR_MOTION GPU_IDS EE_RECORDING_MODE \
         STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE RELEASE_HANDLE_HEIGHT_OFFSET_M \
         RANK_AFFINITY_MANIFEST PICK_EPISODE_MANIFEST \
-        PICK_GEOMETRY_BACKEND USDC_USE_PREAD AUTO_OPEN_DERIVED_CACHE_ROOT; do
+        PICK_GEOMETRY_BACKEND USDC_USE_PREAD AUTO_OPEN_DERIVED_CACHE_ROOT BASKET_APPEARANCE_RANDOMIZATION ARM_COLOR_RANDOMIZATION; do
         if [[ -v "${name}" ]]; then
             docker_args+=(-e "${name}=${!name}")
         fi
@@ -327,6 +327,8 @@ run_phase() {
         --max_steps "${MAX_STEPS}"
         --summary_only
         --collection_camera_mode "${camera_mode}"
+        --basket_appearance_randomization "${BASKET_APPEARANCE_RANDOMIZATION:-on}"
+        --arm_color_randomization "${ARM_COLOR_RANDOMIZATION:-on}"
         --ee_recording_mode "${EE_RECORDING_MODE}"
         --task_kind "${AUTO_OPEN_TASK}"
         --release_handle_height_offset_m "${RELEASE_HANDLE_HEIGHT_OFFSET_M:-0.01}"
@@ -361,6 +363,9 @@ run_phase() {
     phase_start="$(date +%s)"
     local -a supervisor_args=()
     if [[ "${camera_mode}" == dual ]]; then supervisor_args+=(--replay); fi
+    if [[ "${camera_mode}" == dual && "${AUTO_OPEN_TASK}" != door ]]; then
+        supervisor_args+=(--max-envs-per-rank "${REPLAY_RENDER_BATCH_SIZE}")
+    fi
     if [[ -n "${RANK_AFFINITY_MANIFEST:-}" ]]; then
         supervisor_args+=(--affinity-manifest "${RANK_AFFINITY_MANIFEST}")
     fi

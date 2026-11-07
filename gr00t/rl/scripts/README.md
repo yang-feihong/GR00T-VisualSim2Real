@@ -14,7 +14,7 @@ Training fisheye cameras randomize only the invalid exterior of the effective
 image circle. The episode-static housing appearance is independent of task
 randomization, preserves all valid and feather-band pixels, and is recorded in
 episode provenance. Diagnostic cameras are unchanged. See
-[fisheye border configuration](../../../docs/fisheye_border_augmentation.md).
+[fisheye border configuration](../../../docs/auto_open_standard_interfaces_zh.md#fisheye-border).
 
 ## Robot asset
 
@@ -179,7 +179,7 @@ the final terminal stationary acceptance remains unchanged.
 Insertion candidates are geometrically screened and solved together through one
 GPU inverse batch. Base motion checks separate articulated rigid-body envelopes,
 including the legs and restored arm, and resamples unsafe stations within the
-configured angular range. See [pull validation](../../../docs/auto_open_pull_panel_validation_zh.md).
+configured angular range. See [current opening overview](../../../docs/auto_open_gpu_batch_status_zh.md).
 Run the four diagnostic seeds with:
 
 ```bash
@@ -258,7 +258,7 @@ includes retraction and settling beside the panel, stopping before shared pushin
 Partial workflows support `canonical` (no cameras) and `debug` (six cameras),
 but cannot be published by `official` mode. Full pull-door runs stop at `PASS_THROUGH_DOORWAY`
 by default. Their physical validation status is recorded separately in
-`docs/auto_open_pull_panel_validation_zh.md`.
+[the complete 400-seed validation](../../../docs/auto_open_canonical_400_signed_p_validation_zh.md).
 
 For complete no-camera push validation without subsequent image generation,
 use `AUTO_OPEN_MODE=canonical` with the same seed-range settings.

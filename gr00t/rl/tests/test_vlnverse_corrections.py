@@ -88,6 +88,49 @@ def test_scene_light_and_shadow_links_exclude_neighbor_environment(tmp_path):
             assert not query.IsPathIncluded(f"/World/envs/env_{1-i}/Robot")
 
 
+def test_explicit_light_links_preserve_geometry_and_instance_membership(tmp_path):
+    source = corrected_scene_path(make_scene(tmp_path, "kujiale_0024"))
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.Cube.Define(stage, "/Prototype/mesh")
+    roots = []
+    for i in range(2):
+        environment = f"/World/envs/env_{i}"
+        root = environment + "/VlnverseScene"
+        stage.DefinePrim(root, "Xform").GetReferences().AddReference(str(source))
+        UsdGeom.Capsule.Define(stage, environment + "/Robot/link06/visual")
+        UsdGeom.Sphere.Define(stage, environment + "/PickObject/visual")
+        instance = stage.DefinePrim(environment + "/PickDistractor_0", "Xform")
+        instance.GetReferences().AddInternalReference("/Prototype")
+        instance.SetInstanceable(True)
+        roots.append((root, str(source)))
+    scope_scene_lights(stage, roots)
+    renderables = [
+        prim.GetPath()
+        for prim in Usd.PrimRange(stage.GetPrimAtPath("/World"), Usd.TraverseInstanceProxies())
+        if prim.IsA(UsdGeom.Gprim)
+    ]
+    expected = {}
+    for root, _ in roots:
+        for prim in Usd.PrimRange(stage.GetPrimAtPath(root)):
+            if prim.HasAPI(UsdLux.LightAPI):
+                light = UsdLux.LightAPI(prim)
+                expected[str(prim.GetPath())] = [
+                    [collection.ComputeMembershipQuery().IsPathIncluded(path) for path in renderables]
+                    for collection in (light.GetLightLinkCollectionAPI(), light.GetShadowLinkCollectionAPI())
+                ]
+    scope_scene_lights(stage, roots, explicit_renderables=True)
+    for path, memberships in expected.items():
+        light = UsdLux.LightAPI(stage.GetPrimAtPath(path))
+        for collection, before in zip(
+            (light.GetLightLinkCollectionAPI(), light.GetShadowLinkCollectionAPI()), memberships
+        ):
+            assert collection.GetExpansionRuleAttr().Get() == Usd.Tokens.explicitOnly
+            query = collection.ComputeMembershipQuery()
+            assert [query.IsPathIncluded(path) for path in renderables] == before
+            assert not query.IsPathIncluded("/Prototype/mesh")
+    assert stage.GetPrimAtPath("/World/envs/env_0/PickDistractor_0/mesh").IsInstanceProxy()
+
+
 @pytest.mark.parametrize("spacing", [DOOR_ENV_SPACING_M, PICK_ENV_SPACING_M])
 def test_layout_is_two_dimensional_and_batch_independent(spacing):
     seeds = list(range(1700, 1800))

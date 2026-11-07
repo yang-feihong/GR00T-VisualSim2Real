@@ -23,7 +23,6 @@ class BasketConfig:
     max_objects: int = 4
     object_gap_m: float = 0.006
     wall_gap_m: float = 0.006
-    spawn_gap_m: float = 0.75
     arm_joint_noise_rad: float = 0.05
     placement_candidates: int = 1024
     base_candidates: int = 4096

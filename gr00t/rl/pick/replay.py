@@ -16,6 +16,16 @@ from gr00t.rl.pick.dataset import episode_dataset_root
 from gr00t.rl.pick.official import validate_canonical_source
 
 
+def render_frame_batches(lengths, pool_size):
+    """Keep each camera slot on one episode until that episode ends."""
+    if pool_size < 1:
+        raise ValueError("Replay render batch size must be positive")
+    for start in range(0, len(lengths), pool_size):
+        rows = range(start, min(start + pool_size, len(lengths)))
+        for frame in range(max(lengths[row] for row in rows)):
+            yield frame, [row for row in rows if frame < lengths[row]]
+
+
 def replay_frame_batch(
     records, lengths, frame, episodes, distractor_template, scene_translation=None
 ):
@@ -64,35 +74,40 @@ def restore_frame(env, pre, index):
 
 
 def state_restore_error(env, pre, index):
+    return state_restore_validation(env, pre, index)["absolute_error"]
+
+
+def state_restore_validation(env, pre, index):
+    """Check positions at buffer precision; keep other state limits absolute."""
     def at(key):
         return pre[key][index] if pre["root_states"].ndim == 3 else pre[key][index : index + 1]
 
-    def rigid_error(actual, expected):
-        expected = expected.clone()
-        flip = (actual[:, 3:7] * expected[:, 3:7]).sum(-1) < 0
-        expected[:, 3:7] = torch.where(flip[:, None], -expected[:, 3:7], expected[:, 3:7])
-        return maximum_error(actual, expected)
+    def compare(actual, expected, rigid=False):
+        limit = torch.full_like(actual, 1e-5)
+        if rigid:
+            expected = expected.clone()
+            flip = (actual[:, 3:7] * expected[:, 3:7]).sum(-1) < 0
+            expected[:, 3:7] = torch.where(flip[:, None], -expected[:, 3:7], expected[:, 3:7])
+            # PhysX actor/COM conversion can round a world position to an
+            # adjacent float32 value. At x=634m that interval is already61um.
+            position = expected[:, :3].to(actual.dtype)
+            up = (torch.nextafter(position, torch.full_like(position, float("inf"))) - position).abs()
+            down = (torch.nextafter(position, torch.full_like(position, -float("inf"))) - position).abs()
+            spacing = torch.maximum(up, down).nan_to_num(nan=0.0, posinf=0.0, neginf=0.0)
+            limit[:, :3] = torch.maximum(limit[:, :3], spacing)
+        difference = (actual - expected).abs().nan_to_num(nan=float("inf"), posinf=float("inf"))
+        return torch.stack((difference.max(), (difference - limit).clamp_min(0).max()))
 
-    def maximum_error(actual, expected):
-        return (actual - expected).abs().nan_to_num(nan=float("inf"), posinf=float("inf")).max()
-
-    error = rigid_error(env.robot.data.root_state_w, at("root_states"))
-    for actual, expected in (
-        (env.pick_object.data.root_state_w, at("object_state")),
-        (env.robot.data.joint_pos, at("dof_pos")),
-        (env.robot.data.joint_vel, at("dof_vel")),
-    ):
-        difference = (
-            rigid_error(actual, expected)
-            if actual.shape[-1] == 13
-            else maximum_error(actual, expected)
-        )
-        error = torch.maximum(error, difference)
+    errors = [
+        compare(env.robot.data.root_state_w, at("root_states"), True),
+        compare(env.pick_object.data.root_state_w, at("object_state"), True),
+        compare(env.robot.data.joint_pos, at("dof_pos")),
+        compare(env.robot.data.joint_vel, at("dof_vel")),
+    ]
     for slot, obj in enumerate(env.pick_distractors):
-        error = torch.maximum(
-            error, rigid_error(obj.data.root_state_w, at("distractor_states")[:, slot])
-        )
-    return float(error)
+        errors.append(compare(obj.data.root_state_w, at("distractor_states")[:, slot], True))
+    absolute, excess = torch.stack(errors).amax(dim=0).tolist()
+    return dict(absolute_error=absolute, excess_error=excess, valid=excess == 0.0)
 
 
 def render_shared_rank(args, runner, episodes):
@@ -128,22 +143,27 @@ def render_shared_rank(args, runner, episodes):
     distractor_template = env.get_control_state()["distractor_states"].clone()
     translation = env.scene.env_origins - env.scene.env_origins.new_tensor(source_origins)
     try:
-        for frame in range(max(lengths)):
+        pool_size = min(int(args.replay_render_batch_size), len(episodes))
+        for frame, active_rows in render_frame_batches(lengths, pool_size):
             pre = replay_frame_batch(
                 records, lengths, frame, episodes, distractor_template, translation
             )
             restore_frame(env, pre, 0)
-            if frame % 50 == 0 or frame == max(lengths) - 1:
-                error = state_restore_error(env, pre, 0)
+            cohort = active_rows[0] // pool_size
+            cohort_length = max(lengths[cohort * pool_size : (cohort + 1) * pool_size])
+            if frame % 50 == 0 or frame == cohort_length - 1:
+                validation = state_restore_validation(env, pre, 0)
+                error = validation["absolute_error"]
                 maximum_error = max(maximum_error, error)
-                if error > 1e-5:
+                if not validation["valid"]:
                     raise RuntimeError(
-                        f"Canonical replay state mismatch: frame={frame} error={error}"
+                        f"Canonical replay state mismatch: frame={frame} error={error} "
+                        f"excess={validation['excess_error']}"
                     )
                 (args.output_dir / "progress.txt").write_text(
-                    f"stage=CAMERA_REPLAY frame={frame}/{max(lengths)}\n"
+                    f"stage=CAMERA_REPLAY cohort={cohort + 1}/{(len(episodes) + pool_size - 1) // pool_size} "
+                    f"frame={frame}/{cohort_length}\n"
                 )
-            active_rows = [row for row, length in enumerate(lengths) if frame < length]
             frames = manager.render_images_batch(active_rows, rig_names=list(layout))
             for row in active_rows:
                 rendered = frames[row]
@@ -152,6 +172,9 @@ def render_shared_rank(args, runner, episodes):
                 )
                 for key, image in images.items():
                     encoders[row][key].append(image)
+                if frame == lengths[row] - 1:
+                    for encoder in encoders[row].values():
+                        encoder.close()
         for group in encoders:
             for encoder in group.values():
                 encoder.close()
@@ -202,6 +225,7 @@ def render_shared_rank(args, runner, episodes):
                     "physics_steps": 0,
                     "frames": lengths[row],
                     "maximum_state_restore_error": maximum_error,
+                    "state_restore_position_precision": "max(1e-5m, adjacent float32 spacing)",
                 },
             )
         _json_dump(
@@ -211,6 +235,7 @@ def render_shared_rank(args, runner, episodes):
                 "physics_steps": 0,
                 "mode": "camera_replay",
                 "maximum_state_restore_error": maximum_error,
+                "state_restore_position_precision": "max(1e-5m, adjacent float32 spacing)",
             },
         )
     finally:

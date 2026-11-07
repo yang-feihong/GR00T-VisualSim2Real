@@ -380,3 +380,41 @@ def test_initial_basket_preparation_is_batch_independent(monkeypatch, device):
     assert geometry.ray_queries == 1 and geometry.visibility_queries == 1
     for seed in seeds:
         assert basket_preparation.prepare_basket_batch([seed], None, cache)[seed] == combined[seed]
+
+
+def test_basket_prepares_small_and_large_seeds_in_room_with_shared_spawn_clearance(
+    monkeypatch, device, tmp_path
+):
+    from PIL import Image
+
+    from gr00t.rl.pick import basket_preparation
+    from gr00t.rl.pick.randomization import NoSafeRobotSpawn, Occupancy
+
+    _, geometry = proposal_fixture(monkeypatch, device)
+    occupancy_path = tmp_path / "occupancy.png"
+    metadata_path = tmp_path / "occupancy.json"
+    Image.fromarray(np.full((24, 40), 255, dtype=np.uint8)).save(occupancy_path)
+    metadata_path.write_text(json.dumps({"scale": 0.05, "upper": [2.0, 1.2], "lower": [0, 0]}))
+    record = SimpleNamespace(
+        scene_id="narrow_room", usd_path=tmp_path / "room.usd",
+        occupancy_path=occupancy_path, occupancy_metadata_path=metadata_path,
+    )
+    with pytest.raises(NoSafeRobotSpawn):
+        Occupancy(record, device, randomization.PickRandomizationConfig(spawn_clearance_m=0.75))
+    basket = BasketGeometry.from_robot_usd(device=str(device))
+    assets = [
+        {"name": f"fruit_{i}", "category": f"fruit_{i}", "size_m": [0.035] * 3}
+        for i in range(4)
+    ]
+    monkeypatch.setattr(basket_preparation.BasketGeometry, "from_robot_usd", lambda: basket)
+    monkeypatch.setattr(basket_preparation, "episode_asset_pool", lambda *a, **kw: assets)
+    monkeypatch.setattr(basket_preparation, "materialize_variant", lambda asset, *a: dict(asset))
+    monkeypatch.setattr(basket_preparation, "discover_vlnverse_scenes", lambda *a, **kw: [record])
+    cache = SimpleNamespace(get=lambda *args: geometry)
+    seeds = [0, 1700, 300080, 300099, 2**32 + 300080]
+    prepared = basket_preparation.prepare_basket_batch(seeds, None, cache)
+    assert all(isinstance(value, dict) for value in prepared.values())
+    shared_occupancy = Occupancy(record, device, randomization.PickRandomizationConfig())
+    for seed, episode in prepared.items():
+        assert bool(shared_occupancy.free(torch.tensor(episode["base_xy"], device=device)))
+        assert basket_preparation.prepare_basket_batch([seed], None, cache)[seed] == episode

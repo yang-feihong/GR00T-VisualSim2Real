@@ -1,10 +1,11 @@
 # AutoOpen 当前版本概览
 
-本文汇总当前推门、拉门的能力、成功率、主要问题和运行入口。详细实验数据见[400 seed验证报告](auto_open_canonical_400_signed_p_validation_zh.md)，历史记录见[验收台账](door_baseline_validation_progress_zh.md)。
+推门与拉门默认启用机械臂（含夹爪）颜色随机化，每个episode有20%概率保留原始外观；参数随canonical保存并由补图复现。配置见[共享说明](auto_open_standard_interfaces_zh.md#机械臂与夹爪颜色)。
+本文汇总当前推门、拉门的能力、成功率、主要问题和运行入口。详细实验数据见[400 seed验证报告](auto_open_canonical_400_signed_p_validation_zh.md)，正式采集配置及首批结果见[采集说明](auto_open_canonical_400_signed_p_validation_zh.md#official-collection)。
 
-## 2026-11-05：开门与抓取规划位置容差统一 4mm
+## 当前规划标准
 
-两条链路的规划位置检查统一引用同一 4mm 常量，覆盖候选、路径及相应发布检查；低处前伸反馈保留。229 项回归测试通过，尚未重跑物理实验，历史成功率不更新。[修改范围和验证](arm_planning_4mm_validation_zh.md)。
+开门与抓取的规划位置检查共用4mm常量，覆盖候选、路径及相应发布检查；低处前伸反馈保留。[规划位置规范](auto_open_standard_interfaces_zh.md#planning-tolerance)。下表是最近完整本地400 seed验证，其规划门槛为0.1mm；4mm远程首批结果单列于文末，避免混用配置。
 
 ## 成功率与主要问题
 
@@ -60,7 +61,7 @@ SEED_START=1700 SEED_END=1899 bash gr00t/rl/scripts/run_auto_open.sh
 
 ## 场景与随机化
 
-门场景使用门板纹理、按episode随机光照，以及机器人在同侧3m内的全身无碰撞初始化。推、拉环境间距32m，采用按seed固定的二维螺旋格点布局，canonical/debug与official回放共用。详见[场景说明](door_scene_randomization_zh.md)和[分阶段目标随机化](auto_open_target_randomization_zh.md)。
+门场景使用门板纹理、按episode随机光照，以及机器人在同侧3m内的全身无碰撞初始化。推、拉环境间距32m，采用按seed固定的二维螺旋格点布局，canonical/debug与official回放共用。详见[场景说明](auto_open_target_randomization_zh.md#scene-randomization)和[分阶段目标随机化](auto_open_target_randomization_zh.md)。
 
 ## 验证数据与配套文档
 
@@ -69,13 +70,13 @@ SEED_START=1700 SEED_END=1899 bash gr00t/rl/scripts/run_auto_open.sh
 | 推门 | `datasets/auto_open/canonical/auto_open_v1_seeds1700-1899_canonical_no_camera_20261105T153647` |
 | 拉门 | `datasets/auto_open/canonical/auto_open_v1_seeds1700-1899_canonical_no_camera_20261105T153701` |
 
-完整配置、逐卡结果、逐seed失败和严格验收报告见[400 seed验证报告](auto_open_canonical_400_signed_p_validation_zh.md)。控制接口与阶段编排见[标准接口](auto_open_standard_interfaces_zh.md)，末端记录与夹爪限速见[记录模式说明](ee_recording_modes_zh.md)。
+完整配置、逐卡结果、逐seed失败和严格验收报告见[400 seed验证报告](auto_open_canonical_400_signed_p_validation_zh.md)。控制接口与阶段编排见[标准接口](auto_open_standard_interfaces_zh.md)，末端记录与夹爪限速见[记录模式说明](auto_open_standard_interfaces_zh.md#ee-recording)。
 
 外部及背筐抓取复用统一入口，分别使用`AUTO_OPEN_TASK=pick_external|pick_basket`；抓取的阶段、初始化、成功率和已知问题见[抓取主线概览](pick_gpu_batch_status_zh.md)。
 
 远程official采集以`437e0cd`为基线，预抓取候选及到位路径的位置误差门槛为4mm，结束时机械臂关节速度要求小于0.05rad/s，连续约1秒满足稳定条件。wholebody_3推门从115000开始，wholebody_4拉门从215000开始，各GPU 0、1、每卡100 seed。
 
-2026-11-06重启后的远程首批严格验收结果：
+已核查的4mm远程首批严格验收结果：
 
 | 模式 | 远程seed | 严格通过 | 本地参考成功率 |
 | --- | --- | ---: | ---: |
@@ -83,4 +84,4 @@ SEED_START=1700 SEED_END=1899 bash gr00t/rl/scripts/run_auto_open.sh
 | 拉门 | 215000–215199 | **182/200，91.0%** | 88.5% |
 | 合计 | 各200 seed | **362/400，90.5%** | 89.0% |
 
-两方向无可达预抓取pitch失败均为0，全部15项目标随机量保持非零。此次远程结果已基本恢复本地水平；表中本地参考使用此前0.1mm规划门槛，seed也不同。通过轨迹正在双鱼眼补图；已确认四个worker均完成多条视频、通过补图后的严格复验，并成功切换后续seed继续处理。正式发布数仍为0，待整批补图及复验完成后统计。旧远程系列数据已作废并隔离，详情见[验收与部署台账](door_baseline_validation_progress_zh.md)。
+两方向无可达预抓取pitch失败均为0，全部15项目标随机量保持非零。本地参考使用0.1mm规划门槛，seed也不同；两组结果用于说明各自验证配置。正式发布按补图复验后的release验收统计，部署、数据口径及证据见[正式采集说明](auto_open_canonical_400_signed_p_validation_zh.md#official-collection)。

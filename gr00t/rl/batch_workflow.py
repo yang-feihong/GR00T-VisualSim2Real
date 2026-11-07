@@ -72,6 +72,7 @@ def run_rank_batches(
     affinity=None,
     check_launcher=None,
     require_summary=True,
+    max_envs_per_rank=None,
     popen=subprocess.Popen,
 ):
     from gr00t.rl.task_runtime import BatchIdentity
@@ -79,6 +80,13 @@ def run_rank_batches(
     root = Path(root)
     seeds = tuple(seeds)
     assignments = BatchIdentity.partition(seeds, gpu_ids, affinity=affinity)
+    if max_envs_per_rank is not None and max_envs_per_rank < 1:
+        raise ValueError("max_envs_per_rank must be positive")
+    waves = [
+        [rank_seeds[start : start + (max_envs_per_rank or len(rank_seeds))]
+         for start in range(0, len(rank_seeds), max_envs_per_rank or len(rank_seeds))]
+        for _, rank_seeds in assignments
+    ]
     (root / "logs").mkdir(parents=True, exist_ok=True)
     (root / "shards").mkdir(parents=True, exist_ok=True)
     (root / "rank_assignment.json").write_text(
@@ -91,7 +99,8 @@ def run_rank_batches(
                         "rank": rank,
                         "gpu": gpu,
                         "seeds": rank_seeds,
-                        "simultaneous_environments": len(rank_seeds),
+                        "simultaneous_environments": min(len(rank_seeds), max_envs_per_rank or len(rank_seeds)),
+                        "waves": waves[rank],
                     }
                     for rank, (gpu, rank_seeds) in enumerate(assignments)
                 ],
@@ -106,6 +115,35 @@ def run_rank_batches(
     processes, previous = [], {}
     started = time.monotonic()
     interrupted = False
+    wave_indices = [0] * len(assignments)
+
+    def launch(rank):
+        gpu = assignments[rank][0]
+        rank_seeds = waves[rank][wave_indices[rank]]
+        if max_envs_per_rank is not None:
+            output = root / "logs" / f"rank{rank}-control"
+            output.mkdir(exist_ok=True)
+            summary = output / "summary.json"
+            if summary.exists():
+                summary.rename(output / f"summary.wave{wave_indices[rank] - 1}.json")
+            (output / "rank_wave.json").write_text(json.dumps(dict(
+                wave=wave_indices[rank] + 1, total_waves=len(waves[rank]), seeds=rank_seeds
+            )) + "\n")
+            (output / "progress.txt").write_text(
+                f"stage=RANK_STARTUP wave={wave_indices[rank] + 1}/{len(waves[rank])}\n"
+            )
+        command = rank_command(entry, arguments, root, rank, rank_seeds)
+        mode = "a" if wave_indices[rank] else "w"
+        with (root / "logs" / f"rank{rank}.console.log").open(mode) as log:
+            process = popen(
+                command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                env=dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu),
+                         AUTO_OPEN_MANAGED_RANK_PARENT_PID=str(os.getpid())),
+            )
+        print(f"[workflow] rank={rank} gpu={gpu} pid={process.pid} "
+              f"environments={len(rank_seeds)} wave={wave_indices[rank] + 1}/{len(waves[rank])}",
+              flush=True)
+        return process
 
     def stop(signum, frame):
         nonlocal interrupted
@@ -115,26 +153,8 @@ def run_rank_batches(
         sig: signal.signal(sig, stop) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
     }
     try:
-        for rank, (gpu, rank_seeds) in enumerate(assignments):
-            command = rank_command(entry, arguments, root, rank, rank_seeds)
-            with (root / "logs" / f"rank{rank}.console.log").open("w") as log:
-                process = popen(
-                    command,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                    env=dict(
-                        os.environ,
-                        CUDA_VISIBLE_DEVICES=str(gpu),
-                        AUTO_OPEN_MANAGED_RANK_PARENT_PID=str(os.getpid()),
-                    ),
-                )
-            processes.append(process)
-            print(
-                f"[workflow] rank={rank} gpu={gpu} pid={process.pid} "
-                f"environments={len(rank_seeds)}",
-                flush=True,
-            )
+        for rank in range(len(assignments)):
+            processes.append(launch(rank))
         unfinished = set(range(len(processes)))
         while unfinished:
             if check_launcher is not None:
@@ -170,14 +190,27 @@ def run_rank_batches(
                 ):
                     failures.append((f"{context}: exited without a batch summary", 1))
                     continue
-                for seed in assignments[rank][1]:
+                for seed in waves[rank][wave_indices[rank]]:
                     report = root / "shards" / f"episode-seed{seed}/meta/acceptance_report.json"
                     if not report.is_file():
                         failures.append(
                             (f"{context}: seed={seed} has no finalized acceptance shard", 1)
                         )
                         break
-                unfinished.remove(rank)
+                if failures:
+                    continue
+                if wave_indices[rank] + 1 < len(waves[rank]):
+                    # A successful leader may still own renderer helper children.
+                    for sig in (signal.SIGTERM, signal.SIGKILL):
+                        try:
+                            os.killpg(processes[rank].pid, sig)
+                        except ProcessLookupError:
+                            pass
+                    wave_indices[rank] += 1
+                    previous.pop(rank, None)
+                    processes[rank] = launch(rank)
+                else:
+                    unfinished.remove(rank)
             if failures:
                 raise BatchRankError("\n".join(message for message, _ in failures), failures[0][1])
             if unfinished:
@@ -228,6 +261,7 @@ def main():
     parser.add_argument("--gpu-ids", required=True)
     parser.add_argument("--seeds", type=int, nargs="+", required=True)
     parser.add_argument("--replay", action="store_true")
+    parser.add_argument("--max-envs-per-rank", type=int)
     parser.add_argument("--affinity-manifest", type=Path)
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -242,6 +276,7 @@ def main():
             if args.affinity_manifest
             else None,
             require_summary=not args.replay,
+            max_envs_per_rank=args.max_envs_per_rank,
         )
     except BatchRankError as error:
         print(error, file=sys.stderr, flush=True)

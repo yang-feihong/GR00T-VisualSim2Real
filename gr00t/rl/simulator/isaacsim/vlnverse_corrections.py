@@ -86,9 +86,9 @@ def corrected_scene_path(usd_path):
     return destination
 
 
-def scope_scene_lights(stage, scene_roots):
+def scope_scene_lights(stage, scene_roots, *, explicit_renderables=False):
     """Link illumination and shadows to the owning episode, including its robot."""
-    from pxr import Usd, UsdLux
+    from pxr import Usd, UsdGeom, UsdLux
 
     paths_by_asset = {}
     for root_path, asset in scene_roots:
@@ -100,10 +100,24 @@ def scope_scene_lights(stage, scene_roots):
                 if prim.HasAPI(UsdLux.LightAPI)
             ]
         environment = root.GetPath().GetParentPath()
+        members = [environment]
+        if explicit_renderables:
+            # FSD expands ancestor links over the whole heterogeneous stage.
+            # Exact geometry paths preserve illumination/shadow membership
+            # without that expansion, including meshes in instance proxies.
+            members = [
+                prim.GetPath()
+                for prim in Usd.PrimRange(
+                    stage.GetPrimAtPath(environment), Usd.TraverseInstanceProxies()
+                )
+                if prim.IsA(UsdGeom.Gprim)
+            ]
         for relative in paths_by_asset[asset]:
             light = UsdLux.LightAPI(stage.GetPrimAtPath(root.GetPath().AppendPath(relative)))
             _rect_light_extent(light.GetPrim())
             for collection in (light.GetLightLinkCollectionAPI(), light.GetShadowLinkCollectionAPI()):
                 collection.CreateIncludeRootAttr(False)
-                collection.CreateIncludesRel().SetTargets([environment])
+                if explicit_renderables:
+                    collection.CreateExpansionRuleAttr(Usd.Tokens.explicitOnly)
+                collection.CreateIncludesRel().SetTargets(members)
                 collection.CreateExcludesRel().SetTargets([])

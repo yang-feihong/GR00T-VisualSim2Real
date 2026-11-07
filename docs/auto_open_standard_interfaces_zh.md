@@ -1,6 +1,14 @@
-# AutoOpen 标准编排接口
+# 共用控制与数据接口
 
-## 阶段名称
+本页相关章节：
+
+- [规划位置标准](#planning-tolerance)
+- [EE记录与夹爪限速](#ee-recording)
+- [机械臂与门锁物理配置](#dynamics)
+- [相机取图与补图](#rendering)
+- [鱼眼边缘增强](#fisheye-border)
+
+## 开门阶段名称
 
 阶段采用动作名称；名称不代表已建立接触，也不代表另一种控制接口。数值ID固定，运行时不提供旧名称别名；历史采集文件保持原样，新日志与入口参数使用下列名称。
 
@@ -104,17 +112,237 @@
 
 旧CPU稳态求解器、路径worker及标量控制/规划实现已删除，不保留备用执行链路。初始化只解析URDF静态关节限位；日志与视频的CPU处理不属于控制求解路径。
 
-## 验证状态
+## 当前验证入口
 
-已在隔离worktree开发，冻结控制源码后，通过唯一 `run_auto_open.sh` 的canonical模式分别完成推门、拉门各1000 seed无相机回归。两批均为1700–2699、四卡各250环境，无采集异常。
+接口契约、控制执行和验收规则由对应源码及结构测试维护。完整任务结果分别见[开门概览](auto_open_gpu_batch_status_zh.md)和[抓取概览](pick_gpu_batch_status_zh.md)；不把接口重构时的旧批次成功率作为当前控制能力。
 
-| 模式 | 严格通过 | 本次墙钟 | 比较基准墙钟 | 通过seed集合 | 1000条逐episode验收报告 |
-|---|---:|---:|---:|---|---|
-| 推门 | 813/1000，81.3% | 2707秒，45分07秒 | 2713秒 | 完全一致 | 全部一致 |
-| 拉门 | 818/1000，81.8% | 2980秒，49分40秒 | 3016秒 | 完全一致 | 全部一致 |
 
-结构及功能测试485项通过；没有用流程完成率替代严格通过率，没有通过放宽验收、延长阶段预算或更换物理参数适配新接口。测试夹具同步到新接口边界，并补齐既有夹具缺失的配置，不改变运行参数。
+<a id="planning-tolerance"></a>
 
-结果目录分别为 `datasets/auto_open/canonical/auto_open_v1_seeds1700-2699_canonical_no_camera_20261026T185129` 和 `datasets/auto_open/canonical/auto_open_v1_seeds1700-2699_canonical_no_camera_20261026T193656`。各目录的 `acceptance_report.json`、`standard_interfaces_comparison.json`、`workflow_source.json`记录本次验收和配对对比。
+## 规划位置标准
 
-上述大批次验证覆盖标准接口重构快照，不覆盖随后进行的未使用代码删除及格式清理；后者单独通过代码测试、格式和静态检查验证，未重跑大批次仿真。
+开门、外部抓取和背筐抓取共用 `PLANNING_POSITION_TOLERANCE_M = 0.004`，按三维位置误差的长度判断。
+
+|链路|覆盖位置检查|
+|---|---|
+|抓取|预抓取候选、路线连接、前伸角度与深度候选、对准与前伸路径、轨迹发布、抬起与恢复路径|
+|开门|预抓取候选与选中路径、接近门板路线、门板接触目标、推板预测路径、收臂目标及规划诊断|
+
+4mm是规划位置标准；朝向、关节限位、碰撞间隙以及实际执行验收仍使用各自定义。外部低于30cm的前伸保留在线反馈，已有低处指令补偿通过连续抬起释放。候选和路径检查包含边界用例：3.9mm可通过，4.1mm被拒绝。
+
+抓取的近障碍起点、有限已有残差衔接及候选选择见[轨迹规划](vlnverse_pick_workflow_zh.md#planning)。完整实测范围分别见[开门概览](auto_open_gpu_batch_status_zh.md)和[抓取概览](pick_gpu_batch_status_zh.md)；不以单项规划检查替代完整物理成功率。
+
+
+<a id="ee-recording"></a>
+
+## EE记录与夹爪限速
+
+### 记录模式
+
+推门、拉门、外部抓取、背筐抓取共用同一选择，适用于debug、canonical、official。
+
+| 模式 | EE姿态 | 默认 |
+|---|---|---|
+| `physical` | 使用URDF末端坐标系，不额外旋转 | 是 |
+| `legacy` | 在URDF末端姿态上右乘局部X轴+90度旋转 | 否 |
+
+二者位置、height-invariant参考原点、关节角（包括q6）及关节速度完全相同。模式只影响训练数据的EE姿态表达，不改变FSM、逆映射输入或发给wholebody controller的控制指令。
+
+```bash
+# 默认physical；其他任务、seed、采集模式照常配置。
+EE_RECORDING_MODE=physical AUTO_OPEN_MODE=debug DOOR_MOTION=pull \
+SEED_START=1700 SEED_END=1703 bash gr00t/rl/scripts/run_auto_open.sh
+
+# 兼容旧坐标约定。
+EE_RECORDING_MODE=legacy AUTO_OPEN_MODE=canonical DOOR_MOTION=pull \
+SEED_START=1700 SEED_END=2699 bash gr00t/rl/scripts/run_auto_open.sh
+```
+
+底层Python入口对应参数为`--ee_recording_mode physical|legacy`。非法取值立即报错，不静默回退。
+
+### 数据标记
+
+每个shard的`meta/info.json`、`meta/simulation_provenance.json`、`meta/acceptance_report.json`，以及整批`manifest.json`、`acceptance_report.json`和中文摘要，均记录模式及旋转定义：
+
+```json
+{
+  "ee_recording_mode": "physical",
+  "ee_frame": {
+    "reference": "urdf_gripper_link",
+    "local_x_rotation_from_urdf_deg": 0,
+    "composition": "R_recorded = R_urdf @ Rx(local_x_rotation_from_urdf_deg)",
+    "position_unchanged": true,
+    "joint_angles_unchanged": true
+  }
+}
+```
+
+`legacy`对应的旋转角为90。训练字段`observation.state[49:58]`、`action[5:14]`、`action[16:25]`共同采用所选模式，rot6d仍按旋转矩阵前两列保存。
+
+原始审计字段保留各自语义：推拉门的`ee_pose_world_xyzw`采用所选记录模式，`gripper_ee_pose_world_xyzw`始终是仿真物理坐标；抓取的`ee_pose_world_xyzw`和`post_ee_pose_world_xyzw`始终是仿真物理坐标，不随训练数据模式转换。关节和物理子步数据不变。
+
+同一数据集不允许混合两种模式，写入和shard聚合均检查。旧数据没有该字段时按`legacy`解读；不改写历史数据。official补图继承canonical源数据模式，不随当前默认值改标签，也不变换已保存的数值。
+
+### 夹爪双层限速
+
+推门、拉门、外部抓取和背筐抓取均使用同一套双层限速，开与合都覆盖：
+
+1. 流程层：阶段给出最终开合目标，共用`TensorCommandBuffers.flush()`按照0.8rad/s渐进发布高层指令。内部最终目标可以跳变并持续保留，不因发布一个中间值而丢失终点；即使初始化暖机直接填充缓冲，也不绕过这一发布出口。
+2. 低层：收到的高层指令即使跳变，低层执行器目标仍独立限速到1rad/s。该层不回写或篡改收到的高层指令。
+
+50Hz时，流程层每步最多变化0.016rad，低层每步最多0.02rad；两层同时存在，不是把速度相加。训练动作中的`gripper_target`记录流程限速后实际发布的高层指令；低层的`gripper_actuator_target`是独立审计量，不能替代高层动作。
+
+高层开合统一限速0.8rad/s；低层按指令相对执行器目标的方向限速：闭合无接触1rad/s、单侧接触0.5rad/s、双侧接触0rad/s，打开始终1rad/s。接触消失后立即恢复对应速度，不改写高层指令。PhysX夹爪关节速度上限为1rad/s，机械臂六关节仍保持原20rad/s配置。
+
+初始化/状态回放的关节位置写回不是正常控制执行，不做轨迹限速。该改动影响实际开合耗时，不能用改动前的成功率冒充改动后的闭环验收。
+
+
+<a id="dynamics"></a>
+
+## 机械臂与门锁物理配置
+
+### 门锁
+
+门使用嵌入式斜面锁舌：中心位于门板法向x=0，截面16×16mm，向板内延伸30mm、向锁孔伸出20mm。门框分为5个碰撞盒，形成24mm锁孔与22mm深锁槽。锁舌行程30mm，按把手45°旋转建立mimic关系；25mm回缩时有5mm清空余量。
+
+在线场景和离线USD生成器共用 `env_rand/latch_geometry.py`，provenance记录 `latchModel=embedded_bevel_strike_v1`。
+
+### Z1位置驱动
+
+Python默认值统一引用 `gr00t/rl/utils/z1_gains.py`，机器人YAML、运行时drive和checkpoint加载后的实际机械臂/夹爪增益保持一致。
+
+|关节|刚度Kp|阻尼Kd|
+|---|---:|---:|
+|joint1、joint3–joint6|225.28|1.5|
+|joint2|279.893333|3.0|
+|jointGripper|85.333333|1.0|
+
+每个物理子步使用PhysX `get_gravity_compensation_forces()`为六个机械臂关节提供重力前馈，按既有力矩上限裁剪。浮动底座跳过根部6个广义力索引；固定底座不跳过。重复设置不累加，腿部与夹爪不受该补偿器修改，关闭时清除残余前馈。
+
+### 关节摩擦
+
+|关节|静摩擦Nm|动摩擦Nm|黏性摩擦Nm·s/rad|
+|---|---:|---:|---:|
+|joint1、joint3–joint6|0.5|0.5|0|
+|joint2|1.0|1.0|0|
+|jointGripper|0.25|0.25|0|
+
+URDF、构建模板和实际USD使用相同定义。初始化时将载荷比例摩擦迁移为显式静/动摩擦力矩，重复迁移不再次缩放；仅处理机械臂和夹爪。
+
+实际动力学配置写入采集provenance的 `arm_dynamics`。固定底座的隔离误差测试不代替带接触的完整任务验收；当前物理结果见[开门概览](auto_open_gpu_batch_status_zh.md)和[抓取概览](pick_gpu_batch_status_zh.md)。
+
+
+<a id="rendering"></a>
+
+## 相机取图与补图
+
+共享入口 `doorman_auto_open.py` 默认使用16次直射光采样、每帧渲染2遍后取图。开门、外部和背筐的debug及正式补图共用该配置；命令行显式设置可以覆盖默认值。无相机canonical不增加逐帧取图工作。
+
+### 光照稳定性
+
+场景灯光在episode内保持固定，曝光不随帧自动变化。闪烁诊断应比较编码前像素，并固定相机与物理位姿重复取图，区分渲染噪声、运动导致的画面变化和视频编码影响。
+
+编码前像素对照确认，直射光单次采样会产生明显亮度噪声。16次采样改善波动，额外增加渲染遍数会显著增大取图开销。这里的设置不改变灯光强度、任务控制或物理轨迹。
+
+### 多场景补图
+
+抓取补图对每个场景使用显式可渲染几何的灯光/阴影成员链接，覆盖机器人、目标和干扰物；相机池由episode持有至记录结束，避免逐帧来回切换历史缓冲。
+
+正式补图逐帧恢复canonical状态，不重新执行控制或推进轨迹物理。刚体位置允许一个相邻Float32值的回写舍入误差，原始误差保留；关节、姿态和速度仍使用绝对1e-5校验。大世界坐标精度校验与物理任务验收分开。
+
+默认每卡每波最多8个抓取场景，共享最多8组相机；全部通过canonical验收的样本均分波处理。视频帧数、50Hz帧率、相机分辨率及canonical表格哈希在交付时检查。
+
+六视角相机位置见[相机说明与预览](vlnverse_pick_workflow_zh.md#cameras)，当前真实批量补图耗时、显存和交付结果见[wholebody5采集报告](pick_wholebody5_collection_status_zh.md)。不同场景和相机规模的吞吐不能用单环境取图耗时替代。
+
+
+<a id="fisheye-border"></a>
+
+## 鱼眼边缘增强
+
+`AutoOpenStandardEpisodeCollector` applies `FisheyeBorderAugmenter` after sensor
+readback and before dataset rotation and H.264 encoding. Official dual replay
+(`base_0_rgb`, `left_wrist_0_rgb`) and six-camera debug replay (`wrist`,
+`trunk_front`) use this same path. The four diagnostic cameras are excluded,
+even if accidentally given a fisheye spec. Non-fisheye and disabled masks are
+also excluded. Direct diagnostic/preview rendering is unchanged.
+
+The manager supplies the effective parsed spec for the episode environment,
+not whichever environment last occupied a pooled rendering slot. The existing
+renderer defines alpha as `clip((radius-distance)/feather, 0, 1)` when feather
+is positive, otherwise `distance <= radius`. Only zero-alpha pixels are
+replaced. All scene pixels, including the complete feather band, are bitwise
+unchanged before video encoding. The nominal source mask is centered at
+`(320,240)`, radius `262`, feather `2`, at `640x480`; this is distinct from
+the OpenCV principal point `(326.60297,249.30456)`. Neither is changed by this
+augmentation. Effective episode mask values always take precedence.
+
+The reference `00000000.jpg` has textured dark housing rings. This motivates
+diversity, not reproduction of that housing. Styles are sampled independently
+per episode seed and source camera name:
+
+| Style | Probability | Components |
+| --- | --- | --- |
+| black | 20% | Exactly zero |
+| dark_neutral | 15% | Dark level and fine noise |
+| mottled | 25% | Dark level, smooth spatial mottling, noise |
+| annular | 25% | Mottling, radial-distance rings, noise |
+| radial_fine | 15% | Mottling, rings, angular fine striations, noise |
+
+Uniform parameter ranges, in 8-bit RGB levels/pixels unless noted:
+base luminance 5-42; ring amplitude 2-14 and period 5-28 px; mottle amplitude
+2-10 and scale 18-65 px; fine radial amplitude 1-5 and integer angular
+frequency 70-240; Gaussian noise standard deviation 0.5-2.5; independent RGB
+gains 0.90-1.10; phases 0-2*pi. Inactive components have amplitude zero.
+The outside-only transition ramp is 2-6 px. Output is rounded and clipped
+to 0-80. The ramp does not shrink, expand, or blend into the scene mask.
+
+Randomness uses local NumPy PCG64 keyed by SHA256 of version, decimal episode
+seed and camera name, separated by NUL bytes. Global RNG state, batch size,
+environment index, frame index, labels and scene content are not inputs.
+Camera keys remain their actual source names; debug aliases are separately
+keyed but follow identical distributions. Each texture is generated once and
+is static throughout the episode: no temporal flicker. CPU generation and
+cached masked assignment occur only at the existing CPU dataset/video boundary,
+not in online simulation or the GPU control path. No per-frame random sampling
+or extra GPU synchronization is added.
+
+Actual per-camera parameters, version, RNG key, style, source shape and mask
+are stored under `fisheye_border_augmentation` in episode provenance and hence
+`meta/simulation_provenance.json` and per-episode reports. This is an appearance
+transform, not a calibration edit. Lossy H.264 can change pixels after encoding;
+the exact valid-pixel guarantee applies to RGB arrays before encoding.
+
+### Simulator-Free Verification
+
+```bash
+export PYTHONPATH="$PWD:$PWD/gr00t/rl/third_party/visual_wholebody_lowlevel${PYTHONPATH:+:$PYTHONPATH}"
+python -m pytest -q gr00t/rl/tests/test_fisheye_border.py
+python -m gr00t.rl.scripts.preview_fisheye_border \
+  --output /tmp/fisheye_border_preview --reference 00000000.jpg
+```
+
+The preview writes a synthetic masked inspection pattern, five full-resolution
+PNG samples, a contact sheet, and actual sampled parameters. The real image is
+kept separately as a visual reference, not used as an assumed calibrated mask.
+
+
+## 机械臂与夹爪颜色
+
+推门、拉门、外部抓取及筐内抓取共用机械臂颜色随机化，默认开启。每个episode独立抽样：20%保留资产原始外观，80%为机械臂和固定/活动爪使用统一随机涂装。机械臂与背筐采用不同的seed随机数流，不改变场景或控制采样。只修改可视材质，不修改碰撞体、摩擦、质量、关节或控制器。
+
+开门canonical把`arm_appearance`保存在episode的`provenance`和仿真来源元数据；抓取保存在场景episode中。正式补图使用所存参数；缺少该字段的旧数据保留原始机械臂。参数在整条轨迹内固定，不按帧重新随机化。并行环境对材质绑定进行隔离，原始外观分支不会继承其他环境的随机颜色。
+
+`ARM_COLOR_RANDOMIZATION=off`可关闭新episode的改色，Python入口对应`--arm_color_randomization off`；此开关不会覆盖回放记录。筐内背筐的独立配置见[抓取外观说明](vlnverse_pick_workflow_zh.md#basket-appearance)。
+
+验证包括实际机器人USD的固定/活动爪覆盖、原始外观分支、独立seed流、并行克隆材质隔离，以及已有几何/关节/物理属性和绑定不变。机械臂参数采样约0.036ms/episode；USD材质设置首次约39ms、热缓存约0.54ms/机械臂。以上为离线设置微基准，不代表整批采集耗时。无相机canonical跳过可视材质操作。
+
+四类任务均完成两环境、正式双相机的静态取图核验，覆盖原始外观与随机外观。下表为同一场景切换两轮外观后，排除每次切换的首帧预热，取4次取图耗时的中位数；一批指两环境的双相机图像。
+
+|任务|原始外观（秒/批）|随机外观（秒/批）|相对差值|
+|---|---:|---:|---:|
+|推门|0.145|0.135|-7.1%|
+|拉门|0.129|0.131|+1.6%|
+|外部抓取|0.128|0.138|+7.0%|
+|筐内抓取（含背筐）|0.127|0.145|+14.0%|
+
+这是静态小样本渲染评估，不能替代长批次补图吞吐测试。筐内样本有约14%的取图增量，不能视为零开销；无相机canonical不执行这些着色器。VLNVerse场景在切换材质后的首帧包含约60秒资源预热，两种外观均出现；表格不将该预热计入稳态取图。

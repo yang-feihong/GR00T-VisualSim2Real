@@ -304,7 +304,15 @@ def run_trajectory_replay(args):
     args.doorman_source_asset_snapshots = [
         episode["provenance"]["door_asset"] for _, _, _, episode in loaded
     ]
+    from gr00t.rl.auto_open.robot_appearance import (
+        configure_door_arm_appearances, apply_door_arm_appearances,
+    )
+
+    configure_door_arm_appearances(
+        args, seeds, [episode.get("provenance", {}).get("arm_appearance") for _, _, _, episode in loaded]
+    )
     runner = ManipLoco_Policy(args)
+    apply_door_arm_appearances(args, runner, seeds)
     env = runner.env
     manager = runner.rgb_camera_manager
     if manager is None or not manager.enabled:

@@ -46,6 +46,9 @@ def main():
     parser.add_argument("--support", default="any")
     parser.add_argument("--scene-id")
     parser.add_argument("--asset")
+    parser.add_argument("--basket-appearance", choices=("on", "off"), default="on")
+    parser.add_argument("--arm-color", choices=("on", "off"), default="on")
+    parser.add_argument("--replay", action="store_true")
     args = parser.parse_args()
     print(
         f"[pick:prepare] source_root={Path(__file__).resolve().parents[3]} "
@@ -90,6 +93,13 @@ def main():
                 episode = prepared[seed]
                 if isinstance(episode, NoValidInitialScene):
                     raise episode
+            from gr00t.rl.auto_open.robot_appearance import prepare_arm_appearance
+
+            prepare_arm_appearance(episode, enabled=args.arm_color == "on", replay=args.replay)
+            if args.task == "basket":
+                from gr00t.rl.pick.basket_appearance import prepare_appearance
+
+                prepare_appearance(episode, enabled=args.basket_appearance == "on", replay=args.replay)
             output.write_text(json.dumps(episode, indent=2) + "\n")
             rows.append({"seed": seed, "episode": episode})
         except NoValidInitialScene as error:

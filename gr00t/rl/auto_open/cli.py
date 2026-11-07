@@ -139,6 +139,14 @@ def _parser() -> argparse.ArgumentParser:
         help="Maximum replay episodes rendered concurrently per GPU process.",
     )
     parser.add_argument(
+        "--arm_color_randomization", choices=("on", "off"), default="on",
+        help="Independent episode-constant arm/gripper paint for door and pick tasks.",
+    )
+    parser.add_argument(
+        "--basket_appearance_randomization", choices=("on", "off"), default="on",
+        help="Episode-constant basket visual randomization; replay uses recorded appearance.",
+    )
+    parser.add_argument(
         "--collection_camera_mode",
         choices=("none", "dual", "six"),
         default="none",

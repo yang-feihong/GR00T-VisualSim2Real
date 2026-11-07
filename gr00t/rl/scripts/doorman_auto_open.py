@@ -622,6 +622,13 @@ def main():
         # interactive runs still use the normal close path.
         if not args.headless and simulation_app is not None and hasattr(simulation_app, "close"):
             simulation_app.close()
+        if args.headless:
+            # All writers and the task runner have finalized before returning
+            # here. Kit's native plugin destructors can also deadlock during
+            # interpreter exit, even when SimulationApp.close() is skipped.
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(0)
 
 
 if __name__ == "__main__":
