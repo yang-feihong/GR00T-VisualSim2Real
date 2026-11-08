@@ -16,16 +16,24 @@ class PickStage(IntEnum):
     FAILURE = 8
     AXIAL_INSERT = 14
     RECOVER_DROPPED_OBJECT = 15
+    PREPARE_BASKET = 16
+    TRANSFER_PRESET = 17
+    MOVE_TO_PLACE = 18
+    RELEASE_OBJECT = 19
+    CLOSE_AFTER_PLACE = 20
+    RETURN_MIDDLE = 21
+    RETRACT_AFTER_PLACE = 22
+    CLEAR_FOR_RESET = 23
 
 
-def stage_definitions(*, basket):
+def stage_definitions(*, basket, place=False):
     S = PickStage
     specs = {
         S.APPROACH_OBJECT: StageSpec(
             "follow base approach and aimed-camera EE trajectories",
             "base reaches the approach station and is stable",
             1500,
-            (S.MOVE_TO_GRASP,),
+            (S.PREPARE_BASKET if place and basket else S.MOVE_TO_GRASP,),
         ),
         S.MOVE_TO_GRASP: StageSpec(
             "follow the pregrasp path with jaws closed",
@@ -55,7 +63,7 @@ def stage_definitions(*, basket):
             "hold base and grasped object",
             "bilateral grasp and lifted object remain stable for 50 frames",
             700,
-            (S.SUCCESS, S.RECOVER_DROPPED_OBJECT),
+            (S.TRANSFER_PRESET if place else S.SUCCESS, S.RECOVER_DROPPED_OBJECT),
         ),
         S.RECOVER_DROPPED_OBJECT: StageSpec(
             "open jaws and raise EE from the last command; wait for the fallen object to settle",
@@ -66,18 +74,80 @@ def stage_definitions(*, basket):
         S.SUCCESS: StageSpec("stop base and retain object", "terminal success", None, ()),
         S.FAILURE: StageSpec("stop base", "terminal failure", None, ()),
     }
+    transfer_specs = {
+        S.PREPARE_BASKET: StageSpec(
+            "move to back preset with closed jaws",
+            "measured joints stable at back preset",
+            1500,
+            (S.MOVE_TO_GRASP,),
+        ),
+        S.TRANSFER_PRESET: StageSpec(
+            "carry object along a checked preset trajectory",
+            "preset reached with object retained",
+            1500,
+            (S.MOVE_TO_PLACE, S.RECOVER_DROPPED_OBJECT),
+        ),
+        S.MOVE_TO_PLACE: StageSpec(
+            "prepare placement pose with carried-object collision checks",
+            "stable at release pose with object retained",
+            1500,
+            (S.RELEASE_OBJECT, S.RECOVER_DROPPED_OBJECT),
+        ),
+        S.RELEASE_OBJECT: StageSpec(
+            "open jaws and wait for physical support",
+            "object stable on the intended destination",
+            700,
+            (S.RETRACT_AFTER_PLACE, S.CLOSE_AFTER_PLACE),
+        ),
+        S.RETRACT_AFTER_PLACE: StageSpec(
+            "keep jaws open and withdraw from the settled object",
+            "withdrawal complete with safe closing clearance and object supported",
+            700,
+            (S.CLOSE_AFTER_PLACE,),
+        ),
+        S.CLEAR_FOR_RESET: StageSpec(
+            "hold arm joints; retreat the base only when the reset sweep needs it",
+            "base stopped at a checked reset station with object supported",
+            1500,
+            (S.RETURN_MIDDLE,),
+        ),
+        S.CLOSE_AFTER_PLACE: StageSpec(
+            "close empty gripper",
+            "jaws closed and placed object supported",
+            300,
+            (S.CLEAR_FOR_RESET,),
+        ),
+        S.RETURN_MIDDLE: StageSpec(
+            "return to middle preset",
+            "middle preset reached and object remains supported",
+            1500,
+            (S.SUCCESS,),
+        ),
+    }
+    # Keep the complete enum/interface contract even in pick-only mode. The
+    # original entry and retention edges make placement stages unreachable there.
+    specs.update(transfer_specs)
     paths = {
         S.APPROACH_OBJECT,
         S.MOVE_TO_GRASP,
         S.AXIAL_INSERT,
         S.LIFT_OBJECT,
         S.RECOVER_DROPPED_OBJECT,
+        S.PREPARE_BASKET,
+        S.TRANSFER_PRESET,
+        S.MOVE_TO_PLACE,
+        S.RETURN_MIDDLE,
+        S.RETRACT_AFTER_PLACE,
     }
     interfaces = {
         stage: StageInterface(
-            BaseMode.TRAJECTORY if stage == S.APPROACH_OBJECT and not basket else BaseMode.TARGET,
+            BaseMode.TRAJECTORY
+            if (stage == S.APPROACH_OBJECT and (not basket or place)) or stage == S.CLEAR_FOR_RESET
+            else BaseMode.TARGET,
             None
             if stage == S.FAILURE
+            else ArmMode.JOINT
+            if stage in (S.PREPARE_BASKET, S.TRANSFER_PRESET, S.RETURN_MIDDLE, S.CLEAR_FOR_RESET)
             else ArmMode.TRAJECTORY
             if stage in paths
             else ArmMode.TARGET,

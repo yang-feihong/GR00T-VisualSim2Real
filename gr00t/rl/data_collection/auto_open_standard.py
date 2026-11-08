@@ -285,10 +285,12 @@ def pack_action(
     base_command,
     arm_teleop_inactive,
     arm_reset,
+    height_invariant_ee,
     control_height_invariant_ee,
     gripper_target,
 ):
     base_command = _as_float_array(base_command, (3,), "base_command")
+    command_pose = _as_float_array(height_invariant_ee, (9,), "height_invariant_ee")
     control_pose = _as_float_array(
         control_height_invariant_ee, (9,), "control_height_invariant_ee"
     )
@@ -300,7 +302,7 @@ def pack_action(
         (
             base_command,
             np.asarray((inactive, reset)),
-            control_pose,
+            command_pose,
             np.asarray((float(gripper_target), 0.0)),
             control_pose,
         )

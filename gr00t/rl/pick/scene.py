@@ -43,6 +43,8 @@ def prepare_shared_rank(args):
         str(args.pick_scenes_root),
         "--support",
         args.pick_support,
+        "--operation",
+        getattr(args, "pick_operation", "pick_only"),
         "--basket-appearance",
         getattr(args, "basket_appearance_randomization", "on"),
         "--arm-color",
@@ -203,13 +205,17 @@ def run_shared_rank(args):
             path = episode["scene_usd_path"]
             if path not in cached:
                 points, faces, labels, support_ids = read_scene_triangles(
-                    Path(path), Path(episode["geometry_cache_root"]), return_labels=True, return_support_ids=True
+                    Path(path),
+                    Path(episode["geometry_cache_root"]),
+                    return_labels=True,
+                    return_support_ids=True,
                 )
                 cached[path] = static_scene_geometry(
                     points,
                     faces,
                     env.device,
-                    labels=labels, support_ids=support_ids,
+                    labels=labels,
+                    support_ids=support_ids,
                     backend=env.pick_geometry_backend,
                     ground_plane_z_m=0.0,
                 )
@@ -268,9 +274,16 @@ def run_shared_rank(args):
                 planning[row],
                 collision=collision,
                 object_support_points=support,
-                initialize=checks[row]["accepted"] and args.task_kind != "pick_basket",
+                initialize=checks[row]["accepted"]
+                and (
+                    args.task_kind != "pick_basket" or episode.get("pick_operation") == "pick_place"
+                ),
             )
-            if args.task_kind == "pick_basket" and checks[row]["accepted"]:
+            if (
+                args.task_kind == "pick_basket"
+                and checks[row]["accepted"]
+                and episode.get("pick_operation") != "pick_place"
+            ):
                 control.current_stage = control.Stage.MOVE_TO_GRASP
                 control.stage.fill_(int(control.current_stage))
             controllers.append(control)
@@ -282,7 +295,7 @@ def run_shared_rank(args):
         )
         fsm.fail(fsm.rows[~env.pick_initial_admitted], 10)
         planner = TensorPickPlanningCoordinator(controllers)
-        if args.task_kind == "pick_basket":
+        if args.task_kind == "pick_basket" and not fsm.place_enabled:
             planner.install_initial_basket_plans(fsm, state)
         else:
             planner.install_initial_external_stations(fsm, state)
@@ -480,6 +493,7 @@ def run_shared_rank(args):
                 "seed": seed,
                 "task_type": args.task_kind,
                 "scene_id": controller.episode["scene_id"],
+                "pick_operation": controller.episode.get("pick_operation", "pick_only"),
                 "asset": controller.episode["asset"]["name"],
                 "success": success,
                 "full_workflow_success": success and requested_terminal == "SUCCESS",

@@ -4,7 +4,12 @@ from pathlib import Path
 
 import numpy as np
 
-from gr00t.rl.pick.asset_library import episode_asset_pool, installed_assets, materialize_variant
+from gr00t.rl.pick.asset_library import (
+    episode_asset_pool,
+    installed_assets,
+    materialize_variant,
+    target_asset_eligible,
+)
 from gr00t.rl.pick.distractors import sample_nearby_objects_batch, target_semantics
 from gr00t.rl.pick.prepare import NoValidInitialScene
 from gr00t.rl.pick.randomization import (
@@ -27,6 +32,8 @@ def prepare_external_batch(
     asset_name=None,
     fixed_asset=None,
     distractor_assets=None,
+    target_placement_profile=None,
+    include_distractors=True,
 ):
     config = PickRandomizationConfig()
     records = discover_vlnverse_scenes(scenes_root, scene_ids=[scene_id] if scene_id else None)
@@ -37,13 +44,24 @@ def prepare_external_batch(
         fixed = next((a for a in installed_assets() if a["name"] == asset_name), None)
         if fixed is None:
             raise ValueError(f"Pick asset is not installed: {asset_name}")
+    explicit_target = fixed_asset if fixed_asset is not None else fixed
+    if explicit_target is not None and not target_asset_eligible(explicit_target):
+        raise ValueError(f"Pick asset is excluded as a target: {explicit_target['name']}")
     for seed in seeds:
         pool = (
             [fixed_asset, *distractor_assets]
             if fixed_asset is not None and distractor_assets is not None
-            else episode_asset_pool(seed)
+            else (
+                episode_asset_pool(seed)
+                if target_placement_profile is None
+                else episode_asset_pool(seed, placement_profile=target_placement_profile)
+            )
         )
-        eligible = [a for a in pool if a.get("support_plane_admitted") is not False]
+        eligible = [
+            a
+            for a in pool
+            if a.get("support_plane_admitted") is not False and target_asset_eligible(a)
+        ]
         if not eligible:
             results[seed] = NoValidInitialScene(
                 "No assets with admitted support-plane grasps are installed"
@@ -54,6 +72,19 @@ def prepare_external_batch(
             asset = dict(fixed_asset)
         else:
             source = fixed if fixed is not None else eligible[int(random.integers(len(eligible)))]
+            if fixed is not None and target_placement_profile is not None:
+                fixed_pool = episode_asset_pool(
+                    seed, names=[fixed["name"]], placement_profile=target_placement_profile
+                )
+                source = next(
+                    (a for a in fixed_pool if a.get("support_plane_admitted") is not False), None
+                )
+                if source is None:
+                    results[seed] = NoValidInitialScene(
+                        f"Asset has no admitted {target_placement_profile} placement: "
+                        f"{fixed['name']}"
+                    )
+                    continue
             asset = materialize_variant(source, seed)
         if asset.get("support_plane_admitted") is False:
             results[seed] = NoValidInitialScene(
@@ -91,7 +122,7 @@ def prepare_external_batch(
                 continue
             episode.update(
                 target_asset_sampling={
-                    "policy": "support_plane_admitted_for_fully_supported_placements",
+                    "policy": "support_plane_admitted_and_target_source_allowed",
                     "eligible_instances": len(eligible),
                     "eligible_categories": len({a.get("category", a["name"]) for a in eligible}),
                     "non_target_assets_retained": True,
@@ -108,7 +139,13 @@ def prepare_external_batch(
             [episode for episode, _ in accepted],
             [pool for _, pool in accepted],
             geometry,
-            counts=None if distractor_assets is None else [len(distractor_assets)] * len(accepted),
+            counts=(
+                [0] * len(accepted)
+                if not include_distractors
+                else None
+                if distractor_assets is None
+                else [len(distractor_assets)] * len(accepted)
+            ),
             fixed_sequence=distractor_assets is not None,
         )
         for (episode, _), (distractors, sampling) in zip(accepted, objects, strict=True):

@@ -128,7 +128,6 @@ def balanced_placement(state, local, centers, pocket, profiles, collision=None):
     return balanced, touching, fixed_valid, opening, open_gap
 
 
-
 def insertion_path_samples(state, rows, goals, alignments, *, samples=65, sample_indices=None):
     """The same exact alignment/extension samples for anchors and full paths."""
     from gr00t.rl.auto_open.planning_geometry import _slerp
@@ -142,20 +141,25 @@ def insertion_path_samples(state, rows, goals, alignments, *, samples=65, sample
         end = torch.where(alignment, alignments[:, None], goals[:, None])
         q = state["ee_orn"][rows, None].expand(-1, len(indices), -1)
         original = state["path_start_orn"][rows, None].expand_as(q)
-        return (start + fraction[None, :, None] * (end - start),
-                torch.where(alignment, _slerp(original, q, fraction[None]), q))
+        return (
+            start + fraction[None, :, None] * (end - start),
+            torch.where(alignment, _slerp(original, q, fraction[None]), q),
+        )
     fractions = torch.linspace(0, 1, samples, device=goals.device)
     q = state["ee_orn"][rows]
     original_q = state["path_start_orn"][rows]
     measured = state["ee_pos"][rows]
     align_p = measured[:, None] + fractions[None, :, None] * (alignments - measured)[:, None]
     align_q = _slerp(
-        original_q[:, None].expand(-1, samples, -1), q[:, None].expand(-1, samples, -1),
+        original_q[:, None].expand(-1, samples, -1),
+        q[:, None].expand(-1, samples, -1),
         fractions[None].expand(len(rows), -1),
     )
     extend_p = alignments[:, None] + fractions[None, :, None] * (goals - alignments)[:, None]
-    return (torch.cat((align_p, extend_p), 1),
-            torch.cat((align_q, q[:, None].expand(-1, samples, -1)), 1))
+    return (
+        torch.cat((align_p, extend_p), 1),
+        torch.cat((align_q, q[:, None].expand(-1, samples, -1)), 1),
+    )
 
 
 def insertion_path_reachable(state, rows, positions, orientations):
@@ -163,12 +167,17 @@ def insertion_path_reachable(state, rows, positions, orientations):
     from gr00t.rl.pick.whole_body_reachability import validate_pick_pose_path
 
     return validate_pick_pose_path(
-        positions, orientations,
+        positions,
+        orientations,
         torch.full((len(rows),), positions.shape[1], device=positions.device, dtype=torch.long),
-        state["root_states"][rows], state["arm_joint_positions"][rows],
+        state["root_states"][rows],
+        state["arm_joint_positions"][rows],
         state["arm_joint_limits"][rows],
-        **({"feedback_ground_z": state["low_target_feedback_ground_z"][rows]}
-           if "low_target_feedback_ground_z" in state else {}),
+        **(
+            {"feedback_ground_z": state["low_target_feedback_ground_z"][rows]}
+            if "low_target_feedback_ground_z" in state
+            else {}
+        ),
     )[0]
 
 
@@ -176,9 +185,9 @@ def insertion_path_clearance(state, rows, goals, alignments, aperture, collision
     """Reject unreachable paths before doing their dense surface queries."""
     result = goals.new_empty(len(rows))
     for offset in range(0, len(rows), 256):
-        selected = rows[offset:offset + 256]
+        selected = rows[offset : offset + 256]
         positions, orientations = insertion_path_samples(
-            state, selected, goals[offset:offset + 256], alignments[offset:offset + 256]
+            state, selected, goals[offset : offset + 256], alignments[offset : offset + 256]
         )
         reachable = torch.ones(len(selected), device=goals.device, dtype=torch.bool)
         if "arm_joint_limits" in state:
@@ -187,11 +196,13 @@ def insertion_path_clearance(state, rows, goals, alignments, aperture, collision
         clear = goals.new_full((len(selected),), -torch.inf)
         if len(good):
             clear[good] = collision.gripper_pose_clearance(
-                geometry.select(selected[good]), positions[good], orientations[good],
+                geometry.select(selected[good]),
+                positions[good],
+                orientations[good],
                 aperture[selected[good], None].expand(-1, positions.shape[1]),
                 maximum_distance_m=GRASP_CLEARANCE_M + 0.0001,
             ).amin(-1)
-        result[offset:offset + len(selected)] = clear
+        result[offset : offset + len(selected)] = clear
     return result
 
 
@@ -221,10 +232,15 @@ def filter_depth_anchors(state, valid, goals, depths, axis):
     return valid
 
 
-def filter_depth_paths(state, valid, goals, depths, axis, aperture, collision, geometry,
-                       *, anchors_checked=False):
+def filter_depth_paths(
+    state, valid, goals, depths, axis, aperture, collision, geometry, *, anchors_checked=False
+):
     """Find each axis's deepest feasible path, checking all unresolved axes together."""
-    valid = valid.clone() if anchors_checked else filter_depth_anchors(state, valid, goals, depths, axis)
+    valid = (
+        valid.clone()
+        if anchors_checked
+        else filter_depth_anchors(state, valid, goals, depths, axis)
+    )
     completed = torch.zeros(len(valid), device=valid.device, dtype=torch.bool)
     path_clear = depths.new_full((len(valid),), -torch.inf)
     indices = torch.arange(DEPTH_SAMPLES, device=valid.device)
@@ -242,6 +258,7 @@ def filter_depth_paths(state, valid, goals, depths, axis, aperture, collision, g
         # A blocked deepest path does not discard a shallower feasible depth.
         valid[rows[~passed], selected[~passed]] = False
     return valid, path_clear
+
 
 def nominal_insertion_direction(orientation):
     """Freeze translation before wrist tilt; top entry is exactly world down."""
@@ -312,15 +329,21 @@ def search_insertion_depth(state, points, mask, *, collision=None, geometry=None
         from gr00t.rl.auto_open.pose_planning import pose_target_admissible, solve_pose_grid
 
         inverse = solve_pose_grid(
-            goals.double(), q[:, None].expand(-1, DEPTH_SAMPLES, -1).double(),
-            state["root_states"].double(), state["arm_joint_positions"].double(),
-            state["arm_joint_limits"].double(), query_mask=valid, deduplicate_requests=True,
+            goals.double(),
+            q[:, None].expand(-1, DEPTH_SAMPLES, -1).double(),
+            state["root_states"].double(),
+            state["arm_joint_positions"].double(),
+            state["arm_joint_limits"].double(),
+            query_mask=valid,
+            deduplicate_requests=True,
         )
         if inverse is None:
             depth_admissible = torch.zeros_like(valid)
         else:
             depth_admissible = pose_target_admissible(
-                inverse.position_error, inverse.orientation_error, goals,
+                inverse.position_error,
+                inverse.orientation_error,
+                goals,
                 ground_z=state.get("low_target_feedback_ground_z"),
             )
         valid &= depth_admissible
@@ -344,14 +367,15 @@ def search_insertion_depth(state, points, mask, *, collision=None, geometry=None
             from gr00t.rl.pick.contact_profile_kernel import first_profile_contact
 
             angle[active_axes] = first_profile_contact(
-                local[active_axes, None], touching[active_axes], opening[active_axes],
+                local[active_axes, None],
+                touching[active_axes],
+                opening[active_axes],
                 profiles.maps["moving"],
             )
         else:
             angle[active_axes] = first_closing_contact(
-                opening[active_axes], lambda a: moving_gap(
-                    local[active_axes, None], touching[active_axes], a, profiles
-                )
+                opening[active_axes],
+                lambda a: moving_gap(local[active_axes, None], touching[active_axes], a, profiles),
             )
     env_clear = depths.new_full(depths.shape, torch.inf)
     if collision is not None and geometry is not None:
@@ -366,15 +390,21 @@ def search_insertion_depth(state, points, mask, *, collision=None, geometry=None
             pose = goals + fraction * (touching_goals - goals)
             aperture = opening[:, 0] + fraction * (angle[:, 0] - opening[:, 0])
             env_clear = torch.minimum(
-                env_clear, collision.gripper_pose_clearance(
-                    geometry, pose, orientations, aperture, **options
-                )
+                env_clear,
+                collision.gripper_pose_clearance(geometry, pose, orientations, aperture, **options),
             )
         valid &= env_clear >= GRASP_CLEARANCE_M
     path_clear = depths.new_full((len(local),), torch.nan)
     if collision is not None and geometry is not None and "path_start_orn" in state:
         valid, path_clear = filter_depth_paths(
-            state, valid, goals, travel_depths, axis, opening[:, 0, 0], collision, geometry,
+            state,
+            valid,
+            goals,
+            travel_depths,
+            axis,
+            opening[:, 0, 0],
+            collision,
+            geometry,
             anchors_checked=anchors_checked,
         )
     selected = (
@@ -402,8 +432,10 @@ def search_insertion_depth(state, points, mask, *, collision=None, geometry=None
             "depth_valid": valid,
             "depth_kinematic_admissible": depth_admissible,
             "low_target_feedback_enabled": torch.full(
-                (len(local),), "low_target_feedback_ground_z" in state,
-                device=local.device, dtype=torch.bool,
+                (len(local),),
+                "low_target_feedback_ground_z" in state,
+                device=local.device,
+                dtype=torch.bool,
             ),
             "depth_selected_index": selected,
             "depth_search_found": found,
@@ -416,9 +448,7 @@ def search_insertion_depth(state, points, mask, *, collision=None, geometry=None
             "predicted_contact_aperture_rad": angle[:, 0][rows, safe],
             "fixed_contact_ee_position_world_m": touching_goals[rows, safe],
             "lateral_alignment_world_m": alignment,
-            "alignment_axial_displacement_m": (
-                (alignment - state["ee_pos"]) * axis
-            ).sum(-1),
+            "alignment_axial_displacement_m": ((alignment - state["ee_pos"]) * axis).sum(-1),
             "insertion_axis_world": axis,
             "grasp_goal_world_m": goal,
             "grasp_orientation_world_wxyz": q.clone(),
@@ -431,12 +461,10 @@ def search_insertion_depth(state, points, mask, *, collision=None, geometry=None
 def _search_insertion_with_tilt(state, points, mask, *, collision=None, geometry=None):
     """Compare 0-20 degree wrist poses with one fixed translation direction."""
     from gr00t.rl.auto_open.motion_math import _quat_multiply
+    from gr00t.rl.pick.grasp_rules import wrist_tilt_bank
 
     count = len(points)
-    tilt = torch.cat((points.new_zeros(1), points.new_tensor([5, 10, 15, 20]).repeat_interleave(16)))
-    azimuth = torch.cat((points.new_zeros(1), torch.arange(16, device=points.device, dtype=points.dtype).repeat(4) * (2 * torch.pi / 16)))
-    half = tilt * (torch.pi / 360)
-    delta = torch.stack((half.cos(), half * 0, half.sin() * azimuth.cos(), half.sin() * azimuth.sin()), -1)
+    delta, tilt = wrist_tilt_bank(points)
     choices = len(tilt)
     owners = torch.arange(count, device=points.device).repeat_interleave(choices)
     candidate = {
@@ -474,8 +502,12 @@ def _search_insertion_with_tilt(state, points, mask, *, collision=None, geometry
     # on both physical entry and tilt. No dense 50-depth bank needs that range.
     tied = eligible & (eligible.sum(-1, keepdim=True) > 1)
     tied_rows = torch.where(tied.flatten())[0]
-    if (report.get("depth_environment_clearance_cap_m") is not None
-            and collision is not None and geometry is not None and len(tied_rows)):
+    if (
+        report.get("depth_environment_clearance_cap_m") is not None
+        and collision is not None
+        and geometry is not None
+        and len(tied_rows)
+    ):
         pose = end[tied_rows, None]
         touch = report["fixed_contact_ee_position_world_m"][tied_rows, None]
         rotation = report["grasp_orientation_world_wxyz"][tied_rows, None]
@@ -485,8 +517,11 @@ def _search_insertion_with_tilt(state, points, mask, *, collision=None, geometry
         tied_scene = scene.select(tied_rows)
         for fraction in (0.0, 0.25, 0.5, 0.75, 1.0):
             gap = collision.gripper_pose_clearance(
-                tied_scene, pose + fraction * (touch - pose), rotation,
-                opening + fraction * (contact - opening), maximum_distance_m=2.0,
+                tied_scene,
+                pose + fraction * (touch - pose),
+                rotation,
+                opening + fraction * (contact - opening),
+                maximum_distance_m=2.0,
             )[:, 0]
             exact = torch.minimum(exact, gap)
         clearance[tied_rows] = exact
@@ -494,7 +529,9 @@ def _search_insertion_with_tilt(state, points, mask, *, collision=None, geometry
     selected = clearance.masked_fill(~eligible, -torch.inf).argmax(-1)
     source = torch.arange(count, device=points.device) * choices + selected
     diagnostics = {
-        key: value[source] if torch.is_tensor(value) and value.ndim and value.shape[0] == len(owners) else value
+        key: value[source]
+        if torch.is_tensor(value) and value.ndim and value.shape[0] == len(owners)
+        else value
         for key, value in report.items()
     }
     found = valid.any(-1)
@@ -505,17 +542,20 @@ def _search_insertion_with_tilt(state, points, mask, *, collision=None, geometry
         depth_search_found=found & ~shallow,
         depth_geometry_found=found,
         entry_depth_too_shallow=shallow,
-        minimum_object_entry_depth_m=torch.minimum(entry.new_full(entry.shape, 0.03), extent * 0.25),
+        minimum_object_entry_depth_m=torch.minimum(
+            entry.new_full(entry.shape, 0.03), extent * 0.25
+        ),
         axis_tilt_used=tilt[selected] > 0,
         axis_tilt_angle_deg=tilt[selected],
-        axis_tilt_candidate_count=torch.full((count,), choices, device=points.device, dtype=torch.long),
+        axis_tilt_candidate_count=torch.full(
+            (count,), choices, device=points.device, dtype=torch.long
+        ),
         axis_tilt_candidate_valid=valid,
         axis_candidate_entry_depth_m=entries,
         axis_tilt_path_clearance_m=diagnostics["insertion_path_clearance_m"],
         selection_policy="all_65_axes_50_depths_sufficient_entry_minimum_tilt_then_deepest",
     )
     return end[source], start[source], diagnostics
-
 
 
 def search_insertion_with_tilt(state, points, mask, *, collision=None, geometry=None):
@@ -540,10 +580,16 @@ def search_insertion_with_tilt(state, points, mask, *, collision=None, geometry=
             local_points = points if whole else points[rows]
             if len(columns) != width:
                 local_points, local_mask = local_points[:, columns], local_mask[:, columns]
-            local_state = state if whole else {
-                key: value[rows] if torch.is_tensor(value) and value.ndim
-                and value.shape[0] == count else value for key, value in state.items()
-            }
+            local_state = (
+                state
+                if whole
+                else {
+                    key: value[rows]
+                    if torch.is_tensor(value) and value.ndim and value.shape[0] == count
+                    else value
+                    for key, value in state.items()
+                }
+            )
             local_scene = geometry if whole or geometry is None else geometry.select(rows)
             e, s, report = _search_insertion_with_tilt(
                 local_state, local_points, local_mask, collision=collision, geometry=local_scene

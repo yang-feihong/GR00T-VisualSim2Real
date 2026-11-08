@@ -87,6 +87,7 @@ def test_shared_preparer_accepts_snapshot_rows_without_resampling_rejections(tmp
             str(output),
             "--episodes-manifest",
             str(manifest),
+            "--replay",
         ],
     )
     prepare_batch.main()

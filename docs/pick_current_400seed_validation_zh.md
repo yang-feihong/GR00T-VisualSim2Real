@@ -1,317 +1,360 @@
-# 抓取400 seed实验结果
+# 抓取源资产筛选评估
 
-实验日期：2026-11-06。外部、筐内各200 seed（0–199），各使用两张GPU，每卡100环境并行canonical，最大5000控制步。所有400个seed均有最终结果，两类任务均正常结束。成功按完整抓取及保持的严格验收统计，包含初始化失败，未剔除困难场景。
+<a id="object-selection"></a>
 
-## 成功率
+**137个源资产已逐项完成定向验证：108项建议保留、27项有任务/摆放/稳定性限制、1项达到保守筛除标准、1项持物证据不足。** 保守名单仅包含火鸡肉片004；条件限制资产不能按“完全抓不起来”处理。建议限于当前刚体资产参数与控制链路，不能据此判断真实物体的软硬或证明物理上绝对无解。
 
-|任务|成功|失败|成功率|其中经一次重试成功|
+独立400 seed已全部完成并验收。下方同时报告完整分母成功率、预先冻结目标集合的条件成功率、置信区间和覆盖代价；实验保留全部失败seed，实验期间采用原目标采样规则。当前工作区的新目标采样已排除火鸡肉片004，其他物体保持原规则。
+
+独立验证完整成功率70.00%；仅筛除火鸡肉片后的条件成功率71.07%，效率优先名单为72.77%。对应收益+1.07、+2.77个百分点，整体资产覆盖分别136/137、132/137。物体筛选具有有限的正收益；若优先保持覆盖，建议只筛火鸡肉片，其他高风险资产按任务条件讨论。
+
+## 数据与口径
+
+固定版本`79167eb`，代码、源资产、机器人和策略文件按SHA-256锁定。外部覆盖137个资产，筐内覆盖119个有配置的资产，另18个筐内不适用。每个适用组合首轮向相同6个房间各分配2个新seed，共12个请求；准备拒绝不代表已完成该房间的物理验证（方糖006无有效场景，虾008外部首轮仅2个房间生成场景）。对抬起不足、高风险或结果冲突者追加宽松摆放与独立普通摆放复核。宽松组不加额外干扰物，筐内按实际碰撞包络检查至少25mm水平余量，外部检查实际250mm平缓地面区域。普通组保留原有支撑与干扰物采样。
+
+|数据组|请求|执行抬起阶段|曾触发持物丢失|严格成功|
 |---|---:|---:|---:|---:|
-|外部|144/200|56|72.0%|21|
-|筐内|130/200|70|65.0%|28|
-|合计|274/400|126|68.5%|49|
+|自然采样快照（本地400＋远程1400）|1800|1489|451|1220|
+|全资产首轮|3072|2622|721|2201|
+|宽松摆放对照|1224|1154|407|904|
+|独立普通摆放复核|1187|989|382|754|
+|独立盲测|400|335|89|280|
 
-前伸同时搜索65种姿态、每种50个深度。满足伸入至少3cm或物体该候选轴向尺度25%后，优先较小倾角，同倾角优先更深。俯抓固定竖直向下前伸，侧抓沿固定水平方向前伸，姿态倾斜不改变运动方向。抬起允许连续转腕；规划至少抬升100mm、离地300mm，实际验收90mm、290mm，随后保持50帧。抬起或保持时掉落允许一次完整重试。
+本轮定向实验共5,483个请求；自然快照和较早64个辅助探针分别保留，辅助探针只涉及3个源资产，不混入当前普通摆放成功率。136/137个资产累计已有至少20个实际抬起场景；方糖006没有持物数据，明确标为证据不足。包括400个盲测输入和其中4个未生成场景的输入在内，共5,883个新请求已逐项计入预算，所有256个“源资产×任务”组合均不超过40个。
 
-## 失败分布
+“执行抬起”表示存在`LIFT_OBJECT`控制帧，并不表示物体已离开支撑面。“丢失”是现有相对EE漂移判据触发，不自动等于真实脱落；重试成功仍计最终成功。位移以该次抬起首个控制前状态为基准，统计对应控制步后的物体与EE位置；保持阶段另核对回落。当前普通组＝首轮＋独立普通复核，排除宽松组和辅助探针。表中95% Wilson区间按场景计算，未校正同房间相关性；盲测收益区间按任务与固定房间分层重采样。结论针对当前六房间面板，不代表未见房间的部署成功率。
 
-|最终失败阶段|外部|筐内|合计|
-|---|---:|---:|---:|
-|初始化|9|0|9|
-|预抓取|4|1|5|
-|前伸|17|36|53|
-|闭合|2|1|3|
-|抬起|21|31|52|
-|掉落恢复|3|1|4|
-|合计|56|70|126|
+## 哪些物体需要重点处理
 
-**前伸和抬起占105/126个失败（83.3%），是本轮的主体问题。** 按最终失败阶段计数；同一seed首次掉落、重试后在前伸失败，只计入前伸，不重复统计。
+|源资产|外部普通：成功/抬起/请求|筐内普通：成功/抬起/请求|判断|
+|---|---:|---:|---|
+|火鸡肉片004（`lightwheel_TurkeySlice004`）|0/19/24|0/11/23|建议筛除|
+|鸡腿002（`lightwheel_ChickenDrumstick002`）|4/17/24|2/12/24|条件限制|
+|面霜盒（`gso_Perricone_MD_Face_Finishing_Moisturizer`）|9/19/24|6/21/24|条件限制|
+|面团球012（`lightwheel_CookieDoughBall012`）|20/21/24|9/19/24|条件限制|
+|虾008（`lightwheel_Shrimp008`）|5/5/24|16/16/23|条件限制|
+|方糖006（`lightwheel_SugarCube006`）|0/0/24（未执行抬起）|不适用|证据不足|
+|墨盒（`gso_Brother_Ink_Cartridge_Magenta_LC75M`）|11/11/12|11/11/12|保留|
+|鸡腿009（`lightwheel_ChickenDrumstick009`）|12/12/12|11/11/12|保留|
 
-## 抬起：51个案例触发持物丢失判定
+火鸡肉片：当前普通组0/30成功，合格宽松组0/22成功；52个实际抬起场景共95次尝试，最高净抬升均不足10mm，最大仅9.44mm。37次尝试中EE已净升至少15mm、物体却最高净升不足5mm，说明主要是未形成有效带起。既有自然样本与辅助探针也没有成功反例。它满足源资产层面的近乎必败筛除标准；0/30的名义95%成功率区间为0–11.35%，每项任务的区间另列，不能解释成失败概率必为100%。
 
-外部21个、筐内30个在抬起时触发持物丢失判定，均已进行一次重试。判定依据是物体相对EE的位置漂移达到15mm并连续10帧，而不是要求双侧接触力归零。因此这个标签本身不等于已经完全脱离夹爪。50个案例在最后一次尝试结束时物体净抬升不足10mm，表现为没有被带起或已经回落；筐内156需要单独看待，见下文。
+鸡腿002：普通组仍有6/29成功，合格宽松组有3/23成功；风险高，但不满足同样的近乎必败标准。它进入“效率优先”比较名单，不能因同属鸡腿而删除鸡腿009等可重复成功的资产。面霜盒也有多次成功，面团球012则明显需要区分两类任务。
 
-|两次抬起尝试中的最高物体抬升|外部|筐内|
+虾008、面团球010/012存在某些摆放变体的支撑余量不足；方糖006的36个定向请求全部未执行抬起，理想平面支撑余量约0.565–0.707mm，低于现有1mm条件。这属于准备/摆放兼容性问题，不能当成夹持失败，也不能将该资产判为稳定通过。
+
+蜗牛卷尺、发条狗、Chrome机器人玩偶及棉花糖005均完成额外的两类任务宽松对照与独立复核，共192个请求、177个执行抬起、153个成功。新增数据不支持将它们视为近乎必败；Chrome玩偶和棉花糖005的既有自然结果仍与当前定向结果有较大差异，因此保留场景稳定性的限制说明，不把差异归因于未经隔离验证的某个物理参数。
+
+## 筛选收益与覆盖代价
+
+保守规则按已冻结的近乎必败证据筛除火鸡肉片004。效率优先规则在其基础上，比较当前普通组至少12个实际抬起、合格宽松组至少6个实际抬起、两组成功/抬起均不超过50%、独立复核已完成的“源资产×任务”组合。后一规则是采集效率与覆盖之间的取舍，不宣称这些物体物理上不可抓。
+
+|规则|筐内不选作目标|外部不选作目标|整体资产覆盖|类别覆盖|
+|---|---|---|---:|---:|
+|保守|`lightwheel_TurkeySlice004`|`lightwheel_TurkeySlice004`|136/137|58/59|
+|效率优先|`gso_Perricone_MD_Face_Finishing_Moisturizer`、`lightwheel_ChickenDrumstick002`、`lightwheel_CookieDoughBall012`、`lightwheel_TurkeySlice004`|`gso_BIRD_RATTLE`、`gso_Perricone_MD_Face_Finishing_Moisturizer`、`lightwheel_ChickenDrumstick002`、`lightwheel_HotdogBun010`、`lightwheel_LemonWedge012`、`lightwheel_TurkeySlice004`|132/137|57/59|
+
+效率优先名单涉及7个源资产的10个任务组合：5个资产在全部适用任务中不选作目标，另2个只限制一类任务；其他任务及非目标干扰物保持原有含义。以下是限定目标集合的条件成功率，不能等同于已执行过的重新采样生产流程。
+
+|自然1800场景的事后估计|完整成功/请求|按规则保留成功/请求|条件成功率|相对完整分母|不选目标请求|其中原本成功|
+|---|---:|---:|---:|---:|---:|---:|
+|保守|1220/1800|1220/1768|69.00%|+1.23个百分点|32|0|
+|效率优先|1220/1800|1203/1710|70.35%|+2.57个百分点|90|17|
+
+自然快照完整成功率为67.78%。事后估计用到了筛选所依据的数据，属于探索性结果；独立400 seed的名单在物理运行前冻结，两套结果均报告，不按盲测成绩选择更好看的名单。4个准备失败输入在完整及两套条件分母中全部保留。
+
+|独立400验证|完整成功/请求|按规则保留成功/请求|条件成功率|收益（百分点）|收益名义95%区间|
+|---|---:|---:|---:|---:|---:|
+|保守|280/400|280/394|71.07%|+1.07|+0.35–+1.95|
+|效率优先|280/400|278/382|72.77%|+2.77|+1.47–+4.23|
+
+|独立验证分任务|完整成功/请求（成功率）|保留成功/请求（条件成功率）|收益及名义95%区间（百分点）|不选目标请求/其中原本成功|
+|---|---:|---:|---:|---:|
+|保守·筐内|135/200（67.50%）|135/195（69.23%）|+1.73［+0.35, +3.34］|5/0|
+|保守·外部|145/200（72.50%）|145/199（72.86%）|+0.36［+0.00, +1.15］|1/0|
+|效率优先·筐内|135/200（67.50%）|134/191（70.16%）|+2.66［+0.94, +4.73］|9/1|
+|效率优先·外部|145/200（72.50%）|144/191（75.39%）|+2.89［+1.02, +5.08］|9/1|
+
+保守规则在独立样本中不选6个目标请求，其中0个原本成功；面板内的名义区间完全高于0。
+
+效率优先规则在独立样本中不选18个目标请求，其中2个原本成功；面板内的名义区间完全高于0。
+
+区间来自同一批400个场景的成对分层重采样，限定在固定房间面板内。两套规则的名义区间不作多重比较校正。收益是否值得采用，应结合被排除的成功样本和覆盖损失判断；当前代码采用保守规则，仅排除火鸡肉片004作为目标；效率优先名单未启用。
+
+## 主要失败类型
+
+下表仅统计4,259个当前普通摆放请求的最终失败阶段；重试后成功者不作为最终失败重复计数。定向资产分布与自然采样不同，不将这些阶段占比直接推广为生产占比。
+
+|最终失败阶段|外部|筐内|
 |---|---:|---:|
-|两次均不足10mm|8|10|
-|最高达到10mm、但不足90mm|7|17|
-|至少一次达到90mm、随后仍掉落|6|3|
+|机身靠近|7|0|
+|前伸|125|353|
+|闭合|64|8|
+|准备/初始化|86|36|
+|抬起|252|265|
+|预抓取|45|21|
+|掉落后恢复|32|6|
+|保持验证|2|2|
+
+准备失败区分采样条件无可用组合和物理初始化验收拒绝；它们没有持物证据。前伸失败区分搜索未找到候选、伸入深度不足及执行未到位，不能直接宣称连续空间中无解。抬起失败则结合EE运动、物体实际抬升/回落与双侧接触判断：物体没有跟随EE移动、抬起后回落、仅相对位移判据触发，是不同的记录表现。所有原始失败原因在逐资产证据中保留，控制器与验收条件未因本次筛选而改变。
+
+## 137项逐资产建议
+
+表中每类任务列“严格成功/实际执行抬起/请求”，区间为当前普通组成功/实际抬起的名义95% Wilson区间；不适用与没有持物证据分开显示。合格宽松组另列成功/实际抬起。累计实际抬起包括分别保留的自然、辅助探针及本轮组别；仅达到20例并不自动算通过。
+
+<details>
+<summary>展开137项完整清单</summary>
+
+|源资产|外部普通|筐内普通|合格宽松：外部；筐内|累计实际抬起|建议与主要依据|
+|---|---|---|---|---:|---|
+|`004_sugar_box`|9/9/12<br>CI 70.1–100.0%|9/9/12<br>CI 70.1–100.0%|未安排；未安排|44|保留：跨房间重复成功，未达到删除标准|
+|`005_tomato_soup_can`|10/10/12<br>CI 72.2–100.0%|11/12/12<br>CI 64.6–98.5%|未安排；未安排|45|保留：跨房间重复成功，未达到删除标准|
+|`006_mustard_bottle`|7/19/24<br>CI 19.1–59.0%|不适用|9/12；不适用|31|条件限制：外部持物成功率偏低；丢失触发较多，需区别重试成功|
+|`007_tuna_fish_can`|7/8/12<br>CI 52.9–97.8%|10/12/12<br>CI 55.2–95.3%|未安排；未安排|51|保留：跨房间重复成功，未达到删除标准|
+|`010_potted_meat_can`|10/10/12<br>CI 72.2–100.0%|不适用|未安排；不适用|22|保留：跨房间重复成功，未达到删除标准|
+|`012_strawberry`|10/11/12<br>CI 62.3–98.4%|10/10/12<br>CI 72.2–100.0%|未安排；未安排|49|保留：跨房间重复成功，未达到删除标准|
+|`014_lemon`|11/11/12<br>CI 74.1–100.0%|10/11/12<br>CI 62.3–98.4%|未安排；未安排|26|保留：跨房间重复成功，未达到删除标准|
+|`015_peach`|10/11/12<br>CI 62.3–98.4%|11/12/12<br>CI 64.6–98.5%|未安排；未安排|52|保留：跨房间重复成功，未达到删除标准|
+|`016_pear`|19/21/24<br>CI 71.1–97.3%|14/19/22<br>CI 51.2–88.2%|12/12；10/12|86|条件限制：丢失触发较多，需区别重试成功|
+|`017_orange`|21/22/24<br>CI 78.2–99.2%|不适用|12/12；不适用|40|保留：跨房间重复成功，未达到删除标准|
+|`018_plum`|11/11/12<br>CI 74.1–100.0%|9/10/12<br>CI 59.6–98.2%|未安排；未安排|53|保留：跨房间重复成功，未达到删除标准|
+|`040_large_marker`|10/10/12<br>CI 72.2–100.0%|9/9/12<br>CI 70.1–100.0%|未安排；未安排|48|保留：跨房间重复成功，未达到删除标准|
+|`056_tennis_ball`|10/11/12<br>CI 62.3–98.4%|8/8/12<br>CI 67.6–100.0%|未安排；未安排|45|保留：跨房间重复成功，未达到删除标准|
+|`057_racquetball`|10/11/12<br>CI 62.3–98.4%|8/8/12<br>CI 67.6–100.0%|未安排；未安排|51|保留：跨房间重复成功，未达到删除标准|
+|`058_golf_ball`|10/11/12<br>CI 62.3–98.4%|11/11/12<br>CI 74.1–100.0%|未安排；未安排|50|保留：跨房间重复成功，未达到删除标准|
+|`061_foam_brick`|10/11/12<br>CI 62.3–98.4%|10/11/12<br>CI 62.3–98.4%|未安排；未安排|56|保留：跨房间重复成功，未达到删除标准|
+|`062_dice`|12/12/12<br>CI 75.8–100.0%|不适用|未安排；不适用|23|保留：跨房间重复成功，未达到删除标准|
+|`073-a_lego_duplo`|7/9/12<br>CI 45.3–93.7%|9/9/12<br>CI 70.1–100.0%|未安排；未安排|34|保留：跨房间重复成功，未达到删除标准|
+|`073-b_lego_duplo`|10/12/12<br>CI 55.2–95.3%|8/11/12<br>CI 43.4–90.3%|未安排；未安排|32|保留：跨房间重复成功，未达到删除标准|
+|`073-c_lego_duplo`|11/11/12<br>CI 74.1–100.0%|8/8/12<br>CI 67.6–100.0%|未安排；未安排|23|保留：跨房间重复成功，未达到删除标准|
+|`extwin_bottle_030`|11/11/12<br>CI 74.1–100.0%|12/12/12<br>CI 75.8–100.0%|未安排；未安排|33|保留：跨房间重复成功，未达到删除标准|
+|`extwin_bottle_032`|21/21/24<br>CI 84.5–100.0%|12/15/24<br>CI 54.8–93.0%|11/11；12/12|83|保留：跨房间重复成功，未达到删除标准|
+|`extwin_lemon_001`|11/12/12<br>CI 64.6–98.5%|6/9/12<br>CI 35.4–87.9%|未安排；未安排|27|保留：跨房间重复成功，未达到删除标准|
+|`extwin_lemon_002`|9/12/12<br>CI 46.8–91.1%|9/10/12<br>CI 59.6–98.2%|未安排；未安排|35|保留：跨房间重复成功，未达到删除标准|
+|`extwin_lemon_003`|15/21/24<br>CI 50.0–86.2%|15/20/24<br>CI 53.1–88.8%|11/11；9/11|66|条件限制：丢失触发较多，需区别重试成功|
+|`extwin_rubik_cube_001`|15/21/24<br>CI 50.0–86.2%|不适用|7/11；不适用|40|保留：跨房间重复成功，未达到删除标准|
+|`extwin_rubik_cube_002`|14/22/24<br>CI 43.0–80.3%|10/15/24<br>CI 41.7–84.8%|6/11；9/12|81|保留：跨房间重复成功，未达到删除标准|
+|`extwin_shampoo_001`|8/10/12<br>CI 49.0–94.3%|9/9/12<br>CI 70.1–100.0%|未安排；未安排|32|保留：跨房间重复成功，未达到删除标准|
+|`extwin_shampoo_003`|12/19/24<br>CI 41.0–80.9%|8/15/24<br>CI 30.1–75.2%|8/12；2/6|74|条件限制：丢失触发较多，需区别重试成功|
+|`extwin_soap_001`|11/12/12<br>CI 64.6–98.5%|9/9/12<br>CI 70.1–100.0%|未安排；未安排|35|保留：跨房间重复成功，未达到删除标准|
+|`extwin_soap_002`|11/12/12<br>CI 64.6–98.5%|6/10/12<br>CI 31.3–83.2%|未安排；未安排|35|保留：跨房间重复成功，未达到删除标准|
+|`gso_3D_Dollhouse_Lamp`|10/10/12<br>CI 72.2–100.0%|10/10/12<br>CI 72.2–100.0%|未安排；未安排|49|保留：跨房间重复成功，未达到删除标准|
+|`gso_5_HTP`|11/11/12<br>CI 74.1–100.0%|11/11/12<br>CI 74.1–100.0%|未安排；未安排|29|保留：跨房间重复成功，未达到删除标准|
+|`gso_Android_Figure_Chrome`|18/22/24<br>CI 61.5–92.7%|15/18/24<br>CI 60.8–94.2%|10/12；10/12|71|条件限制：自然/定向结果存在场景差异|
+|`gso_Android_Figure_Orange`|15/24/24<br>CI 42.7–78.8%|13/20/24<br>CI 43.3–81.9%|6/11；9/11|74|条件限制：丢失触发较多，需区别重试成功|
+|`gso_Android_Figure_Panda`|7/11/12<br>CI 35.4–84.8%|6/9/12<br>CI 35.4–87.9%|未安排；未安排|25|保留：跨房间重复成功，未达到删除标准|
+|`gso_BIRD_RATTLE`|9/22/24<br>CI 23.3–61.3%|14/23/24<br>CI 40.8–77.8%|4/9；10/12|94|条件限制：外部持物成功率偏低；丢失触发较多，需区别重试成功|
+|`gso_BUNNY_RATTLE`|9/18/21<br>CI 29.0–71.0%|14/20/23<br>CI 48.1–85.5%|7/10；7/11|87|条件限制：外部持物成功率偏低；丢失触发较多，需区别重试成功|
+|`gso_Brother_Ink_Cartridge_Magenta_LC75M`|11/11/12<br>CI 74.1–100.0%|11/11/12<br>CI 74.1–100.0%|11/11；10/10|85|保留：跨房间重复成功，未达到删除标准|
+|`gso_CoQ10`|22/23/24<br>CI 79.0–99.2%|16/20/24<br>CI 58.4–91.9%|11/11；11/12|81|保留：跨房间重复成功，未达到删除标准|
+|`gso_CoQ10_BjTLbuRVt1t`|11/11/12<br>CI 74.1–100.0%|10/10/12<br>CI 72.2–100.0%|未安排；未安排|27|保留：跨房间重复成功，未达到删除标准|
+|`gso_Cole_Hardware_Mini_Honey_Dipper`|11/11/12<br>CI 74.1–100.0%|不适用|未安排；不适用|20|保留：跨房间重复成功，未达到删除标准|
+|`gso_Kong_Puppy_Teething_Rubber_Small_Pink`|22/23/24<br>CI 79.0–99.2%|16/19/24<br>CI 62.4–94.5%|12/12；8/11|99|保留：跨房间重复成功，未达到删除标准|
+|`gso_LADYBUG_BEAD`|22/24/24<br>CI 74.2–97.7%|16/21/24<br>CI 54.9–89.4%|11/11；12/12|93|保留：跨房间重复成功，未达到删除标准|
+|`gso_Nintendo_Mario_Action_Figure`|19/23/24<br>CI 62.9–93.0%|15/20/24<br>CI 53.1–88.8%|7/12；9/12|96|保留：跨房间重复成功，未达到删除标准|
+|`gso_Nintendo_Yoshi_Action_Figure`|16/19/21<br>CI 62.4–94.5%|14/19/23<br>CI 51.2–88.2%|9/12；10/12|98|保留：跨房间重复成功，未达到删除标准|
+|`gso_Perricone_MD_Face_Finishing_Moisturizer`|9/19/24<br>CI 27.3–68.3%|6/21/24<br>CI 13.8–50.0%|5/11；5/11|100|条件限制：外部、筐内持物成功率偏低；丢失触发较多，需区别重试成功|
+|`gso_Perricone_MD_No_Foundation_Serum`|12/12/12<br>CI 75.8–100.0%|9/11/12<br>CI 52.3–94.9%|未安排；未安排|58|保留：跨房间重复成功，未达到删除标准|
+|`gso_Perricone_MD_No_Lipstick_Lipstick`|10/10/12<br>CI 72.2–100.0%|7/8/12<br>CI 52.9–97.8%|未安排；未安排|43|保留：跨房间重复成功，未达到删除标准|
+|`gso_Perricone_MD_No_Mascara_Mascara`|10/11/12<br>CI 62.3–98.4%|10/11/12<br>CI 62.3–98.4%|未安排；未安排|56|保留：跨房间重复成功，未达到删除标准|
+|`gso_Perricone_MD_Vitamin_C_Ester_Serum`|10/10/12<br>CI 72.2–100.0%|9/9/12<br>CI 70.1–100.0%|未安排；未安排|41|保留：跨房间重复成功，未达到删除标准|
+|`gso_SNAIL_MEASURING_TAPE`|19/22/24<br>CI 66.7–95.3%|16/21/24<br>CI 54.9–89.4%|10/12；10/10|88|保留：跨房间重复成功，未达到删除标准|
+|`gso_Schleich_African_Black_Rhino`|11/11/12<br>CI 74.1–100.0%|10/10/12<br>CI 72.2–100.0%|未安排；未安排|41|保留：跨房间重复成功，未达到删除标准|
+|`gso_Schleich_Bald_Eagle`|15/24/24<br>CI 42.7–78.8%|16/22/24<br>CI 51.8–86.8%|9/11；6/12|99|条件限制：丢失触发较多，需区别重试成功|
+|`gso_Schleich_Hereford_Bull`|8/11/12<br>CI 43.4–90.3%|10/11/12<br>CI 62.3–98.4%|未安排；未安排|55|保留：跨房间重复成功，未达到删除标准|
+|`gso_Schleich_Lion_Action_Figure`|12/12/12<br>CI 75.8–100.0%|11/12/12<br>CI 64.6–98.5%|未安排；未安排|62|保留：跨房间重复成功，未达到删除标准|
+|`gso_Thomas_Friends_Woodan_Railway_Henry`|9/11/12<br>CI 52.3–94.9%|11/11/12<br>CI 74.1–100.0%|未安排；未安排|33|保留：跨房间重复成功，未达到删除标准|
+|`gso_Thomas_Friends_Wooden_Railway_Porter_5JzRhMm3a9o`|11/11/12<br>CI 74.1–100.0%|6/8/12<br>CI 40.9–92.9%|未安排；未安排|30|保留：跨房间重复成功，未达到删除标准|
+|`gso_Toysmith_Windem_Up_Flippin_Animals_Dog`|20/22/24<br>CI 72.2–97.5%|13/17/24<br>CI 52.7–90.4%|11/12；11/11|83|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_ChickenDrumstick001`|11/11/12<br>CI 74.1–100.0%|7/10/12<br>CI 39.7–89.2%|未安排；未安排|24|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_ChickenDrumstick002`|4/17/24<br>CI 9.6–47.3%|2/12/24<br>CI 4.7–44.8%|2/11；1/12|55|条件限制：外部、筐内持物成功率偏低；筐内前期受限；丢失触发较多，需区别重试成功|
+|`lightwheel_ChickenDrumstick005`|9/9/12<br>CI 70.1–100.0%|10/12/12<br>CI 55.2–95.3%|未安排；未安排|24|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_ChickenDrumstick007`|23/23/24<br>CI 85.7–100.0%|15/21/24<br>CI 50.0–86.2%|11/12；12/12|69|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_ChickenDrumstick009`|12/12/12<br>CI 75.8–100.0%|11/11/12<br>CI 74.1–100.0%|未安排；未安排|25|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_ChickenDrumstick010`|17/19/24<br>CI 68.6–97.1%|不适用|11/12；不适用|32|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_ChickenDrumstick011`|11/12/12<br>CI 64.6–98.5%|10/12/12<br>CI 55.2–95.3%|未安排；未安排|28|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_ChickenDrumstick012`|9/12/12<br>CI 46.8–91.1%|9/12/12<br>CI 46.8–91.1%|未安排；未安排|27|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_ChickenDrumstick013`|17/22/24<br>CI 56.6–89.9%|17/22/24<br>CI 56.6–89.9%|12/12；9/12|73|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_ChickenDrumstick014`|11/11/12<br>CI 74.1–100.0%|9/10/12<br>CI 59.6–98.2%|未安排；未安排|27|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_CookieDoughBall001`|11/12/12<br>CI 64.6–98.5%|7/9/12<br>CI 45.3–93.7%|未安排；未安排|24|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_CookieDoughBall002`|9/11/12<br>CI 52.3–94.9%|11/12/12<br>CI 64.6–98.5%|未安排；未安排|27|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_CookieDoughBall003`|19/22/24<br>CI 66.7–95.3%|15/20/24<br>CI 53.1–88.8%|12/12；10/12|69|条件限制：丢失触发较多，需区别重试成功|
+|`lightwheel_CookieDoughBall004`|6/10/12<br>CI 31.3–83.2%|7/9/12<br>CI 45.3–93.7%|未安排；未安排|21|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_CookieDoughBall005`|8/10/12<br>CI 49.0–94.3%|9/10/12<br>CI 59.6–98.2%|未安排；未安排|24|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_CookieDoughBall006`|11/11/12<br>CI 74.1–100.0%|10/12/12<br>CI 55.2–95.3%|未安排；未安排|27|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_CookieDoughBall007`|16/19/24<br>CI 62.4–94.5%|16/20/24<br>CI 58.4–91.9%|10/12；12/12|63|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_CookieDoughBall008`|14/23/24<br>CI 40.8–77.8%|10/14/24<br>CI 45.4–88.3%|9/12；9/12|63|条件限制：丢失触发较多，需区别重试成功|
+|`lightwheel_CookieDoughBall009`|18/21/24<br>CI 65.4–95.0%|17/20/24<br>CI 64.0–94.8%|11/12；8/11|68|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_CookieDoughBall010`|18/20/24<br>CI 69.9–97.2%|13/18/24<br>CI 49.1–87.5%|9/11；3/10|65|条件限制：部分变体支撑受限；丢失触发较多，需区别重试成功|
+|`lightwheel_CookieDoughBall011`|8/10/12<br>CI 49.0–94.3%|7/9/12<br>CI 45.3–93.7%|未安排；未安排|20|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_CookieDoughBall012`|20/21/24<br>CI 77.3–99.2%|9/19/24<br>CI 27.3–68.3%|6/8；5/12|61|条件限制：部分变体支撑受限；筐内持物成功率偏低；丢失触发较多，需区别重试成功；任务表现差异|
+|`lightwheel_CreamCheeseStick001`|11/11/12<br>CI 74.1–100.0%|不适用|未安排；不适用|23|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_HotdogBun001`|10/11/12<br>CI 62.3–98.4%|9/12/12<br>CI 46.8–91.1%|未安排；未安排|26|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_HotdogBun002`|18/22/24<br>CI 61.5–92.7%|11/21/24<br>CI 32.4–71.7%|5/12；7/10|67|条件限制：丢失触发较多，需区别重试成功|
+|`lightwheel_HotdogBun003`|22/23/24<br>CI 79.0–99.2%|17/22/24<br>CI 56.6–89.9%|11/12；8/11|72|条件限制：丢失触发较多，需区别重试成功|
+|`lightwheel_HotdogBun004`|10/10/12<br>CI 72.2–100.0%|10/11/12<br>CI 62.3–98.4%|未安排；未安排|25|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_HotdogBun005`|17/20/24<br>CI 64.0–94.8%|20/20/24<br>CI 83.9–100.0%|12/12；12/12|65|条件限制：丢失触发较多，需区别重试成功|
+|`lightwheel_HotdogBun006`|8/9/12<br>CI 56.5–98.0%|9/12/12<br>CI 46.8–91.1%|未安排；未安排|25|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_HotdogBun007`|10/11/12<br>CI 62.3–98.4%|7/11/12<br>CI 35.4–84.8%|未安排；未安排|24|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_HotdogBun008`|21/21/24<br>CI 84.5–100.0%|不适用|9/11；不适用|36|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_HotdogBun009`|14/22/24<br>CI 43.0–80.3%|17/21/24<br>CI 60.0–92.3%|10/11；7/10|68|条件限制：丢失触发较多，需区别重试成功|
+|`lightwheel_HotdogBun010`|9/22/24<br>CI 23.3–61.3%|不适用|3/12；不适用|37|条件限制：外部持物成功率偏低；丢失触发较多，需区别重试成功|
+|`lightwheel_HotdogBun011`|10/12/12<br>CI 55.2–95.3%|8/10/12<br>CI 49.0–94.3%|未安排；未安排|24|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_HotdogBun012`|18/21/24<br>CI 65.4–95.0%|16/23/24<br>CI 49.1–84.4%|10/12；8/12|70|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_IceCube001`|22/24/24<br>CI 74.2–97.7%|10/16/24<br>CI 38.6–81.5%|12/12；11/12|88|条件限制：丢失触发较多，需区别重试成功|
+|`lightwheel_LemonWedge002`|18/20/24<br>CI 69.9–97.2%|不适用|10/11；不适用|33|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_LemonWedge007`|7/22/24<br>CI 16.4–52.7%|不适用|6/9；不适用|31|条件限制：外部持物成功率偏低；丢失触发较多，需区别重试成功|
+|`lightwheel_LemonWedge009`|16/17/24<br>CI 73.0–99.0%|12/17/24<br>CI 46.9–86.7%|9/10；10/12|69|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_LemonWedge011`|16/20/24<br>CI 58.4–91.9%|不适用|10/10；不适用|33|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_LemonWedge012`|8/20/24<br>CI 21.9–61.3%|不适用|5/12；不适用|35|条件限制：外部持物成功率偏低；丢失触发较多，需区别重试成功|
+|`lightwheel_Marshmallow001`|11/11/12<br>CI 74.1–100.0%|7/9/12<br>CI 45.3–93.7%|未安排；未安排|23|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_Marshmallow002`|20/22/24<br>CI 72.2–97.5%|10/18/24<br>CI 33.7–75.4%|10/11；9/12|66|条件限制：丢失触发较多，需区别重试成功；任务表现差异|
+|`lightwheel_Marshmallow003`|18/21/24<br>CI 65.4–95.0%|16/20/24<br>CI 58.4–91.9%|11/12；8/10|68|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_Marshmallow004`|16/20/24<br>CI 58.4–91.9%|11/17/24<br>CI 41.3–82.7%|12/12；9/12|64|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_Marshmallow005`|20/21/24<br>CI 77.3–99.2%|15/20/24<br>CI 53.1–88.8%|11/12；9/12|72|条件限制：自然/定向结果存在场景差异|
+|`lightwheel_Marshmallow006`|20/23/24<br>CI 67.9–95.5%|12/19/24<br>CI 41.0–80.9%|9/12；7/7|65|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_Mustard001`|10/10/12<br>CI 72.2–100.0%|10/11/12<br>CI 62.3–98.4%|未安排；未安排|22|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_Mustard002`|10/12/12<br>CI 55.2–95.3%|9/11/12<br>CI 52.3–94.9%|未安排；未安排|25|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_Mustard003`|9/10/12<br>CI 59.6–98.2%|11/11/12<br>CI 74.1–100.0%|未安排；未安排|23|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_Mustard004`|10/11/12<br>CI 62.3–98.4%|7/8/12<br>CI 52.9–97.8%|未安排；未安排|22|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_Mustard005`|12/12/12<br>CI 75.8–100.0%|11/11/12<br>CI 74.1–100.0%|未安排；未安排|27|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_Mustard006`|10/10/12<br>CI 72.2–100.0%|9/10/12<br>CI 59.6–98.2%|未安排；未安排|22|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_Mustard007`|9/10/12<br>CI 59.6–98.2%|8/9/12<br>CI 56.5–98.0%|未安排；未安排|21|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_Mustard008`|10/11/12<br>CI 62.3–98.4%|4/6/12<br>CI 30.0–90.3%|未安排；未安排|20|条件限制：筐内前期受限|
+|`lightwheel_Mustard009`|15/16/24<br>CI 71.7–98.9%|不适用|12/12；不适用|28|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_Mustard011`|10/10/12<br>CI 72.2–100.0%|6/8/12<br>CI 40.9–92.9%|未安排；未安排|22|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_PepperShaker002`|12/12/12<br>CI 75.8–100.0%|9/10/12<br>CI 59.6–98.2%|未安排；未安排|24|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_PepperShaker003`|10/10/12<br>CI 72.2–100.0%|8/11/12<br>CI 43.4–90.3%|未安排；未安排|22|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_PepperShaker004`|9/9/12<br>CI 70.1–100.0%|7/9/12<br>CI 45.3–93.7%|未安排；未安排|23|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_PepperShaker005`|7/8/12<br>CI 52.9–97.8%|10/11/12<br>CI 62.3–98.4%|未安排；未安排|21|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_PepperShaker010`|12/12/12<br>CI 75.8–100.0%|7/9/12<br>CI 45.3–93.7%|未安排；未安排|22|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_PepperShaker011`|10/10/12<br>CI 72.2–100.0%|10/12/12<br>CI 55.2–95.3%|未安排；未安排|27|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_PepperShaker012`|11/11/12<br>CI 74.1–100.0%|7/9/12<br>CI 45.3–93.7%|未安排；未安排|24|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_SM_P_Flavour_03_Cover`|12/12/12<br>CI 75.8–100.0%|8/8/12<br>CI 67.6–100.0%|未安排；未安排|39|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_SM_P_Flavour_04`|17/21/23<br>CI 60.0–92.3%|18/21/24<br>CI 65.4–95.0%|12/12；10/10|94|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_SaltShaker002`|9/11/12<br>CI 52.3–94.9%|7/10/12<br>CI 39.7–89.2%|未安排；未安排|25|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_SaltShaker003`|23/23/24<br>CI 85.7–100.0%|17/19/24<br>CI 68.6–97.1%|11/11；11/11|68|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_SaltShaker004`|10/11/12<br>CI 62.3–98.4%|10/11/12<br>CI 62.3–98.4%|未安排；未安排|25|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_SaltShaker005`|10/10/12<br>CI 72.2–100.0%|10/12/12<br>CI 55.2–95.3%|未安排；未安排|30|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_SaltShaker010`|9/10/12<br>CI 59.6–98.2%|8/10/12<br>CI 49.0–94.3%|未安排；未安排|24|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_SaltShaker011`|11/12/12<br>CI 64.6–98.5%|8/9/12<br>CI 56.5–98.0%|未安排；未安排|22|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_SaltShaker012`|8/8/12<br>CI 67.6–100.0%|8/10/12<br>CI 49.0–94.3%|未安排；未安排|21|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_Shrimp008`|5/5/24<br>CI 56.6–100.0%|16/16/23<br>CI 80.6–100.0%|6/7；10/10|55|条件限制：部分变体支撑受限；外部前期受限；该任务持物样本不足|
+|`lightwheel_Shrimp012`|21/22/24<br>CI 78.2–99.2%|不适用|10/11；不适用|35|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_SugarCube005`|23/23/24<br>CI 85.7–100.0%|不适用|11/11；不适用|40|保留：跨房间重复成功，未达到删除标准|
+|`lightwheel_SugarCube006`|0/0/24（未执行抬起）|不适用|未安排；不适用|0|证据不足：准备条件受限，无持物样本|
+|`lightwheel_TurkeySlice004`|0/19/24<br>CI 0.0–16.8%|0/11/23<br>CI 0.0–25.9%|0/10；0/12|83|建议筛除：双任务复核与宽松组均无成功，物体未有效带起|
 
-以每次LIFT_OBJECT入口的物体高度为参照，按两次尝试中的最大抬升分组；这是描述运动的统计，不替代最终验收。外部126两次只升约0.3/0.1mm；外部84曾升166.9mm，回落后重试仅升29.7mm。筐内5第一次只升1.35mm，第二次升95.11mm后回落；筐内58两次分别升71.68/46.70mm后回落。对应视频包含闭合、首次抬起、恢复、第二次抓取及最终掉落。
+</details>
 
-控制与受力记录还显示一个具体问题：闭合阶段达到双侧接触后会保持开度，并做横向卸力反馈；进入抬起后改为继续向全闭合目标收拢，不再延续这套接触平衡反馈。发布开度经过限速，例中首帧向闭合方向变化0.016rad，并非一步跳到全闭合。筐内5首次闭合末双侧约2.62/3.19N，进入抬起后的前10帧峰值升至14.85/14.22N，随后夹爪接近全闭合，物体最高只升1.35mm。筐内58同一阶段切换附近从5.75/4.20N升至22.96/23.58N。
+[完整建议与每任务依据](../datasets/pick/analysis/all137_20261107/source_classifications.json) · [逐资产请求/抬起/失败原因CSV](../datasets/pick/analysis/all137_20261107/asset_inventory.csv) · [逐资产全部证据组与区间](../datasets/pick/analysis/all137_20261107/asset_review.json)。当前工作区仅将火鸡肉片004排除出外部与筐内目标采样，保留其干扰物用途和已有记录回放。远程采集部署和控制器未修改。
 
-这说明闭合验收时的平衡接触没有被原样保持到抬起阶段，继续收拢及缺少接触卸力是明确的控制差异，可能促成挤移、接触位置变化或滑脱；目前没有对照实验能把51个案例全部归因于这一项，也不能只凭力峰值判为摩擦不足。
+## 对应视频
 
-**筐内156没有足够证据称为真实脱落。** 最后一次尝试终止时物体仍净升41.67mm，而且仍处于该次最高点，双侧接触力约22.17/20.95N。此时触发的是15mm相对位置漂移条件；记录在终止点结束，不能断言后续必定掉落。它属于持物判据可能提前终止的案例，不能与已经回落的50个混为一谈。
+### 源资产的实际持物表现与视频
 
-## 前伸：规划受限与执行不到位分别统计
+以下8段来自本轮全资产实验的原始状态记录，包含闭合、相关抬起尝试及其间恢复；按原时间播放，画面顶部保留源帧与阶段。它们是具体案例，用于说明运动与接触，不能替代完整统计或独立复核。视频恢复控制前状态；运动与受力统计使用对应控制步后的状态，以该次抬起首个控制前位置为基准。每段均核对原始记录哈希、逐帧状态还原、视频与原始状态表的一致性及完整视频解码。[视频与来源校验](../datasets/pick/analysis/all137_video_20261107/video_validation.json)。
 
-|前伸终止原因|外部|筐内|
-|---|---:|---:|
-|搜索未找到同时满足双侧支撑、可达性及间隙的深度|8|22|
-|有候选，但伸入同时不足3cm和物体轴向尺度25%|2|14|
-|候选生成后，发布前轨迹可达性检查未通过|3|0|
-|已执行，未连续满足到位条件而超时|3|0|
-|执行期间发生异常非足部环境接触|1|0|
+**筐内 seed 20001：火鸡肉片004（`lightwheel_TurkeySlice004`）**
 
-前两行发生在实际前伸之前。后面的3个轨迹检查拒绝也没有执行前伸；超时和异常接触才是执行阶段的问题。
+第1次EE最高净升18.7mm、物体最高净升5.0mm；第2次EE最高净升17.7mm、物体最高净升5.3mm；最终未通过严格验收。视频22.08秒，对应源记录13.62–35.70秒。
 
-### 筐内：几何限制占主体，但存在过于保守的碰撞排除
+<video controls preload="metadata" width="100%" poster="../datasets/pick/analysis/all137_video_20261107/basket/basket_20001_poster.jpg" src="../datasets/pick/analysis/all137_video_20261107/basket/basket_20001.mp4"></video>
 
-对全部36个前伸失败恢复其记录状态，进行约束拆分复算。恢复帧与保存的前伸起点位置差最大0.252mm；使用原物体、干扰物、机身和场景几何，保留原来的65姿态×50深度搜索。结果为：
+[打开视频](../datasets/pick/analysis/all137_video_20261107/basket/basket_20001.mp4)
 
-|离线检查结果|数量|能说明什么|
-|---|---:|---|
-|保留环境几何、移除机械臂可达性检查，仍不足；再移除背筐及机身组件几何后可解|29|背筐/机身几何检查是主要阻塞|
-|移除背筐/机身组件仍不足，移除其余环境几何后可解|6|还受到场景或其他物体的几何限制|
-|保留全部环境，仅移除机械臂可达性检查就可解|1|筐内170受到机械臂路径求解约束|
+**筐内 seed 20854：鸡腿002（`lightwheel_ChickenDrumstick002`）**
 
-进一步按背筐部件拆分，28个案例仅保留侧壁时仍无法达到所需深度；单独保留筐底或机身组件时，36个都存在足够深的几何方案。部件单独检查的可解结果不代表组合环境一定可解。
+第1次EE最高净升57.2mm、物体最高净升46.6mm；第2次EE最高净升18.0mm、物体最高净升10.9mm；最终未通过严格验收。视频17.20秒，对应源记录4.64–21.84秒。
 
-**其中至少5个案例，不能认定为实际无空间抓取。** 筐内12、19、137、147、176在停用移动爪保守包络后找到完整可达候选；再用实际夹爪各碰撞体凸包，对整条对准/前伸路径及闭合扫掠共135个位姿进行独立检查，均避开膨胀6mm的背筐碰撞体，其余环境间隙检查也通过。这说明这些方案是被在线包络过于保守地排除了。
+<video controls preload="metadata" width="100%" poster="../datasets/pick/analysis/all137_video_20261107/basket/basket_20854_poster.jpg" src="../datasets/pick/analysis/all137_video_20261107/basket/basket_20854.mp4"></video>
 
-|筐内seed|独立复核通过候选的倾角|物体伸入深度|该候选最低要求|
-|---|---:|---:|---:|
-|12|15°|13.07mm|11.44mm|
-|19|15°|25.33mm|9.26mm|
-|137|15°|19.82mm|11.52mm|
-|147|15°|19.96mm|14.33mm|
-|176|10°|20.65mm|11.39mm|
+[打开视频](../datasets/pick/analysis/all137_video_20261107/basket/basket_20854.mp4)
 
-这5个是离线候选通过，不计为物理抓取成功。相同复核中，135的替代候选与移动爪碰撞体发生间隙冲突；170的候选既未通过完整可达性检查，也有碰撞体间隙冲突，不能用它们证明存在可执行路线。其余案例仅确认当前搜索受几何约束，未证明连续空间内绝对无解。
+**筐内 seed 21045：鸡腿009（`lightwheel_ChickenDrumstick009`）**
 
-筐内19在线只选到伸入3.08mm的候选，低于7.46mm要求，因此没有执行前伸；上表替代候选的倾角不同，物体轴向投影尺度随之改变，最低深度按各自姿态计算。对应视频展示的是实际停止的位置，不是离线候选的执行录像。
+第1次EE最高净升112.2mm、物体最高净升109.3mm；最终严格成功。视频14.16秒，对应源记录11.98–26.12秒。
 
-### 外部：10个深度规划终止、3个发布检查终止、4个执行终止
+<video controls preload="metadata" width="100%" poster="../datasets/pick/analysis/all137_video_20261107/basket/basket_21045_poster.jpg" src="../datasets/pick/analysis/all137_video_20261107/basket/basket_21045.mp4"></video>
 
-对10个未选到足够深度的案例拆分约束：7个（26、31、36、58、88、103、156）在移除可达性检查后仍无足够深度，移除环境几何后可解；只保留房间几何时也不可解，说明静态场景/支撑面限制已足以阻塞当前候选。其余3个（17、25、46）保留环境几何、只移除可达性检查即有解，属于当前机械臂路径求解没有给出可用方案，不能直接认定为目标靠障碍太近。
+[打开视频](../datasets/pick/analysis/all137_video_20261107/basket/basket_21045.mp4)
 
-外部31最多进入6.36mm，最低要求13.12mm，因此未执行前伸。外部17没有通过全部检查的候选。视频分别展示这两种停止位置。
+**筐内 seed 20045：墨盒（`gso_Brother_Ink_Cartridge_Magenta_LC75M`）**
 
-外部72、149、169生成候选后，在发布完整路径时被拒绝。72的前伸第0点出现386.8mm位置求解残差；149在第253点出现姿态残差不达标；169在对准第287点姿态残差刚超过阈值。它们的规划诊断中关节最小余量均为0.001rad。这里能确认的是求解/检查未给出可发布路径，不能据此断言物理无解，也不是实际前伸途中撞停。
+第1次EE最高净升111.8mm、物体最高净升111.7mm；最终严格成功。视频14.16秒，对应源记录9.44–23.58秒。
 
-外部27、146、192实际执行了前伸，但到位条件没有连续满足。146结束时EE位置误差7.59mm，超过4mm；192实际高度误差2.18mm，超过低处高度反馈的1.5mm要求；27位置误差8.39mm、高度误差3.87mm。低处反馈均已启用。外部76在执行期间因异常非足部环境接触终止。
+<video controls preload="metadata" width="100%" poster="../datasets/pick/analysis/all137_video_20261107/basket/basket_20045_poster.jpg" src="../datasets/pick/analysis/all137_video_20261107/basket/basket_20045.mp4"></video>
 
-## 其他阶段
+[打开视频](../datasets/pick/analysis/all137_video_20261107/basket/basket_20045.mp4)
 
-外部9个初始化失败中，6个已经生成并物理放置场景，但最终15帧物体稳定窗口未通过；其中93还未通过机器狗25帧稳定要求。这6个最终检查均满足“所有物体得到支撑”和“仍在原支撑物上”，不能描述为物体掉下支撑面。另3个（67、98、125）在GPU位置采样阶段没有生成有效初始场景。canonical没有保存这6个的初始化逐帧状态，无法从本轮记录补出该过程视频；采样未生成场景的3个没有对应物理运动。
+**外部 seed 22020：火鸡肉片004（`lightwheel_TurkeySlice004`）**
 
-5个预抓取失败（外部1、22、49、54，筐内68）均未搜索到通过检查的预抓取路径，不能仅据此认定环境确实无解。3个闭合超时（外部61、127，筐内22）没有连续满足双侧接触与稳定条件。4个掉落恢复失败（外部82、112、150，筐内114）未找到可达且有足够间隙的退开路径。
+第1次EE最高净升18.9mm、物体最高净升3.0mm；第2次EE最高净升7.6mm、物体最高净升0.4mm；最终未通过严格验收。视频32.92秒，对应源记录33.84–66.76秒。
 
-此外，筐内121首次实际抬起后掉落，第二次闭合完成，但抬起发布检查在第315个采样点拒绝了轨迹；本次没有执行第二次抬起。该例按最终失败阶段计入抬起规划，区别于前述51个持物丢失判定案例。
+<video controls preload="metadata" width="100%" poster="../datasets/pick/analysis/all137_video_20261107/external/external_22020_poster.jpg" src="../datasets/pick/analysis/all137_video_20261107/external/external_22020.mp4"></video>
 
-## 典型过程视频
+[打开视频](../datasets/pick/analysis/all137_video_20261107/external/external_22020.mp4)
 
-视频均从本轮canonical保存的实际物理状态补图，不推进物理。六视角标注seed、原控制帧号、阶段及仿真时间，每4控制帧取样，以12.5fps按原速度播放。视频时间从所列控制帧起算；短片中未出现前伸动作的案例，实际记录就是在发布前停止，不用静止片段暗示执行过前伸。
+**外部 seed 22950：鸡腿002（`lightwheel_ChickenDrumstick002`）**
 
-### 外部126：双侧接触后，物体两次都基本没有被带起
+第1次EE最高净升15.2mm、物体最高净升2.8mm；第2次EE最高净升46.2mm、物体最高净升29.7mm；最终未通过严格验收。视频44.44秒，对应源记录32.82–77.26秒。
 
-**物体：火鸡肉片**（资产编号：`lightwheel_TurkeySlice004`）。
+<video controls preload="metadata" width="100%" poster="../datasets/pick/analysis/all137_video_20261107/external/external_22950_poster.jpg" src="../datasets/pick/analysis/all137_video_20261107/external/external_22950.mp4"></video>
 
-两次物体最高抬升约0.3mm、0.1mm，随后失去夹持。
+[打开视频](../datasets/pick/analysis/all137_video_20261107/external/external_22950.mp4)
 
-原控制帧 1513–4539，片长 60.56秒。
+**外部 seed 23020：鸡腿009（`lightwheel_ChickenDrumstick009`）**
 
-阶段定位：1.00s GRASP_OBJECT；21.08s LIFT_OBJECT；23.54s RECOVER_DROPPED_OBJECT；33.88s APPROACH_OBJECT；34.56s MOVE_TO_GRASP；35.44s AXIAL_INSERT；51.14s GRASP_OBJECT；57.82s LIFT_OBJECT。
+第1次EE最高净升279.6mm、物体最高净升278.5mm；最终严格成功。视频17.52秒，对应源记录29.52–47.04秒。
 
-<video controls preload="metadata" width="100%" poster="../artifacts/pick_current_400_20261106T152912/videos/external_126/poster.jpg" src="../artifacts/pick_current_400_20261106T152912/videos/external_126/external_126_six.mp4"></video>
+<video controls preload="metadata" width="100%" poster="../datasets/pick/analysis/all137_video_20261107/external/external_23020_poster.jpg" src="../datasets/pick/analysis/all137_video_20261107/external/external_23020.mp4"></video>
 
-[打开视频](../artifacts/pick_current_400_20261106T152912/videos/external_126/external_126_six.mp4)
+[打开视频](../datasets/pick/analysis/all137_video_20261107/external/external_23020.mp4)
 
-### 外部84：先带起，随后脱落
+**外部 seed 22004：墨盒（`gso_Brother_Ink_Cartridge_Magenta_LC75M`）**
 
-**物体：热狗面包**（资产编号：`lightwheel_HotdogBun007`）。
+第1次EE最高净升268.2mm、物体最高净升267.4mm；最终严格成功。视频15.56秒，对应源记录28.78–44.32秒。
 
-第一次最高抬升166.9mm后脱落；重试最高抬升29.7mm后再次脱落。
+<video controls preload="metadata" width="100%" poster="../datasets/pick/analysis/all137_video_20261107/external/external_22004_poster.jpg" src="../datasets/pick/analysis/all137_video_20261107/external/external_22004.mp4"></video>
 
-原控制帧 1388–3093，片长 34.16秒。
+[打开视频](../datasets/pick/analysis/all137_video_20261107/external/external_22004.mp4)
 
-阶段定位：1.00s GRASP_OBJECT；2.94s LIFT_OBJECT；10.28s RECOVER_DROPPED_OBJECT；12.52s APPROACH_OBJECT；13.20s MOVE_TO_GRASP；14.12s AXIAL_INSERT；27.90s GRASP_OBJECT；29.98s LIFT_OBJECT。
+### 宽松摆放下的持物失败片段
 
-<video controls preload="metadata" width="100%" poster="../artifacts/pick_current_400_20261106T152912/videos/external_84/poster.jpg" src="../artifacts/pick_current_400_20261106T152912/videos/external_84/external_84_six.mp4"></video>
+以下4段来自首批宽松摆放对照：均无额外干扰物，且通过初始化后的实际几何审计。案例用于展示运动过程，不改变384个对照请求的统计分母。视频按原时间播放；恢复控制前状态，运动和受力取对应控制步后的记录。[完整视频与来源校验](../datasets/pick/analysis/all137_video_20261107/wide_video_validation.json)。
 
-[打开视频](../artifacts/pick_current_400_20261106T152912/videos/external_84/external_84_six.mp4)
+**筐内 seed 50022：火鸡肉片004（`lightwheel_TurkeySlice004`）**
 
-### 筐内5：第二次已抬升约95mm，随后脱落
+实际碰撞包络到筐壁的最小水平间隙49.2mm；两次抬起期间该水平余量最小值分别为52.7mm、64.2mm（按筐底边界计算），无额外干扰物。片段包含两次抬起尝试及其间恢复，两次均触发持物丢失，最终未通过严格验收。视频21.36秒，对应源记录8.74–30.08秒。
 
-**物体：瓢虫串珠**（资产编号：`gso_LADYBUG_BEAD`）。
+<video controls preload="metadata" width="100%" poster="../datasets/pick/analysis/all137_video_20261107/wide_basket/wide_basket_50022_poster.jpg" src="../datasets/pick/analysis/all137_video_20261107/wide_basket/wide_basket_50022.mp4"></video>
 
-首次抬升最高1.35mm；第二次最高95.11mm，最终回到支撑面附近。
+[打开视频](../datasets/pick/analysis/all137_video_20261107/wide_basket/wide_basket_50022.mp4)
 
-原控制帧 451–1555，片长 22.16秒。
+**筐内 seed 50085：鸡腿002（`lightwheel_ChickenDrumstick002`）**
 
-阶段定位：1.00s GRASP_OBJECT；3.16s LIFT_OBJECT；5.46s RECOVER_DROPPED_OBJECT；7.26s MOVE_TO_GRASP；9.52s AXIAL_INSERT；13.78s GRASP_OBJECT；15.16s LIFT_OBJECT。
+实际碰撞包络到筐壁的最小水平间隙59.1mm；两次抬起期间该水平余量最小值分别为60.1mm、69.6mm（按筐底边界计算），无额外干扰物。片段包含两次抬起尝试及其间恢复，两次均触发持物丢失，最终未通过严格验收。视频17.88秒，对应源记录10.24–28.10秒。
 
-<video controls preload="metadata" width="100%" poster="../artifacts/pick_current_400_20261106T152912/videos/basket_5/poster.jpg" src="../artifacts/pick_current_400_20261106T152912/videos/basket_5/basket_5_six.mp4"></video>
+<video controls preload="metadata" width="100%" poster="../datasets/pick/analysis/all137_video_20261107/wide_basket/wide_basket_50085_poster.jpg" src="../datasets/pick/analysis/all137_video_20261107/wide_basket/wide_basket_50085.mp4"></video>
 
-[打开视频](../artifacts/pick_current_400_20261106T152912/videos/basket_5/basket_5_six.mp4)
+[打开视频](../datasets/pick/analysis/all137_video_20261107/wide_basket/wide_basket_50085.mp4)
 
-### 筐内156：物体仍在上升，但相对位置漂移触发终止
+**外部 seed 50683：火鸡肉片004（`lightwheel_TurkeySlice004`）**
 
-**物体：棉花糖**（资产编号：`lightwheel_Marshmallow003`）。
+目标处于地面，实际250mm平缓支撑区域检查通过，无额外干扰物。片段包含两次抬起尝试及其间恢复，两次均触发持物丢失，最终未通过严格验收。视频37.16秒，对应源记录27.12–64.28秒。
 
-最后一次净升41.67mm，终止时仍有双侧接触，不能仅据失败标签认定已脱落。
+<video controls preload="metadata" width="100%" poster="../datasets/pick/analysis/all137_video_20261107/wide_external/wide_external_50683_poster.jpg" src="../datasets/pick/analysis/all137_video_20261107/wide_external/wide_external_50683.mp4"></video>
 
-原控制帧 360–1450，片长 21.84秒。
+[打开视频](../datasets/pick/analysis/all137_video_20261107/wide_external/wide_external_50683.mp4)
 
-阶段定位：1.00s GRASP_OBJECT；2.60s LIFT_OBJECT；7.70s RECOVER_DROPPED_OBJECT；9.34s MOVE_TO_GRASP；10.20s AXIAL_INSERT；15.06s GRASP_OBJECT；17.22s LIFT_OBJECT。
+**外部 seed 50604：鸡腿002（`lightwheel_ChickenDrumstick002`）**
 
-<video controls preload="metadata" width="100%" poster="../artifacts/pick_current_400_20261106T152912/videos/basket_156/poster.jpg" src="../artifacts/pick_current_400_20261106T152912/videos/basket_156/basket_156_six.mp4"></video>
+目标处于地面，实际250mm平缓支撑区域检查通过，无额外干扰物。片段包含两次抬起尝试及其间恢复，两次均触发持物丢失，最终未通过严格验收。视频42.40秒，对应源记录33.00–75.40秒。
 
-[打开视频](../artifacts/pick_current_400_20261106T152912/videos/basket_156/basket_156_six.mp4)
+<video controls preload="metadata" width="100%" poster="../datasets/pick/analysis/all137_video_20261107/wide_external/wide_external_50604_poster.jpg" src="../datasets/pick/analysis/all137_video_20261107/wide_external/wide_external_50604.mp4"></video>
 
-### 筐内58：两次抬起均中途掉落
+[打开视频](../datasets/pick/analysis/all137_video_20261107/wide_external/wide_external_50604.mp4)
 
-**物体：金枪鱼罐头**（资产编号：`007_tuna_fish_can`）。
+## 数据依据
 
-两次最高抬升71.68mm、46.70mm，均未保持夹持。
-
-原控制帧 301–1303，片长 20.08秒。
-
-阶段定位：1.00s GRASP_OBJECT；1.90s LIFT_OBJECT；7.88s RECOVER_DROPPED_OBJECT；9.62s MOVE_TO_GRASP；10.76s AXIAL_INSERT；15.36s GRASP_OBJECT；16.26s LIFT_OBJECT。
-
-<video controls preload="metadata" width="100%" poster="../artifacts/pick_current_400_20261106T152912/videos/basket_58/poster.jpg" src="../artifacts/pick_current_400_20261106T152912/videos/basket_58/basket_58_six.mp4"></video>
-
-[打开视频](../artifacts/pick_current_400_20261106T152912/videos/basket_58/basket_58_six.mp4)
-
-### 筐内17：前伸候选未通过几何检查
-
-**物体：虾**（资产编号：`lightwheel_Shrimp008`）。
-
-实际停止在前伸发布前；离线去除机械臂可达性约束仍无足够深度，移除背筐/机身几何后有解。
-
-原控制帧 101–196，片长 1.92秒。
-
-阶段定位：1.50s AXIAL_INSERT。
-
-<video controls preload="metadata" width="100%" poster="../artifacts/pick_current_400_20261106T152912/videos/basket_17/poster.jpg" src="../artifacts/pick_current_400_20261106T152912/videos/basket_17/basket_17_six.mp4"></video>
-
-[打开视频](../artifacts/pick_current_400_20261106T152912/videos/basket_17/basket_17_six.mp4)
-
-### 筐内19：伸入深度不足，未执行前伸
-
-**物体：火鸡肉片**（资产编号：`lightwheel_TurkeySlice004`）。
-
-在线伸入3.08mm、要求7.46mm；独立碰撞体复核找到15°、伸入25.33mm的替代候选，视频不包含该离线候选执行。
-
-原控制帧 61–192，片长 2.64秒。
-
-阶段定位：1.50s AXIAL_INSERT。
-
-<video controls preload="metadata" width="100%" poster="../artifacts/pick_current_400_20261106T152912/videos/basket_19/poster.jpg" src="../artifacts/pick_current_400_20261106T152912/videos/basket_19/basket_19_six.mp4"></video>
-
-[打开视频](../artifacts/pick_current_400_20261106T152912/videos/basket_19/basket_19_six.mp4)
-
-### 外部31：场景间隙限制了可用深度
-
-**物体：桃子**（资产编号：`015_peach`）。
-
-在线伸入6.36mm、要求13.12mm，在实际前伸前结束。
-
-原控制帧 346–484，片长 2.80秒。
-
-阶段定位：1.50s AXIAL_INSERT。
-
-<video controls preload="metadata" width="100%" poster="../artifacts/pick_current_400_20261106T152912/videos/external_31/poster.jpg" src="../artifacts/pick_current_400_20261106T152912/videos/external_31/external_31_six.mp4"></video>
-
-[打开视频](../artifacts/pick_current_400_20261106T152912/videos/external_31/external_31_six.mp4)
-
-### 外部17：当前机械臂路径求解未得到可用方案
-
-**物体：玩具火车**（资产编号：`gso_Thomas_Friends_Wooden_Railway_Porter_5JzRhMm3a9o`）。
-
-保留环境几何、移除机械臂可达性约束后可解；实际没有执行前伸。
-
-原控制帧 315–453，片长 2.80秒。
-
-阶段定位：1.50s AXIAL_INSERT。
-
-<video controls preload="metadata" width="100%" poster="../artifacts/pick_current_400_20261106T152912/videos/external_17/poster.jpg" src="../artifacts/pick_current_400_20261106T152912/videos/external_17/external_17_six.mp4"></video>
-
-[打开视频](../artifacts/pick_current_400_20261106T152912/videos/external_17/external_17_six.mp4)
-
-### 外部72：完整前伸路径发布检查未通过
-
-**物体：粉色狗狗磨牙玩具**（资产编号：`gso_Kong_Puppy_Teething_Rubber_Small_Pink`）。
-
-前伸第0点求解残差异常，候选未发布，实际前伸未开始。
-
-原控制帧 245–557，片长 6.32秒。
-
-阶段定位：1.50s AXIAL_INSERT。
-
-<video controls preload="metadata" width="100%" poster="../artifacts/pick_current_400_20261106T152912/videos/external_72/poster.jpg" src="../artifacts/pick_current_400_20261106T152912/videos/external_72/external_72_six.mp4"></video>
-
-[打开视频](../artifacts/pick_current_400_20261106T152912/videos/external_72/external_72_six.mp4)
-
-### 外部146：已执行前伸，但实际位置没有通过到位条件
-
-**物体：品红色打印机墨盒包装盒**（资产编号：`gso_Brother_Ink_Cartridge_Magenta_LC75M`）。
-
-低处反馈已启用；结束时位置误差7.59mm，要求4mm。
-
-原控制帧 333–1585，片长 25.12秒。
-
-阶段定位：1.50s AXIAL_INSERT。
-
-<video controls preload="metadata" width="100%" poster="../artifacts/pick_current_400_20261106T152912/videos/external_146/poster.jpg" src="../artifacts/pick_current_400_20261106T152912/videos/external_146/external_146_six.mp4"></video>
-
-[打开视频](../artifacts/pick_current_400_20261106T152912/videos/external_146/external_146_six.mp4)
-
-### 外部22：靠近后未得到预抓取路径
-
-**物体：小鸟摇铃**（资产编号：`gso_BIRD_RATTLE`）。
-
-展示机器狗靠近完成后的停止位置；预抓取规划没有找到通过检查的路径，未执行该阶段动作。
-
-原控制帧 0–449，片长 9.04秒。
-
-阶段定位：0.00s APPROACH_OBJECT。
-
-<video controls preload="metadata" width="100%" poster="../artifacts/pick_current_400_20261106T152912/videos/external_22/poster.jpg" src="../artifacts/pick_current_400_20261106T152912/videos/external_22/external_22_six.mp4"></video>
-
-[打开视频](../artifacts/pick_current_400_20261106T152912/videos/external_22/external_22_six.mp4)
-
-### 筐内121：首次掉落后，第二次抬起路径未发布
-
-**物体：泡沫砖**（资产编号：`061_foam_brick`）。
-
-包含首次闭合、掉落、恢复及第二次闭合，终止在第二次抬起规划。
-
-原控制帧 536–1410，片长 17.52秒。
-
-阶段定位：1.00s GRASP_OBJECT；3.64s LIFT_OBJECT；5.06s RECOVER_DROPPED_OBJECT；6.82s MOVE_TO_GRASP；8.04s AXIAL_INSERT；14.10s GRASP_OBJECT。
-
-<video controls preload="metadata" width="100%" poster="../artifacts/pick_current_400_20261106T152912/videos/basket_121/poster.jpg" src="../artifacts/pick_current_400_20261106T152912/videos/basket_121/basket_121_six.mp4"></video>
-
-[打开视频](../artifacts/pick_current_400_20261106T152912/videos/basket_121/basket_121_six.mp4)
-
-### 筐内10：一次重试后抓取成功
-
-**物体：虾**（资产编号：`lightwheel_Shrimp008`）。
-
-首次抬起约64.74mm后掉落；第二次净抬升约110.82mm并完成保持。末次前伸选择0°额外倾角。
-
-原控制帧 0–1780，片长 35.68秒。
-
-阶段定位：0.00s MOVE_TO_GRASP；4.54s AXIAL_INSERT；10.58s GRASP_OBJECT；12.02s LIFT_OBJECT；17.60s RECOVER_DROPPED_OBJECT；19.04s MOVE_TO_GRASP；19.92s AXIAL_INSERT；23.46s GRASP_OBJECT；24.46s LIFT_OBJECT；34.34s VERIFY_RETENTION。
-
-<video controls preload="metadata" width="100%" poster="../artifacts/pick_current_400_20261106T152912/videos/basket_10/poster.jpg" src="../artifacts/pick_current_400_20261106T152912/videos/basket_10/basket_10_six.mp4"></video>
-
-[打开视频](../artifacts/pick_current_400_20261106T152912/videos/basket_10/basket_10_six.mp4)
-
-## 耗时与数据
-
-|任务|两卡200 seed总墙钟耗时|各rank到首次正式控制步的等待|
-|---|---:|---:|
-|外部|1695秒（28分15秒）|440–441秒|
-|筐内|967秒（16分7秒）|376–426秒|
-
-两类同时启动，上述为各任务端到端耗时，包含场景准备、初始化、执行及落盘；不包含视频补图和离线分析。等待项包含场景加载与初始化，不是轨迹求解单项耗时。外部执行后半段与已结束的筐内视频补图重叠，墙钟耗时不作为独占性能测量。
-
-[外部逐seed结果](../artifacts/pick_current_400_20261106T152912/external_results.json) · [筐内逐seed结果](../artifacts/pick_current_400_20261106T152912/basket_results.json) · [离线约束与碰撞体复核](../artifacts/pick_current_400_20261106T152912/offline_analysis.json) · [抬起开度与受力记录](../artifacts/pick_current_400_20261106T152912/gripper_hold_analysis.json) · [运行源码核对](../artifacts/pick_current_400_20261106T152912/source_audit.json) · [视频校验](../artifacts/pick_current_400_20261106T152912/video_validation.json)
-
-本轮数据：
-
-- `datasets/pick/canonical/auto_open_pick_external_v1_seeds0-199_canonical_no_camera_20261106T152922`
-- `datasets/pick/canonical/auto_open_pick_basket_v1_seeds0-199_canonical_no_camera_20261106T152922`
+[源资产/代码冻结清单](../datasets/pick/analysis/all137_20261107/screening_freeze_snapshot/protocol/protocol.json) · [当前普通与宽松逐场景结果](../datasets/pick/analysis/all137_followup_20261107/results.json) · [补充四资产结果](../datasets/pick/analysis/all137_context_supplement_20261107/results.json) · [准备拒绝逐变体诊断](../datasets/pick/analysis/all137_20261107/support_rejection_diagnostics.json) · [盲测结果与筛选收益](../datasets/pick/analysis/all137_holdout_20261107/) · [冻结建议快照](../datasets/pick/analysis/all137_20261107/screening_freeze_snapshot/assessment/source_classifications.json)。

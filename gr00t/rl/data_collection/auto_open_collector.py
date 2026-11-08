@@ -37,6 +37,7 @@ from .auto_open_standard import (
     transform_collection_images,
 )
 from .auto_open_writer import AutoOpenEpisodeData, StreamingVideoEncoder
+from .ee_commands import ACTION_SEMANTICS_VERSION
 from .contact_audit import SubstepContactAudit
 from .fisheye_border import FisheyeBorderAugmenter
 
@@ -293,6 +294,7 @@ class AutoOpenStandardEpisodeCollector:
         *,
         contacts=None,
         target_height_invariant_pose=None,
+        command_height_invariant_pose=None,
         joint_mode=None,
         ee_inverse_input_world=None,
         ee_inverse_output_world=None,
@@ -320,10 +322,21 @@ class AutoOpenStandardEpisodeCollector:
             if target_height_invariant_pose is None
             else np.asarray(target_height_invariant_pose, dtype=np.float32)
         )
+        command_position = _numpy(post_state["ee_goal_cart_world"])[0].astype(np.float32)
+        command_quaternion = _numpy(post_state["ee_goal_orn_quat_world"])[0].astype(np.float32)
+        if command_height_invariant_pose is None:
+            root = pending["snapshot"]["root"]
+            command_pose = height_invariant_pose(
+                root[:3], root[3:7], command_position,
+                dataset_tool_rotation(quaternion_wxyz_to_matrix(command_quaternion), ee_recording_mode=self.ee_recording_mode),
+            )
+        else:
+            command_pose = np.asarray(command_height_invariant_pose, dtype=np.float32)
         packed_action = pack_action(
             base_command=base_dispatched,
             arm_teleop_inactive=inactive,
             arm_reset=reset,
+            height_invariant_ee=command_pose,
             control_height_invariant_ee=target_pose,
             gripper_target=gripper_dispatched,
         )
@@ -347,6 +360,11 @@ class AutoOpenStandardEpisodeCollector:
         self.audit["arm_joint_target_pre"].append(arm_raw_target)
         self.audit["arm_joint_target_dispatched"].append(arm_target)
         self.audit["arm_joint_position_target"].append(arm_target)
+        self.audit["ee_goal_cart_world"].append(command_position)
+        self.audit["ee_goal_orn_quat_world"].append(command_quaternion)
+        self.audit["ee_command_height_invariant"].append(command_pose)
+        self.audit["ee_control_height_invariant"].append(target_pose)
+        self.audit["arm_cartesian_command_active"].append(not (inactive or reset))
         if ee_inverse_input_world is not None:
             self.audit["ee_inverse_input_world"].append(
                 np.asarray(ee_inverse_input_world, dtype=np.float32)
@@ -480,6 +498,7 @@ class AutoOpenStandardEpisodeCollector:
             provenance={
                 **dict(provenance or {}),
                 **ee_recording_metadata(self.ee_recording_mode),
+                "action_semantics_version": ACTION_SEMANTICS_VERSION,
                 "fisheye_border_augmentation": {
                     name: border.metadata
                     for name, border in self._fisheye_borders.items()

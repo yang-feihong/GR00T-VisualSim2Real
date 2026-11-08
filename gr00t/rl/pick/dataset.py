@@ -8,7 +8,9 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from gr00t.rl.pick.lift import LIFT_ACCEPTANCE_MIN_M, LIFT_HEIGHT_ACCEPTANCE_MIN_M
+from gr00t.rl.data_collection.ee_commands import (
+    ACTION_SEMANTICS_VERSION, LEGACY_ACTION_SEMANTICS_VERSION, action_semantics_metadata, action_audit_reasons,
+)
 
 from gr00t.rl.data_collection.auto_open_standard import (
     ACTION_NAMES,
@@ -29,6 +31,7 @@ from gr00t.rl.data_collection.auto_open_writer import (
     _write_raw_contacts,
     _write_training_parquet,
 )
+from gr00t.rl.pick.lift import LIFT_ACCEPTANCE_MIN_M, LIFT_HEIGHT_ACCEPTANCE_MIN_M
 
 
 def episode_dataset_root(run):
@@ -58,10 +61,12 @@ def write_initialization_rejection(
 ):
     """A rejected initialization has metadata, never fabricated simulation frames."""
     root = Path(root)
+    action_metadata = action_semantics_metadata(ACTION_SEMANTICS_VERSION)
     row = {"seed": int(seed), "accepted": False, "frames": 0, "reasons": [reason]}
     report = {
         "schema_version": SCHEMA_VERSION,
         **ee_recording_metadata(ee_recording_mode),
+        **action_metadata,
         "task_type": task_type,
         "total_episodes": 1,
         "accepted_episodes": 0,
@@ -81,6 +86,7 @@ def write_initialization_rejection(
             "total_frames": 0,
             "physics_started": False,
             **ee_recording_metadata(ee_recording_mode),
+            **action_metadata,
         },
     )
     return report
@@ -105,6 +111,11 @@ def pick_acceptance_reasons(record, summary, initial_checks, *, episode=None):
     if not frames:
         return reasons
     post = record["post"]
+    from gr00t.rl.pick.task_config import MIDDLE_PRESET, places_object
+
+    placing = episode is not None and places_object(episode)
+    retention = [i for i, stage in enumerate(record["stages"]) if stage == "VERIFY_RETENTION"]
+    terminal = retention[-1] if placing and retention else frames - 1
     initial_height = record["pre"]["object_state"][0, 2]
     if summary.get("workflow_retries", 0):
         lift_entries = [
@@ -117,15 +128,66 @@ def pick_acceptance_reasons(record, summary, initial_checks, *, episode=None):
         else:
             initial_height = record["pre"]["object_state"][lift_entries[-1], 2]
     ground = 0.0 if episode is None else episode.get("batch_scene_origin_m", [0, 0, 0])[2]
-    final_height = post["object_state"][-1, 2]
+    final_height = post["object_state"][terminal, 2]
     if float(final_height) - ground < LIFT_HEIGHT_ACCEPTANCE_MIN_M:
         reasons.append("actual_object_final_height_below_0.29m")
     if float(final_height - initial_height) < LIFT_ACCEPTANCE_MIN_M:
         reasons.append("actual_object_net_lift_below_0.09m")
-    if float(post["ee_pos"][-1, 2]) - ground < LIFT_HEIGHT_ACCEPTANCE_MIN_M:
+    if float(post["ee_pos"][terminal, 2]) - ground < LIFT_HEIGHT_ACCEPTANCE_MIN_M:
         reasons.append("actual_ee_final_height_below_0.29m")
-    if len(record["stages"]) < 50 or record["stages"][-50:] != ["VERIFY_RETENTION"] * 50:
+    if terminal < 49 or record["stages"][terminal - 49 : terminal + 1] != ["VERIFY_RETENTION"] * 50:
         reasons.append("missing_terminal_retention_window")
+    if placing:
+        cursor = 0
+        pickup = ["APPROACH_OBJECT"]
+        if episode.get("task_type") == "pick_basket":
+            pickup.append("PREPARE_BASKET")
+        pickup += [
+            "MOVE_TO_GRASP",
+            "AXIAL_INSERT",
+            "GRASP_OBJECT",
+            "LIFT_OBJECT",
+            "VERIFY_RETENTION",
+        ]
+        for stage in pickup:
+            indices = [i for i in range(cursor, terminal + 1) if record["stages"][i] == stage]
+            if not indices:
+                reasons.append("missing_pick_place_stage:" + stage)
+                break
+            cursor = indices[0] + 1
+        required = [
+            "TRANSFER_PRESET",
+            "MOVE_TO_PLACE",
+            "RELEASE_OBJECT",
+            "CLOSE_AFTER_PLACE",
+            "CLEAR_FOR_RESET",
+            "RETURN_MIDDLE",
+        ]
+        if episode.get("task_type") == "pick_basket" and not summary.get("planning", {}).get(
+            "place", {}
+        ).get("placement_top_down", False):
+            required.insert(3, "RETRACT_AFTER_PLACE")
+        cursor = terminal + 1
+        for stage in required:
+            indices = [i for i in range(cursor, frames) if record["stages"][i] == stage]
+            if not indices:
+                reasons.append("missing_pick_place_stage:" + stage)
+                break
+            cursor = indices[-1] + 1
+        if record["stages"][-10:] != ["RETURN_MIDDLE"] * 10:
+            reasons.append("missing_terminal_middle_return_window")
+        middle = state.new_tensor(MIDDLE_PRESET)
+        if bool(((state[-1, :6] - middle).abs() >= 0.05).any()):
+            reasons.append("actual_arm_not_returned_to_middle")
+        if float(state[-1, 12].abs()) >= 0.05:
+            reasons.append("empty_gripper_not_closed")
+        placed = (
+            summary.get("acceptance_diagnostics", {})
+            .get("RETURN_MIDDLE", {})
+            .get("placed_on_intended_support", {})
+        )
+        if not placed.get("current") or placed.get("current_streak", 0) < 10:
+            reasons.append("missing_final_physical_placement_acceptance")
     return sorted(set(reasons))
 
 
@@ -165,6 +227,8 @@ def write_pick_dataset(
     if "ee_recording_mode" in summary and read_ee_recording_mode(summary) != mode:
         raise ValueError("mixed ee_recording_mode in pick record and summary")
     ee_metadata = ee_recording_metadata(mode)
+    action_version = record.get("action_semantics_version", LEGACY_ACTION_SEMANTICS_VERSION)
+    ee_metadata.update(action_semantics_metadata(action_version))
     frames = len(record["observation_state"])
     videos = staged_videos or {}
     camera_mode = summary.get("camera_mode", "dual" if videos else "none")
@@ -176,8 +240,6 @@ def write_pick_dataset(
         reasons.append("missing_dual_camera_stream")
     for name, path in videos.items():
         _verify_video(Path(path), shapes[name], frames)
-    accepted = not reasons
-    raw_root = root if accepted else root / "quarantine"
     pre, post = record["pre"], record["post"]
     arm, b2 = record["arm_joint_ids"], record["b2_joint_ids"]
     raw = {
@@ -213,6 +275,18 @@ def write_pick_dataset(
         "object_finger_contact_points_world": post["object_finger_contact_points"],
         "robot_body_contact_forces_world": post["contact_forces_w"],
     }
+    if action_version == ACTION_SEMANTICS_VERSION and "ee_goal_cart_world" in post and "ee_goal_orn_quat_world" in post:
+        raw.update(
+            ee_goal_cart_world=post["ee_goal_cart_world"],
+            ee_goal_orn_quat_world=post["ee_goal_orn_quat_world"],
+            ee_command_height_invariant=record["action"][:, 5:14],
+            ee_control_height_invariant=record["action"][:, 16:25],
+            arm_cartesian_command_active=~record["action"][:, 3:5].bool().any(dim=-1),
+        )
+    reasons.extend(action_audit_reasons(np.asarray(record["action"]), raw, action_version, ee_recording_mode=mode))
+    reasons = sorted(set(reasons))
+    accepted = not reasons
+    raw_root = root if accepted else root / "quarantine"
     _write_audit(raw_root / "raw_audit/chunk-000/episode_000000.parquet", raw, frames)
     _write_raw_contacts(
         raw_root / "raw_contacts/chunk-000/episode_000000.parquet", record["contacts"]
@@ -232,6 +306,17 @@ def write_pick_dataset(
     meta = root / "meta"
     target = episode["target_semantics"]
     task = f"Pick up the {target['object_category']} from the {target['support_category']}."
+    if episode.get("pick_operation") == "pick_place":
+        destination = (
+            "basket"
+            if episode.get("task_type") == "pick_external"
+            else episode["external_support"]["support_type"]
+        )
+        preposition = "in" if destination == "basket" else "on"
+        task = (
+            f"Pick up the {target['object_category']} from the {target['support_category']} "
+            f"and place it {preposition} the {destination}."
+        )
     _jsonl_write(meta / "tasks.jsonl", [{"task_index": 0, "task": task}])
     episode_meta = {
         "episode_index": 0,

@@ -13,6 +13,9 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import numpy as np
+from .ee_commands import (
+    LEGACY_ACTION_SEMANTICS_VERSION, action_semantics_metadata, action_audit_reasons,
+)
 from gr00t.rl.auto_open.doorway_clearance import THROUGH_PROJECTION_CLEARANCE_M
 from gr00t.rl.auto_open.execution import GRIPPER_COMMAND_MAX_SPEED_RAD_S
 
@@ -218,6 +221,10 @@ _AUDIT_FIXED_LISTS = {
     "arm_joint_target_dispatched": 6,
     "ee_inverse_input_world": 3,
     "ee_inverse_output_world": 3,
+    "ee_goal_cart_world": 3,
+    "ee_goal_orn_quat_world": 4,
+    "ee_command_height_invariant": 9,
+    "ee_control_height_invariant": 9,
 }
 
 
@@ -1299,6 +1306,9 @@ class AutoOpenDatasetWriter:
             self.simulation_provenance.get("ee_recording_mode", DEFAULT_EE_RECORDING_MODE)
         )
         self.ee_metadata = ee_recording_metadata(self.ee_recording_mode)
+        self.ee_metadata.update(action_semantics_metadata(
+            self.simulation_provenance.get("action_semantics_version", LEGACY_ACTION_SEMANTICS_VERSION)
+        ))
         self.simulation_provenance.update(self.ee_metadata)
         renderer_config_id = self.simulation_provenance.get("camera_calibration_id")
         if renderer_config_id:
@@ -1330,6 +1340,11 @@ class AutoOpenDatasetWriter:
         self._episode_reports = []
 
     def write_episode(self, episode: AutoOpenEpisodeData):
+        action_version = episode.provenance.get("action_semantics_version", LEGACY_ACTION_SEMANTICS_VERSION)
+        if self._episode_reports and self.ee_metadata.get("action_semantics_version") != action_version:
+            raise ValueError("mixed action_semantics_version in dataset writer")
+        self.ee_metadata.update(action_semantics_metadata(action_version))
+        self.simulation_provenance.update(action_semantics_metadata(action_version))
         mode = validate_ee_recording_mode(
             episode.provenance.get("ee_recording_mode", self.ee_recording_mode)
         )
@@ -1379,8 +1394,7 @@ class AutoOpenDatasetWriter:
                     actual, expected, rtol=0.0, atol=1.0e-6
                 ):
                     reasons.append(f"training_action_raw_audit_mismatch:{name}")
-            if not np.array_equal(action[:, 5:14], action[:, 16:25]):
-                reasons.append("control_ee_alias_mismatch")
+            reasons.extend(action_audit_reasons(action, episode.raw_audit, action_version, ee_recording_mode=self.ee_recording_mode))
         use_staged_videos = bool(episode.staged_videos)
         images_enabled = bool(episode.provenance.get("images_enabled", True))
         camera_mode = str(episode.provenance.get("camera_mode", self.camera_mode))
@@ -1665,6 +1679,7 @@ def aggregate_standard_shards(
     quarantine = []
     exceptions = []
     recording_modes = set()
+    action_versions = set()
     for seed in seeds:
         name = f"episode-seed{int(seed)}"
         report_path = root / "shards" / name / "meta" / "acceptance_report.json"
@@ -1674,6 +1689,9 @@ def aggregate_standard_shards(
         if report.get("schema_version") != SCHEMA_VERSION:
             raise ValueError(f"unexpected schema version in {report_path}")
         recording_modes.add(read_ee_recording_mode(report))
+        action_versions.add(report.get("action_semantics_version", LEGACY_ACTION_SEMANTICS_VERSION))
+        if len(action_versions) > 1:
+            raise ValueError("mixed action_semantics_version across dataset shards")
         if len(recording_modes) > 1:
             raise ValueError("mixed ee_recording_mode across dataset shards")
         episodes = report.get("episodes", [])
@@ -1693,6 +1711,7 @@ def aggregate_standard_shards(
         exceptions.extend(episodes[0].get("exceptions", []))
 
     ee_metadata = ee_recording_metadata(next(iter(recording_modes), DEFAULT_EE_RECORDING_MODE))
+    ee_metadata.update(action_semantics_metadata(next(iter(action_versions), LEGACY_ACTION_SEMANTICS_VERSION)))
     reason_counts = {}
     for row in episode_rows:
         for reason in row.get("reasons", []):

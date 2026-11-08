@@ -87,6 +87,27 @@ def test_basket_layout_randomness_is_local_and_target_is_not_always_first(basket
     assert any(target > 0 for _, target, _ in layouts)
 
 
+def test_basket_excluded_source_can_be_distractor_but_never_target(basket):
+    source = [
+        {"name": "lightwheel_TurkeySlice004", "size_m": [0.03, 0.04, 0.05]},
+        {"name": "supported", "size_m": [0.03, 0.04, 0.05]},
+    ]
+    for seed in range(20):
+        items, target, _ = one_layout(source, basket, seed, count=2)
+        assert {item["asset"]["name"] for item in items} == {a["name"] for a in source}
+        assert items[target]["asset"]["name"] == "supported"
+
+
+def test_basket_with_only_excluded_target_reports_no_layout(basket):
+    from gr00t.rl.pick.basket import NoValidBasketLayout
+
+    with pytest.raises(NoValidBasketLayout, match="no permitted target"):
+        one_layout(
+            [{"name": "lightwheel_TurkeySlice004", "size_m": [0.03, 0.04, 0.05]}],
+            basket, 1700, count=1,
+        )
+
+
 def test_admission_resamples_only_payload_layout_and_preserves_object_identity(basket):
     import copy
 

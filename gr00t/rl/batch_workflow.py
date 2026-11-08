@@ -99,7 +99,9 @@ def run_rank_batches(
                         "rank": rank,
                         "gpu": gpu,
                         "seeds": rank_seeds,
-                        "simultaneous_environments": min(len(rank_seeds), max_envs_per_rank or len(rank_seeds)),
+                        "simultaneous_environments": min(
+                            len(rank_seeds), max_envs_per_rank or len(rank_seeds)
+                        ),
                         "waves": waves[rank],
                     }
                     for rank, (gpu, rank_seeds) in enumerate(assignments)
@@ -116,6 +118,8 @@ def run_rank_batches(
     started = time.monotonic()
     interrupted = False
     wave_indices = [0] * len(assignments)
+    console_offsets = [0] * len(assignments)
+    console_tails = [""] * len(assignments)
 
     def launch(rank):
         gpu = assignments[rank][0]
@@ -164,6 +168,29 @@ def run_rank_batches(
                 raise InterruptedError("Collection batch launcher stopped")
             failures = []
             for rank in tuple(unfinished):
+                status = processes[rank].poll()
+                console = root / "logs" / f"rank{rank}.console.log"
+                with console.open(errors="replace") as stream:
+                    stream.seek(console_offsets[rank])
+                    fresh = stream.read()
+                    console_offsets[rank] = stream.tell()
+                chunk = console_tails[rank] + fresh
+                console_tails[rank] = chunk[-256:]
+                missing_geometry = any(marker in chunk for marker in (
+                    "MeshCookingContext::postbuild: triangulation data request failed",
+                    "Unable to create triangle mesh for:",
+                ))
+                if missing_geometry:
+                    reason = (
+                        f"rank={rank} gpu={assignments[rank][0]}: "
+                        f"missing simulation collision mesh; see {console}"
+                    )
+                    (root / "simulation_integrity_error.json").write_text(json.dumps({
+                        "rank": rank, "gpu": assignments[rank][0],
+                        "error": reason, "entire_batch_invalid": True,
+                    }, indent=2) + "\n")
+                    failures.append((reason, 2))
+                    continue
                 progress = root / "logs" / f"rank{rank}-control/progress.txt"
                 if progress.is_file():
                     text = progress.read_text()
@@ -174,7 +201,6 @@ def run_rank_batches(
                             flush=True,
                         )
                         previous[rank] = text
-                status = processes[rank].poll()
                 if status is None:
                     continue
                 context = (

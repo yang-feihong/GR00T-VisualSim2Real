@@ -2,6 +2,8 @@
 
 import torch
 
+from gr00t.rl.data_collection.ee_commands import ACTION_SEMANTICS_VERSION, command_height_invariant_poses
+
 from gr00t.rl.data_collection.auto_open_standard import (
     DEFAULT_EE_RECORDING_MODE,
     dataset_tool_rotation,
@@ -148,6 +150,10 @@ def pack_control_frame(
         root[:, :3], root[:, [4, 5, 6, 3]], after["arm_position_target"]
     )
     control_pose = _yaw_frame_pose(root, yaw, target_position, target_rotation, ee_recording_mode)
+    command_pose = command_height_invariant_poses(
+        root, after["ee_goal_cart_world"], after["ee_goal_orn_quat_world"],
+        ee_recording_mode=ee_recording_mode,
+    )
     flags = root.new_zeros(len(root), 2)
     if joint_mode is not None:
         flags[:, 0] = joint_mode
@@ -155,7 +161,7 @@ def pack_control_frame(
         (
             after["base_command"],
             flags,
-            control_pose,
+            command_pose,
             after["gripper_command"].reshape(-1, 1),
             root.new_zeros(len(root), 1),
             control_pose,
@@ -179,6 +185,8 @@ class PickEpisodeCollector:
     )
     POST_KEYS = PRE_KEYS + (
         "arm_position_target",
+        "ee_goal_cart_world",
+        "ee_goal_orn_quat_world",
         "base_command",
         "gripper_command",
         "object_finger_forces",
@@ -202,9 +210,7 @@ class PickEpisodeCollector:
         "physics_substep_dof_vel",
         "physics_substep_torque",
         "physics_substep_position_target",
-        "ee_goal_cart_world",
         "ee_goal_cart_local",
-        "ee_goal_orn_quat_world",
         "robot_body_state_w",
         "gripper_actuator_target",
         "gripper_contact_hold_active",
@@ -329,6 +335,7 @@ class PickEpisodeCollector:
             stages = self.stages[:count]
         return {
             "observation_state": row(packed["observation_state"]),
+            "action_semantics_version": ACTION_SEMANTICS_VERSION,
             "ee_recording_mode": self.ee_recording_mode,
             "action": row(packed["action"]),
             "pre": {key: row(value) for key, value in packed["pre"].items()},

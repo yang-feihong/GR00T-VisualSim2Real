@@ -26,6 +26,16 @@ from gr00t.rl.pick.grasp_size import GRASP_WIDTH_MIN_M
 GSO_REVISION = "6139aa33f6163a9f1c7352dd386760f40691ce0d"
 GSO_ROOT = "https://huggingface.co/datasets/suvadityamuk/google-scanned-objects-raw"
 
+# Source-level policy, shared by external and basket target sampling. Keep these
+# assets installed and available as distractors and for recorded-episode replay.
+EXCLUDED_TARGET_SOURCES = frozenset({"lightwheel_TurkeySlice004"})
+
+
+def target_asset_eligible(asset):
+    """Apply the source target policy independently of geometry admission."""
+    source = asset.get("source_instance_id", asset.get("instance_id", asset["name"]))
+    return source not in EXCLUDED_TARGET_SOURCES
+
 
 def target_shape_eligible(size_m):
     """Screen out plates; actual jaw compatibility is checked separately on the hull."""

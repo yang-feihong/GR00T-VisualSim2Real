@@ -22,7 +22,11 @@ def local_episode_descriptor(episode):
         episode.pop(key, None)
     origin = episode.pop("batch_scene_origin_m", None)
     if origin is not None:
-        for descriptor in (episode, *episode.get("distractors", [])):
+        for descriptor in (
+            episode,
+            *episode.get("distractors", []),
+            *([episode["external_support"]] if "external_support" in episode else []),
+        ):
             descriptor["object_position"] = [
                 value - offset for value, offset in zip(descriptor["object_position"], origin)
             ]
@@ -30,7 +34,6 @@ def local_episode_descriptor(episode):
         for key in ("base_xy", "station_xy"):
             episode[key] = [value - offset for value, offset in zip(episode[key], origin[:2])]
     return episode
-
 
 
 def main():
@@ -46,6 +49,7 @@ def main():
     parser.add_argument("--support", default="any")
     parser.add_argument("--scene-id")
     parser.add_argument("--asset")
+    parser.add_argument("--operation", choices=("pick_place", "pick_only"), default="pick_only")
     parser.add_argument("--basket-appearance", choices=("on", "off"), default="on")
     parser.add_argument("--arm-color", choices=("on", "off"), default="on")
     parser.add_argument("--replay", action="store_true")
@@ -63,6 +67,11 @@ def main():
     options = {"scene_id": args.scene_id, "asset_name": args.asset}
     if args.task == "external":
         options["support"] = args.support
+    if args.operation == "pick_place":
+        from gr00t.rl.pick.transfer_preparation import prepare_transfer_batch
+
+        prepare = prepare_transfer_batch
+        options.update(task=args.task, support=args.support)
     prepared = (
         prepare(
             requested,
@@ -96,10 +105,12 @@ def main():
             from gr00t.rl.auto_open.robot_appearance import prepare_arm_appearance
 
             prepare_arm_appearance(episode, enabled=args.arm_color == "on", replay=args.replay)
-            if args.task == "basket":
+            if args.task == "basket" or episode.get("pick_operation") == "pick_place":
                 from gr00t.rl.pick.basket_appearance import prepare_appearance
 
-                prepare_appearance(episode, enabled=args.basket_appearance == "on", replay=args.replay)
+                prepare_appearance(
+                    episode, enabled=args.basket_appearance == "on", replay=args.replay
+                )
             output.write_text(json.dumps(episode, indent=2) + "\n")
             rows.append({"seed": seed, "episode": episode})
         except NoValidInitialScene as error:

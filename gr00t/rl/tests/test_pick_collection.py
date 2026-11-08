@@ -13,6 +13,7 @@ from gr00t.rl.data_collection.auto_open_standard import (
     pack_action,
     pack_observation_state,
     quaternion_wxyz_to_matrix,
+    height_invariant_pose,
 )
 from gr00t.rl.pick.collection import pack_control_frame
 
@@ -47,6 +48,8 @@ def test_gpu_pick_packing_matches_shared_schema_and_is_batch_independent(device,
         "ee_orn": _euler_xyz_quat(root.new_tensor([[0.2, 0.3, 0.4], [0.5, -0.6, 0.7]])),
     }
     after = {
+        "ee_goal_cart_world": root.new_tensor([[1.6, 2.3, 1.1], [-2.7, -2.4, 0.9]]),
+        "ee_goal_orn_quat_world": _euler_xyz_quat(root.new_tensor([[0.5, 0.2, 0.8], [-0.3, 0.4, 0.1]])),
         "arm_position_target": joints[:, arm_ids] + 0.002,
         "base_command": root.new_tensor([[0.15, 0, 0.2], [-0.2, 0.15, -0.3]]),
         "gripper_command": root.new_tensor([[-0.7], [-0.4]]),
@@ -108,10 +111,19 @@ def test_gpu_pick_packing_matches_shared_schema_and_is_batch_independent(device,
             base_command=after["base_command"][i].cpu().numpy(),
             arm_teleop_inactive=bool(joint_mode[i]),
             arm_reset=False,
+            height_invariant_ee=height_invariant_pose(
+                r[:3], r[3:7], after["ee_goal_cart_world"][i].cpu().numpy(),
+                dataset_tool_pose_from_gripper_pose(
+                    after["ee_goal_cart_world"][i].cpu().numpy(),
+                    quaternion_wxyz_to_matrix(after["ee_goal_orn_quat_world"][i].cpu().numpy()),
+                    ee_recording_mode=mode,
+                )[1],
+            ),
             control_height_invariant_ee=expected_targets[i],
             gripper_target=float(after["gripper_command"][i, 0]),
         )
         np.testing.assert_allclose(action[i].cpu().numpy(), expected_action, atol=3e-6, rtol=1e-5)
+        assert not torch.allclose(action[i, 5:14], action[i, 16:25])
         singleton = pack_control_frame(
             {k: v[i : i + 1] for k, v in before.items()},
             {k: v[i : i + 1] for k, v in after.items()},
@@ -141,6 +153,8 @@ def test_first_frame_arm_velocity_is_zero_not_instantaneous_dof_velocity():
         },
         {
             "arm_position_target": joints[:, 12:18],
+            "ee_goal_cart_world": torch.tensor([[0.7, 0, 0.9]]),
+            "ee_goal_orn_quat_world": torch.tensor([[1.0, 0, 0, 0]]),
             "base_command": torch.zeros(1, 3),
             "gripper_command": torch.zeros(1, 1),
         },
@@ -163,6 +177,8 @@ def dataset_record(frames=60):
         "object_state": torch.zeros(frames, 13),
         "distractor_states": torch.zeros(frames, 0, 13),
         "arm_position_target": torch.zeros(frames, 6),
+        "ee_goal_cart_world": torch.zeros(frames, 3),
+        "ee_goal_orn_quat_world": torch.tensor([1.0, 0, 0, 0]).repeat(frames, 1),
         "base_command": torch.zeros(frames, 3),
         "gripper_command": torch.zeros(frames, 1),
         "object_finger_forces": torch.zeros(frames, 2, 3),
@@ -297,7 +313,8 @@ def test_collector_preserves_pre_control_states_and_dispatched_actions(debug):
     torch.testing.assert_close(packed["action"][:, 0], torch.tensor([0.15, 0.16]))
     torch.testing.assert_close(packed["pre"]["object_state"][:, 2], torch.full((2,), 0.2))
     torch.testing.assert_close(packed["post"]["object_state"][:, 2], torch.full((2,), 0.4))
-    assert ("ee_goal_cart_world" in packed["post"]) == debug
+    assert "ee_goal_cart_world" in packed["post"]
+    assert "ee_goal_orn_quat_world" in packed["post"]
     assert ("lowlevel_policy_observation" in packed["post"]) == debug
     assert ("lowlevel_policy_action" in packed["post"]) == debug
     assert ("physics_substep_torque" in packed["post"]) == debug

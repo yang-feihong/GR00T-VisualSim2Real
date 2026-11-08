@@ -2,12 +2,31 @@
 
 import torch
 
-
 MIN_SUPPORT_NORMAL_Z = 0.97
 
 
 def upward_support(normals):
     return torch.isfinite(normals).all(-1) & (normals[..., 2] > MIN_SUPPORT_NORMAL_Z)
+
+
+def same_support_instance(actual_ids, expected_ids, actual_labels, expected_labels,
+                          actual_hits, expected_hits, actual_normals, expected_normals):
+    """Preserve furniture identity while treating overlapping floors as one support."""
+    from gr00t.rl.pick.admission_policy import SUPPORT_TOLERANCE_M
+
+    actual_labels = torch.where(
+        (actual_labels == 5) & (actual_hits[..., 2] < 0.12), 0, actual_labels
+    )
+    expected_labels = torch.where(
+        (expected_labels == 5) & (expected_hits[..., 2] < 0.12), 0, expected_labels
+    )
+    same_floor = ((actual_labels == 0) & (expected_labels == 0)
+                  & ((actual_hits[..., 2] - expected_hits[..., 2]).abs() < SUPPORT_TOLERANCE_M))
+    return (
+        ((actual_ids == expected_ids) | same_floor)
+        & (actual_ids >= 0) & (expected_ids >= 0)
+        & upward_support(actual_normals) & upward_support(expected_normals)
+    )
 
 
 def support_rays(geometry, origins, targets):

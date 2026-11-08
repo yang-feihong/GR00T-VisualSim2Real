@@ -40,6 +40,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--pick_support", default="any")
     parser.add_argument("--pick_scene_id")
     parser.add_argument("--pick_asset")
+    parser.add_argument(
+        "--pick_operation", choices=("pick_place", "pick_only"), default="pick_only"
+    )
     parser.add_argument("--pick_geometry_backend", choices=("native", "packet"), default="native")
     add_app_launcher_args(parser)
     parser.set_defaults(

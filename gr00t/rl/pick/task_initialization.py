@@ -2,7 +2,6 @@
 
 import json
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -17,8 +16,8 @@ from gr00t.rl.auto_open.execution import TensorCommandBuffers
 from gr00t.rl.auto_open.motion_math import _quat_multiply
 from gr00t.rl.auto_open.planning_geometry import _quat_rotate
 from gr00t.rl.auto_open.tensor_metadata import to_host
-from gr00t.rl.pick.admission_schedule import AdmissionSchedule
 from gr00t.rl.pick.admission_policy import CONTACT_LIMIT_N, physical_checks
+from gr00t.rl.pick.admission_schedule import AdmissionSchedule
 from gr00t.rl.pick.basket import BasketGeometry
 from gr00t.rl.pick.basket_geometry import BasketGeometryBatch
 from gr00t.rl.pick.basket_initialization import (
@@ -135,6 +134,12 @@ def _external_resample_proposals(episodes, rows, cache, attempt):
                 )
                 continue
             replacement = {**episodes[row], **placement}
+            if episodes[row].get("pick_operation") == "pick_place":
+                from gr00t.rl.pick.transfer_preparation import external_support_descriptor
+
+                replacement["external_support"] = external_support_descriptor(placement)
+                for name in ("arm_preset", "initial_arm_joints", "arm_joint_noise_rad"):
+                    replacement[name] = episodes[row][name]
             replacement["seed"] = episodes[row]["seed"]
             replacement["randomization_attempt_seed"] = seed
             accepted.append((row, placement, replacement))
@@ -378,7 +383,12 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, obser
             schedule.advance()
             (stable, base_steps, object_steps, other_steps, position_spans, orientation_spans) = (
                 update_pick_pose_stability(
-                    state, base_steps, object_steps, other_steps, mask, payload_window,
+                    state,
+                    base_steps,
+                    object_steps,
+                    other_steps,
+                    mask,
+                    payload_window,
                     reference_frame=payload_reference_frame,
                 )
             )
@@ -411,12 +421,7 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, obser
                 state["distractor_states"][..., :7] - reference["distractor_states"][..., :7]
             ).abs().flatten(1).amax(-1) > 0.001
         force = state["contact_forces_w"][:, nonfoot].norm(dim=-1).amax(-1)
-        changed |= (
-            ~stable
-            | (object_steps < 15)
-            | (other_steps < 15)
-            | (force >= CONTACT_LIMIT_N)
-        )
+        changed |= ~stable | (object_steps < 15) | (other_steps < 15) | (force >= CONTACT_LIMIT_N)
         payload_states = torch.cat((state["object_state"][:, None], state["distractor_states"]), 1)
         active_payloads = torch.cat(
             (torch.ones(count, 1, device=env.device, dtype=torch.bool), mask), 1
@@ -505,7 +510,9 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, obser
                 basket, state, *basket_inputs.hulls
             )
             batch_force = state["contact_forces_w"][:, nonfoot].norm(dim=-1).amax(-1)
-            basket_predicates.update(physical_checks(stable, object_steps, other_steps, batch_force))
+            basket_predicates.update(
+                physical_checks(stable, object_steps, other_steps, batch_force)
+            )
             scene_geometry = basket_geometry.update(state)
             acceptance_tensor = torch.stack(list(basket_predicates.values())).all(0)
             basket_host = to_host(
@@ -607,7 +614,8 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, obser
                 metrics = {
                     name: (
                         [value[row][: external_inputs.counts[row] - (name == "distractor_states")]]
-                        if isinstance(value[row], list) else value[row]
+                        if isinstance(value[row], list)
+                        else value[row]
                     )
                     for name, value in external_metrics.items()
                     if not name.startswith("grasp_rule.")

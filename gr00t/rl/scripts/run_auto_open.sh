@@ -46,7 +46,7 @@ if [[ ! -d /workspace/isaaclab ]]; then
     docker_args=(exec -e "AUTO_OPEN_LAUNCH_LEASE=${CONTAINER_LEASE}")
     for name in SEED_START SEED_END DEBUG_SEEDS AUTO_OPEN_MODE AUTO_OPEN_TASK AUTO_OPEN_ENTRY_STARTED_NS DOOR_MOTION GPU_IDS EE_RECORDING_MODE \
         STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE RELEASE_HANDLE_HEIGHT_OFFSET_M \
-        RANK_AFFINITY_MANIFEST PICK_EPISODE_MANIFEST \
+        RANK_AFFINITY_MANIFEST PICK_EPISODE_MANIFEST PICK_OPERATION \
         PICK_GEOMETRY_BACKEND USDC_USE_PREAD AUTO_OPEN_DERIVED_CACHE_ROOT BASKET_APPEARANCE_RANDOMIZATION ARM_COLOR_RANDOMIZATION; do
         if [[ -v "${name}" ]]; then
             docker_args+=(-e "${name}=${!name}")
@@ -104,7 +104,11 @@ if [[ "${AUTO_OPEN_TASK}" != door ]]; then
     TASK_LABEL="${AUTO_OPEN_TASK}"
 fi
 if [[ "${AUTO_OPEN_TASK}" != door ]]; then
-    MAX_STEPS="${MAX_STEPS:-5000}"
+    if [[ "${PICK_OPERATION:-pick_only}" == pick_only ]]; then
+        MAX_STEPS="${MAX_STEPS:-5000}"
+    else
+        MAX_STEPS="${MAX_STEPS:-10000}"
+    fi
 elif [[ "${DOOR_MOTION}" == pull ]]; then
     MAX_STEPS="${MAX_STEPS:-16000}"
 else
@@ -334,6 +338,7 @@ run_phase() {
         --release_handle_height_offset_m "${RELEASE_HANDLE_HEIGHT_OFFSET_M:-0.01}"
         --doorman_door_open_io "${DOOR_OPEN_IO}"
         --pick_geometry_backend "${PICK_GEOMETRY_BACKEND:-native}"
+        --pick_operation "${PICK_OPERATION:-pick_only}"
     )
     common_args+=(--terminal_stage "${STOP_AFTER_STAGE}")
     if [[ "${AUTO_OPEN_TASK}" != door && -n "${PICK_EPISODE_MANIFEST:-}" ]]; then

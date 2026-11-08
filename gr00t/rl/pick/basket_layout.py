@@ -5,6 +5,7 @@ import math
 import torch
 
 from gr00t.rl.auto_open.tensor_metadata import to_host
+from gr00t.rl.pick.asset_library import target_asset_eligible
 
 
 def sample_layouts(
@@ -17,6 +18,7 @@ def sample_layouts(
     gaps=None,
     return_tensors=False,
     randomization_seeds=None,
+    required_target_names=None,
 ):
     from gr00t.rl.pick.basket import NoValidBasketLayout
 
@@ -25,6 +27,12 @@ def sample_layouts(
     counts = [None] * len(seeds) if counts is None else counts
     if len(counts) != len(seeds):
         raise ValueError("Basket layout counts must match seeds")
+    if required_target_names is not None:
+        if len(required_target_names) != len(seeds) or any(
+            sum(a["name"] == name for a in assets) != 1
+            for assets, name in zip(asset_rows, required_target_names, strict=True)
+        ):
+            raise ValueError("Each requested basket target must occur once in its asset row")
     # A partner's object count must not change this seed's random stream stride.
     width = config.max_objects
     from gr00t.rl.auto_open.tensor_random import episode_uniform
@@ -60,6 +68,15 @@ def sample_layouts(
         ]
     )
     priority = episode_uniform(seed_tensor, 0x5045524D, table_width, 1)[..., 0]
+    if required_target_names is not None:
+        required = torch.tensor(
+            [
+                [a["name"] for a in assets].index(name)
+                for assets, name in zip(asset_rows, required_target_names, strict=True)
+            ],
+            device=device,
+        )
+        priority.scatter_(1, required[:, None], -1)
     slots = torch.arange(table_width, device=device)
     chosen = priority.masked_fill(slots[None] >= asset_counts[:, None], torch.inf).argsort(
         dim=-1, stable=True
@@ -111,7 +128,22 @@ def sample_layouts(
     irrelevant = ~(mask[:, :, None] & mask[:, None, :])
     valid = (supported | ~mask[:, None]).all(-1)
     valid &= (separation | diagonal | irrelevant[:, None]).all(dim=(-1, -2))
-    target = (selection[:, 1] * counts_gpu).long()
+    target_table = torch.tensor(
+        [
+            [target_asset_eligible(asset) for asset in assets]
+            + [False] * (table_width - len(assets))
+            for assets in asset_rows
+        ],
+        device=device,
+        dtype=torch.bool,
+    )
+    target_mask = target_table.gather(1, chosen) & mask
+    if required_target_names is not None:
+        target_mask &= chosen == required[:, None]
+    target_count = target_mask.sum(-1)
+    target_rank = (selection[:, 1] * target_count).long()
+    target = (target_mask.cumsum(-1) > target_rank[:, None]).long().argmax(-1)
+    valid &= target_count[:, None] > 0
     valid_count = valid.sum(-1)
     rank = (selection[:, 0] * valid_count).long()
     selected = (valid.cumsum(-1) > rank[:, None]).long().argmax(-1)
@@ -128,6 +160,7 @@ def sample_layouts(
             "height": height[owner, selected],
             "valid_count": valid_count,
             "target": target,
+            "eligible_target_count": target_count,
             "floor": [basket.floor_lower, basket.floor_upper],
             "rim": basket.rim_z,
             "boxes": basket.boxes,
@@ -140,7 +173,12 @@ def sample_layouts(
         if not host["valid_count"][row]:
             results.append(
                 NoValidBasketLayout(
-                    f"No nonpenetrating basket layout in {config.placement_candidates} proposals",
+                    (
+                        "Basket layout contains no permitted target"
+                        if not host["eligible_target_count"][row]
+                        else "No nonpenetrating basket layout in "
+                        f"{config.placement_candidates} proposals"
+                    ),
                     {
                         "object_count": count,
                         "asset_names": [assets[i]["name"] for i in host["chosen"][row][:count]],

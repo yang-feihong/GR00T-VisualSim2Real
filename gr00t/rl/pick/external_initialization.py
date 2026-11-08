@@ -7,7 +7,7 @@ from gr00t.rl.pick.admission_policy import SUPPORT_TOLERANCE_M
 from gr00t.rl.pick.distractors import object_category
 from gr00t.rl.pick.grasp_rules import asset_rule_support, placement_profile
 from gr00t.rl.pick.scene_geometry import SURFACE_NAMES
-from gr00t.rl.pick.support_surfaces import support_rays, upward_support
+from gr00t.rl.pick.support_surfaces import same_support_instance, support_rays, upward_support
 
 
 class ExternalAdmissionInputs:
@@ -79,20 +79,12 @@ def scene_object_checks_batch(state, geometry, metadata):
     expected_support_ids = geometry.last_hit_support_ids[:, slots:]
     sampled_hits = all_hits[:, slots:]
     actual_upward = upward_support(all_normals[:, :slots])
-    sampled_upward = upward_support(all_normals[:, slots:])
-    sampled_labels = geometry.last_hit_types[:, slots:].long()
-    sampled_labels = torch.where(
-        (sampled_labels == 5) & (sampled_hits[..., 2] < 0.12), 0, sampled_labels
-    )
-    actual_labels = torch.where((labels == 5) & (hits[..., 2] < 0.12), 0, labels)
     # Imported floors and /World/ground can overlap. They represent the same
     # floor level, while furniture instances must still match exactly.
-    same_floor_level = (
-        (actual_labels == 0) & (sampled_labels == 0)
-        & ((hits[..., 2] - sampled_hits[..., 2]).abs() < SUPPORT_TOLERANCE_M)
+    same_support = same_support_instance(
+        actual_support_ids, expected_support_ids, labels, geometry.last_hit_types[:, slots:],
+        hits, sampled_hits, all_normals[:, :slots], all_normals[:, slots:],
     )
-    same_support = ((actual_support_ids == expected_support_ids) | same_floor_level) & (expected_support_ids >= 0)
-    same_support &= actual_upward & sampled_upward
     labels = torch.where((labels == 5) & (hits[..., 2] < 0.12), 0, labels)
     pairs = metadata.category_ids * len(SURFACE_NAMES) + labels
     duplicated = (
@@ -117,7 +109,9 @@ def scene_object_checks_batch(state, geometry, metadata):
         "original_support_instance_preserved": (same_support | ~active).all(-1),
         "target_grasp_mode_available": profile["mode_available"],
         "object_support_labels_match": ((labels == metadata.expected_support) | ~active).all(-1),
-        "all_objects_supported": (((error.abs() < SUPPORT_TOLERANCE_M) & actual_upward) | ~active).all(-1),
+        "all_objects_supported": (
+            ((error.abs() < SUPPORT_TOLERANCE_M) & actual_upward) | ~active
+        ).all(-1),
     }, {
         **{"grasp_rule." + key: value for key, value in profile.items()},
         "object_category_support_pairs_unique": ~duplicated.any(dim=(-1, -2)),

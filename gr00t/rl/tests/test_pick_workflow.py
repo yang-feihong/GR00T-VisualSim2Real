@@ -444,7 +444,12 @@ def test_pick_approach_uses_real_shared_base_and_arm_execution(monkeypatch):
 
 @pytest.mark.parametrize(
     "initial_height,final_height,lift_pass,height_pass",
-    [(0.10, 0.21, True, False), (0.10, 0.305, True, True), (0.82, 0.91, False, True)],
+    [
+        (0.10, 0.21, True, False),
+        (0.10, 0.305, True, True),
+        (0.82, 0.905, False, True),
+        (0.82, 0.915, True, True),
+    ],
 )
 def test_retention_requires_both_object_world_height_and_net_lift(
     monkeypatch, initial_height, final_height, lift_pass, height_pass

@@ -221,3 +221,17 @@ def test_pick_preparation_binds_immediate_parent_not_rank_supervisor(monkeypatch
         replay_source_dataset_dir=None,
     )
     assert scene.prepare_shared_rank(args)
+
+
+def test_missing_collision_mesh_invalidates_batch_while_worker_is_still_alive(tmp_path, monkeypatch):
+    monkeypatch.setattr("gr00t.rl.batch_workflow.os.killpg", lambda *args: None)
+
+    def popen(command, **kwargs):
+        kwargs["stdout"].write("[Warning] Unable to create triangle mesh for:/World/Room/table\n")
+        kwargs["stdout"].flush()
+        return SimpleNamespace(pid=1000000000, poll=lambda: None, wait=lambda **kw: 0)
+
+    with pytest.raises(BatchRankError, match="missing simulation collision mesh"):
+        run_rank_batches(tmp_path, [0], [0], entry="task.py", popen=popen)
+    report = json.loads((tmp_path / "simulation_integrity_error.json").read_text())
+    assert report["entire_batch_invalid"]

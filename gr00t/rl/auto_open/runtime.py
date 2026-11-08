@@ -350,7 +350,7 @@ def _run_tensor_fsm_loop(
     debug_acceptance_rows = [[] for _ in range(num_envs)]
     debug_event_rows = [[] for _ in range(num_envs)]
 
-    capture_env_ids, capture_root_states, inverse_input_world = [], None, None
+    capture_env_ids, capture_root_states = [], None
 
     def prepare_tick(device_state, active):
         nonlocal max_finger_forces
@@ -406,11 +406,10 @@ def _run_tensor_fsm_loop(
         return {"grasp_geometry": grasp_geometry, "finger_clearance": clearance}
 
     def capture_before(step, active, device_state):
-        nonlocal capture_env_ids, capture_root_states, inverse_input_world
+        nonlocal capture_env_ids, capture_root_states
         capture_env_ids = []
         capture_state_host = None
         capture_root_states = None
-        inverse_input_world = None
         if standard_collectors:
             standard_capture_start = time.perf_counter()
             capture_env_ids = torch.where(active)[0].detach().cpu().tolist()
@@ -426,7 +425,6 @@ def _run_tensor_fsm_loop(
                 .cpu()
                 .numpy()
             )
-            inverse_input_world = env.curr_ee_goal_cart_world.detach().clone()
             stages_before_step = fsm.stage.detach().cpu().numpy()
             standard_collectors[0].contact_audit.begin_tick()
             for env_id in capture_env_ids:
@@ -465,12 +463,20 @@ def _run_tensor_fsm_loop(
                 .cpu()
                 .numpy()
             )
+            from gr00t.rl.data_collection.ee_commands import command_height_invariant_poses
+
+            command_poses = command_height_invariant_poses(
+                capture_root_states,
+                result["state"]["ee_goal_cart_world"],
+                result["state"]["ee_goal_orn_quat_world"],
+                ee_recording_mode=args.ee_recording_mode,
+            ).detach().cpu().numpy()
             inverse_output_world, _, _ = b2z1_gripper_pose_and_jacobian(
                 capture_root_states[:, :3],
                 capture_root_states[:, [4, 5, 6, 3]],
                 result["state"]["arm_position_target"],
             )
-            inverse_input_host = inverse_input_world.detach().cpu().numpy()
+            inverse_input_host = result["state"]["ee_goal_cart_world"].detach().cpu().numpy()
             inverse_output_host = inverse_output_world.detach().cpu().numpy()
             joint_modes = env.teleop_arm_joint_control_mask.detach().cpu().numpy()
             for env_id in capture_env_ids:
@@ -478,6 +484,7 @@ def _run_tensor_fsm_loop(
                     {"state": post_states[env_id]},
                     contacts=contacts_by_env.get(env_id, ()),
                     target_height_invariant_pose=target_poses[env_id],
+                    command_height_invariant_pose=command_poses[env_id],
                     joint_mode=joint_modes[env_id],
                     ee_inverse_input_world=inverse_input_host[env_id],
                     ee_inverse_output_world=inverse_output_host[env_id],

@@ -79,10 +79,15 @@ class PickEnvironment(ManipLocoIsaacLab):
         self.pick_episode = episode
         if not isinstance(episode, list) or not episode:
             raise ValueError("Pick scenes require a nonempty list of environment descriptors")
-        episodes = episode
         self.gripper_control_options = {
             "contact_force_threshold": BILATERAL_CONTACT_FORCE_N,
         }
+        if episode[0].get("pick_operation", "pick_only") == "pick_place":
+            self.gripper_control_options.update(
+                bilateral_preload_rad=0.012,
+                bilateral_close_speed_rad_s=0.03,
+                contact_force_limit_n=8.0,
+            )
         super().__init__(cfg)
         self._arm_raw_pos_targets_for_step = None
 
@@ -94,7 +99,8 @@ class PickEnvironment(ManipLocoIsaacLab):
         hide_auxiliary_ground_mesh(stage, self.cfg.terrain.prim_path)
         episode = self.pick_episode
         from gr00t.rl.simulator.isaacsim.vlnverse_corrections import (
-            corrected_scene_path, scope_scene_lights,
+            corrected_scene_path,
+            scope_scene_lights,
         )
 
         scenes = sim_utils.MultiUsdFileCfg(
@@ -176,7 +182,10 @@ class PickEnvironment(ManipLocoIsaacLab):
             self.scene.sensors[f"pick_contact_{name}"] = sensor
             self.pick_contact_sensors.append(sensor)
         self.basket_support_sensors = []
-        if episode[0].get("task_type") == "pick_basket":
+        if (
+            episode[0].get("task_type") == "pick_basket"
+            or episode[0].get("pick_operation") == "pick_place"
+        ):
             for name in (
                 "PickObject",
                 *[f"PickDistractor_{i}" for i in range(len(self.pick_distractors))],
@@ -195,12 +204,15 @@ class PickEnvironment(ManipLocoIsaacLab):
                 self.basket_support_sensors.append(sensor)
 
         if self._rgb_camera_rigs:
-            from gr00t.rl.pick.basket_appearance import apply_appearance
             from gr00t.rl.auto_open.robot_appearance import (
-                apply_arm_appearance, isolate_arm_material_bindings,
+                apply_arm_appearance,
+                isolate_arm_material_bindings,
             )
+            from gr00t.rl.pick.basket_appearance import apply_appearance
 
-            if any(not item.get("arm_appearance", {"original": True})["original"] for item in episode):
+            if any(
+                not item.get("arm_appearance", {"original": True})["original"] for item in episode
+            ):
                 isolate_arm_material_bindings(
                     stage, [f"/World/envs/env_{row}/Robot" for row in range(len(episode))]
                 )

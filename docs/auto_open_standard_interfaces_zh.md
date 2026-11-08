@@ -183,6 +183,26 @@ SEED_START=1700 SEED_END=2699 bash gr00t/rl/scripts/run_auto_open.sh
 
 同一数据集不允许混合两种模式，写入和shard聚合均检查。旧数据没有该字段时按`legacy`解读；不改写历史数据。official补图继承canonical源数据模式，不随当前默认值改标签，也不变换已保存的数值。
 
+### 原始机械臂指令 A 与关节目标 FK 指令 B
+
+开门、外部抓取、背筐抓取的新采集统一标记 `action_semantics_version=raw_command_and_fk_v2`。action 仍为25维，以下采用Python的0起始半开切片：
+
+| 字段 | 含义 |
+| --- | --- |
+| `action[5:14]` | 原始末端指令A：直接读取本帧目标更新后的世界系XYZ和四元数，经记录坐标变换得到；不经过关节目标FK。 |
+| `action[16:25]` | 指令B：对本帧下发关节目标做FK，结合帧初机身状态，经同一记录坐标变换得到。 |
+| `raw_audit.ee_goal_cart_world` | A的原始世界系XYZ，单位米。 |
+| `raw_audit.ee_goal_orn_quat_world` | A的原始世界系四元数，顺序`wxyz`，不附加legacy记录坐标旋转。 |
+| `raw_audit.arm_joint_target_dispatched` | 本帧下发的6个关节目标，单位rad。 |
+| `raw_audit.ee_command_height_invariant` / `ee_control_height_invariant` | 分别对应action的A、B区块。 |
+| `raw_audit.arm_cartesian_command_active` | 本帧是否采用Cartesian控制；关节保持/收臂期间为false，此时A只是保留的Cartesian目标，不表示执行了IK。 |
+
+A/B均按旋转矩阵前两列加XYZ编码，并采用帧初机身XY/yaw及既有`(0.22,0,0.7)`参考偏移；`ee_recording_mode`仍独立控制物理/legacy工具坐标约定。世界系原始审计字段保留仿真世界偏移，不按episode重新置零。第k行目标对应`frame_index=k`的动作区间；抓取`control_record.pt`的`post.ee_goal_cart_world[k]`、`post.ee_goal_orn_quat_world[k]`、`post.arm_position_target[k]`也属于该区间，不能因`post`命名把目标错移一帧。
+
+这里A明确指躯干控制滤波之前的原始环境命令；不能将其标为滤波变换之后的最终IK内部目标。修复只改变被动录制，不改变目标、IK或执行行为。开门的旧`ee_inverse_input_world`字段同步改为取本帧更新后的A位置；朝向以新增四元数字段为准。
+
+新验收分别校验两块与审计证据一致，并根据原始世界系位置、四元数及帧初机身状态独立核对A；不再要求A/B相等，也不要求它们必须不同。旧数据缺少语义版本时按`fk_alias_v1`解释，表示两个区块都来自B，不能用于声称已恢复原始A。录制端、writer及shard聚合保留此版本，禁止混合新旧语义；正式补图沿用canonical版本和原有数值，不把历史数据重新标成新数据。
+
 ### 夹爪双层限速
 
 推门、拉门、外部抓取和背筐抓取均使用同一套双层限速，开与合都覆盖：

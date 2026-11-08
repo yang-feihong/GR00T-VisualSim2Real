@@ -200,7 +200,7 @@ def test_observation_packs_world_velocities_in_body_coordinates():
     np.testing.assert_allclose(packed[46:49], (1.0, 0.0, 0.0), atol=1.0e-7)
 
 
-def test_fixed_schema_dimensions_and_action_alias():
+def test_fixed_schema_dimensions_and_independent_commands():
     assert len(OBSERVATION_STATE_NAMES) == 58
     assert len(set(OBSERVATION_STATE_NAMES)) == 58
     assert len(ACTION_NAMES) == 25
@@ -211,10 +211,12 @@ def test_fixed_schema_dimensions_and_action_alias():
         base_command=np.asarray((0.1, -0.2, 0.3)),
         arm_teleop_inactive=False,
         arm_reset=False,
+        height_invariant_ee=control + 10,
         control_height_invariant_ee=control,
         gripper_target=-math.pi / 3,
     )
-    np.testing.assert_array_equal(action[5:14], action[16:25])
+    np.testing.assert_array_equal(action[5:14], control + 10)
+    np.testing.assert_array_equal(action[16:25], control)
     assert action[15] == 0.0
 
 
@@ -224,6 +226,7 @@ def test_illegal_arm_mode_is_rejected():
             base_command=np.zeros(3),
             arm_teleop_inactive=True,
             arm_reset=True,
+            height_invariant_ee=np.zeros(9),
             control_height_invariant_ee=np.zeros(9),
             gripper_target=0.0,
         )

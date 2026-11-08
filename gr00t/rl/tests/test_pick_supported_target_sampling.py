@@ -4,6 +4,53 @@ import pytest
 
 from gr00t.rl.pick import external_preparation as implementation
 from gr00t.rl.pick import prepare
+from gr00t.rl.pick.asset_library import installed_assets, target_asset_eligible
+
+
+def test_excluded_source_and_variants_remain_installed_but_are_not_targets(tmp_path):
+    import json
+
+    turkey = {"name": "lightwheel_TurkeySlice004", "size_m": [0.03, 0.05, 0.08]}
+    directory = tmp_path / turkey["name"]
+    directory.mkdir()
+    (directory / "asset.json").write_text(json.dumps(turkey))
+    assert installed_assets(tmp_path)[0]["name"] == turkey["name"]
+    assert not target_asset_eligible(turkey)
+    assert not target_asset_eligible({"name": "baked_variant", "source_instance_id": turkey["name"]})
+    assert target_asset_eligible({"name": "lightwheel_ChickenDrumstick002"})
+
+
+def test_external_never_samples_excluded_target(monkeypatch, tmp_path):
+    turkey = {"name": "lightwheel_TurkeySlice004"}
+    good = {"name": "supported"}
+    monkeypatch.setattr(implementation, "discover_vlnverse_scenes", lambda *a, **kw: [])
+    monkeypatch.setattr(implementation, "episode_asset_pool", lambda *a, **kw: [turkey, good])
+    chosen = []
+    monkeypatch.setattr(
+        implementation, "materialize_variant",
+        lambda asset, seed: chosen.append(asset["name"]) or asset,
+    )
+    for seed in range(20):
+        with pytest.raises(prepare.NoValidInitialScene):
+            prepare.prepare_episode(seed, tmp_path, tmp_path / "episode.json")
+    assert chosen == ["supported"] * 20
+
+
+def test_explicit_excluded_external_target_is_rejected(monkeypatch, tmp_path):
+    turkey = {"name": "lightwheel_TurkeySlice004"}
+    monkeypatch.setattr(implementation, "discover_vlnverse_scenes", lambda *a, **kw: [])
+    monkeypatch.setattr(implementation, "installed_assets", lambda: [turkey])
+    with pytest.raises(ValueError, match="excluded as a target"):
+        prepare.prepare_episode(12, tmp_path, tmp_path / "episode.json", asset_name=turkey["name"])
+
+
+def test_explicit_excluded_basket_target_is_rejected(tmp_path):
+    from gr00t.rl.pick.basket_preparation import prepare_basket_batch
+
+    with pytest.raises(ValueError, match="excluded as a target"):
+        prepare_basket_batch(
+            [12], tmp_path, None, asset_name="lightwheel_TurkeySlice004"
+        )
 
 
 @pytest.mark.parametrize("support", ["any", "floor", "table", "chair", "furniture"])

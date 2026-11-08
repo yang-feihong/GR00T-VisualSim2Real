@@ -25,6 +25,14 @@ def test_both_tasks_use_the_complete_current_stage_graph(basket):
         "RECOVER_DROPPED_OBJECT",
         "SUCCESS",
         "FAILURE",
+        "PREPARE_BASKET",
+        "TRANSFER_PRESET",
+        "MOVE_TO_PLACE",
+        "RELEASE_OBJECT",
+        "CLOSE_AFTER_PLACE",
+        "RETURN_MIDDLE",
+        "RETRACT_AFTER_PLACE",
+        "CLEAR_FOR_RESET",
     }
     assert set(specs) == set(interfaces) == set(stage)
     assert specs[stage.MOVE_TO_GRASP].successors[0] == stage.AXIAL_INSERT

@@ -245,6 +245,20 @@
       "operation": "tolist",
       "count": 1,
       "reason": "offline_probe_and_report"
+    },
+    {
+      "file": "pick/basket_appearance.py",
+      "scope": "prepare_appearance",
+      "operation": "tolist",
+      "count": 1,
+      "reason": "seed_local_numpy_color_serialization_before_physics_not_device_control"
+    },
+    {
+      "file": "pick/replay.py",
+      "scope": "state_restore_validation",
+      "operation": "tolist",
+      "count": 1,
+      "reason": "bulk_replay_restore_validation_report_after_tensor_comparisons_not_planning"
     }
   ]
 }

@@ -49,6 +49,25 @@ def mode_rules(object_height, top_height):
     }
 
 
+def wrist_tilt_bank(reference):
+    """The shared straight/5/10/15/20deg bank, with16 tilt directions per level."""
+    tilt = torch.cat(
+        (reference.new_zeros(1), reference.new_tensor([5, 10, 15, 20]).repeat_interleave(16))
+    )
+    azimuth = torch.cat(
+        (
+            reference.new_zeros(1),
+            torch.arange(16, device=reference.device, dtype=reference.dtype).repeat(4)
+            * (2 * torch.pi / 16),
+        )
+    )
+    half = tilt * (torch.pi / 360)
+    delta = torch.stack(
+        (half.cos(), half * 0, half.sin() * azimuth.cos(), half.sin() * azimuth.sin()), -1
+    )
+    return delta, tilt
+
+
 def placement_profile(points, mask, object_position, object_orientation, ground_z):
     """Principal axes of the actual XY projection, not the world-aligned bounding box."""
     world = _quat_rotate(object_orientation[:, None], torch.where(mask[..., None], points, 0))

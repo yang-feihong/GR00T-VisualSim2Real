@@ -115,7 +115,9 @@ class PickController(StageExecutionMixin):
         self.initial_joints = state["dof_pos"][:, env.arm_joint_ids].clone()
         self.approach_gaze_valid = True
         self.install_arm_path(state["ee_pos"][:, None], state["ee_orn"][:, None])
-        if initialize and episode.get("task_type") != "pick_basket":
+        from gr00t.rl.pick.task_config import places_object
+
+        if initialize and (episode.get("task_type") != "pick_basket" or places_object(episode)):
             self.deferred_initial_station = True
             self.approach_random_offsets = getattr(env, "pick_approach_offsets", None)
             if self.approach_random_offsets is None:

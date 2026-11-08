@@ -1,11 +1,23 @@
 """Pick tasks use the door launcher's modes and process lease."""
 
-from pathlib import Path
 import re
+from pathlib import Path
 
 import pytest
 
 from gr00t.rl.pick.entry import dispatch
+
+
+@pytest.mark.parametrize("task", ["pick_external", "pick_basket"])
+def test_pick_defaults_to_pick_only_with_explicit_place_opt_in(task, tmp_path):
+    from gr00t.rl.auto_open.cli import _parser
+
+    parser = _parser()
+    arguments = ["--task_kind", task, "--output_dir", str(tmp_path)]
+    assert parser.parse_args(arguments).pick_operation == "pick_only"
+    assert parser.parse_args(
+        [*arguments, "--pick_operation", "pick_place"]
+    ).pick_operation == "pick_place"
 
 
 @pytest.mark.parametrize("task", ["pick_external", "pick_basket"])

@@ -128,6 +128,11 @@ def test_inventory_every_pick_host_boundary_and_loop(tmp_path):
         "task_initialization",
         "tensor_fsm",
         "tensor_rows",
+        "transfer",
+        "transfer_preparation",
+        "task_config",
+        "place_routes",
+        "placement_exit",
     ):
         assert report[f"pick/{name}.py"]["host_boundaries"] == [], name
     for site in report["pick/tensor_planning.py"]["host_boundaries"]:
@@ -182,6 +187,10 @@ def test_preparation_and_resampling_cannot_call_scalar_planners():
         "task_initialization",
         "tensor_planning",
         "tensor_fsm",
+        "transfer",
+        "transfer_preparation",
+        "place_routes",
+        "placement_exit",
     ):
         tree = ast.parse((ROOT / f"pick/{name}.py").read_text())
         for loop in ast.walk(tree):
