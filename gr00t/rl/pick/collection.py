@@ -233,6 +233,7 @@ class PickEpisodeCollector:
         self.gripper_id = int(env.gripper_joint_ids[0])
         self.previous_arm = None
         self._packed = None
+        self.camera_timing = [[] for _ in range(env.num_envs)]
         (
             self.states,
             self.actions,
@@ -275,7 +276,9 @@ class PickEpisodeCollector:
                     {
                         "episode_index": env_id,
                         "frame_index": len(self.states) - 1,
-                        "sim_time_ns": round(float(after["sim_time"]) * 1e9),
+                        "sim_time_ns": round(float(before["sim_time"]) * 1e9),
+                        "interval_start_sim_time_ns": round(float(before["sim_time"]) * 1e9),
+                        "interval_end_sim_time_ns": round(float(after["sim_time"]) * 1e9),
                         **asdict(contact),
                     }
                 )
@@ -342,6 +345,7 @@ class PickEpisodeCollector:
             "post": {key: row(value) for key, value in packed["post"].items()},
             "stages": stages,
             "sim_times": self.sim_times[:count],
+            "camera_timing": [row for row in self.camera_timing[env_id] if row["frame_index"] < count],
             "contacts": [
                 {**contact, "episode_index": 0}
                 for contact in packed["contacts"][env_id]

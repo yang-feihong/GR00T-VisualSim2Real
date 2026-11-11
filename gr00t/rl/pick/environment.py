@@ -283,6 +283,7 @@ class PickEnvironment(ManipLocoIsaacLab):
             # The episode preset replaces the parent's generic reset pose.
             self.teleop_arm_joint_pos_targets[env_ids] = arm
             self.teleop_arm_joint_limited_targets[env_ids] = arm
+            self.arm_joint_safety_targets[env_ids] = arm
             self.teleop_cartesian_transition_targets[env_ids] = arm
             self.teleop_arm_joint_control_mask[env_ids] = True
             self.gripper_pos_targets[env_ids] = joints[env_ids][:, self.gripper_joint_ids]

@@ -155,6 +155,9 @@ def audit_asset(
     for rotation in rotations:
         support = baked_pose_support(points, faces, rotation, device)
         pose = support.new_tensor([[1, 0, 0, 0]])
+        from gr00t.rl.pick.root_clearance import object_geometry
+        baked=points@rotation.T;baked-=(baked.min(0)+baked.max(0))/2
+        root_target=object_geometry(torch.as_tensor(baked.astype(np.float32),device=device),torch.as_tensor(faces,device=device),pose)
         count = top_count = basket_count = 0
         gates = {key: 0 for key in ("pocket_fit", "antipodal", "level_pinch", "clearance")}
         best_clearance = -math.inf
@@ -164,6 +167,7 @@ def audit_asset(
                 orientation,
                 pose,
                 support,
+                root_geometry=root_target,
                 depth_clearance=support_plane_clearance(
                     orientation, pose, support, command_seating_offset_m=0.0005
                 ),

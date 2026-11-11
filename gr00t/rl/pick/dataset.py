@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from gr00t.rl.data_collection.timing import TIMING_SEMANTICS
 
 from gr00t.rl.data_collection.ee_commands import (
     ACTION_SEMANTICS_VERSION, LEGACY_ACTION_SEMANTICS_VERSION, action_semantics_metadata, action_audit_reasons,
@@ -291,6 +292,8 @@ def write_pick_dataset(
     _write_raw_contacts(
         raw_root / "raw_contacts/chunk-000/episode_000000.parquet", record["contacts"]
     )
+    if record.get("camera_timing"):
+        _jsonl_write(raw_root / "camera_timing/chunk-000/episode_000000.jsonl", record["camera_timing"])
     for key, source in videos.items():
         destination = raw_root / "videos" / key / "chunk-000/episode_000000.mp4"
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -376,6 +379,7 @@ def write_pick_dataset(
         meta / "simulation_provenance.json",
         {
             "schema_version": SCHEMA_VERSION,
+            "timing_semantics": dict(TIMING_SEMANTICS),
             "task_type": episode.get("task_type", "pick_external"),
             "scene": episode,
             **ee_metadata,

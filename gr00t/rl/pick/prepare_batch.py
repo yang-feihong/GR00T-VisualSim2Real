@@ -105,12 +105,11 @@ def main():
             from gr00t.rl.auto_open.robot_appearance import prepare_arm_appearance
 
             prepare_arm_appearance(episode, enabled=args.arm_color == "on", replay=args.replay)
-            if args.task == "basket" or episode.get("pick_operation") == "pick_place":
-                from gr00t.rl.pick.basket_appearance import prepare_appearance
+            from gr00t.rl.pick.basket_appearance import prepare_appearance
 
-                prepare_appearance(
-                    episode, enabled=args.basket_appearance == "on", replay=args.replay
-                )
+            prepare_appearance(
+                episode, enabled=args.basket_appearance == "on", replay=args.replay
+            )
             output.write_text(json.dumps(episode, indent=2) + "\n")
             rows.append({"seed": seed, "episode": episode})
         except NoValidInitialScene as error:

@@ -30,3 +30,10 @@ def advance_cartesian_joint_transition(
     next_limited[active] = advanced
     next_active[active] = ~torch.all(torch.abs(delta) <= max_step, dim=1)
     return output, next_limited, next_active
+
+
+def limit_arm_joint_target_speed(raw_targets, previous_targets, max_step):
+    """Bound every joint command increment, including ongoing Cartesian IK."""
+    return previous_targets + torch.clamp(
+        raw_targets - previous_targets, min=-max_step, max=max_step
+    )

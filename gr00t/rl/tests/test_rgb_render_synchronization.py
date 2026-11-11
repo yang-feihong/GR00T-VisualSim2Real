@@ -95,7 +95,7 @@ def renderer(monkeypatch):
 def test_stale_render_is_actively_flushed_before_readback(renderer):
     env, _, calls, state, _, _ = renderer
     env.render([0])
-    assert state["renders"] == 4
+    assert state["renders"] == 36
     assert not state["block"]
     assert calls[1:3] == [("block", True), ("forward",)]
     assert calls[-1] == ("block", False)
@@ -106,7 +106,7 @@ def test_rgb_capture_follows_current_camera_configuration(renderer):
     state["lag"] = 0
     env.render([0])
     env.render([1])
-    assert state["renders"] == 36
+    assert state["renders"] == 68
     assert len([call for call in calls if call[0] == "attach"]) == 1
 
 
@@ -157,7 +157,7 @@ def test_missing_metadata_waits_for_actual_render(renderer):
         }
     )
     env.render([0])
-    assert state["renders"] == 4
+    assert state["renders"] == 36
 
 
 def test_only_selected_rigs_are_synchronized(renderer):
@@ -174,7 +174,7 @@ def test_old_lens_parameters_are_flushed_even_if_pose_is_correct(renderer):
         "cameraAperture": [20.0, 20.0],
     }
     env.render([0])
-    assert state["renders"] == 4
+    assert state["renders"] == 36
 
 
 def test_single_camera_slot_switch_forces_render_even_for_cached_read():
@@ -191,7 +191,7 @@ def test_single_camera_slot_switch_forces_render_even_for_cached_read():
         num_envs=2,
         _rgb_camera_rigs={"wrist": {"sidecar_pool_size": 1}},
         configure_rgb_camera_specs=lambda specs, env_id: None,
-        render_stereo_rgb_camera_rigs=lambda **kwargs: calls.append(kwargs),
+        render_stereo_rgb_camera_rigs=lambda **kwargs: (calls.append(kwargs) or {}),
     )
     for row in (0, 0, 1, 1, 0):
         manager.render_images(row, update=False)
@@ -241,7 +241,7 @@ def test_empty_rgb_waits_even_when_camera_metadata_is_current(renderer):
         get_data=lambda: np.zeros((4, 6, 3) if state["renders"] >= 6 else (0,), dtype=np.uint8)
     )]}
     env.render([0])
-    assert state["renders"] == 6
+    assert state["renders"] == 36
     assert not state["block"]
 
 
@@ -252,7 +252,7 @@ def test_permanently_empty_rgb_fails_with_bounded_wait(renderer):
     camera._rep_registry = {"rgb": [SimpleNamespace(get_data=lambda: np.zeros((0,)))]}
     with pytest.raises(RuntimeError, match="RGB render readback remained empty"):
         env.render([0])
-    assert state["renders"] == 12
+    assert state["renders"] == 44
     assert not state["block"]
 
 
@@ -266,3 +266,13 @@ def test_slot_change_flushes_history_without_rebinding_metadata(renderer):
     assert ("reset",) in calls
     assert not any(c[0] in ("detach_params", "attach") for c in calls)
     assert state["renders"] - before == 34
+
+
+def test_first_use_warms_history_without_resetting_or_warming_each_frame(renderer):
+    env, _, calls, state, _, _ = renderer
+    state["lag"] = 0
+    env.render([0])
+    assert state["renders"] == 34
+    assert not any(call[0] == "reset" for call in calls)
+    env.render([0])
+    assert state["renders"] == 36

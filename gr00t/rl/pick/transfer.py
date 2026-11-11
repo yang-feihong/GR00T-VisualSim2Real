@@ -36,7 +36,7 @@ def release_ee_height(
     )
 
 
-def release_pose(state, held, mask, destination, surface, orientation, collision, offsets=None):
+def release_pose(state, held, mask, destination, surface, orientation, collision, offsets=None, *, ground_z):
     """Convert desired object landing centre into a safe physical EE release pose."""
     world = _quat_rotate(orientation[:, None], held)
     inverse = state["ee_orn"].clone()
@@ -67,6 +67,9 @@ def release_pose(state, held, mask, destination, surface, orientation, collision
             top - bottom,
         ),
     )
+    # Apply the same scene-relative 30cm EE pose floor as pregrasp, before
+    # endpoint IK, carried-object collision checks and route generation.
+    end[:, 2] = torch.maximum(end[:, 2], ground_z + 0.30)
     return end, world
 
 
@@ -196,7 +199,7 @@ class TransferRuntime:
         )
 
     def placement_supported(self, state):
-        """Actual rigid support and destination membership, never an EE-only test."""
+        """Actual intended support, independent of distance from the planned landing point."""
         fsm = self.fsm
         pose = state["object_state"]
         world = _quat_rotate(pose[:, None, 3:7], self.points) + pose[:, None, :3]
@@ -235,8 +238,7 @@ class TransferRuntime:
             hit, intended_hit, normal, intended_normal,
         )
         return (
-            ((pose[:, :2] - self.external[:, :2]).norm(dim=-1) < 0.08)
-            & ((bottom - hit[:, 2]).abs() < 0.015)
+            ((bottom - hit[:, 2]).abs() < 0.015)
             & (normal[:, 2] > 0.97)
             & same_support
         )
@@ -251,10 +253,7 @@ def plan_preset_batch(state, goal, limits, collision, geometry, dt, *, points, m
     commands, path, valid, report = _plan_preset_candidates(
         state, goal, limits, collision, geometry, dt, **options
     )
-    hard = limits if physical_limits is None else physical_limits
-    start_allowed = ((state["arm_joint_positions"] >= hard[:, 0] - 1e-6)
-                     & (state["arm_joint_positions"] <= hard[:, 1] + 1e-6)).all(-1)
-    pending = torch.where(~valid & start_allowed)[0]
+    pending = torch.where(~valid)[0]
     if not len(pending):
         return commands, path, valid, report
     from gr00t.rl.auto_open.pose_planning import solve_pose_grid
@@ -549,11 +548,20 @@ def _plan_preset_candidates(
             ),
         )
     active = torch.ones_like(gap, dtype=torch.bool)
-    clear = path_clearance_with_escape(gap, p, active)
+    clear = path_clearance_with_escape(gap, p, active, orientations=q)
     physical_limits = limits if physical_limits is None else physical_limits
-    in_limits = (
-        (joints >= physical_limits[:, 0] - 1e-6) & (joints <= physical_limits[:, 1] + 1e-6)
-    ).all(dim=(-1, -2))
+    from gr00t.rl.auto_open.path_acceptance import PHYSICAL_JOINT_TOLERANCE_RAD
+
+    # Preserve measured joints. The numerical stop tolerance is shared with
+    # predecessor terminal acceptance; an inherited excess cannot grow.
+    excess = torch.maximum(physical_limits[:, 0] - joints,
+                           joints - physical_limits[:, 1]).clamp_min(0)
+    inherited = excess[:, :1]
+    in_limits = (torch.isfinite(joints).all(dim=(-1, -2))
+                 & (excess <= torch.minimum(
+                     torch.maximum(inherited, excess.new_tensor(1e-6)),
+                     excess.new_tensor(PHYSICAL_JOINT_TOLERANCE_RAD)
+                 )).all(dim=(-1, -2)))
     # Permit the measured physical-stop start to move into the IK margin.
     # Every later prescribed waypoint and the final preset stay inside it.
     safe_waypoints = (
@@ -624,19 +632,12 @@ def _plan_preset_candidates(
 def plan_place_batch(runtime, coordinator, state, rows):
     """Use the grasp orientation and pregrasp roadmap at a release destination.
 
-    Try the central release first. Failed rows pool eight nearby alternatives,
-    with the same support constraints, carried hull and reachability criteria.
+    Search a bounded height bank before local alternatives, preserving the
+    intended support, carried hull, opening clearance and full reachability.
     """
-    from gr00t.rl.pick.planning import retime_grasp_approach_batch
-    from gr00t.rl.pick.pregrasp_path import plan_pregrasp_path
-    from gr00t.rl.pick.whole_body_reachability import validate_pick_pose_path
-
     fsm = runtime.fsm
-    env = fsm.env
     roots = state["root_states"]
     points = held_points(state, runtime.points)
-    aperture = -state["dof_pos"][:, env.gripper_joint_ids[0]]
-    geometry = runtime.scene(coordinator, state)
     destination = runtime.external.clone()
     surface = runtime.external_z.clone()
     if runtime.to_basket:
@@ -644,7 +645,9 @@ def plan_place_batch(runtime, coordinator, state, rows):
         height, _ = runtime.basket.support(center[None])
         local = roots.new_zeros(fsm.num_envs, 3)
         local[:, :2] = center
-        local[:, 2] = torch.maximum(height, height.new_tensor(runtime.basket.rim_z))
+        # The basket floor supports the released object; the rim remains
+        # collision geometry for the carried-object and opening-path checks.
+        local[:, 2] = height
         destination = _quat_rotate(roots[:, 3:7], local) + roots[:, :3]
         surface = destination[:, 2]
     top = torch.ones_like(runtime.external_top) if runtime.to_basket else runtime.external_top
@@ -659,140 +662,19 @@ def plan_place_batch(runtime, coordinator, state, rows):
     profile["direction_sensitive"] = torch.zeros_like(top)
     orientation, _ = grasp_orientation(state, profile, top)
     runtime.place_goal[rows] = destination[rows]
-    capacity = fsm.arm_path.capacity
-    positions = state["ee_pos"][rows, None].expand(-1, capacity, -1).clone()
-    orientations = state["ee_orn"][rows, None].expand(-1, capacity, -1).clone()
-    lengths = torch.ones(len(rows), device=fsm.device, dtype=torch.long)
-    valid = torch.zeros(len(rows), device=fsm.device, dtype=torch.bool)
-    selections = torch.full_like(lengths, -1)
-    offsets = roots.new_tensor(
-        [
-            [0, 0],
-            [-0.03, 0],
-            [0.03, 0],
-            [0, -0.03],
-            [0, 0.03],
-            [-0.03, -0.03],
-            [-0.03, 0.03],
-            [0.03, -0.03],
-            [0.03, 0.03],
-        ]
-    )
-    for choices in (offsets[:1], offsets[1:]):
-        pending = torch.where(~valid)[0]
-        if not len(pending):
-            break
-        owners = rows[pending].repeat_interleave(len(choices))
-        q = orientation[owners]
-        held = points[owners]
-        local = {
-            key: state[key][owners] for key in ("root_states", "ee_pos", "ee_orn", "object_state")
-        }
-        end, world = release_pose(
-            local,
-            held,
-            runtime.point_mask[owners],
-            destination[owners],
-            surface[owners],
-            q,
-            coordinator.controllers[0].collision,
-            choices.repeat(len(pending), 1),
-        )
-        local["arm_joint_positions"] = state["dof_pos"][owners][:, env.arm_joint_ids]
-        scene = CarriedScene(
-            geometry.select(owners), held, runtime.point_mask[owners], aperture[owners]
-        )
-        collision = CarriedCollision(
-            coordinator.controllers[0].collision, held, runtime.point_mask[owners], aperture[owners]
-        )
-        nodes, node_q, node_lengths, connected, _ = plan_pregrasp_path(
-            local,
-            end,
-            q,
-            coordinator.controllers[0].limits,
-            collision,
-            scene,
-        )
-        path, timed = retime_grasp_approach_batch(
-            nodes, node_q, end, float(env.dt), capacity=capacity
-        )
-        reachable, _ = validate_pick_pose_path(
-            *path,
-            local["root_states"],
-            local["arm_joint_positions"],
-            coordinator.controllers[0].limits,
-            feedback_ground_z=fsm.command_compensation.ground_z[owners],
-            descent_target_z=end[:, 2],
-            start_residual_fade_m=0.05,
-        )
-        # Opening must also be safe at the release pose; holding and opening use
-        # different jaw envelopes, exactly as in the grasp approach planners.
-        open_gap = coordinator.controllers[0].collision.gripper_clearance(
-            geometry.select(owners),
-            end[:, None],
-            q[:, None],
-            maximum_distance_m=GRASP_CLEARANCE_M + 0.0001,
-        )[:, 0]
-        okay = connected & timed & reachable & (open_gap >= GRASP_CLEARANCE_M)
-        if runtime.to_basket:
-            inverse_root = roots[owners, 3:7].clone()
-            inverse_root[:, 1:] *= -1
-            corners = _quat_rotate(
-                inverse_root[:, None], end[:, None] + world - roots[owners, None, :3]
-            )
-            lo = (
-                corners[..., :2]
-                .masked_fill(~runtime.point_mask[owners, :, None], torch.inf)
-                .amin(1)
-            )
-            hi = (
-                corners[..., :2]
-                .masked_fill(~runtime.point_mask[owners, :, None], -torch.inf)
-                .amax(1)
-            )
-            okay &= (
-                (lo >= runtime.basket.floor_lower[:2] + 0.006)
-                & (hi <= runtime.basket.floor_upper[:2] - 0.006)
-            ).all(-1)
-        available = okay.reshape(len(pending), len(choices))
-        found = available.any(-1)
-        best = available.long().argmax(-1)
-        local_index = (
-            torch.arange(len(pending), device=fsm.device)[found] * len(choices) + best[found]
-        )
-        accepted = pending[found]
-        positions[accepted], orientations[accepted], lengths[accepted] = (
-            v[local_index] for v in path
-        )
-        valid[accepted] = True
-        selections[accepted] = best[found] + (0 if len(choices) == 1 else 1)
-    selected_tilt = positions.new_zeros(len(rows))
-    pending = torch.where(~valid)[0]
-    if len(pending):
-        from gr00t.rl.pick.place_routes import plan_tilted_release
+    from gr00t.rl.pick.place_routes import plan_release_search
 
-        relaxed, found, tilt_report = plan_tilted_release(
-            runtime,
-            coordinator,
-            state,
-            rows[pending],
-            orientation[rows[pending]],
-            destination[rows[pending]],
-            surface[rows[pending]],
-        )
-        accepted = pending[found]
-        positions[accepted], orientations[accepted], lengths[accepted] = (v[found] for v in relaxed)
-        valid[accepted] = True
-        selections[accepted] = 9
-        selected_tilt[pending] = tilt_report["placement_tilt_deg"]
-    return (
-        (positions, orientations, lengths),
-        valid,
-        {
-            "selected_release_candidate": selections,
-            "placement_top_down": top[rows],
-            "destination_position_world_m": destination[rows],
-            "destination_support_height_world_m": surface[rows],
-            "placement_tilt_deg": selected_tilt,
-        },
+    local = {key: state[key][rows] for key in ("root_states", "ee_pos", "ee_orn", "object_state")}
+    end, world = release_pose(
+        local, points[rows], runtime.point_mask[rows], destination[rows], surface[rows],
+        orientation[rows], coordinator.controllers[0].collision,
+        ground_z=fsm.command_compensation.ground_z[rows],
     )
+    path, valid, report = plan_release_search(
+        runtime, coordinator, state, rows, orientation, destination, surface, end, world,
+    )
+    return path, valid, {
+        **report, "placement_top_down": top[rows],
+        "destination_position_world_m": destination[rows],
+        "destination_support_height_world_m": surface[rows],
+    }

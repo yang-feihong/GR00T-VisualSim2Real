@@ -89,6 +89,7 @@ def convex_grasp_quality(
     support_mask=None,
     depth_fractions=None,
     centers_only=False,
+    root_geometry=None,
 ):
     if not math.isfinite(minimum_center_depth_m) or minimum_center_depth_m < 0.0015:
         raise ValueError("Minimum center depth must be finite and at least 0.0015 m")
@@ -110,7 +111,9 @@ def convex_grasp_quality(
     inverse = orientations.clone()
     inverse[..., 1:] *= -1
     local = _quat_rotate(inverse[:, :, None], world[:, None])
-    minimum = pocket["back_x"] + 0.0015 - local[..., 0].amin(-1)
+    # Cover the full physical finger-contact range. Root safety is a separate
+    # surface-distance query after transverse placement, never an axial bound.
+    minimum = pocket["finger_contact_min_x"] - local[..., 0].amax(-1)
     maximum = torch.ones_like(minimum) * (pocket["front_x"] - 0.0015)
     depth = (
         torch.linspace(0, 1, 17, device=local.device, dtype=local.dtype)
@@ -134,6 +137,13 @@ def convex_grasp_quality(
         required = (fixed_height - points[..., 2]).masked_fill(~fixed_valid, -torch.inf).amax(-1)
         has_fixed = torch.isfinite(required)
         center[..., 2] = torch.where(has_fixed, required, torch.zeros_like(required))
+    root_gap = None
+    if root_geometry is not None:
+        from gr00t.rl.pick.root_clearance import root_surface_clearance
+        root_q=orientations[:,:,None].expand(*center.shape[:-1],4)
+        root_position=-_quat_rotate(root_q,center)
+        root_gap=root_surface_clearance(root_geometry,root_position,root_q,query_mask=has_fixed,maximum_distance_m=GRASP_CLEARANCE_M+.0001)
+        has_fixed &= root_gap>=GRASP_CLEARANCE_M
     if centers_only:
         return {
             "center_local": center,
@@ -256,6 +266,8 @@ def convex_grasp_quality(
     )
     values = {
         "center_local": center,
+        "inner_root_surface_checked": torch.full_like(feasible,root_geometry is not None),
+        "inner_root_clearance_m": torch.full_like(center[...,0],torch.nan) if root_gap is None else root_gap,
         "depth_fraction": depth.expand_as(center[..., 0]),
         "aperture_angle_rad": angle,
         "fixed_contact_local": fixed,

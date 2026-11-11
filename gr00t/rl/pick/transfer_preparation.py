@@ -33,7 +33,6 @@ def prepare_transfer_batch(seeds, scenes_root, scene_cache, *, task, **options):
         seeds,
         scenes_root,
         scene_cache,
-        target_placement_profile="basket" if task == "basket" else None,
         include_distractors=task == "external",
         **options,
     )
@@ -60,7 +59,7 @@ def prepare_transfer_batch(seeds, scenes_root, scene_cache, *, task, **options):
     pools = {}
     for seed in accepted:
         target = prepared[seed]["asset"]
-        pool = episode_asset_pool(seed, placement_profile="basket")
+        pool = episode_asset_pool(seed)
         pools[seed] = [
             target,
             *[

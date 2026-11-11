@@ -1,0 +1,2310 @@
+{
+  "schema": "vlnverse_doorways_v1",
+  "validation_status": "motion_specific_dynamic_pilot_subset",
+  "doorways": [
+    {
+      "source_prim": "/Root/Meshes/other/door_0002",
+      "source_hinge_marker": "/Root/Meshes/other/door_0002/Meshes/door_0002/physics_constraint_0001",
+      "center": [
+        3.699553238622778,
+        8.128620055860768,
+        0.006999502211328204
+      ],
+      "measured_leaf_center_xy": [
+        3.6940056810019724,
+        8.120321000470007
+      ],
+      "hinge_position": [
+        3.330553199169226,
+        8.141120242855418,
+        0.27799951689549135
+      ],
+      "hinge_axis_world": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "normal_xy": [
+        4.385561717382126e-06,
+        0.9999999999903835
+      ],
+      "tangent_xy": [
+        -0.9999999999903835,
+        4.385561717382126e-06
+      ],
+      "yaw_rad": 1.5707919412331792,
+      "leaf_width_m": 0.7280002757770494,
+      "leaf_height_m": 2.405000116138719,
+      "door_width_m": 0.7320002757770494,
+      "door_height_m": 2.409000116138719,
+      "hinge_side": "right",
+      "panel_corners_xy": [
+        [
+          4.063553233970857,
+          8.096117048028951
+        ],
+        [
+          4.063553519044748,
+          8.161119871002445
+        ],
+        [
+          3.3355532432746995,
+          8.161123063692585
+        ],
+        [
+          3.335552958200808,
+          8.096120240719092
+        ]
+      ],
+      "hinge_face_offset_m": 0.020000000000000403,
+      "source_group_paths": [
+        "/Root/Meshes/other/door_0002/Meshes/door_0002/group_0000",
+        "/Root/Meshes/other/door_0002/Meshes/door_0002/group_0001"
+      ],
+      "sweep_limits_deg": {
+        "-1": 47.0,
+        "1": 97.0
+      },
+      "id": "kujiale_0005:door_001",
+      "scene_id": "kujiale_0005",
+      "source_usd": "kujiale_0005/start_result_navigation.usd",
+      "door_open_io": "out",
+      "opening_world_z_sign": 1,
+      "max_open_angle_deg": 92,
+      "goal_open_angle_deg": 90.0,
+      "minimum_pass_angle_deg": 85.41394681801921,
+      "direction_evidence": "source_hinge_marker_and_measured_environment_sweep",
+      "direction_is_authored_joint_limit": false,
+      "sweep_margin_m": 0.025,
+      "sweep_step_deg": 1.0,
+      "resolution_m": 0.02,
+      "collision_grid": "datasets/auto_open/vlnverse/grids/kujiale_0005_door_001.npz",
+      "rooms": [
+        {
+          "room_type": "Bathroom",
+          "polygon": [
+            [
+              6.8495537109375,
+              6.3501201171875
+            ],
+            [
+              4.3745537109375,
+              6.3501201171875
+            ],
+            [
+              3.1995537109375,
+              6.3501201171875
+            ],
+            [
+              3.1995537109375,
+              1.9251201171875
+            ],
+            [
+              3.1995537109375,
+              -0.07488037109375
+            ],
+            [
+              6.8495537109375,
+              -0.07488037109375
+            ]
+          ]
+        },
+        {
+          "room_type": "Unknown",
+          "polygon": [
+            [
+              6.8495537109375,
+              -3.2498798828125
+            ],
+            [
+              3.2245537109375,
+              -3.2498798828125
+            ],
+            [
+              3.2245537109375,
+              -9.07487890625
+            ],
+            [
+              6.3470537109375,
+              -9.07487890625
+            ],
+            [
+              6.8495537109375,
+              -9.07487890625
+            ]
+          ]
+        },
+        {
+          "room_type": "living room",
+          "polygon": [
+            [
+              -0.1004462890625,
+              6.3501201171875
+            ],
+            [
+              -2.6504462890625002,
+              6.3501201171875
+            ],
+            [
+              -2.6504462890625002,
+              8.0001201171875
+            ],
+            [
+              -3.750446533203125,
+              8.0001201171875
+            ],
+            [
+              -3.750446533203125,
+              6.4251201171875
+            ],
+            [
+              -3.750446533203125,
+              5.1751201171875
+            ],
+            [
+              -3.750446533203125,
+              2.0251201171875
+            ],
+            [
+              -0.6154462890625,
+              2.0251201171875
+            ],
+            [
+              -0.1004462890625,
+              2.0251201171875
+            ]
+          ]
+        },
+        {
+          "room_type": "Living Room",
+          "polygon": [
+            [
+              -3.9004465332031253,
+              6.3651201171875
+            ],
+            [
+              -6.9004462890625,
+              6.3651201171875
+            ],
+            [
+              -6.9004462890625,
+              2.02511962890625
+            ],
+            [
+              -3.9004465332031253,
+              2.0251201171875
+            ],
+            [
+              -3.9004465332031253,
+              5.1751201171875
+            ]
+          ]
+        },
+        {
+          "room_type": "Bathroom",
+          "polygon": [
+            [
+              0.0495537109375,
+              2.0251201171875
+            ],
+            [
+              3.0495537109375,
+              2.0251201171875
+            ],
+            [
+              3.0495537109375,
+              6.3501201171875
+            ],
+            [
+              0.0495537109375,
+              6.3501201171875
+            ]
+          ]
+        },
+        {
+          "room_type": "Bedroom",
+          "polygon": [
+            [
+              -3.9004465332031253,
+              10.5751201171875
+            ],
+            [
+              -6.9004462890625,
+              10.5751201171875
+            ],
+            [
+              -6.9004462890625,
+              6.4851201171875
+            ],
+            [
+              -3.9004465332031253,
+              6.4851201171875
+            ],
+            [
+              -3.9004465332031253,
+              8.0751201171875
+            ]
+          ]
+        },
+        {
+          "room_type": "Bathroom",
+          "polygon": [
+            [
+              0.0495537109375,
+              10.5751201171875
+            ],
+            [
+              0.0495537109375,
+              8.0751201171875
+            ],
+            [
+              0.0495537109375,
+              6.5001201171875005
+            ],
+            [
+              3.0495537109375,
+              6.5001201171875005
+            ],
+            [
+              3.0495537109375,
+              8.0751201171875
+            ],
+            [
+              3.0495537109375,
+              10.5751201171875
+            ]
+          ]
+        },
+        {
+          "room_type": "dining room",
+          "polygon": [
+            [
+              6.8495537109375,
+              -0.27488037109375
+            ],
+            [
+              3.2245537109375,
+              -0.27488037109375
+            ],
+            [
+              3.2245537109375,
+              -3.0998798828125
+            ],
+            [
+              6.8495537109375,
+              -3.0998798828125
+            ]
+          ]
+        },
+        {
+          "room_type": "study room",
+          "polygon": [
+            [
+              3.1995537109375,
+              10.5751201171875
+            ],
+            [
+              3.1995537109375,
+              8.1501201171875
+            ],
+            [
+              4.3745537109375,
+              8.1501201171875
+            ],
+            [
+              6.8495537109375,
+              8.1501201171875
+            ],
+            [
+              6.8495537109375,
+              10.5751201171875
+            ]
+          ]
+        },
+        {
+          "room_type": "Bedroom",
+          "polygon": [
+            [
+              -3.750446533203125,
+              10.5751201171875
+            ],
+            [
+              -3.750446533203125,
+              8.1501201171875
+            ],
+            [
+              -2.5754462890625,
+              8.1501201171875
+            ],
+            [
+              -0.1004462890625,
+              8.1501201171875
+            ],
+            [
+              -0.1004462890625,
+              10.5751201171875
+            ]
+          ]
+        },
+        {
+          "room_type": "bathroom",
+          "polygon": [
+            [
+              -0.1004462890625,
+              8.0001201171875
+            ],
+            [
+              -2.5004462890625,
+              8.0001201171875
+            ],
+            [
+              -2.5004462890625,
+              6.5001201171875005
+            ],
+            [
+              -0.1004462890625,
+              6.5001201171875005
+            ]
+          ]
+        },
+        {
+          "room_type": "Bathroom",
+          "polygon": [
+            [
+              4.4495537109375,
+              6.5001201171875005
+            ],
+            [
+              6.8495537109375,
+              6.5001201171875005
+            ],
+            [
+              6.8495537109375,
+              8.0001201171875
+            ],
+            [
+              4.4495537109375,
+              8.0001201171875
+            ]
+          ]
+        },
+        {
+          "room_type": "Bathroom",
+          "polygon": [
+            [
+              3.1995537109375,
+              6.5001201171875005
+            ],
+            [
+              4.2995537109375,
+              6.5001201171875005
+            ],
+            [
+              4.2995537109375,
+              8.0001201171875
+            ],
+            [
+              3.1995537109375,
+              8.0001201171875
+            ]
+          ]
+        }
+      ],
+      "source_root_sha256": "e1da33e78a770c2143e995532aab78285b9b0b0a2730cf2ccb2318ad8ae6ca9d",
+      "collision_approximations": [
+        "none"
+      ],
+      "panel_sweep_max_open_angle_deg": 97.0,
+      "random_handle_envelope_max_open_angle_deg": 92,
+      "pull_workspace_screen": {
+        "id": "kujiale_0005:door_001",
+        "width_m": 0.7430953182265148,
+        "room_safe": 91,
+        "wall_frame_safe": 107,
+        "both": 23
+      },
+      "enabled_motions": [
+        "push",
+        "pull"
+      ],
+      "dimension_policy": "source_frame_and_leaf_v1",
+      "source_frame_prim": "/Root/Meshes/other/door_0002/Meshes/door_0002/group_0000",
+      "source_frame_dimensions_m": [
+        0.15600369566568073,
+        0.847000698056485,
+        2.473500119484946
+      ],
+      "source_frame_bounds_door_axes_m": [
+        [
+          7.99713461642905,
+          -4.123018151750265,
+          -4.983088002230573e-07
+        ],
+        [
+          8.15313831209473,
+          -3.27601745369378,
+          2.4734996211761455
+        ]
+      ],
+      "source_leaf_dimensions_m": [
+        0.06500282297411886,
+        0.7280002757770494,
+        2.405000116138719
+      ],
+      "source_leaf_bounds_door_axes_m": [
+        [
+          8.096134868914593,
+          -4.063517727910793,
+          0.008999502211328204
+        ],
+        [
+          8.161137691888712,
+          -3.3355174521337436,
+          2.413999618350047
+        ]
+      ],
+      "source_leaf_body_rule": "substantial_meshes_in_the_main_leaf_depth_slab",
+      "source_leaf_prim": "/Root/Meshes/other/door_0002/Meshes/door_0002/group_0001",
+      "source_leaf_body_prims": [
+        "/Root/Meshes/other/door_0002/Meshes/door_0002/group_0001/mesh_0026/SM_Door_0835",
+        "/Root/Meshes/other/door_0002/Meshes/door_0002/group_0001/mesh_0047/SM_Door_0542",
+        "/Root/Meshes/other/door_0002/Meshes/door_0002/group_0001/mesh_0048/SM_Door_0543"
+      ],
+      "source_frame_original_collision_mesh_count": 0,
+      "panel_thickness_m": 0.06500282297411886,
+      "frame_side_width_m": 0.057500211139717816,
+      "frame_top_height_m": 0.05750000282609857,
+      "fitted_hinge_local_m": [
+        0.012498568722083216,
+        0.3690000942703448,
+        0.2710000146841631
+      ],
+      "task_environment": {
+        "classification": "interior",
+        "task_eligible": true,
+        "reason": "distinct_indoor_rooms_and_native_physical_visible_floor_on_both_sides",
+        "evidence_path": "datasets/auto_open/vlnverse/exterior_ground_inspection/current_catalog_native_floor.json",
+        "sides": {
+          "-1": {
+            "rooms": [
+              {
+                "index": 12,
+                "type": "Bathroom"
+              }
+            ],
+            "native_physical_floor_patch": true,
+            "native_visible_floor_patch": true
+          },
+          "1": {
+            "rooms": [
+              {
+                "index": 8,
+                "type": "study room"
+              }
+            ],
+            "native_physical_floor_patch": true,
+            "native_visible_floor_patch": true
+          }
+        },
+        "asset_adaptation_affected": false
+      }
+    },
+    {
+      "source_prim": "/Root/Meshes/other/door_0005",
+      "source_hinge_marker": "/Root/Meshes/other/door_0005/Meshes/door_0005/physics_constraint_0001",
+      "center": [
+        -1.5793315786601043,
+        -3.5074310359458285,
+        0.005669536995829174
+      ],
+      "measured_leaf_center_xy": [
+        -1.5795363551295056,
+        -3.503185603985365
+      ],
+      "hinge_position": [
+        -1.6043315798479736,
+        -3.1091808958514555,
+        0.27799956406463666
+      ],
+      "hinge_axis_world": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "normal_xy": [
+        -0.9999999999936094,
+        -3.5750751680981576e-06
+      ],
+      "tangent_xy": [
+        3.5750751680981576e-06,
+        -0.9999999999936094
+      ],
+      "yaw_rad": -3.141589078514625,
+      "leaf_width_m": 0.7915004265164347,
+      "leaf_height_m": 2.0520117523191446,
+      "door_width_m": 0.7955004265164347,
+      "door_height_m": 2.0560117523191446,
+      "hinge_side": "left",
+      "panel_corners_xy": [
+        [
+          -1.5588315776873638,
+          -3.1116807493960374
+        ],
+        [
+          -1.5998344093063652,
+          -3.111680895984243
+        ],
+        [
+          -1.5998315796328448,
+          -3.9031813224956196
+        ],
+        [
+          -1.5588287480138434,
+          -3.903181175907414
+        ]
+      ],
+      "hinge_face_offset_m": 0.019999999999999917,
+      "source_group_paths": [
+        "/Root/Meshes/other/door_0005/Meshes/door_0005/group_0000",
+        "/Root/Meshes/other/door_0005/Meshes/door_0005/group_0001"
+      ],
+      "sweep_limits_deg": {
+        "-1": 98.0,
+        "1": 63.0
+      },
+      "id": "kujiale_0006:door_002",
+      "scene_id": "kujiale_0006",
+      "source_usd": "kujiale_0006/start_result_navigation.usd",
+      "door_open_io": "out",
+      "opening_world_z_sign": -1,
+      "max_open_angle_deg": 93,
+      "goal_open_angle_deg": 90.0,
+      "minimum_pass_angle_deg": 81.3736096340751,
+      "direction_evidence": "source_hinge_marker_and_measured_environment_sweep",
+      "direction_is_authored_joint_limit": false,
+      "sweep_margin_m": 0.025,
+      "sweep_step_deg": 1.0,
+      "resolution_m": 0.02,
+      "collision_grid": "datasets/auto_open/vlnverse/grids/kujiale_0006_door_002.npz",
+      "rooms": [
+        {
+          "room_type": "living room",
+          "polygon": [
+            [
+              -1.9193310546875,
+              1.3799443359375
+            ],
+            [
+              -1.9193310546875,
+              -0.63418115234375
+            ],
+            [
+              -1.39033154296875,
+              -0.63418115234375
+            ],
+            [
+              -1.39033154296875,
+              -2.8786809082031253
+            ],
+            [
+              -1.39033154296875,
+              -6.4330517578125
+            ],
+            [
+              -1.39033154296875,
+              -7.84193994140625
+            ],
+            [
+              2.1889345703125,
+              -7.84193994140625
+            ],
+            [
+              3.99808447265625,
+              -7.84193994140625
+            ],
+            [
+              3.99808447265625,
+              -3.202089111328125
+            ],
+            [
+              2.0254345703125,
+              -3.202089111328125
+            ],
+            [
+              2.0254345703125,
+              -0.702059814453125
+            ],
+            [
+              4.2746689453125,
+              -0.702059814453125
+            ],
+            [
+              4.2746689453125,
+              0.5980697631835937
+            ],
+            [
+              3.9381845703125,
+              0.5980697631835937
+            ],
+            [
+              2.6886689453125,
+              0.5980697631835937
+            ],
+            [
+              1.6066695556640624,
+              0.5980697631835937
+            ],
+            [
+              1.6066695556640624,
+              0.8380697631835937
+            ],
+            [
+              2.6133916015625,
+              0.8380697631835937
+            ],
+            [
+              2.60206884765625,
+              5.739060546875
+            ],
+            [
+              2.614068603515625,
+              5.73919140625
+            ],
+            [
+              2.613712646484375,
+              6.264412109375
+            ],
+            [
+              2.6722990722656252,
+              6.264412109375
+            ],
+            [
+              2.6722990722656252,
+              6.2679121093750005
+            ],
+            [
+              -1.9193310546875,
+              6.2679121093750005
+            ]
+          ]
+        },
+        {
+          "room_type": "bedroom",
+          "polygon": [
+            [
+              -2.0693310546875,
+              6.2679121093750005
+            ],
+            [
+              -2.8154814453125,
+              6.2679121093750005
+            ],
+            [
+              -5.4972529296875,
+              6.2679121093750005
+            ],
+            [
+              -5.4972529296875,
+              1.4459443359375
+            ],
+            [
+              -3.2023310546875,
+              1.4459443359375
+            ],
+            [
+              -3.2023310546875,
+              1.4549443359375
+            ],
+            [
+              -3.2473310546875003,
+              1.4549443359375
+            ],
+            [
+              -3.2473310546875003,
+              2.057865966796875
+            ],
+            [
+              -3.1273310546875,
+              2.057865966796875
+            ],
+            [
+              -3.1273310546875,
+              1.3049443359375
+            ],
+            [
+              -3.1273310546875,
+              -0.63418115234375
+            ],
+            [
+              -2.0693310546875,
+              -0.63418115234375
+            ],
+            [
+              -2.0693310546875,
+              1.3799443359375
+            ]
+          ]
+        },
+        {
+          "room_type": "bedroom",
+          "polygon": [
+            [
+              2.7633918457031252,
+              0.8380697631835937
+            ],
+            [
+              3.8346845703125,
+              0.8380697631835937
+            ],
+            [
+              3.8346845703125,
+              1.847117919921875
+            ],
+            [
+              5.5116064453125,
+              1.847117919921875
+            ],
+            [
+              5.5116064453125,
+              5.67923486328125
+            ],
+            [
+              2.7522072753906253,
+              5.67923388671875
+            ]
+          ]
+        },
+        {
+          "room_type": "study room",
+          "polygon": [
+            [
+              -1.5903315429687501,
+              -6.2840517578125
+            ],
+            [
+              -1.5903315429687501,
+              -2.964180908203125
+            ],
+            [
+              -4.7005341796875,
+              -2.964180908203125
+            ],
+            [
+              -4.7005341796875,
+              -6.2840517578125
+            ]
+          ]
+        },
+        {
+          "room_type": "Dining Room",
+          "polygon": [
+            [
+              2.607799072265625,
+              6.389912109375
+            ],
+            [
+              2.607798583984375,
+              8.012919921875
+            ],
+            [
+              -2.7404814453125,
+              8.012919921875
+            ],
+            [
+              -2.7404814453125,
+              6.389912109375
+            ],
+            [
+              -1.9943310546875,
+              6.389912109375
+            ]
+          ]
+        },
+        {
+          "room_type": "Bathroom",
+          "polygon": [
+            [
+              -1.5903315429687501,
+              -0.86018115234375
+            ],
+            [
+              -1.9943310546875,
+              -0.86018115234375
+            ],
+            [
+              -3.2023310546875,
+              -0.86018115234375
+            ],
+            [
+              -4.7005341796875,
+              -0.86018115234375
+            ],
+            [
+              -4.7005341796875,
+              -2.793180908203125
+            ],
+            [
+              -1.5903315429687501,
+              -2.793180908203125
+            ]
+          ]
+        },
+        {
+          "room_type": "bathroom",
+          "polygon": [
+            [
+              -3.2773310546875,
+              -0.63418115234375
+            ],
+            [
+              -3.2773310546875,
+              1.3139443359375
+            ],
+            [
+              -5.4972529296875,
+              1.3139443359375
+            ],
+            [
+              -5.4972529296875,
+              -0.63418115234375
+            ],
+            [
+              -4.8195341796875,
+              -0.63418115234375
+            ]
+          ]
+        }
+      ],
+      "source_root_sha256": "d80caf8c012a6033a1108b099887be09469a325b10136c6efa6895be5557cc61",
+      "collision_approximations": [
+        "none"
+      ],
+      "panel_sweep_max_open_angle_deg": 98.0,
+      "random_handle_envelope_max_open_angle_deg": 93,
+      "pull_workspace_screen": {
+        "id": "kujiale_0006:door_002",
+        "width_m": 0.80399129190149,
+        "room_safe": 0,
+        "wall_frame_safe": 102,
+        "both": 0
+      },
+      "enabled_motions": [
+        "push"
+      ],
+      "dimension_policy": "source_frame_and_leaf_v1",
+      "source_frame_prim": "/Root/Meshes/other/door_0005/Meshes/door_0005/group_0000",
+      "source_frame_dimensions_m": [
+        0.271068602555288,
+        0.945001107749909,
+        2.1360001074545565
+      ],
+      "source_frame_bounds_door_axes_m": [
+        [
+          1.3548098779797029,
+          3.0361751030946484,
+          -4.551396552976428e-07
+        ],
+        [
+          1.6258784805349908,
+          3.9811762108445574,
+          2.135999652314901
+        ]
+      ],
+      "source_leaf_dimensions_m": [
+        0.041002831619263436,
+        0.7915004265164347,
+        2.0520117523191446
+      ],
+      "source_leaf_bounds_door_axes_m": [
+        [
+          1.55884270216998,
+          3.1116751764360875,
+          0.007669536995829174
+        ],
+        [
+          1.5998455337892434,
+          3.903175602952522,
+          2.0596812893149736
+        ]
+      ],
+      "source_leaf_body_rule": "substantial_meshes_in_the_main_leaf_depth_slab",
+      "source_leaf_prim": "/Root/Meshes/other/door_0005/Meshes/door_0005/group_0001",
+      "source_leaf_body_prims": [
+        "/Root/Meshes/other/door_0005/Meshes/door_0005/group_0001/mesh_0032/SM_Door_1553",
+        "/Root/Meshes/other/door_0005/Meshes/door_0005/group_0001/mesh_0033/SM_Door_1555",
+        "/Root/Meshes/other/door_0005/Meshes/door_0005/group_0001/mesh_0034/SM_Door_1557",
+        "/Root/Meshes/other/door_0005/Meshes/door_0005/group_0001/mesh_0035/SM_Door_1559",
+        "/Root/Meshes/other/door_0005/Meshes/door_0005/group_0001/mesh_0036/SM_Door_1551",
+        "/Root/Meshes/other/door_0005/Meshes/door_0005/group_0001/mesh_0037/SM_Door_1552",
+        "/Root/Meshes/other/door_0005/Meshes/door_0005/group_0001/mesh_0038/SM_Door_1554",
+        "/Root/Meshes/other/door_0005/Meshes/door_0005/group_0001/mesh_0039/SM_Door_1556",
+        "/Root/Meshes/other/door_0005/Meshes/door_0005/group_0001/mesh_0040/SM_Door_1558"
+      ],
+      "source_frame_original_collision_mesh_count": 0,
+      "panel_thickness_m": 0.041002831619263436,
+      "frame_side_width_m": 0.07475034061673713,
+      "frame_top_height_m": 0.07431836299992733,
+      "fitted_hinge_local_m": [
+        0.024998577413522963,
+        -0.3982502294687114,
+        0.2723300270688075
+      ],
+      "task_environment": {
+        "classification": "interior",
+        "task_eligible": true,
+        "reason": "distinct_indoor_rooms_and_native_physical_visible_floor_on_both_sides",
+        "evidence_path": "datasets/auto_open/vlnverse/exterior_ground_inspection/current_catalog_native_floor.json",
+        "sides": {
+          "-1": {
+            "rooms": [
+              {
+                "index": 0,
+                "type": "living room"
+              }
+            ],
+            "native_physical_floor_patch": true,
+            "native_visible_floor_patch": true
+          },
+          "1": {
+            "rooms": [
+              {
+                "index": 3,
+                "type": "study room"
+              }
+            ],
+            "native_physical_floor_patch": true,
+            "native_visible_floor_patch": true
+          }
+        },
+        "asset_adaptation_affected": false
+      }
+    },
+    {
+      "source_prim": "/Root/Meshes/other/entrance_0000/Meshes/door_0001",
+      "source_hinge_marker": "/Root/Meshes/other/entrance_0000/Meshes/door_0001/physics_constraint_0001",
+      "center": [
+        3.2309169945940477,
+        3.9764490980455736,
+        0.006999553972192473
+      ],
+      "measured_leaf_center_xy": [
+        3.230906105930601,
+        3.9764490978624654
+      ],
+      "hinge_position": [
+        3.2234067335186802,
+        3.576448953001026,
+        0.008999553972192473
+      ],
+      "hinge_axis_world": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "normal_xy": [
+        -0.9999999998586043,
+        -1.6816401872060484e-05
+      ],
+      "tangent_xy": [
+        1.6816401872060484e-05,
+        -0.9999999998586043
+      ],
+      "yaw_rad": -3.1415758371879203,
+      "leaf_width_m": 0.8000007105409517,
+      "leaf_height_m": 2.0490000973222777,
+      "door_width_m": 0.8040007105409517,
+      "door_height_m": 2.0530000973222777,
+      "hinge_side": "right",
+      "panel_corners_xy": [
+        [
+          3.2689095403856423,
+          4.376450092270526
+        ],
+        [
+          3.1929109956690067,
+          4.376448814248456
+        ],
+        [
+          3.192924448802453,
+          3.5764481038206215
+        ],
+        [
+          3.2689229935190887,
+          3.576449381842691
+        ]
+      ],
+      "hinge_face_offset_m": 0.020000000000000077,
+      "source_group_paths": [
+        "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0000",
+        "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0001"
+      ],
+      "sweep_limits_deg": {
+        "-1": 73.0,
+        "1": 132.0
+      },
+      "id": "kujiale_0017:door_004",
+      "scene_id": "kujiale_0017",
+      "source_usd": "kujiale_0017/start_result_navigation.usd",
+      "door_open_io": "out",
+      "opening_world_z_sign": 1,
+      "max_open_angle_deg": 132.0,
+      "goal_open_angle_deg": 90.0,
+      "minimum_pass_angle_deg": 81.37302969093014,
+      "direction_evidence": "source_hinge_marker_and_measured_environment_sweep",
+      "direction_is_authored_joint_limit": false,
+      "sweep_margin_m": 0.025,
+      "sweep_step_deg": 1.0,
+      "resolution_m": 0.02,
+      "collision_grid": "datasets/auto_open/vlnverse/grids/kujiale_0017_door_004.npz",
+      "rooms": [
+        {
+          "room_type": "living room",
+          "polygon": [
+            [
+              3.224406494140625,
+              3.286449462890625
+            ],
+            [
+              3.224406494140625,
+              4.53687548828125
+            ],
+            [
+              2.887490478515625,
+              4.53687548828125
+            ],
+            [
+              -1.3782337646484375,
+              4.53687548828125
+            ],
+            [
+              -1.3782337646484375,
+              -1.9017274169921876
+            ],
+            [
+              2.025280517578125,
+              -1.9017274169921876
+            ],
+            [
+              3.6751767578125,
+              -1.9017274169921876
+            ],
+            [
+              3.6751767578125,
+              3.286449462890625
+            ]
+          ]
+        },
+        {
+          "room_type": "bedroom",
+          "polygon": [
+            [
+              1.905280517578125,
+              -4.03249560546875
+            ],
+            [
+              1.905280517578125,
+              -2.1417275390625
+            ],
+            [
+              -1.3782337646484375,
+              -2.1417275390625
+            ],
+            [
+              -1.3782337646484375,
+              -6.36850146484375
+            ],
+            [
+              1.905280517578125,
+              -6.36850146484375
+            ]
+          ]
+        },
+        {
+          "room_type": "kitchen",
+          "polygon": [
+            [
+              2.767490478515625,
+              7.0264960937500005
+            ],
+            [
+              -1.3782337646484375,
+              7.0264960937500005
+            ],
+            [
+              -1.3782337646484375,
+              4.7768754882812505
+            ],
+            [
+              2.767490478515625,
+              4.7768754882812505
+            ]
+          ]
+        },
+        {
+          "room_type": "balcony",
+          "polygon": [
+            [
+              1.905280517578125,
+              -8.02069384765625
+            ],
+            [
+              1.905280517578125,
+              -6.608501464843751
+            ],
+            [
+              -1.3782337646484375,
+              -6.608501464843751
+            ],
+            [
+              -1.3782337646484375,
+              -8.02069384765625
+            ]
+          ]
+        },
+        {
+          "room_type": "bathroom",
+          "polygon": [
+            [
+              4.1879482421875,
+              -2.1417275390625
+            ],
+            [
+              3.7951767578125,
+              -2.1417275390625
+            ],
+            [
+              2.145280517578125,
+              -2.1417275390625
+            ],
+            [
+              2.145280517578125,
+              -3.97249560546875
+            ],
+            [
+              4.1879482421875,
+              -3.97249560546875
+            ]
+          ]
+        }
+      ],
+      "source_root_sha256": "40893d27e9aed2b5b71e74162b59aa52c3ca35981a5f2a99efed235190e017f1",
+      "collision_approximations": [
+        "none"
+      ],
+      "panel_sweep_max_open_angle_deg": 132.0,
+      "random_handle_envelope_max_open_angle_deg": 150,
+      "pull_workspace_screen": {
+        "id": "kujiale_0017:door_004",
+        "width_m": 0.8040007105409517,
+        "room_safe": 0,
+        "wall_frame_safe": 107,
+        "both": 0
+      },
+      "enabled_motions": [
+        "push"
+      ],
+      "dimension_policy": "source_frame_and_leaf_v1",
+      "source_frame_prim": "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0000",
+      "source_frame_dimensions_m": [
+        0.29001524939818113,
+        0.9960046884896627,
+        2.1560001044045047
+      ],
+      "source_frame_bounds_door_axes_m": [
+        [
+          -3.4894809880539457,
+          -4.474395074546901,
+          -4.484552846800181e-07
+        ],
+        [
+          -3.1994657386557646,
+          -3.4783903860572387,
+          2.1559996559492203
+        ]
+      ],
+      "source_leaf_dimensions_m": [
+        0.07599854472738166,
+        0.8000007105409517,
+        2.0490000973222777
+      ],
+      "source_leaf_bounds_door_axes_m": [
+        [
+          -3.2689831360669572,
+          -4.3763951203552,
+          0.008999553972192473
+        ],
+        [
+          -3.1929845913395756,
+          -3.5763944098142484,
+          2.05799965129447
+        ]
+      ],
+      "source_leaf_body_rule": "substantial_meshes_in_the_main_leaf_depth_slab",
+      "source_leaf_prim": "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0001",
+      "source_leaf_body_prims": [
+        "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0001/mesh_0018/SM_Door_0496",
+        "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0001/mesh_0019/SM_Door_0186",
+        "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0001/mesh_0020/SM_Door_0187",
+        "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0001/mesh_0021/SM_Door_0495",
+        "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0001/mesh_0022/SM_Clutter_0000_Part_0000_621",
+        "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0001/mesh_0023/SM_Clutter_0000_Part_0000_621",
+        "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0001/mesh_0024/SM_Clutter_0000_Part_0000_622",
+        "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0001/mesh_0025/SM_Clutter_0000_Part_0000_622",
+        "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0001/mesh_0026/SM_Clutter_0000_Part_0000_623",
+        "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0001/mesh_0027/SM_Clutter_0000_Part_0000_623",
+        "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0001/mesh_0028/SM_Clutter_0000_Part_0000_624",
+        "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0001/mesh_0029/SM_Clutter_0000_Part_0000_624",
+        "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0001/mesh_0030/SM_Clutter_0000_Part_0000_625",
+        "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0001/mesh_0031/SM_Clutter_0000_Part_0000_625",
+        "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0001/mesh_0032/SM_Clutter_0000_Part_0000_626",
+        "/Root/Meshes/other/entrance_0000/Meshes/door_0001/group_0001/mesh_0033/SM_Clutter_0000_Part_0000_626"
+      ],
+      "source_frame_original_collision_mesh_count": 18,
+      "panel_thickness_m": 0.07599854472738166,
+      "frame_side_width_m": 0.09600198897435552,
+      "frame_top_height_m": 0.09600000465475,
+      "fitted_hinge_local_m": [
+        0.007516987637493486,
+        0.4000000186924207,
+        0.002
+      ],
+      "task_environment": {
+        "classification": "exterior",
+        "task_eligible": false,
+        "reason": "entrance_door_one_side_outside_rooms_and_without_native_floor",
+        "evidence_path": "datasets/auto_open/vlnverse/exterior_ground_inspection/current_catalog_native_floor.json",
+        "sides": {
+          "-1": {
+            "rooms": [],
+            "native_physical_floor_patch": false,
+            "native_visible_floor_patch": false
+          },
+          "1": {
+            "rooms": [
+              {
+                "index": 0,
+                "type": "living room"
+              }
+            ],
+            "native_physical_floor_patch": true,
+            "native_visible_floor_patch": true
+          }
+        },
+        "asset_adaptation_affected": false
+      }
+    },
+    {
+      "source_prim": "/Root/Meshes/other/door_0003",
+      "source_hinge_marker": "/Root/Meshes/other/door_0003/Meshes/door_0003/physics_constraint_0001",
+      "center": [
+        0.9615468708655502,
+        0.08897297154394808,
+        0.006999485307641539
+      ],
+      "measured_leaf_center_xy": [
+        0.9615361339786279,
+        0.08346836181773133
+      ],
+      "hinge_position": [
+        0.9390468697968577,
+        -0.32452712464019695,
+        0.2779994999918047
+      ],
+      "hinge_axis_world": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "normal_xy": [
+        -0.9999999958784296,
+        9.079174425253289e-05
+      ],
+      "tangent_xy": [
+        -9.079174425253289e-05,
+        -0.9999999958784296
+      ],
+      "yaw_rad": 3.141501861845416,
+      "leaf_width_m": 0.8170042126195183,
+      "leaf_height_m": 2.054000099467114,
+      "door_width_m": 0.8210042126195183,
+      "door_height_m": 2.058000099467114,
+      "hinge_side": "right",
+      "panel_corners_xy": [
+        [
+          0.984121048800827,
+          0.49747302998837917
+        ],
+        [
+          0.939046870167799,
+          0.4974771223516949
+        ],
+        [
+          0.9389726929302735,
+          -0.319527086900483
+        ],
+        [
+          0.9840468715633015,
+          -0.3195311792637987
+        ]
+      ],
+      "hinge_face_offset_m": 0.020000000000000035,
+      "source_group_paths": [
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0000",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001"
+      ],
+      "sweep_limits_deg": {
+        "-1": 40.0,
+        "1": 96.0
+      },
+      "id": "kujiale_0019:door_002",
+      "scene_id": "kujiale_0019",
+      "source_usd": "kujiale_0019/start_result_navigation.usd",
+      "door_open_io": "out",
+      "opening_world_z_sign": 1,
+      "max_open_angle_deg": 91,
+      "goal_open_angle_deg": 89.0,
+      "minimum_pass_angle_deg": 79.70261641905789,
+      "direction_evidence": "source_hinge_marker_and_measured_environment_sweep",
+      "direction_is_authored_joint_limit": false,
+      "sweep_margin_m": 0.025,
+      "sweep_step_deg": 1.0,
+      "resolution_m": 0.02,
+      "collision_grid": "datasets/auto_open/vlnverse/grids/kujiale_0019_door_002.npz",
+      "rooms": [
+        {
+          "room_type": "living room",
+          "polygon": [
+            [
+              -0.9258398437500001,
+              1.55447265625
+            ],
+            [
+              0.9530468750000001,
+              1.55447265625
+            ],
+            [
+              0.9530468750000001,
+              2.3493164062500003
+            ],
+            [
+              1.193046875,
+              2.3493164062500003
+            ],
+            [
+              1.193046875,
+              1.43447265625
+            ],
+            [
+              1.193046875,
+              -0.51552734375
+            ],
+            [
+              1.193046875,
+              -4.24552734375
+            ],
+            [
+              5.3995385742187505,
+              -4.24552734375
+            ],
+            [
+              5.3995385742187505,
+              3.28283203125
+            ],
+            [
+              2.8121306152343752,
+              3.28283203125
+            ],
+            [
+              2.8121306152343752,
+              5.21447265625
+            ],
+            [
+              1.193046875,
+              5.21447265625
+            ],
+            [
+              1.193046875,
+              3.20416015625
+            ],
+            [
+              -0.9258398437500001,
+              3.20416015625
+            ]
+          ]
+        },
+        {
+          "room_type": "bedroom",
+          "polygon": [
+            [
+              -1.04583984375,
+              3.26416015625
+            ],
+            [
+              -1.04583984375,
+              5.21447265625
+            ],
+            [
+              -5.12820849609375,
+              5.21447265625
+            ],
+            [
+              -5.12820849609375,
+              1.55447265625
+            ],
+            [
+              -2.126953125,
+              1.55447265625
+            ],
+            [
+              -1.04583984375,
+              1.55447265625
+            ]
+          ]
+        },
+        {
+          "room_type": "balcony",
+          "polygon": [
+            [
+              1.193046875,
+              -5.84707666015625
+            ],
+            [
+              5.3995385742187505,
+              -5.84707666015625
+            ],
+            [
+              5.3995385742187505,
+              -4.48552734375
+            ],
+            [
+              1.193046875,
+              -4.48552734375
+            ]
+          ]
+        },
+        {
+          "room_type": "kitchen",
+          "polygon": [
+            [
+              0.9530468750000001,
+              -0.45552734375000004
+            ],
+            [
+              0.9530468750000001,
+              1.31447265625
+            ],
+            [
+              -0.98583984375,
+              1.31447265625
+            ],
+            [
+              -2.006953125,
+              1.31447265625
+            ],
+            [
+              -2.006953125,
+              -0.45552734375000004
+            ]
+          ]
+        },
+        {
+          "room_type": "bathroom",
+          "polygon": [
+            [
+              0.9530468750000001,
+              5.21447265625
+            ],
+            [
+              -0.9258398437500001,
+              5.21447265625
+            ],
+            [
+              -0.9258398437500001,
+              3.32416015625
+            ],
+            [
+              0.9530468750000001,
+              3.32416015625
+            ]
+          ]
+        }
+      ],
+      "source_root_sha256": "90d689ac5938b638fc4a0ecb759653573a36b1173f30270465e680552ec1c993",
+      "collision_approximations": [
+        "none"
+      ],
+      "panel_sweep_max_open_angle_deg": 96.0,
+      "random_handle_envelope_max_open_angle_deg": 91,
+      "pull_workspace_screen": {
+        "id": "kujiale_0019:door_002",
+        "width_m": 0.832013433976218,
+        "room_safe": 0,
+        "wall_frame_safe": 107,
+        "both": 0
+      },
+      "enabled_motions": [
+        "push"
+      ],
+      "dimension_policy": "source_frame_and_leaf_v1",
+      "source_frame_prim": "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0000",
+      "source_frame_dimensions_m": [
+        0.2898754058469045,
+        0.9730258077714027,
+        2.1410001036920434
+      ],
+      "source_frame_bounds_door_axes_m": [
+        [
+          -1.2179764966580697,
+          -0.5755832215582317,
+          -5.152124868906281e-07
+        ],
+        [
+          -0.9281010908111652,
+          0.3974425862131709,
+          2.1409995884795565
+        ]
+      ],
+      "source_leaf_dimensions_m": [
+        0.04507417881880438,
+        0.8170042126195183,
+        2.054000099467114
+      ],
+      "source_leaf_bounds_door_axes_m": [
+        [
+          -0.9840758783005914,
+          -0.4975623780045853,
+          0.008999485307641539
+        ],
+        [
+          -0.939001699481787,
+          0.319441834614933,
+          2.0629995847747553
+        ]
+      ],
+      "source_leaf_body_rule": "substantial_meshes_in_the_main_leaf_depth_slab",
+      "source_leaf_prim": "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001",
+      "source_leaf_body_prims": [
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0032/SM_Door_0329",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0033/SM_Door_0331",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0034/SM_Door_0333",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0035/SM_Door_0334",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0036/SM_Door_0326",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0037/SM_Door_0327",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0038/SM_Door_0330",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0039/SM_Door_0332",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0040/SM_Door_0328",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0041/SM_Door_0175",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0042/SM_Door_0175",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0043/SM_Door_0175",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0044/SM_Door_0175",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0045/SM_Door_0174",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0046/SM_Door_0174",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0047/SM_Door_0174",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0048/SM_Door_0174",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0049/SM_Door_0176"
+      ],
+      "source_frame_original_collision_mesh_count": 0,
+      "panel_thickness_m": 0.04507417881880438,
+      "frame_side_width_m": 0.0760107975759422,
+      "frame_top_height_m": 0.07600000370480098,
+      "fitted_hinge_local_m": [
+        0.022462458580976057,
+        0.4135021372942179,
+        0.2710000146841631
+      ],
+      "task_environment": {
+        "classification": "interior",
+        "task_eligible": true,
+        "reason": "distinct_indoor_rooms_and_native_physical_visible_floor_on_both_sides",
+        "evidence_path": "datasets/auto_open/vlnverse/exterior_ground_inspection/current_catalog_native_floor.json",
+        "sides": {
+          "-1": {
+            "rooms": [
+              {
+                "index": 0,
+                "type": "living room"
+              }
+            ],
+            "native_physical_floor_patch": true,
+            "native_visible_floor_patch": true
+          },
+          "1": {
+            "rooms": [
+              {
+                "index": 3,
+                "type": "kitchen"
+              }
+            ],
+            "native_physical_floor_patch": true,
+            "native_visible_floor_patch": true
+          }
+        },
+        "asset_adaptation_affected": false
+      }
+    },
+    {
+      "source_prim": "/Root/Meshes/other/door_0000",
+      "source_hinge_marker": "/Root/Meshes/other/door_0000/Meshes/door_0000/physics_constraint_0001",
+      "center": [
+        11.769550538752958,
+        -3.2041662577656194,
+        0.006999459558434217
+      ],
+      "measured_leaf_center_xy": [
+        11.769550625561553,
+        -3.1986380057150545
+      ],
+      "hinge_position": [
+        11.792050540134154,
+        -2.8351662404734346,
+        0.2779994885477128
+      ],
+      "hinge_axis_world": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "normal_xy": [
+        0.9999999998767123,
+        -1.5702720018278808e-05
+      ],
+      "tangent_xy": [
+        1.5702720018278808e-05,
+        0.9999999998767123
+      ],
+      "yaw_rad": -1.5702720018924125e-05,
+      "leaf_width_m": 0.7280007411108254,
+      "leaf_height_m": 1.9550001090699816,
+      "door_width_m": 0.7320007411108254,
+      "door_height_m": 1.9590001090699816,
+      "hinge_side": "right",
+      "panel_corners_xy": [
+        [
+          11.729040789063141,
+          -3.568165992252651
+        ],
+        [
+          11.810048856850962,
+          -3.5681672642996594
+        ],
+        [
+          11.810060288442774,
+          -2.8401665232785875
+        ],
+        [
+          11.729052220654953,
+          -2.8401652512315794
+        ]
+      ],
+      "hinge_face_offset_m": 0.020000000000000205,
+      "source_group_paths": [
+        "/Root/Meshes/other/door_0000/Meshes/door_0000/group_0000",
+        "/Root/Meshes/other/door_0000/Meshes/door_0000/group_0001"
+      ],
+      "sweep_limits_deg": {
+        "-1": 40.0,
+        "1": 98.0
+      },
+      "id": "kujiale_0021:door_000",
+      "scene_id": "kujiale_0021",
+      "source_usd": "kujiale_0021/start_result_navigation.usd",
+      "door_open_io": "out",
+      "opening_world_z_sign": 1,
+      "max_open_angle_deg": 93,
+      "goal_open_angle_deg": 90.0,
+      "minimum_pass_angle_deg": 85.41667116309952,
+      "direction_evidence": "source_hinge_marker_and_measured_environment_sweep",
+      "direction_is_authored_joint_limit": false,
+      "sweep_margin_m": 0.025,
+      "sweep_step_deg": 1.0,
+      "resolution_m": 0.02,
+      "collision_grid": "datasets/auto_open/vlnverse/grids/kujiale_0021_door_000.npz",
+      "rooms": [
+        {
+          "room_type": "living room",
+          "polygon": [
+            [
+              8.6310283203125,
+              0.9422520751953125
+            ],
+            [
+              8.6310283203125,
+              2.1374931640625
+            ],
+            [
+              7.22395654296875,
+              2.1374931640625
+            ],
+            [
+              7.22395654296875,
+              0.9422520751953125
+            ],
+            [
+              2.512258056640625,
+              0.9422520751953125
+            ],
+            [
+              2.512258056640625,
+              -4.472509765625
+            ],
+            [
+              11.5380498046875,
+              -4.472509765625
+            ],
+            [
+              11.5380498046875,
+              -2.570787109375
+            ],
+            [
+              11.5380498046875,
+              0.9422520751953125
+            ]
+          ]
+        },
+        {
+          "room_type": "bedroom",
+          "polygon": [
+            [
+              6.98395654296875,
+              1.1822520751953125
+            ],
+            [
+              6.98395654296875,
+              2.2574931640625002
+            ],
+            [
+              6.98395654296875,
+              4.5274619140625
+            ],
+            [
+              2.512258056640625,
+              4.5274619140625
+            ],
+            [
+              2.512258056640625,
+              1.1822520751953125
+            ]
+          ]
+        },
+        {
+          "room_type": "balcony",
+          "polygon": [
+            [
+              0.020310272216796876,
+              0.9422520751953125
+            ],
+            [
+              0.020310272216796876,
+              -4.472509765625
+            ],
+            [
+              2.272258056640625,
+              -4.472509765625
+            ],
+            [
+              2.272258056640625,
+              0.9422520751953125
+            ]
+          ]
+        },
+        {
+          "room_type": "kitchen",
+          "polygon": [
+            [
+              11.7780498046875,
+              0.9422520751953125
+            ],
+            [
+              11.7780498046875,
+              -2.450787109375
+            ],
+            [
+              14.16865625,
+              -2.450787109375
+            ],
+            [
+              14.16865625,
+              0.9422520751953125
+            ]
+          ]
+        },
+        {
+          "room_type": "bathroom",
+          "polygon": [
+            [
+              15.4226845703125,
+              -4.472509765625
+            ],
+            [
+              15.4226845703125,
+              -2.690787109375
+            ],
+            [
+              14.28865625,
+              -2.690787109375
+            ],
+            [
+              11.7780498046875,
+              -2.690787109375
+            ],
+            [
+              11.7780498046875,
+              -4.472509765625
+            ]
+          ]
+        }
+      ],
+      "source_root_sha256": "f615d52b2763b4d31a8917dc2c2d204b6c8a5d56625d3bea59fb837f732d88e1",
+      "collision_approximations": [
+        "convexDecomposition",
+        "convexHull",
+        "none"
+      ],
+      "panel_sweep_max_open_angle_deg": 98.0,
+      "random_handle_envelope_max_open_angle_deg": 93,
+      "pull_workspace_screen": {
+        "id": "kujiale_0021:door_000",
+        "width_m": 0.7430572452133175,
+        "room_safe": 0,
+        "wall_frame_safe": 107,
+        "both": 0
+      },
+      "enabled_motions": [
+        "push"
+      ],
+      "dimension_policy": "source_frame_and_leaf_v1",
+      "source_frame_prim": "/Root/Meshes/other/door_0000/Meshes/door_0000/group_0000",
+      "source_frame_dimensions_m": [
+        0.2898018866548,
+        0.8840044981238302,
+        2.0420000989897957
+      ],
+      "source_frame_bounds_door_axes_m": [
+        [
+          11.513200392099211,
+          -3.6459854433213303,
+          -5.266565787869791e-07
+        ],
+        [
+          11.803002278754011,
+          -2.7619809451975,
+          2.041999572333217
+        ]
+      ],
+      "source_leaf_dimensions_m": [
+        0.08100806779780889,
+        0.7280007411108254,
+        1.9550001090699816
+      ],
+      "source_leaf_bounds_door_axes_m": [
+        [
+          11.729096817528651,
+          -3.5679818139691464,
+          0.008999459558434217
+        ],
+        [
+          11.81010488532646,
+          -2.839981072858321,
+          1.9639995686284157
+        ]
+      ],
+      "source_leaf_body_rule": "substantial_meshes_in_the_main_leaf_depth_slab",
+      "source_leaf_prim": "/Root/Meshes/other/door_0000/Meshes/door_0000/group_0001",
+      "source_leaf_body_prims": [
+        "/Root/Meshes/other/door_0000/Meshes/door_0000/group_0001/mesh_0032/SM_Door_0424",
+        "/Root/Meshes/other/door_0000/Meshes/door_0000/group_0001/mesh_0033/SM_Door_0182",
+        "/Root/Meshes/other/door_0000/Meshes/door_0000/group_0001/mesh_0034/SM_Door_0176",
+        "/Root/Meshes/other/door_0000/Meshes/door_0000/group_0001/mesh_0035/SM_Door_0178",
+        "/Root/Meshes/other/door_0000/Meshes/door_0000/group_0001/mesh_0036/SM_Door_0180",
+        "/Root/Meshes/other/door_0000/Meshes/door_0000/group_0001/mesh_0037/SM_Door_0175",
+        "/Root/Meshes/other/door_0000/Meshes/door_0000/group_0001/mesh_0038/SM_Door_0177",
+        "/Root/Meshes/other/door_0000/Meshes/door_0000/group_0001/mesh_0039/SM_Door_0179",
+        "/Root/Meshes/other/door_0000/Meshes/door_0000/group_0001/mesh_0040/SM_Door_0181"
+      ],
+      "source_frame_original_collision_mesh_count": 18,
+      "panel_thickness_m": 0.08100806779780889,
+      "frame_side_width_m": 0.07600187850650242,
+      "frame_top_height_m": 0.07600000370480098,
+      "fitted_hinge_local_m": [
+        0.0224942070744642,
+        0.36900037055791374,
+        0.27100002898927855
+      ],
+      "task_environment": {
+        "classification": "interior",
+        "task_eligible": true,
+        "reason": "distinct_indoor_rooms_and_native_physical_visible_floor_on_both_sides",
+        "evidence_path": "datasets/auto_open/vlnverse/exterior_ground_inspection/current_catalog_native_floor.json",
+        "sides": {
+          "-1": {
+            "rooms": [
+              {
+                "index": 0,
+                "type": "living room"
+              }
+            ],
+            "native_physical_floor_patch": true,
+            "native_visible_floor_patch": true
+          },
+          "1": {
+            "rooms": [
+              {
+                "index": 4,
+                "type": "bathroom"
+              }
+            ],
+            "native_physical_floor_patch": true,
+            "native_visible_floor_patch": true
+          }
+        },
+        "asset_adaptation_affected": false
+      }
+    },
+    {
+      "source_prim": "/Root/Meshes/other/door_0006",
+      "source_hinge_marker": "/Root/Meshes/other/door_0006/Meshes/door_0006/physics_constraint_0001",
+      "center": [
+        4.685381030274063,
+        2.584621386210881,
+        0.006999543397484988
+      ],
+      "measured_leaf_center_xy": [
+        4.686184128191949,
+        2.5903530450293886
+      ],
+      "hinge_position": [
+        4.660144275105415,
+        3.041891192611344,
+        0.2779995637490067
+      ],
+      "hinge_axis_world": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "normal_xy": [
+        -0.9999999980836081,
+        -6.19094811382222e-05
+      ],
+      "tangent_xy": [
+        6.19094811382222e-05,
+        -0.9999999980836081
+      ],
+      "yaw_rad": -3.1415307441086155,
+      "leaf_width_m": 0.9035979360555464,
+      "leaf_height_m": 2.0490003185669177,
+      "door_width_m": 0.9075979360555464,
+      "door_height_m": 2.0530003185669177,
+      "hinge_side": "left",
+      "panel_corners_xy": [
+        [
+          4.717252086764054,
+          3.0364223282250524
+        ],
+        [
+          4.653454032504692,
+          3.036418378520608
+        ],
+        [
+          4.653509973784072,
+          2.1328204441967094
+        ],
+        [
+          4.717308028043433,
+          2.1328243939011537
+        ]
+      ],
+      "hinge_face_offset_m": 0.019999999999999563,
+      "source_group_paths": [
+        "/Root/Meshes/other/door_0006/Meshes/door_0006/group_0000",
+        "/Root/Meshes/other/door_0006/Meshes/door_0006/group_0001"
+      ],
+      "sweep_limits_deg": {
+        "-1": 150.0,
+        "1": 65.0
+      },
+      "id": "kujiale_0040:door_006",
+      "scene_id": "kujiale_0040",
+      "source_usd": "kujiale_0040/start_result_navigation.usd",
+      "door_open_io": "out",
+      "opening_world_z_sign": -1,
+      "max_open_angle_deg": 150.0,
+      "goal_open_angle_deg": 90.0,
+      "minimum_pass_angle_deg": 75.11497154379647,
+      "direction_evidence": "source_hinge_marker_and_measured_environment_sweep",
+      "direction_is_authored_joint_limit": false,
+      "sweep_margin_m": 0.025,
+      "sweep_step_deg": 1.0,
+      "resolution_m": 0.02,
+      "collision_grid": "datasets/auto_open/vlnverse/full_scan/shard_0/grids/kujiale_0040_door_006.npz",
+      "rooms": [
+        {
+          "room_type": "living room",
+          "polygon": [
+            [
+              4.2009736328125005,
+              6.20124267578125
+            ],
+            [
+              0.66541015625,
+              6.20124267578125
+            ],
+            [
+              0.66541015625,
+              3.159427490234375
+            ],
+            [
+              -1.6487371826171875,
+              3.159427490234375
+            ],
+            [
+              -3.1384509277343753,
+              3.159427490234375
+            ],
+            [
+              -3.1384509277343753,
+              1.8868912353515626
+            ],
+            [
+              -2.0418590087890625,
+              1.8868912353515626
+            ],
+            [
+              1.3373121337890626,
+              1.8868912353515626
+            ],
+            [
+              1.3373121337890626,
+              -3.64900634765625
+            ],
+            [
+              5.4158974609375,
+              -3.64900634765625
+            ],
+            [
+              5.4158974609375,
+              1.6468912353515626
+            ],
+            [
+              4.6741445312500005,
+              1.6468912353515626
+            ],
+            [
+              4.6741445312500005,
+              6.20124267578125
+            ]
+          ]
+        },
+        {
+          "room_type": "bedroom",
+          "polygon": [
+            [
+              -2.16185888671875,
+              -3.64900634765625
+            ],
+            [
+              -2.16185888671875,
+              1.6468912353515626
+            ],
+            [
+              -3.258450927734375,
+              1.6468912353515626
+            ],
+            [
+              -5.4158974609375,
+              1.6468912353515626
+            ],
+            [
+              -5.4158974609375,
+              -3.64900634765625
+            ]
+          ]
+        },
+        {
+          "room_type": "bedroom",
+          "polygon": [
+            [
+              1.0973121337890626,
+              -3.64900634765625
+            ],
+            [
+              1.0973121337890626,
+              1.6468912353515626
+            ],
+            [
+              -1.9218590087890626,
+              1.6468912353515626
+            ],
+            [
+              -1.9218590087890626,
+              -3.64900634765625
+            ]
+          ]
+        },
+        {
+          "room_type": "bathroom",
+          "polygon": [
+            [
+              0.42541015625,
+              6.32124267578125
+            ],
+            [
+              0.42541015625,
+              6.84375
+            ],
+            [
+              0.42541015625,
+              6.9079228515625
+            ],
+            [
+              -1.5287371826171876,
+              6.9079228515625
+            ],
+            [
+              -1.5287371826171876,
+              3.279427490234375
+            ],
+            [
+              0.42541015625,
+              3.279427490234375
+            ]
+          ]
+        },
+        {
+          "room_type": "kitchen",
+          "polygon": [
+            [
+              0.66541015625,
+              6.84375
+            ],
+            [
+              0.66541015625,
+              6.44124267578125
+            ],
+            [
+              4.0809736328125,
+              6.44124267578125
+            ],
+            [
+              4.0809736328125,
+              8.4001005859375
+            ],
+            [
+              0.66541015625,
+              8.4001005859375
+            ],
+            [
+              0.66541015625,
+              7.0279228515625
+            ]
+          ]
+        }
+      ],
+      "source_root_sha256": "b94f5a6494dfa39887a26ee9657acd269ea18200412f8ed5c59e26f7a83a4713",
+      "panel_sweep_max_open_angle_deg": 150.0,
+      "random_handle_envelope_max_open_angle_deg": 150,
+      "collision_approximations": [
+        "convexDecomposition",
+        "convexHull",
+        "none"
+      ],
+      "enabled_motions": [
+        "push",
+        "pull"
+      ],
+      "pull_workspace_screen": {
+        "id": "kujiale_0040:door_006",
+        "width_m": 0.9190611542318425,
+        "room_safe": 230,
+        "wall_frame_safe": 102,
+        "both": 102
+      },
+      "dimension_policy": "source_frame_and_leaf_v1",
+      "source_frame_prim": "/Root/Meshes/other/door_0006/Meshes/door_0006/group_0000",
+      "source_frame_dimensions_m": [
+        0.2400693495616224,
+        1.120015031397283,
+        2.156000102404505
+      ],
+      "source_frame_bounds_door_axes_m": [
+        [
+          -4.914339100403598,
+          -3.1466018180022557,
+          -4.4945528476780794e-07
+        ],
+        [
+          -4.674269750841976,
+          -2.0265867866049727,
+          2.1559996529492205
+        ]
+      ],
+      "source_leaf_dimensions_m": [
+        0.06379805438162389,
+        0.9035979360555464,
+        2.0490003185669177
+      ],
+      "source_leaf_bounds_door_axes_m": [
+        [
+          -4.717440061054807,
+          -3.0361302797769874,
+          0.008999543397484988
+        ],
+        [
+          -4.653642006673183,
+          -2.132532343721441,
+          2.0579998619644027
+        ]
+      ],
+      "source_leaf_body_rule": "substantial_meshes_in_the_main_leaf_depth_slab",
+      "source_leaf_prim": "/Root/Meshes/other/door_0006/Meshes/door_0006/group_0001",
+      "source_leaf_body_prims": [
+        "/Root/Meshes/other/door_0006/Meshes/door_0006/group_0001/mesh_0034/SM_Clutter_0000_Part_0000_480",
+        "/Root/Meshes/other/door_0006/Meshes/door_0006/group_0001/mesh_0035/SM_Clutter_0001_Part_0000_481",
+        "/Root/Meshes/other/door_0006/Meshes/door_0006/group_0001/mesh_0038/SM_Clutter_0000_Part_0000_484",
+        "/Root/Meshes/other/door_0006/Meshes/door_0006/group_0001/mesh_0039/SM_Clutter_0000_Part_0000_485",
+        "/Root/Meshes/other/door_0006/Meshes/door_0006/group_0001/mesh_0040/SM_Clutter_0000_Part_0000_486",
+        "/Root/Meshes/other/door_0006/Meshes/door_0006/group_0001/mesh_0042/SM_Clutter_0001_Part_0000_488",
+        "/Root/Meshes/other/door_0006/Meshes/door_0006/group_0001/mesh_0043/SM_Clutter_0000_Part_0000_489",
+        "/Root/Meshes/other/door_0006/Meshes/door_0006/group_0001/mesh_0044/SM_Clutter_0001_Part_0000_490",
+        "/Root/Meshes/other/door_0006/Meshes/door_0006/group_0001/mesh_0046/SM_Clutter_0001_Part_0000_492",
+        "/Root/Meshes/other/door_0006/Meshes/door_0006/group_0001/mesh_0048/SM_Clutter_0000_Part_0000_494",
+        "/Root/Meshes/other/door_0006/Meshes/door_0006/group_0001/mesh_0052/SM_Clutter_0000_Part_0000_498",
+        "/Root/Meshes/other/door_0006/Meshes/door_0006/group_0001/mesh_0053/SM_Clutter_0001_Part_0000_499"
+      ],
+      "source_frame_original_collision_mesh_count": 22,
+      "panel_thickness_m": 0.06379805438162389,
+      "frame_side_width_m": 0.10620854767086829,
+      "frame_top_height_m": 0.09599979098481759,
+      "fitted_hinge_local_m": [
+        0.025208445783830153,
+        -0.4572713679185729,
+        0.2710000203515217
+      ],
+      "task_environment": {
+        "classification": "exterior",
+        "task_eligible": false,
+        "reason": "entrance_door_one_side_outside_rooms_and_without_native_floor",
+        "evidence_path": "datasets/auto_open/vlnverse/exterior_ground_inspection/current_catalog_native_floor.json",
+        "sides": {
+          "-1": {
+            "rooms": [],
+            "native_physical_floor_patch": false,
+            "native_visible_floor_patch": false
+          },
+          "1": {
+            "rooms": [
+              {
+                "index": 0,
+                "type": "living room"
+              }
+            ],
+            "native_physical_floor_patch": true,
+            "native_visible_floor_patch": true
+          }
+        },
+        "asset_adaptation_affected": false
+      }
+    }
+  ],
+  "task_selection_policy": "verified_interior_only_exclude_entrance_doors"
+}

@@ -50,7 +50,7 @@ class BilateralClosingFeedback:
         self.offset[rows] = next_offset.clamp(-0.06, 0.06)
         # A few millimetres of estimated imbalance must not prevent all
         # closure. Continue slowly while recentering, pause on first contact.
-        permitted = reliable & ~single
+        permitted = ~single
         speed = torch.where(difference.abs() < 0.006, 0.18, 0.08)
         speed = torch.where(both, 0.015, speed)
         desired = torch.maximum(

@@ -32,9 +32,19 @@ DEFAULT_RELEASE_HANDLE_HEIGHT_OFFSET_M = 0.01
 
 def _parser() -> argparse.ArgumentParser:
     parser = build_common_arg_parser()
+    from gr00t.rl.data_collection.dagger import add_dagger_arguments
+
+    add_dagger_arguments(parser)
     parser.add_argument(
         "--task_kind", choices=("door", "pick_external", "pick_basket"), default="door"
     )
+    parser.add_argument('--door_scene', choices=('doorman','vlnverse'), default='doorman')
+    parser.add_argument('--door_motion', choices=('push','pull'), default=None)
+    from gr00t.rl.vlnverse_doors.final_selection import FINAL_CATALOG_PATH
+    parser.add_argument('--doorway_catalog', type=Path, default=FINAL_CATALOG_PATH,
+                        help='Fixed final 1187-door catalog; alternate live catalogs are retired')
+    parser.add_argument('--doorway_id', default=None)
+    parser.add_argument('--door_scene_id', default=None)
     parser.add_argument("--pick_episode_manifest", type=Path)
     parser.add_argument("--pick_scenes_root", type=Path, default=Path("/datasets/vlnverse_scenes"))
     parser.add_argument("--pick_support", default="any")
@@ -272,6 +282,20 @@ def _resolve_runtime_camera_config(
 
     nominal_camera_config = Path(nominal_camera_config)
     nominal_config = json.loads(nominal_camera_config.read_text(encoding="utf-8"))
+    if getattr(args, "door_scene", "doorman") == "vlnverse":
+        # Diagnostic top views must remain below room ceilings. Training cameras
+        # retain their original mounts and randomization distribution.
+        records=getattr(args,'vlnverse_source_doorways',None)
+        if records is None:
+            from gr00t.rl.vlnverse_doors.final_selection import load_final_catalog
+            data=load_final_catalog(args.doorway_catalog)
+            records=[r for r in data['doorways'] if (args.doorway_id is None or r['id']==args.doorway_id)
+                     and (args.door_scene_id is None or r['scene_id']==args.door_scene_id)]
+        if records:
+            camera_z=min(2.1,min(r['center'][2]+r['door_height_m']-.12 for r in records))
+            for camera in nominal_config['cameras']:
+                if camera['name']=='robot_top_diagnostic':
+                    camera['position'][2]=camera_z
     if getattr(args, "task_kind", "door") != "door":
         from gr00t.rl.data_collection.auto_open_standard import camera_streams_for_mode
 

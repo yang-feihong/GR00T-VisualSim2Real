@@ -203,6 +203,13 @@ class AutoOpenStandardEpisodeCollector:
         if self.capture_images:
             phase_start = time.perf_counter()
             rgb_frames = self._read_current_images()
+            from .timing import camera_frame_timing
+            if not hasattr(self, "camera_timing"):
+                self.camera_timing = []
+            self.camera_timing.extend(camera_frame_timing(
+                self.runner.rgb_camera_manager, self.env_id, frame_index, sim_time_ns,
+                self.camera_streams,
+            ))
             self.timing["image_read_s"] += time.perf_counter() - phase_start
             phase_start = time.perf_counter()
             images = transform_collection_images(
@@ -393,6 +400,8 @@ class AutoOpenStandardEpisodeCollector:
                     "episode_index": self.episode_index,
                     "frame_index": pending["frame_index"],
                     "sim_time_ns": pending["sim_time_ns"],
+                    "interval_start_sim_time_ns": pending["sim_time_ns"],
+                    "interval_end_sim_time_ns": pending["sim_time_ns"] + int(round(float(self.env.dt) * 1e9)),
                     **row.__dict__,
                 }
             )
@@ -493,6 +502,7 @@ class AutoOpenStandardEpisodeCollector:
                 name: encoder.frame_count for name, encoder in self.video_encoders.items()
             },
             raw_contacts=tuple(self.contacts),
+            camera_timing=tuple(getattr(self, "camera_timing", ())),
             event_frames=dict(self.events),
             acceptance_reasons=tuple(acceptance_reasons),
             provenance={

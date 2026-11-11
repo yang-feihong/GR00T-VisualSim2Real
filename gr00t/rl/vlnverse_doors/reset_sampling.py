@@ -1,0 +1,95 @@
+"""Original Doorman proposals, rigidly placed in a room and rejection filtered."""
+
+import numpy as np
+import torch
+
+from gr00t.rl.envs.door.b2z1_reset_geometry import _axis_rotation
+from gr00t.rl.envs.door.reset_sampling import sample_door_resets
+
+
+def scene_pose_transform(center, door_yaw):
+    """Place door-local proposals in source coordinates without resampling."""
+    def transform(roots, yaw):
+        rotation = _axis_rotation(roots.new_tensor(door_yaw), 2, roots.dtype)
+        # Pointwise arithmetic also keeps batch shape from affecting rounding.
+        x = roots[..., 0] * rotation[0, 0] + roots[..., 1] * rotation[0, 1]
+        y = roots[..., 0] * rotation[1, 0] + roots[..., 1] * rotation[1, 1]
+        return torch.stack((x, y, roots[..., 2]), -1) + roots.new_tensor(center), yaw + door_yaw
+    return transform
+
+
+def door_line_free(grid, start, end):
+    """Intersect the segment with occupied grid cells, including diagonal ones.
+
+    A zero-width OpenCV raster line can slip diagonally between wall pixels.
+    Slab intersections cover the complete segment without adding a new radius.
+    """
+    a = (np.asarray(start) - grid.lower) / grid.resolution
+    b = (np.asarray(end) - grid.lower) / grid.resolution
+    low = np.floor(np.minimum(a, b) + .5).astype(int)
+    high = np.floor(np.maximum(a, b) + .5).astype(int)
+    if (low < 0).any() or high[0] >= grid.occupied.shape[1] or high[1] >= grid.occupied.shape[0]:
+        return False
+    cells = np.argwhere(grid.occupied[low[1]:high[1]+1, low[0]:high[0]+1])
+    if not len(cells):
+        return True
+    lower = cells[:, ::-1] + low - .5
+    upper = lower + 1.
+    enter, leave = np.zeros(len(cells)), np.ones(len(cells))
+    for axis in (0, 1):
+        delta = b[axis] - a[axis]
+        if abs(delta) < 1e-12:
+            leave[(a[axis] < lower[:, axis]) | (a[axis] > upper[:, axis])] = -1.
+        else:
+            first = (lower[:, axis] - a[axis]) / delta
+            last = (upper[:, axis] - a[axis]) / delta
+            enter = np.maximum(enter, np.minimum(first, last))
+            leave = np.minimum(leave, np.maximum(first, last))
+    return not bool((enter <= leave + 1e-12).any())
+
+
+def sample_room_reset(seeds, joints, geometry, obstacles, widths, side, offset_xy,
+                      height, *, center, door_yaw, grid, room):
+    """Reject room collisions and a wall/obstacle between the root and doorway.
+
+    All doors use the same predicates. No spawn lists, approach anchors, heading
+    overrides or fallback positions participate in sampling. The proposal RNG,
+    half disk, visibility checks and 512-proposal budget belong to Doorman.
+    """
+    local_center, local_axes = geometry.local_boxes(joints)
+    signs = joints.new_tensor([[x, y, z] for x in (-1, 1)
+                               for y in (-1, 1) for z in (-1, 1)])
+    corners = local_center[:, :, None] + torch.einsum(
+        'rbij,bkj->rbki', local_axes, signs[None] * geometry.half[:, None])
+
+    rejection_counts = dict(tested_after_original_checks=0, room_collision_free=0,
+                            doorway_line_free=0, both_room_checks_passed=0)
+
+    def accept(roots, yaw, owners):
+        rotation = _axis_rotation(yaw, 2, roots.dtype)
+        world = torch.einsum('rij,rbkj->rbki', rotation, corners[owners])
+        world += roots[:, None, None]
+        clear = room.clear(world, margin=0.).all(-1)
+        connected = torch.tensor([
+            door_line_free(grid, point, center[:2])
+            for point in roots[:, :2].detach().cpu().numpy()
+        ], device=roots.device, dtype=torch.bool)
+        accepted = clear & connected
+        rejection_counts['tested_after_original_checks'] += len(roots)
+        rejection_counts['room_collision_free'] += int(clear.sum().item())
+        rejection_counts['doorway_line_free'] += int(connected.sum().item())
+        rejection_counts['both_room_checks_passed'] += int(accepted.sum().item())
+        return accepted
+
+    try:
+        return sample_door_resets(
+            seeds, joints, geometry, obstacles, widths, side, offset_xy, height,
+            pose_transform=scene_pose_transform(center, door_yaw),
+            extra_acceptance=accept,
+        )
+    except RuntimeError as error:
+        if 'No collision-free door reset after 512 candidates' not in str(error):
+            raise
+        # Diagnostics only: retain the original proposal order, predicates,
+        # rejection budget and error. No fallback or alternative proposal.
+        raise RuntimeError(f'{error}; room_filter_counts={rejection_counts}') from error

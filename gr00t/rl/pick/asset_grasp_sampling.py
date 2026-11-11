@@ -159,8 +159,9 @@ def asset_pose_bank(
         orientation = torch.cat((orientation, fine_vertical), 1)
     pocket = gripper_pocket_geometry(str(object_centers.device), object_centers.dtype)
     radius = sizes[:, :2].amin(-1) / 2
+    # An initial audit pose only, never a root-clearance acceptance test.
     offset = torch.stack(
-        (pocket["back_x"] + radius + 0.0015, radius * 0, pocket["fixed_plane_z"] + radius),
+        (pocket["audit_seed_x"] + radius + 0.0015, radius * 0, pocket["fixed_plane_z"] + radius),
         -1,
     )
     offset = offset[:, None].expand(*orientation.shape[:-1], 3)

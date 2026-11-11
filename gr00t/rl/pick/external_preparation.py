@@ -9,6 +9,7 @@ from gr00t.rl.pick.asset_library import (
     installed_assets,
     materialize_variant,
     target_asset_eligible,
+    target_shape_eligible,
 )
 from gr00t.rl.pick.distractors import sample_nearby_objects_batch, target_semantics
 from gr00t.rl.pick.prepare import NoValidInitialScene
@@ -43,28 +44,26 @@ def prepare_external_batch(
     if asset_name:
         fixed = next((a for a in installed_assets() if a["name"] == asset_name), None)
         if fixed is None:
-            raise ValueError(f"Pick asset is not installed: {asset_name}")
+            raise ValueError(f"Pick asset is not installed or outside the dimension rule: {asset_name}")
     explicit_target = fixed_asset if fixed_asset is not None else fixed
+    if explicit_target is not None and not target_shape_eligible(
+        explicit_target.get("intrinsic_size_m", explicit_target.get("size_m", []))
+    ):
+        raise ValueError(
+            f"Pick asset needs two dimensions in the grasp width range: {explicit_target['name']}"
+        )
     if explicit_target is not None and not target_asset_eligible(explicit_target):
-        raise ValueError(f"Pick asset is excluded as a target: {explicit_target['name']}")
+        raise ValueError(f"Pick asset is ineligible under dimension/4-pose/85% benchmark rules: {explicit_target['name']}")
     for seed in seeds:
         pool = (
             [fixed_asset, *distractor_assets]
             if fixed_asset is not None and distractor_assets is not None
-            else (
-                episode_asset_pool(seed)
-                if target_placement_profile is None
-                else episode_asset_pool(seed, placement_profile=target_placement_profile)
-            )
+            else episode_asset_pool(seed)
         )
-        eligible = [
-            a
-            for a in pool
-            if a.get("support_plane_admitted") is not False and target_asset_eligible(a)
-        ]
+        eligible = [a for a in pool if target_asset_eligible(a)]
         if not eligible:
             results[seed] = NoValidInitialScene(
-                "No assets with admitted support-plane grasps are installed"
+                "No targets pass the dimension/4-pose/85% benchmark rules"
             )
             continue
         random = np.random.default_rng(np.random.SeedSequence([seed, 0x5049434B]))
@@ -72,25 +71,7 @@ def prepare_external_batch(
             asset = dict(fixed_asset)
         else:
             source = fixed if fixed is not None else eligible[int(random.integers(len(eligible)))]
-            if fixed is not None and target_placement_profile is not None:
-                fixed_pool = episode_asset_pool(
-                    seed, names=[fixed["name"]], placement_profile=target_placement_profile
-                )
-                source = next(
-                    (a for a in fixed_pool if a.get("support_plane_admitted") is not False), None
-                )
-                if source is None:
-                    results[seed] = NoValidInitialScene(
-                        f"Asset has no admitted {target_placement_profile} placement: "
-                        f"{fixed['name']}"
-                    )
-                    continue
             asset = materialize_variant(source, seed)
-        if asset.get("support_plane_admitted") is False:
-            results[seed] = NoValidInitialScene(
-                f"Asset has no admitted support-plane grasp: {asset['name']}"
-            )
-            continue
         if not records:
             results[seed] = NoValidInitialScene(f"No valid initial scene for seed={seed}")
             continue
@@ -122,7 +103,7 @@ def prepare_external_batch(
                 continue
             episode.update(
                 target_asset_sampling={
-                    "policy": "support_plane_admitted_and_target_source_allowed",
+                    "policy": "two_dimensions_in_grasp_width_range_and_explicit_target_exclusions",
                     "eligible_instances": len(eligible),
                     "eligible_categories": len({a.get("category", a["name"]) for a in eligible}),
                     "non_target_assets_retained": True,

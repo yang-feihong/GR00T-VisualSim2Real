@@ -59,6 +59,16 @@ def main():
     args.rgb_camera_shared_sidecar = True
     args.rgb_camera_sidecar_pool_size = len(cases)
     args.doorman_source_asset_snapshots = [item[3]["provenance"]["door_asset"] for item in loaded]
+    room_records=[item[3]['provenance'].get('vlnverse_doorway') for item in loaded]
+    if any(record is not None for record in room_records):
+        if not all(record is not None for record in room_records):
+            raise ValueError('Render batches cannot mix native rooms and Doorman scenes')
+        from gr00t.rl.vlnverse_doors.runtime import recorded_motion
+        motions=[recorded_motion(record,item[3]['provenance']) for record,item in zip(room_records,loaded)]
+        if len(set(motions))!=1:
+            raise ValueError('Render native push and pull cases in separate batches')
+        args.door_scene='vlnverse';args.door_motion=motions[0]
+        args.vlnverse_source_doorways=room_records
     args.output_dir.mkdir(parents=True, exist_ok=True)
     _default_paths(args)
     app = launch_app(args)
@@ -81,7 +91,12 @@ def render(args, cases, loaded):
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
+    from gr00t.rl.auto_open.robot_appearance import configure_door_arm_appearances,apply_door_arm_appearances
+    seeds=[int(case['seed']) for case in cases]
+    configure_door_arm_appearances(args,seeds,[item[3]['provenance'].get('arm_appearance') for item in loaded],
+                                   recorded_baskets=[item[3]['provenance'].get('basket_appearance') for item in loaded])
     runner = ManipLoco_Policy(args)
+    apply_door_arm_appearances(args,runner,seeds)
     env = runner.env
     manager = runner.rgb_camera_manager
     manager.set_episode_camera_configs({i: args.episode_camera_configs[int(c["seed"])] for i, c in enumerate(cases)})

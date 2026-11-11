@@ -3,7 +3,7 @@ import numpy as np
 import time
 import torch
 
-from .arm_control import advance_cartesian_joint_transition
+from .arm_control import advance_cartesian_joint_transition, limit_arm_joint_target_speed
 from .gripper_control import advance_gripper_actuator_targets
 from typing import Tuple
 from legged_gym.utils.math import orientation_error
@@ -378,6 +378,10 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
             )
         if not bool(torch.all(speed_limits > 0.0)):
             raise ValueError("teleop_arm_joint_speed_limits must all be positive")
+        self.arm_joint_target_speed_limit = float(self.cfg.env.arm_joint_target_speed_limit)
+        if not np.isfinite(self.arm_joint_target_speed_limit) or self.arm_joint_target_speed_limit <= 0:
+            raise ValueError("arm_joint_target_speed_limit must be finite and positive")
+        self.arm_joint_safety_targets = self.teleop_arm_joint_pos_targets.clone()
         self.teleop_arm_joint_speed_limits = speed_limits
         self.teleop_arm_joint_limited_targets = (
             self.teleop_arm_joint_pos_targets.clone()
@@ -418,6 +422,7 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
         # refresh_jacobian_tensors before IK target generation.
         section_start = time.perf_counter()
         self._refresh_ee_and_jacobian_for_ik()
+        self._ik_input_sim_time = float(getattr(self, "common_step_counter", 0)) * float(self.dt)
         self._profile_record("ee_jacobian", time.perf_counter() - section_start)
 
         # Keep ManipLoco EE-goal math. This updates:
@@ -496,6 +501,13 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
                 self.teleop_arm_joint_limited_targets[joint_mask] = (
                     self._arm_pos_targets_for_step[joint_mask]
                 )
+        if self._arm_pos_targets_for_step is not None:
+            self._arm_pos_targets_for_step = limit_arm_joint_target_speed(
+                self._arm_pos_targets_for_step,
+                self.arm_joint_safety_targets,
+                self.arm_joint_target_speed_limit * float(self.dt),
+            )
+            self.arm_joint_safety_targets.copy_(self._arm_pos_targets_for_step)
         self._profile_record("arm_target", time.perf_counter() - section_start)
         self._profile_record("pre_total", max(time.perf_counter() - profile_start - rgb_pose_elapsed, 0.0))
 
@@ -728,10 +740,26 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
             )
         )
 
+    def _refresh_ee_feedback(self):
+        """Read current GPU body state without changing IK targets or Jacobians."""
+        if self.gripper_body_name not in self.body_names_to_idx:
+            self.ee_pos = self.ee_orn = self.ee_vel = None
+            return
+        self.gripper_idx = self.body_names_to_idx[self.gripper_body_name]
+        body_state = getattr(self.robot.data, "body_state_w", None)
+        if body_state is None:
+            self.ee_pos = self.ee_orn = self.ee_vel = None
+            return
+        self.ee_pos = body_state[:, self.gripper_idx, :3]
+        self.ee_orn = body_state[:, self.gripper_idx, 3:7]
+        body_velocity = getattr(self.robot.data, "body_vel_w", None)
+        self.ee_vel = (body_state[:, self.gripper_idx, 7:13] if body_velocity is None
+                       else body_velocity[:, self.gripper_idx, :])
+
     def get_control_state(self) -> dict:
         """Return a device-local snapshot of state needed by scripted controllers."""
-        if self.ee_pos is None:
-            self._refresh_ee_and_jacobian_for_ik()
+        # Isaac Lab replaces its cached body-state tensor after each physics step.
+        self._refresh_ee_feedback()
         if not getattr(self, "_printed_control_contact_debug", False):
             self._printed_control_contact_debug = True
             sensor = getattr(self, "contact_sensor", None)
@@ -827,7 +855,8 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
                 else self._arm_raw_pos_targets_for_step
             ).detach().clone(),
             "applied_torque": self.torques.detach().clone(),
-            "ee_jacobian_arm": None if self.ee_j_eef is None else self.ee_j_eef.detach().clone(),
+            "ik_input_ee_jacobian_arm": None if self.ee_j_eef is None else self.ee_j_eef.detach().clone(),
+            "ik_input_sim_time": getattr(self, "_ik_input_sim_time", None),
             "gripper_position": fixed_mean(
                 self.dof_pos[:, self.gripper_joint_ids], dim=1, keepdim=True
             ).detach().clone(),
@@ -928,15 +957,8 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
         self._update_base_yaw_quat()
         self.gripper_idx = self.body_names_to_idx[self.gripper_body_name]
 
-        # EE pose from current rigid-body state (world frame).
-        if hasattr(self.robot.data, "body_state_w"):
-            body_state_w = self.robot.data.body_state_w
-            self.ee_pos = body_state_w[:, self.gripper_idx, :3]
-            self.ee_orn = body_state_w[:, self.gripper_idx, 3:7]
-            if hasattr(self.robot.data, "body_vel_w"):
-                self.ee_vel = self.robot.data.body_vel_w[:, self.gripper_idx, :]
-            else:
-                self.ee_vel = torch.zeros(self.num_envs, 6, device=self.device)
+        self._refresh_ee_feedback()
+        if self.ee_pos is not None:
 
             # First teleop frame: sync the EE target to the current pose.
             # This should make dpos≈0 and drot≈0 before any key is pressed.
@@ -944,10 +966,6 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
                 self._sync_teleop_ee_goal_to_current_pose()
                 self._teleop_ee_synced_once = True
                 print("[teleop][sync] initialized EE goal from current EE pose")
-        else:
-            self.ee_pos = None
-            self.ee_orn = None
-
         # Arm DOFs are non-contiguous in IsaacLab sim order: [8, 13, 14, 15, 16, 17].
         # Never use arm_dof_start_idx:arm_dof_end_idx for IsaacLab arm tensors.
         if self.arm_joint_ids.numel() > 0:
@@ -1089,6 +1107,7 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
         self.teleop_cartesian_transition_targets[env_ids] = self.dof_pos[env_ids][
             :, self.arm_joint_ids
         ]
+        self.arm_joint_safety_targets[env_ids] = self.dof_pos[env_ids][:, self.arm_joint_ids]
         self.teleop_cartesian_transition_active[env_ids] = False
         reset_gripper = self.dof_pos[env_ids][:, self.gripper_joint_ids]
         self.gripper_pos_targets[env_ids] = reset_gripper

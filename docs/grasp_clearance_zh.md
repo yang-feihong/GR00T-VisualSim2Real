@@ -1,70 +1,84 @@
-# 抓取资产与准入手册
+# 抓取资产与采样规则
 
-本页相关章节：
+外部和筐内共用唯一的几何预筛：**物体三个原始维度中，至少两个在1.2～7.5cm闭区间内。** 不再额外限制第三维长度、最短/中间维比例，也不依据夹爪候选、离线支撑面间隙或筐内5mm中心深度排除物体。
 
-- [当前物体图册](#catalog)
-- [Lightwheel来源与材质](#lightwheel)
-- [Extwin来源与转换](#extwin)
+- `grasp_size.py`定义统一尺寸判据，导入转换和采样共用；旧离线审计的`enabled=false`不再代表不能参加抓取。
+- 模型身份、许可和转换有效性检查仍保留。尺寸合格后还须通过下述受控实验门槛；无手动排除特例。
+- 尺寸随机化不使用旧的可抓尺寸库；若随机尺度使物体不满足尺寸条件，使用原始尺度。
+- 初始摆姿先等概率抽取审核保存的主要落姿组，再在组内等概率抽取细分姿态，不按能否找到抓取候选筛摆姿；外部和筐内使用相同规则。
+- 6mm间隙仍用于具体场景的在线规划和碰撞检查，**不再是物体入库或采样资格条件**。
+- 实际场景采样仍检查支撑面、非穿透摆放和机器狗站位；机械臂可达性、接触及持物稳定性由后续规划和执行判断。
 
-外部抓取和背筐抓取统一使用`gr00t/rl/pick/grasp_clearance.py`中的`GRASP_CLEARANCE_M = 0.006`。准入、在线抓取规划、站位筛选和诊断探针使用同一值。
+下方图册及导入记录来自既有资产版本，用于查外观和来源，不作为当前准入名单。`installed_assets()`包含尺寸合格的评估输入及干扰物；目标名单由`target_asset_eligible()`的尺寸和实验结果共同决定。当前148个已测物体中106个符合目标准入。
 
-变体缓存键包含该公共阈值，避免复用旧标准的缓存。显式非默认间隙仅可用于诊断，不能发布默认准入库。
+<a id="object-benchmark"></a>
 
-## 当前资源
+## 物体实验准入与复用方法
 
-- 当前137个实例、59类，背筐池119个实例。
-- Lightwheel 78个（RoboCasa小物体包76个、KitchenRoom调味罐和瓶盖2个）、Extwin 11个、YCB 20个、GSO 28个。
-- 共1532个合格尺寸形态、136个检查未通过的尺寸形态，已检查尺寸均有准入记录。仅将有合格证据的尺寸与摆姿写入采样，不扩大原有缩放范围，不缩小超尺寸物体来救回。
-- 使用已有摆姿及6mm背筐准入证据；需要补充时，以GPU计算凸包重心向支撑三角面的投影，提出最多32个相隔20°的静态稳定摆姿，再复用原抓取候选检查。不按实验seed设计候选。不将静态稳定性冒称动态摆姿概率。
-- 接触云按8192点分块并归并全局极值与接触统计，保留完整几何点。没有新增在线CPU核心计算或逐环境控制循环。
-- [逐实例结果及当前统计](../artifacts/unified_grasp_clearance/summary.json)、[原始输入及回查日志](../artifacts/unified_grasp_clearance/)。
+在尺寸规则之外，目标须有至少4类**实测落稳姿态**，且完整抓取、持有、转移成功／合格实际抓取尝试≥85%。审核阶段维护`gr00t/rl/config/pick/settled_pose_v1/registry.json`，逐资产保存支持类别、实测代表旋转、原始模型指纹、稳定性指标与物理条件；`classes.csv`可直接查看每类朝向。抓取成功率证据见[物体筛选表](pick_current_400seed_validation_zh.md#object-selection)。
 
-## 仍未通过的实例
+姿态审核以原始尺寸和质量，在干净平面上进行GPU批量物理落稳。几何候选仅用于覆盖初始重力方向，每15°覆盖区域用四个8°扰动试放；运行12秒，检查末1秒的位置跨度≤2mm、重力方向跨度≤2°及速度≤1cm/s，并检查落在支撑面上。按原始模型中的有向重力方向以15°分辨率归类，朝下的相反面分开；代表旋转取自实际稳定状态，不使用平均出来但未经实测的旋转。骰子实测为六类；曲面上的连续姿态以角分辨率离散表示。这是有限试放目录，不宣称数学上穷尽所有稳定状态。
 
-下表是在已查摆姿和补充静态支撑面候选中，已经满足凹槽、对向接触及水平夹持检查时，能够达到的最大预测支撑面间隙。四者均未达到6 mm；这是有限候选检查的结论，不是物理上绝对不可抓的证明。同类别其他实例均保留。
+**运行时从已审核的主要落姿组中等概率抽取，再在组内等概率抽取具体细分姿态。** 每个物体的分组在资产审核阶段保存；采用形状模板初分组并逐物体核对：圆润外形合为连续朝向组，长杆区分立放／平放，圆瓶圆罐区分两端／侧躺，扁圆形区分正反／侧立，非旋转对称物体区分不同主要支撑面。只对实测存在的组分配概率，不在运行时根据形状临时分组。
 
-| 实例 | 已查尺寸数 | 最佳预测间隙 | 阻断条件 |
-| --- | ---: | ---: | --- |
-| `lightwheel_CreamCheeseStick005` 奶油奶酪条 | 2 | 4.746 mm | 支撑面间隙不足6 mm |
-| `lightwheel_LemonWedge006` 柠檬瓣 | 1 | 0.705 mm | 支撑面间隙不足6 mm |
-| `lightwheel_LemonWedge010` 柠檬瓣 | 3 | 5.353 mm | 支撑面间隙不足6 mm |
-| `lightwheel_SugarCube002` 方糖 | 3 | 5.130 mm | 支撑面间隙不足6 mm |
+轴向规则只用于初分组，最终以支撑方式为准：左右镜像可归同组，侧立与斜靠需要分开。逐物体配置支持显式列出成员；014乐高积木采用`[0] / [1] / [2,3] / [4,5]`四组，各25%。
 
-[逐实例尺寸状态](../artifacts/unified_grasp_clearance/recovery/publication.json)、[未通过条件及数值](../artifacts/unified_grasp_clearance/recovery/exclusions.json)。资产文件均保留，没有删除素材。
+同一主要落姿有更多细分朝向，不会得到更高总概率。当前148个物体共有471个采样组，保留全部1,506个细分姿态；**组数只用于采样权重，不替代准入中的细分姿态数量**，106个准入物体保持不变。
 
-当前PDF为137个基础资产、12页、约5.7 MB；每页4行3列，末页5个，其余留空。按来源和类别排序，中文说明，统一比例、位图物体和矢量文字。此处仍是几何准入，不是新的闭环成功率实验。
+|物体|主要落姿组与候选采样概率|组内分配|
+|---|---|---|
+|001汤罐头|正立、倒立、侧躺各1/3|13个侧躺姿态各1/39|
+|007记号笔|立放、平放各1/2|1个立放50%；8个平放各6.25%|
+|011高尔夫球|一个连续落姿组，100%|33个细分朝向各1/33|
+|016圆瓶|正立、侧躺各1/2|1个正立50%；10个侧躺各5%|
 
+这些概率是在已选定该物体后、场景与物理初始化筛选前的候选权重。原有水平朝向与尺寸随机化继续使用；落稳偏离所选细分类时重新布置同一类别。支撑面、遮挡和其他初始化约束会影响最终通过子集的频数，不能把表中概率当作交付数据的保证比例。
+
+[逐物体审核配置](../gr00t/rl/config/pick/settled_pose_v1/sampling_profiles.json)、[运行时分组与概率](../gr00t/rl/config/pick/settled_pose_v1/sampling.json)、[逐姿态概率CSV](../gr00t/rl/config/pick/settled_pose_v1/sampling.csv)统一维护分组依据、成员、总概率和源资产指纹。运行时记录组ID、组概率、组内概率和最终概率；目录缺失或指纹不匹配时要求重新审核。
+
+新资产在姿态审核时，将分组模板、轴向及说明加入`sampling_profiles.json`并核对成员；使用`python -m gr00t.rl.pick.settled_poses.sampling_review`发布分组，缺少逐物体配置时不会默认放行。
+
+新资产先审核姿态，再执行抓取、持有和转移控制实验。控制实验使用目录中**全部类别 × 35/45/55/65cm四个高度 × 四个水平朝向**，不再限制最多四个初始旋转。使用宽平支撑面，无障碍及干扰物，复用当前主流程；确认离面和双侧持有2秒，转移并持有2秒，末尾观察1秒，重力方向变化至少20°。未进入合格抓取尝试的布置、规划和关节余量问题单列。
+
+在带Isaac环境的容器中，从仓库根目录执行（资产ID、输出目录和GPU按实际替换；同一输出目录可恢复已完成批次）：
+
+```bash
+python -m gr00t.rl.pick.settled_poses.build plan --assets NEW_ASSET_ID --output datasets/pick/analysis/new_asset_pose_review --batch-size 768
+python -m gr00t.rl.pick.settled_poses.build run --plan datasets/pick/analysis/new_asset_pose_review/plan.json --gpus 0,1,2,3
+python -m gr00t.rl.pick.settled_poses.build publish --plan datasets/pick/analysis/new_asset_pose_review/plan.json
+python -m gr00t.rl.pick.object_benchmark.cli plan --assets NEW_ASSET_ID --output datasets/pick/analysis/new_object_benchmark --seed-start 280000 --batch-size 96
+python -m gr00t.rl.pick.object_benchmark.cli run --plan datasets/pick/analysis/new_object_benchmark/plan.json --gpus 0,1,2,3 --slots-per-gpu 4
+python -m gr00t.rl.pick.object_benchmark.cli summarize --plan datasets/pick/analysis/new_object_benchmark/plan.json --publish
+```
+
+测试入口也可用`python gr00t/rl/scripts/evaluate_pick_objects.py`。plan保存源资产、初始旋转和全部组合；run调用当前生产抓取、IK、接触反馈和转移代码，使用GPU批量环境。准备阶段逐资产序列化不等于逐环境仿真。控制器更新直接反映到后续实验中，不使用冻结主流程；每批记录源码哈希与提交号用于追溯，不要求数值结果完全复现。已有完整批次直接复用；部分异常批次保留证据并报错，避免悄悄覆盖。summarize检查批次完成、输入哈希和试验覆盖后才能发布，保存紧凑逐次CSV与计划，不仅保存通过名单。新增物体不因尚未有成绩而自动放行。
+
+源几何和质量变化需要重新评估；控制流程变化不删除既有基准，但可对受影响对象另建计划重新测量并发布。发布实验结果更新registry；[筛选展示表](../gr00t/rl/config/pick/object_benchmark_v1/admission.csv)与报告是本轮基准快照，后续发布自动更新admission.csv，报告正文统计需同步更新。
 
 <a id="catalog"></a>
 
-## 当前物体图册
+## 物体与落稳姿态台账
 
-[当前PDF：物体位图、中文矢量文字，约5.7 MB](../artifacts/pick_object_catalog/pick_object_catalog_hybrid_zh.pdf)
+[打开PDF台账](../artifacts/pick_object_catalog/pick_object_catalog_hybrid_zh.pdf) · [逐物体目录CSV](../artifacts/pick_object_catalog/pick_object_catalog_hybrid_zh.csv)
 
-当前按外部/背筐统一6 mm间隙更新，共137个资产、59个类别、12页；每页4行3列，末页5个、其余留空。每个物体包含正视、右视、俯视和三维等轴斜视图，A3原尺寸全册统一比例1:6.5。包括78个Lightwheel资产（含KitchenRoom调味罐和瓶盖2个）和11个Extwin资产；不包括当前未通过的4个实例。准入规则和完整复核证据见[统一抓取间隙](grasp_clearance_zh.md)。
+**148个已审核物体，106个准入、42个未准入；全部1,506类实测落稳姿态，153页。** 先列准入物体，再列未准入物体；每个物体独占一页，PDF目录和书签可点击跳转。骰子的六类姿态见第18页，火鸡肉片004的两类姿态见第150页。
 
-排序先按原始来源：YCB、GSO、光轮Lightwheel/RoboCasa小物体包、光轮Lightwheel/KitchenRoom厨房包、Extwin。每个来源内按中文类别归组、同类别按原实例编号排序。每个物体标注中文类别、原始来源、原始尺寸和中文视角名，保留英文资产编号供回查；不把不同来源的同类别混排。
+物体页标出主要落姿采样组的总概率和每个细分姿态的最终概率。
 
-物体视图保留实际模型的纹理，以位图嵌入；名称、尺寸、视角标签和比例尺均为原生矢量文字与线条，可选择、复制。位图区域不包含截图文字。视角沿资产原始坐标系，不代表语义上的正面。
+物体页列出中文名称、源资产ID、原始X/Y/Z尺寸、质量、准入状态、完整成功分子／合格尝试分母及落稳类别数。上方保留带真实纹理的正视、右视、俯视和三维等轴视图；下方按采样组排列全部实测旋转，标注细分ID、所属组、最终抽中概率及组内均分数量。灰色支撑面与接触阴影表示落稳位置，红X、绿Y、蓝Z方向标记用于辨认球形、曲面等外观接近的姿态。
 
-图册展示当前启用且通过形状筛选的基础资产，不枚举连续随机缩放、调色，不表示每个资产都已通过物理抓取验证。
+同一物体的姿态缩略图采用相同展示窗，图内提供毫米比例尺；不同物体按展示窗缩放，实际大小以尺寸和比例尺为准。名称、尺寸、视角、类别编号均为PDF原生矢量文字，可搜索、复制。曲面连续落姿按15°角分辨率离散归类；抓取成功率的实验覆盖见[筛选基准](pick_current_400seed_validation_zh.md)，与姿态目录的类别数分开记录。
 
-### 按形状分类
+### 重新生成
 
-[形状分类PDF（14页）](../artifacts/pick_object_catalog/pick_object_catalog_shape_classified_zh.pdf)；[逐物体CSV](../artifacts/pick_object_catalog/pick_object_catalog_shape_classified_zh.csv)。保留原137个资产的四视图，首页列出全部未归类项及尺寸比例。
+渲染读取当前原始USD及审核目录，不执行抓取实验，也不更改准入。渲染脚本在Isaac Python环境中运行，依赖`pyrender`、`PyOpenGL`、`freetype-py`和EGL；PDF排版在安装Pillow、reportlab及中文字体的Python环境中运行。
 
-按基础资产原始尺寸从小到大记为a≤b≤c，使用未四舍五入的数据；“接近”取比例<2，“偏长/偏短”取比例≥2。
+```bash
+PYOPENGL_PLATFORM=egl python gr00t/rl/scripts/render_pick_object_catalog.py --output datasets/pick/analysis/pick_catalog_20261109/renders
+python3 gr00t/rl/scripts/build_pick_object_catalog_pdf.py --manifest datasets/pick/analysis/pick_catalog_20261109/renders/manifest.json --output artifacts/pick_object_catalog/pick_object_catalog_hybrid_zh.pdf
+```
 
-| 分类 | 条件 | 数量 |
-| --- | --- | ---: |
-| 长物体 | b/a<2 且 c/b≥2 | 46 |
-| 方物体 | c/a<2 | 64 |
-| 扁物体 | b/a≥2 且 c/b<2 | 6 |
-| 未归类 | 其余 | 21 |
-
-当前21个未归类项均为c/a≥2、b/a<2、c/b<2的过渡形状；不代表资产不可抓。该分类未修改任务资产准入或抓取控制。分类JSON、资产快照和生成脚本与PDF存放于同目录。
-
-图册及生成清单存于Git忽略的 `artifacts/pick_object_catalog/`。本页维护当前137资产图册的说明和链接；二进制文件需要随数据环境提供或重新生成。
+生成清单保存每个物体的PDF页码、类别数和源资产指纹；渲染清单逐类保存实测旋转与图像路径。台账文件位于Git忽略的`artifacts/pick_object_catalog/`，生成脚本在`gr00t/rl/scripts/`中维护。
 
 
 <a id="lightwheel"></a>
@@ -121,9 +135,9 @@
 
 显式指定的源贴图优先；有贴图却没有有效UV的资产拒收，不能将OBJ默认灰色占位图当作真实材质。转换过程保留源几何、UV和材质信息，准入与外观分别检查。
 
-实际USD、碰撞缓存、默认采样池、尺寸变体和背筐过滤使用当前发布库。准入数量以[统一6mm统计](../artifacts/unified_grasp_clearance/summary.json)为准，源贴图核对见[纹理记录](../artifacts/lightwheel_acquisition/texture_repair.json)。
+实际USD、碰撞缓存、默认采样池、尺寸变体和背筐过滤使用当前发布库。原离线检查数量记录在[6mm诊断统计](../artifacts/unified_grasp_clearance/summary.json)，不控制当前物体池，源贴图核对见[纹理记录](../artifacts/lightwheel_acquisition/texture_repair.json)。
 
-[当前四视图PDF](../artifacts/pick_object_catalog/pick_object_catalog_hybrid_zh.pdf)展示137个资产、12页，每页4行3列，中文矢量说明和统一比例尺。Extwin来源单列于[资产说明](grasp_clearance_zh.md#extwin)。
+[当前物体与落稳姿态PDF](../artifacts/pick_object_catalog/pick_object_catalog_hybrid_zh.pdf)展示148个审核资产及全部1,506类落稳姿态，标注准入结果、中文名称、尺寸和比例尺。Extwin来源单列于[资产说明](grasp_clearance_zh.md#extwin)。
 
 ### 来源
 
@@ -148,7 +162,7 @@
 | 魔方 | 2 | `extwin_rubik_cube_001/002` |
 | 洗发水 | 2 | `extwin_shampoo_001/003` |
 
-未启用样本受尺寸门槛或凹槽/支撑面联合候选限制。默认池包含已通过静态稳定摆姿与6mm间隙检查的实例，不通过缩小超尺寸物体或放宽间隙增加准入数量。
+该批次原先按凹槽/支撑面候选筛选的结果仅作诊断保留；当前两类任务统一按本文开头的尺寸条件选物体，不再要求离线候选通过。
 
 ### 首批原始尺寸示例
 

@@ -1,6 +1,7 @@
 """Task admission on one shared policy/physics batch, preserving physical gates."""
 
 import json
+import math
 import time
 from types import SimpleNamespace
 
@@ -33,6 +34,7 @@ from gr00t.rl.pick.prepare import NoValidInitialScene
 from gr00t.rl.pick.randomization import NoSafeRobotSpawn, sample_candidates_batch
 from gr00t.rl.pick.scene_object_geometry import SceneObjectGeometryBatch
 from gr00t.rl.pick.scene_selection import AdmissionSceneCache
+from gr00t.rl.pick.settled_poses.initialization import SelectedSettledClasses
 from gr00t.rl.pick.tensor_planning import EpisodeEnvironmentView, episode_in_world
 from gr00t.rl.simulator.isaacsim.vlnverse_scene import discover_vlnverse_scenes
 from gr00t.rl.task_runtime import BatchedTaskLoop, reset_task_rows
@@ -170,7 +172,7 @@ def _external_resample_proposals(episodes, rows, cache, attempt):
     return proposals
 
 
-def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, observer=None):
+def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_checks=8, observer=None):
     if attempts < 1:
         raise ValueError("Scene admission requires at least one attempt")
     env, count = runner.env, runner.env.num_envs
@@ -192,7 +194,8 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, obser
         count,
         env.device,
         attempts=attempts,
-        warmup_steps=300 if basket is not None else 80,
+        max_checks=max_checks,
+        warmup_steps=300,
         final_warmup_steps=300,
     )
     admitted = schedule.admitted
@@ -229,12 +232,9 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, obser
     )
     robot_geometry = None
     resampling_scenes = AdmissionSceneCache(episodes, geometries) if basket is None else None
+    selected_classes = SelectedSettledClasses(episodes, env.device)
     origins_host = to_host(env.scene.env_origins)
     row_ids = torch.arange(count, device=env.device)
-    reference = {
-        key: state[key].clone()
-        for key in ("root_states", "object_state", "distractor_states", "dof_pos")
-    }
     base_steps = torch.zeros(count, device=env.device, dtype=torch.int32)
     object_steps, other_steps = torch.zeros_like(base_steps), torch.zeros_like(base_steps)
     maximum = state["distractor_states"].shape[1]
@@ -244,7 +244,11 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, obser
             :, None
         ]
     )
-    payload_window = TensorStabilityWindow(count * (maximum + 1), env.device)
+    payload_window = TensorStabilityWindow(
+        count * (maximum + 1), env.device,
+        max_position_span_m=0.01, max_orientation_span_rad=math.radians(1.0),
+    )
+    selected_pose_fallback_active = torch.zeros_like(admitted)
     first_pose_stable = torch.full_like(schedule.age, -1)
     pose_stable_frames = torch.zeros_like(schedule.age)
     stable = torch.zeros_like(admitted)
@@ -409,18 +413,18 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, obser
         proposed[due] = True
         warmup_s = time.perf_counter() - warmup_started
         planning_started = time.perf_counter()
-        changed = (state["root_states"][:, :7] - reference["root_states"][:, :7]).abs().amax(
-            -1
-        ) > 0.001
-        changed |= (state["object_state"][:, :7] - reference["object_state"][:, :7]).abs().amax(
-            -1
-        ) > 0.001
-        changed |= (state["dof_pos"] - reference["dof_pos"]).abs().amax(-1) > 0.001
-        if maximum:
-            changed |= (
-                state["distractor_states"][..., :7] - reference["distractor_states"][..., :7]
-            ).abs().flatten(1).amax(-1) > 0.001
         force = state["contact_forces_w"][:, nonfoot].norm(dim=-1).amax(-1)
+        selected_class_ok, selected_class_error = selected_classes.checks(state["object_state"])
+        # The last permitted retry keeps the actual settled pose instead of
+        # rejecting solely because its reviewed posture group differs.
+        final_pose_retry = (
+            (schedule.check_count + 1 >= schedule.max_checks - 1)
+            | (schedule.attempt_index + 1 >= schedule.attempts)
+            | (schedule.tick >= schedule.max_physics_steps)
+        )
+        selected_pose_fallback_allowed = selected_pose_fallback_active | final_pose_retry
+        selected_class_accepted = selected_class_ok | selected_pose_fallback_allowed
+        changed = ~selected_class_accepted
         changed |= ~stable | (object_steps < 15) | (other_steps < 15) | (force >= CONTACT_LIMIT_N)
         payload_states = torch.cat((state["object_state"][:, None], state["distractor_states"]), 1)
         active_payloads = torch.cat(
@@ -439,6 +443,13 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, obser
         initial_values = {
             "warmup_pose_stable_first_step": first_pose_stable,
             "warmup_pose_stable_frames_total": pose_stable_frames,
+            "selected_settled_pose_error_deg": selected_class_error,
+            "selected_settled_pose_group_matched": selected_class_ok,
+            "settled_pose_retry_fallback_allowed": selected_pose_fallback_allowed,
+            "payload_stability_position_limit_m": torch.full_like(selected_class_error, 0.01),
+            "payload_stability_orientation_limit_rad": torch.full_like(selected_class_error, math.radians(1.0)),
+            "initialization_check_number": schedule.check_count + 1,
+            "initialization_check_limit": torch.full_like(schedule.check_count, schedule.max_checks),
             "warmup_elapsed_physics_steps": schedule.age,
             "nonfoot_contact_force_n": force,
             "base_stable_frames": base_steps,
@@ -484,6 +495,21 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, obser
             initial_values[name] = initial_values[name].masked_fill(~active_payloads, torch.nan)
         if finishing:
             proposed |= admitted & changed
+        # Revalidation also consumes the same finite per-seed budget. An old
+        # acceptance cannot be reused after the state changed beyond that budget.
+        over_budget = proposed & (schedule.check_count >= schedule.max_checks)
+        schedule.admitted[over_budget] = False
+        schedule.waiting[over_budget] = False
+        schedule.needs_layout[over_budget] = False
+        schedule.exhausted[over_budget] = True
+        for row in to_host(torch.where(over_budget)[0]):
+            checks[row]["accepted"] = False
+            checks[row]["reason"] = "initialization_check_budget_exhausted_after_state_change"
+            checks[row]["initialization_check_limit"] = schedule.max_checks
+            target = output / f"seed_{episodes[row]['seed']}"
+            (target / "initial_acceptance.json").write_text(json.dumps(checks[row]) + "\n")
+            (target / "initial_attempts.json").write_text(json.dumps(history[row]) + "\n")
+        proposed &= ~over_budget
         if not bool(proposed.any()):
             if finishing:
                 break
@@ -513,6 +539,7 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, obser
             basket_predicates.update(
                 physical_checks(stable, object_steps, other_steps, batch_force)
             )
+            basket_predicates["selected_settled_pose_group_matched_or_final_pose"] = selected_class_accepted
             scene_geometry = basket_geometry.update(state)
             acceptance_tensor = torch.stack(list(basket_predicates.values())).all(0)
             basket_host = to_host(
@@ -540,6 +567,7 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, obser
             force = state["contact_forces_w"][:, nonfoot].norm(dim=-1).amax(-1)
             error = external_metrics["object_support_error_m"][:, 0]
             external_predicates.update(physical_checks(stable, object_steps, other_steps, force))
+            external_predicates["selected_settled_pose_group_matched_or_final_pose"] = selected_class_accepted
             external_acceptance_tensor = torch.stack(list(external_predicates.values())).all(0)
             acceptance_tensor = external_acceptance_tensor
             external_visibility = {
@@ -663,11 +691,9 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, obser
                 json.dumps(history[row], separators=(",", ":")) + "\n"
             )
             (target / "episode.json").write_text(json.dumps(episode, separators=(",", ":")) + "\n")
+        selected_pose_fallback_active |= proposed & acceptance_tensor & ~selected_class_ok
         validated = torch.where(proposed)[0]
         schedule.finish(validated, acceptance_tensor[validated])
-        revalidated = admitted & proposed
-        for key in reference:
-            reference[key][revalidated] = state[key][revalidated]
         timing = {
             "cohort": cohort,
             "final_revalidation": finishing,

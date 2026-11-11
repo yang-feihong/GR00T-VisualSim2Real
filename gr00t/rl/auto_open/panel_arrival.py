@@ -245,20 +245,24 @@ def validate_panel_arrivals(
             wall_front[owner],
             panel_plane=True,
         )
-        good = (
-            torch.isfinite(result.position_error).all(-1)
-            & (torch.linalg.vector_norm(result.position_error, dim=-1) <= PLANNING_POSITION_TOLERANCE_M)
-            & (torch.linalg.vector_norm(result.orientation_error, dim=-1) <= 0.005)
-            & (margin >= 0.05)
-            & (gap >= 0.003)
-        )
-        checks = dict(
-            position=torch.linalg.vector_norm(result.position_error, dim=-1) > PLANNING_POSITION_TOLERANCE_M,
-            orientation=torch.linalg.vector_norm(result.orientation_error, dim=-1) > 0.005,
-            joint_margin=margin < 0.05,
-            panel=gap < 0.003,
-            initial_margin=(sample == 0) & (margin < 0.05),
-            initial_panel=(sample == 0) & (gap < 0.003),
+        from gr00t.rl.auto_open.path_acceptance import packed_prefix_allowance
+
+        position_error = result.position_error.norm(dim=-1)
+        orientation_error = result.orientation_error.norm(dim=-1)
+        checks = {}
+        for name, value, threshold, lower in (
+            ("position", position_error, PLANNING_POSITION_TOLERANCE_M, False),
+            ("orientation", orientation_error, .005, False),
+            ("joint_margin", margin, .05, True),
+            ("panel", gap, .003, True),
+        ):
+            allowance = packed_prefix_allowance(value, threshold, p, q, owner, sample, lower=lower)
+            okay = value >= threshold - allowance - 1e-9 if lower else value <= threshold + allowance + 1e-9
+            checks[name] = ~okay | ~torch.isfinite(value)
+        good = ~torch.stack(list(checks.values())).any(0)
+        checks.update(
+            initial_margin=(sample == 0) & checks["joint_margin"],
+            initial_panel=(sample == 0) & checks["panel"],
         )
         for key, failed in checks.items():
             per_path = torch.zeros(len(env_rows), device=fsm.device, dtype=torch.int64)

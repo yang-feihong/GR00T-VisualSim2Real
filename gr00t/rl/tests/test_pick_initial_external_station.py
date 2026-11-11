@@ -24,10 +24,10 @@ def test_height_ranges_line_front_distance_and_heading(device):
         initial, target, height, torch.arange(6, device=device), outline
     )
     torch.testing.assert_close(
-        report["front_gap_min_m"], torch.tensor([0.2, 0.2, 0.2, 0.25, 0.3, 0.3], device=device)
+        report["front_gap_min_m"], torch.tensor([0.2, 0.2, 0.2, 0.3, 0.4, 0.4], device=device)
     )
     torch.testing.assert_close(
-        report["front_gap_max_m"], torch.tensor([0.3, 0.3, 0.3, 0.35, 0.4, 0.4], device=device)
+        report["front_gap_max_m"], torch.tensor([0.3, 0.3, 0.3, 0.4, 0.5, 0.5], device=device)
     )
     gap = report["sampled_front_gap_m"]
     assert (gap >= report["front_gap_min_m"] - 1e-7).all()
@@ -94,8 +94,8 @@ def test_external_install_ignores_old_stations_and_catalog_and_interpolates_pose
     planner.finish_diagnostics()
     report = controls[1].planning_diagnostics["initial_station"]
     assert report["support_height_above_ground_m"] == pytest.approx(0.3)
-    assert report["front_gap_min_m"] == pytest.approx(0.25)
-    assert report["front_gap_max_m"] == pytest.approx(0.35)
+    assert report["front_gap_min_m"] == pytest.approx(0.30)
+    assert report["front_gap_max_m"] == pytest.approx(0.40)
 
 
 def test_no_deferred_stations_does_not_request_geometry(monkeypatch):

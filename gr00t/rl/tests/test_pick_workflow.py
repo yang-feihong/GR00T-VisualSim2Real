@@ -500,7 +500,7 @@ def test_grasp_acceptance_allows_crouched_base_and_publishes_original_low_target
     torch.testing.assert_close(buffers.ee_cart + torch.tensor([[0.22, 0, 0.7]]), low[:, 0])
     task.advance(state)
     assert int(task.stage[0]) != int(PickStage.FAILURE)
-    assert task._acceptance[(int(PickStage.MOVE_TO_GRASP), "base_height_m")]["current"].all()
+    assert task._acceptance[(int(PickStage.MOVE_TO_GRASP), "start_reached_or_persistent_no_motion")]["current"].all()
 
 
 def test_contact_recency_tolerates_solver_zero_but_expires_real_contact_loss():
@@ -684,7 +684,9 @@ def test_convex_contacts_use_actual_pocket_surfaces_and_are_world_rotation_invar
     assert valid.all()
     torch.testing.assert_close(fixed[..., 2], height, atol=0.0004, rtol=0)
     extent = points[None, None] + result["center_local"][:, :, None]
-    assert extent[..., 0].amin() >= pocket["back_x"] + 0.00149
+    # Contact-only helper: overlap with physical fingers is not root clearance.
+    assert extent[..., 0].amax() >= pocket["finger_contact_min_x"]
+    assert extent[..., 0].amin() <= pocket["front_x"]
     assert (result["center_depth_margin_m"] >= 0.0015).all()
     distal = jaw_distal_limits(result["aperture_angle_rad"])
     assert (result["center_local"][..., 0] < distal.amin(-1)).all()

@@ -90,9 +90,15 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
             angle = 2.0 * torch.asin(
                 torch.linalg.vector_norm(result.orientation_error, dim=-1).clamp(0.0, 1.0)
             )
+            from gr00t.rl.auto_open.path_acceptance import packed_prefix_allowance
+
+            accepted_error = error - packed_prefix_allowance(
+                error, prediction_tolerance, desired_positions, desired_orientations, owner, sample)
+            accepted_angle = angle - packed_prefix_allowance(
+                angle, math.radians(1.0), desired_positions, desired_orientations, owner, sample)
             bad = (
-                (error > prediction_tolerance)
-                | (angle > math.radians(1.0))
+                (accepted_error > prediction_tolerance + 1e-9)
+                | (accepted_angle > math.radians(1.0) + 1e-9)
                 | ~torch.isfinite(error)
                 | ~torch.isfinite(angle)
             )
@@ -121,15 +127,19 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
             maxima = retained & (diagnostic_error == max_position[owner])
             worst.scatter_reduce_(0, owner[maxima], batch_index[maxima], reduce="amin")
             worst = worst.clamp_max(max(len(sample) - 1, 0))
+            accepted_max_p = torch.zeros_like(max_position).scatter_reduce_(
+                0, owner[retained], torch.nan_to_num(accepted_error[retained], nan=torch.inf).to(max_position), reduce="amax")
+            accepted_max_q = torch.zeros_like(max_orientation).scatter_reduce_(
+                0, owner[retained], torch.nan_to_num(accepted_angle[retained], nan=torch.inf).to(max_orientation), reduce="amax")
             conditions = {
                 "path_inverse_position_residual_m": (
-                    max_position <= prediction_tolerance,
+                    accepted_max_p <= prediction_tolerance + 1e-9,
                     max_position,
                     "<=",
                     prediction_tolerance,
                 ),
                 "path_inverse_orientation_residual_rad": (
-                    max_orientation <= math.radians(1.0),
+                    accepted_max_q <= math.radians(1.0) + 1e-9,
                     max_orientation,
                     "<=",
                     math.radians(1.0),
@@ -434,10 +444,17 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         worst_predicted = torch.full_like(worst_desired, torch.nan)
         worst_command = torch.full_like(worst_desired, torch.nan)
         worst_joints = torch.full((*feasible_geometry.shape, 6), torch.nan, device=fsm.device)
+        # Only measured-start paths inherit the measured-state allowance.
+        # A candidate-only bank (without the actual prefix) remains strict.
+        measured_start = ((positions[:, 0] - device_state["ee_pos"][rows[candidate_owner]])
+                          .abs().amax(-1) <= 1e-6)
         solved_positions = positions.clone()
         solved_orientations = orientations.clone()
         solved_joints = positions.new_zeros((*positions.shape[:2], 6))
         wall_clearance = torch.full_like(max_position, torch.inf)
+        accepted_wall_clearance = wall_clearance.clone()
+        accepted_max_position = max_position.clone()
+        accepted_max_orientation = max_orientation.clone()
         if len(candidate_owner):
             result, owner, sample = self._inverse_pose_bank(
                 fsm, device_state, rows[candidate_owner], positions, orientations, lengths
@@ -465,6 +482,14 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
                 per_candidate_gap = torch.full(
                     (len(candidate_owner),), torch.inf, device=fsm.device, dtype=gap.dtype
                 )
+                from gr00t.rl.auto_open.path_acceptance import packed_prefix_allowance
+
+                accepted_gap = gap + packed_prefix_allowance(
+                    gap, .01, positions, orientations,
+                    owner[initial_points], sample[initial_points], lower=True, start_mask=measured_start)
+                accepted_per_candidate_gap = per_candidate_gap.clone()
+                accepted_per_candidate_gap.scatter_reduce_(0, owner[initial_points], accepted_gap, reduce="amin")
+                accepted_wall_clearance[candidate_owner, attempt] = accepted_per_candidate_gap.to(wall_clearance)
                 per_candidate_gap.scatter_reduce_(0, owner[initial_points], gap, reduce="amin")
                 wall_clearance[candidate_owner, attempt] = per_candidate_gap.to(
                     wall_clearance.dtype
@@ -473,6 +498,20 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
             angle = 2.0 * torch.asin(
                 torch.linalg.vector_norm(result.orientation_error, dim=-1).clamp(0.0, 1.0)
             )
+            from gr00t.rl.auto_open.path_acceptance import packed_prefix_allowance
+
+            # Only acceptance residuals change; solved commands stay untouched.
+            accepted_error = (error - packed_prefix_allowance(
+                error, fsm.pull_panel_config.position_tolerance_m,
+                positions, orientations, owner, sample, start_mask=measured_start)).clamp_min(0)
+            accepted_angle = (angle - packed_prefix_allowance(
+                angle, math.radians(1.0), positions, orientations, owner, sample, start_mask=measured_start)).clamp_min(0)
+            accepted_max_position[candidate_owner, attempt] = torch.zeros(
+                len(candidate_owner), device=fsm.device).scatter_reduce_(
+                    0, owner, torch.nan_to_num(accepted_error, nan=torch.inf), reduce="amax")
+            accepted_max_orientation[candidate_owner, attempt] = torch.zeros(
+                len(candidate_owner), device=fsm.device).scatter_reduce_(
+                    0, owner, torch.nan_to_num(accepted_angle, nan=torch.inf), reduce="amax")
             per_candidate_position = torch.zeros(
                 len(candidate_owner), device=fsm.device
             ).scatter_reduce_(0, owner, torch.nan_to_num(error, nan=torch.inf), reduce="amax")
@@ -510,8 +549,8 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         tolerance = fsm.pull_panel_config.position_tolerance_m
         feasible = (
             feasible_geometry
-            & (max_position <= tolerance)
-            & (max_orientation <= math.radians(1.0))
+            & (accepted_max_position <= tolerance + 1e-9)
+            & (accepted_max_orientation <= math.radians(1.0) + 1e-9)
             & (first_entry[:, None] | ((face_gap >= -0.001) & (face_gap <= 0.010)))
         )
         valid_segments = (
@@ -523,7 +562,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         ).sum(1)
         path_smooth = torch.where(valid_segments, joint_delta, 0.0).amax(1) <= 0.15
         path_safe = (
-            (wall_clearance[candidate_owner, attempt] >= 0.01)
+            (accepted_wall_clearance[candidate_owner, attempt] >= 0.01 - 1e-9)
             & path_smooth
             & (timed_lengths <= positions.shape[1])
         )
@@ -544,20 +583,20 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
                     fsm.pull_panel_config.insertion_max_horizontal_radius_m,
                 ),
                 "path_inverse_position_residual_m": (
-                    max_position[local_rows, diagnostic_attempt] <= tolerance,
+                    accepted_max_position[local_rows, diagnostic_attempt] <= tolerance + 1e-9,
                     max_position[local_rows, diagnostic_attempt],
                     "<=",
                     tolerance,
                 ),
                 "path_inverse_orientation_residual_rad": (
-                    max_orientation[local_rows, diagnostic_attempt] <= math.radians(1.0),
+                    accepted_max_orientation[local_rows, diagnostic_attempt] <= math.radians(1.0) + 1e-9,
                     max_orientation[local_rows, diagnostic_attempt],
                     "<=",
                     math.radians(1.0),
                 ),
                 "insertion_candidate_feasible": (accepted, accepted.to(torch.float32), "==", 1.0),
                 "first_approach_wall_clearance_m": (
-                    ~first_entry | (wall_clearance[local_rows, diagnostic_attempt] >= 0.01),
+                    ~first_entry | (accepted_wall_clearance[local_rows, diagnostic_attempt] >= 0.01 - 1e-9),
                     wall_clearance[local_rows, diagnostic_attempt],
                     ">=",
                     0.01,
@@ -633,6 +672,9 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
                 ),
                 "max_position_error_m": max_position,
                 "max_orientation_error_rad": max_orientation,
+                "max_position_error_after_prefix_allowance_m": accepted_max_position,
+                "max_orientation_error_after_prefix_allowance_rad": accepted_max_orientation,
+                "wall_clearance_after_prefix_allowance_m": accepted_wall_clearance,
                 "predicted_face_gap_m": face_gap,
                 "worst_sample": worst_sample,
                 "worst_desired_position_world_m": worst_desired,

@@ -51,8 +51,13 @@ def audit_library(root, output):
             if not eligible:
                 counts.append(0)
                 continue
+            from gr00t.rl.pick.root_clearance import object_geometry
+            directory=Path(asset["usd_path"]).parent
+            vertices=torch.as_tensor(np.load(directory/"collision_support.npy"),device=device)
+            faces=torch.as_tensor(np.load(directory/"collision_faces.npy"),device=device)
+            root_target=object_geometry((vertices*scale)@rotation.T,faces,object_orientation)
             quality = convex_grasp_quality(
-                orientation, object_orientation, (points * scale) @ rotation.T
+                orientation, object_orientation, (points * scale) @ rotation.T, root_geometry=root_target
             )
             feasible = quality["pocket_fit"] & (quality["antipodal_margin"] >= 0)
             counts.append(int(feasible.sum()))

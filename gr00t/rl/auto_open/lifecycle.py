@@ -105,17 +105,17 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
     )
     panel_state = door_bodies[self.panel_body_idx]
     base = _as_np(state["root_states"])[0]
-    # The generated asset is an X-thin door spanning Y.  Keep the side
-    # convention explicit so all four directions use the same geometry.
+    # The generated asset is thin along its LOCAL X axis. Resolve that axis
+    # through the measured closed root pose for arbitrary horizontal yaw.
     side_sign = 1.0 if self.robot_side == "positive_x" else -1.0
-    self.door_normal = np.array([side_sign, 0.0, 0.0], dtype=np.float32)
+    self.door_normal = _quat_rotate_np(door_root[3:7], np.array([side_sign, 0.0, 0.0], dtype=np.float32))
     normal = self.door_normal[:2]
     # Fail early if reset/configuration put the robot on the wrong side.
-    side_error = float((base[0] - door_root[0]) * side_sign)
+    side_error = float(np.dot(base[:3] - door_root[:3], self.door_normal))
     if side_error < 0.25:
         raise RuntimeError(
             f"robot is not on requested {self.robot_side} side: "
-            f"base_x={base[0]:.3f}, door_x={door_root[0]:.3f}"
+            f"signed_normal_distance={side_error:.3f}m"
         )
     self.handle_pos = handle_state[:3]
     self.handle_collider_center_local, handle_radius, self.handle_collider_path = (
@@ -195,7 +195,9 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
     panel_surface = panel_state[:3] + self.panel_half_thickness * self.door_normal
     handle_near_panel = self.grasp_center_pos - handle_radius * self.door_normal
     self.target_tip_mid_world = 0.5 * (panel_surface + handle_near_panel)
-    self.target_tip_mid_world[1:] = self.grasp_center_pos[1:]
+    self.target_tip_mid_world = self.grasp_center_pos + float(
+        np.dot(self.target_tip_mid_world-self.grasp_center_pos,self.door_normal)
+    ) * self.door_normal
     if self.shared_robot_geometry is None:
         _introspect_robot_colliders(self, state)
     else:
@@ -314,7 +316,10 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
         self.orientation_standoff_ee_world += (
             safe_ee_projection - float(np.dot(self.orientation_standoff_ee_world, self.door_normal))
         ) * self.door_normal
-        self.orientation_standoff_ee_world[1] = self.grasp_center_pos[1]
+        tangent = np.array([-self.door_normal[1], self.door_normal[0], 0.0])
+        self.orientation_standoff_ee_world += float(np.dot(
+            self.grasp_center_pos-self.orientation_standoff_ee_world,tangent
+        )) * tangent
         self.orientation_standoff_ee_world[2] = self.grasp_center_pos[2] + 0.05
         initial_offsets_world = _quat_rotate_points_np(
             self.initial_ee_orientation, all_gripper_points_local

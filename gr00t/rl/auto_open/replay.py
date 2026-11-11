@@ -212,6 +212,7 @@ def _write_replayed_episode(
     source_tables: dict,
     source_episode: dict,
     encoders: dict[str, StreamingVideoEncoder],
+    camera_timing=(),
 ):
     import pyarrow.parquet as pq
 
@@ -266,6 +267,7 @@ def _write_replayed_episode(
             staged_videos={key: encoder.path for key, encoder in encoders.items()},
             image_frame_counts={key: encoder.frame_count for key, encoder in encoders.items()},
             raw_contacts=_contacts_from_table(source_tables["contacts"]),
+            camera_timing=camera_timing,
             event_frames=dict(source_episode.get("events", {})),
             acceptance_reasons=(),
             provenance=provenance,
@@ -304,12 +306,25 @@ def run_trajectory_replay(args):
     args.doorman_source_asset_snapshots = [
         episode["provenance"]["door_asset"] for _, _, _, episode in loaded
     ]
+    room_records=[episode.get("provenance",{}).get("vlnverse_doorway") for _,_,_,episode in loaded]
+    if any(record is not None for record in room_records):
+        if not all(record is not None for record in room_records):
+            raise ValueError("Replay batch cannot mix Doorman and VLNVerse environments")
+        args.door_scene="vlnverse"
+        args.vlnverse_source_doorways=room_records
+        from gr00t.rl.vlnverse_doors.runtime import recorded_motion
+        motions=[recorded_motion(record,episode['provenance'])
+                 for record,(_,_,_,episode) in zip(room_records,loaded)]
+        if len(set(motions))!=1:
+            raise ValueError('VLNVerse replay batch must use one source task motion')
+        args.door_motion=motions[0]
     from gr00t.rl.auto_open.robot_appearance import (
         configure_door_arm_appearances, apply_door_arm_appearances,
     )
 
     configure_door_arm_appearances(
-        args, seeds, [episode.get("provenance", {}).get("arm_appearance") for _, _, _, episode in loaded]
+        args, seeds, [episode.get("provenance", {}).get("arm_appearance") for _, _, _, episode in loaded],
+        recorded_baskets=[episode.get("provenance", {}).get("basket_appearance") for _, _, _, episode in loaded],
     )
     runner = ManipLoco_Policy(args)
     apply_door_arm_appearances(args, runner, seeds)
@@ -365,6 +380,7 @@ def run_trajectory_replay(args):
     frame_by_env = {}
     encoders_by_env = {}
     sampled_frame_hashes = {}
+    capture_timing_by_env = {}
 
     def start_next(slot):
         env_id = next(slot_queues[slot], None)
@@ -373,6 +389,7 @@ def run_trajectory_replay(args):
             return
         active_by_slot[slot] = env_id
         frame_by_env[env_id] = 0
+        capture_timing_by_env[env_id] = []
         staging = Path(args.output_dir) / "replay-staging" / f"seed-{seeds[env_id]}"
         encoders_by_env[env_id] = {
             stream["key"]: StreamingVideoEncoder(
@@ -413,6 +430,7 @@ def run_trajectory_replay(args):
             source_tables,
             source_episode,
             encoders_by_env[env_id],
+            camera_timing=capture_timing_by_env[env_id],
         )
         print(
             f"[replay] slot={slot} seed={seed} "
@@ -422,6 +440,7 @@ def run_trajectory_replay(args):
         del frame_by_env[env_id]
         del encoders_by_env[env_id]
         del sampled_frame_hashes[env_id]
+        del capture_timing_by_env[env_id]
         start_next(slot)
 
     for slot in range(render_pool_size):
@@ -487,6 +506,10 @@ def run_trajectory_replay(args):
             for env_id in active_env_ids:
                 frame = frame_by_env[env_id]
                 rendered = rendered_by_env[env_id]
+                from gr00t.rl.data_collection.timing import camera_frame_timing
+                capture_timing_by_env[env_id].extend(camera_frame_timing(
+                    manager, env_id, frame, int(audits[env_id]["sim_time_ns"][frame]), streams,
+                ))
                 source_images = {}
                 for name in source_names:
                     frames = rendered.get(name, ())

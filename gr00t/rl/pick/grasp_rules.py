@@ -68,7 +68,54 @@ def wrist_tilt_bank(reference):
     return delta, tilt
 
 
-def placement_profile(points, mask, object_position, object_orientation, ground_z):
+def planar_capture_axes(world, mask):
+    """Recognize two orthogonal pairs of broad flat sides, without asset labels.
+
+    A fixed 64-angle bank avoids unstable PCA axes for nearly square footprints.
+    All four support bands must span 60% of their perpendicular edge; smooth
+    round/elliptical outlines and triangles therefore do not qualify as boxes.
+    """
+    angle = torch.arange(64, device=world.device, dtype=world.dtype) * (torch.pi / 128)
+    axes = torch.stack((angle.cos(), angle.sin()), -1)
+    other = torch.stack((-angle.sin(), angle.cos()), -1)
+    x = world[..., :2] @ axes.T
+    y = world[..., :2] @ other.T
+    lowx, highx = x.masked_fill(~mask[..., None], torch.inf).amin(1), x.masked_fill(~mask[..., None], -torch.inf).amax(1)
+    lowy, highy = y.masked_fill(~mask[..., None], torch.inf).amin(1), y.masked_fill(~mask[..., None], -torch.inf).amax(1)
+    wx, wy = highx-lowx, highy-lowy
+    area = wx * wy
+    best = area.argmin(-1)
+    row = torch.arange(len(world), device=world.device)
+    u, v = axes[best], other[best]
+    xx, yy = x[row, :, best], y[row, :, best]
+    lx, hx, ly, hy = lowx[row,best], highx[row,best], lowy[row,best], highy[row,best]
+    dx, dy = wx[row,best], wy[row,best]
+    bx, by = torch.maximum(dx*.03, dx.new_full(dx.shape,.0015)), torch.maximum(dy*.03, dy.new_full(dy.shape,.0015))
+    bands = torch.stack((xx-lx[:,None] <= bx[:,None], hx[:,None]-xx <= bx[:,None], yy-ly[:,None] <= by[:,None], hy[:,None]-yy <= by[:,None]), -1) & mask[...,None]
+    tangent = torch.stack((yy,yy,xx,xx),-1)
+    spans = tangent.masked_fill(~bands,-torch.inf).amax(1)-tangent.masked_fill(~bands,torch.inf).amin(1)
+    widths = torch.stack((dy,dy,dx,dx),-1)
+    broad = ((bands.sum(1)>=2) & (spans >= .60*widths)).all(-1)
+    rectangular = broad & (area.amax(-1) >= 1.55*area[row,best])
+    # Refine one broad edge analytically, preserving exact width boundaries.
+    band_choice = (spans / widths.clamp_min(1e-8)).argmax(-1)
+    band = bands.gather(2,band_choice[:,None,None].expand(-1,len(world[0]),1))[:,:,0]
+    xy = world[...,:2]
+    weight = band.to(world.dtype)
+    mean = (xy*weight[...,None]).sum(1)/weight.sum(-1,keepdim=True).clamp_min(1)
+    centered = (xy-mean[:,None])*weight[...,None]
+    cov = centered.transpose(1,2) @ centered
+    _,vectors = torch.linalg.eigh(cov)
+    u = vectors[:,:,-1]
+    v = torch.stack((-u[:,1],u[:,0]),-1)
+    xref,yref = (xy*u[:,None]).sum(-1),(xy*v[:,None]).sum(-1)
+    dx = xref.masked_fill(~mask,-torch.inf).amax(1)-xref.masked_fill(~mask,torch.inf).amin(1)
+    dy = yref.masked_fill(~mask,-torch.inf).amax(1)-yref.masked_fill(~mask,torch.inf).amin(1)
+    swap = dy > dx
+    return rectangular, torch.where(swap[:,None],v,u), torch.maximum(dx,dy), torch.minimum(dx,dy)
+
+
+def placement_profile(points, mask, object_position, object_orientation, ground_z, *, prefer_planar_capture=False):
     """Principal axes of the actual XY projection, not the world-aligned bounding box."""
     world = _quat_rotate(object_orientation[:, None], torch.where(mask[..., None], points, 0))
     count = mask.sum(-1).clamp_min(1)
@@ -91,6 +138,14 @@ def placement_profile(points, mask, object_position, object_orientation, ground_
     swap = across > along
     long_axis = torch.where(swap[:, None], short_axis, long_axis)
     long_size, short_size = torch.maximum(along, across), torch.minimum(along, across)
+    if prefer_planar_capture:
+        planar, rect_axis, rect_long, rect_short = planar_capture_axes(world, mask)
+    else:
+        planar = torch.zeros(len(world),device=world.device,dtype=torch.bool)
+        rect_axis, rect_long, rect_short = long_axis, long_size, short_size
+    long_axis = torch.where(planar[:, None], rect_axis, long_axis)
+    long_size = torch.where(planar, rect_long, long_size)
+    short_size = torch.where(planar, rect_short, short_size)
     bottom = world[..., 2].masked_fill(~mask, torch.inf).amin(-1)
     top = world[..., 2].masked_fill(~mask, -torch.inf).amax(-1)
     height = top - bottom
@@ -103,7 +158,8 @@ def placement_profile(points, mask, object_position, object_orientation, ground_
     short_fits = (short_size >= minimum_width - 1e-6) & (short_size <= maximum_width + 1e-6)
     only_one_axis_fits = long_fits ^ short_fits
     return {
-        "direction_sensitive": (long_size + 1e-6 >= 2 * short_size) | only_one_axis_fits,
+        "direction_sensitive": (long_size + 1e-6 >= 2 * short_size) | only_one_axis_fits | planar,
+        "direction_sensitive_two_axis": planar,
         "direction_sensitive_by_gripper_width": only_one_axis_fits,
         "top_long_axis_graspable_size": long_fits,
         "top_short_axis_graspable_size": short_fits,
@@ -137,6 +193,16 @@ def grasp_orientation(state, profile, top):
     def nearest_axis_delta(angle):
         return 0.5 * torch.atan2((2 * angle).sin(), (2 * angle).cos())
 
+    two_axis = profile.get("direction_sensitive_two_axis", torch.zeros_like(sensitive))
+    # Top closing direction is yaw-roll; choose the nearest feasible face pair.
+    close_reference = yaw0-roll0
+    long_delta = nearest_axis_delta(long_yaw-close_reference)
+    short_delta = nearest_axis_delta(short_yaw-close_reference)
+    long_cost = long_delta.abs().masked_fill(~profile.get("top_long_axis_graspable_size", torch.ones_like(sensitive)), torch.inf)
+    short_cost = short_delta.abs().masked_fill(~profile.get("top_short_axis_graspable_size", torch.ones_like(sensitive)), torch.inf)
+    choose_long = long_cost < short_cost
+    selected_close = torch.where(choose_long,long_yaw,short_yaw)
+    short_yaw = torch.where(two_axis,selected_close,short_yaw)
     # An unoriented footprint axis has two equivalent signs. Choose the one
     # closest to the measured EE reference, never a fixed roll or body heading.
     yaw = yaw0 + torch.where(~top & sensitive, nearest_axis_delta(long_yaw - yaw0), 0)
@@ -161,7 +227,10 @@ def grasp_orientation(state, profile, top):
     )
     pitched_axis = _quat_rotate(pitched, reference.new_tensor([1, 0, 0]))
     pitched_yaw = torch.atan2(pitched_axis[:, 1], pitched_axis[:, 0])
-    side_yaw = torch.where(sensitive, nearest_axis_delta(long_yaw - pitched_yaw), 0)
+    face_a = nearest_axis_delta(long_yaw-pitched_yaw)
+    face_b = nearest_axis_delta(long_yaw+torch.pi/2-pitched_yaw)
+    side_delta = torch.where(two_axis & (face_b.abs()<face_a.abs()), face_b, face_a)
+    side_yaw = torch.where(sensitive, side_delta, 0)
     rule = {
         "reference_ee_rpy_rad": reference_rpy,
         "target_ee_rpy_rad": target_rpy,

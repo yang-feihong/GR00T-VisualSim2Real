@@ -45,6 +45,32 @@ def test_replay_preserves_recorded_and_legacy():
     assert args.arm_appearances[10]['original']
 
 
+def test_door_basket_appearance_sampling_and_replay(monkeypatch):
+    from gr00t.rl.auto_open.robot_appearance import apply_door_arm_appearances
+    args = SimpleNamespace(arm_color_randomization='off', basket_appearance_randomization='on',
+                           collection_camera_mode='dual')
+    configure_door_arm_appearances(args, [10, 20])
+    saved = copy.deepcopy(args.basket_appearances)
+    for seed in (10, 20):
+        episode = {'seed': seed}
+        prepare_appearance(episode)
+        assert saved[seed] == episode['basket_appearance']
+    calls = []
+    monkeypatch.setattr('gr00t.rl.pick.basket_appearance.apply_appearance',
+                        lambda stage, root, descriptor: calls.append((root, descriptor)))
+    runner = SimpleNamespace(env=SimpleNamespace(sim=SimpleNamespace(stage=None)))
+    apply_door_arm_appearances(args, runner, [10, 20])
+    assert calls == [(f'/World/envs/env_{row}/Robot', saved[seed])
+                     for row, seed in enumerate((10, 20))]
+    args.basket_appearance_randomization = 'off'
+    configure_door_arm_appearances(args, [10, 20], [None, None], [saved[10], None])
+    assert args.basket_appearances == {10: saved[10]}
+    configure_door_arm_appearances(args, [10], [None])
+    assert args.basket_appearances == {}
+    configure_door_arm_appearances(args, [10])
+    assert args.basket_appearances[10]['original']
+
+
 def test_actual_robot_arm_meshes_including_gripper_and_original(tmp_path):
     pytest.importorskip('pxr')
     from pxr import Usd, UsdGeom, UsdShade

@@ -65,7 +65,11 @@ class ManipLoco_Policy:
             self.env_cfg.seed = int(self.args.seed)
         if bool(self.env_cfg.env.teleop_mode):
             self.env_cfg.episode_length_s = 10000.0
-        self.env = ManipLocoIsaacLab(self.env_cfg)
+        env_class = ManipLocoIsaacLab
+        if getattr(self.args, "door_scene", "doorman") == "vlnverse":
+            from gr00t.rl.vlnverse_doors.environment import VlnverseDoorEnvironment
+            env_class = VlnverseDoorEnvironment
+        self.env = env_class(self.env_cfg)
         self.env.reset()
         self.obs = self.env.get_observations()
 
@@ -341,6 +345,7 @@ class ManipLoco_Policy:
         print(report_text)
 
     def step(self):
+        self.obs = self.env.refresh_policy_command_observation(self.obs)
         loop_start = time.perf_counter()
         policy_start = time.perf_counter()
         with torch.no_grad():
@@ -485,6 +490,7 @@ class ManipLoco_Policy:
 
     def step_once(self, sleep=False):
         """Run one low-level policy/simulation step and return its action/state."""
+        self.obs = self.env.refresh_policy_command_observation(self.obs)
         trace = bool(getattr(self.args, "debug_trace", False))
         policy_observation = self.obs.detach().clone() if trace else None
         if self.timestamp == 0:

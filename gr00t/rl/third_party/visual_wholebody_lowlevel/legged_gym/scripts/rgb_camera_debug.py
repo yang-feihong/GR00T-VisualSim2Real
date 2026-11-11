@@ -472,11 +472,23 @@ class SimRgbCameraManager:
             return {}
         env_id = int(env_id)
         changed = self._configure_episode_camera(env_id)
-        return self.env.render_stereo_rgb_camera_rigs(
+        start_wall, start_mono = time.time_ns(), time.monotonic_ns()
+        images = self.env.render_stereo_rgb_camera_rigs(
             env_id=env_id,
             rig_names=rig_names,
             update=bool(update or changed),
         )
+        self._record_capture_timing([env_id], {env_id: images}, start_wall, start_mono)
+        return images
+
+    def _record_capture_timing(self, env_ids, images, start_wall, start_mono):
+        span = {"render_start_unix_ns": start_wall, "readback_end_unix_ns": time.time_ns(),
+                "render_start_monotonic_ns": start_mono,
+                "readback_end_monotonic_ns": time.monotonic_ns()}
+        if not hasattr(self, "last_capture_timing"):
+            self.last_capture_timing = {}
+        for row in env_ids:
+            self.last_capture_timing[row] = {name: dict(span) for name in images[row]}
 
     def render_images_batch(self, env_ids, rig_names=None):
         if not self.enabled:
@@ -501,9 +513,12 @@ class SimRgbCameraManager:
         for group in groups.values():
             for env_id in group:
                 self._configure_episode_camera(env_id)
-            images.update(self.env.render_stereo_rgb_camera_rigs_batch(
+            start_wall, start_mono = time.time_ns(), time.monotonic_ns()
+            rendered = self.env.render_stereo_rgb_camera_rigs_batch(
                 env_ids=group, rig_names=rig_names
-            ))
+            )
+            self._record_capture_timing(group, rendered, start_wall, start_mono)
+            images.update(rendered)
         return images
 
     def due_rigs(self, now_wall):

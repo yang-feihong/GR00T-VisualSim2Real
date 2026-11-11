@@ -90,12 +90,12 @@ def test_basket_layout_randomness_is_local_and_target_is_not_always_first(basket
 def test_basket_excluded_source_can_be_distractor_but_never_target(basket):
     source = [
         {"name": "lightwheel_TurkeySlice004", "size_m": [0.03, 0.04, 0.05]},
-        {"name": "supported", "size_m": [0.03, 0.04, 0.05]},
+        {"name": "012_strawberry", "size_m": [0.03, 0.04, 0.05]},
     ]
     for seed in range(20):
         items, target, _ = one_layout(source, basket, seed, count=2)
         assert {item["asset"]["name"] for item in items} == {a["name"] for a in source}
-        assert items[target]["asset"]["name"] == "supported"
+        assert items[target]["asset"]["name"] == "012_strawberry"
 
 
 def test_basket_with_only_excluded_target_reports_no_layout(basket):
@@ -149,7 +149,9 @@ def test_basket_rejects_duplicate_categories_and_invalid_counts(basket):
             one_layout(source, basket, 1700, count=count)
 
 
-def test_basket_layout_does_not_silently_reduce_count_or_allow_overlap(basket):
+def test_basket_layout_does_not_silently_reduce_count_or_allow_overlap(basket, monkeypatch):
+    # Isolate layout geometry: these deliberately oversized fixtures are not real targets.
+    monkeypatch.setattr("gr00t.rl.pick.basket_layout.target_asset_eligible", lambda asset: True)
     source = [{"name": str(i), "size_m": [0.6, 0.6, 0.05]} for i in range(4)]
     with pytest.raises(RuntimeError, match="No nonpenetrating"):
         one_layout(source, basket, 1700, count=4)

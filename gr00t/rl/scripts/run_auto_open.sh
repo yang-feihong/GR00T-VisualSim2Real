@@ -44,8 +44,9 @@ if [[ ! -d /workspace/isaaclab ]]; then
     ) &
     HEARTBEAT_PID="$!"
     docker_args=(exec -e "AUTO_OPEN_LAUNCH_LEASE=${CONTAINER_LEASE}")
-    for name in SEED_START SEED_END DEBUG_SEEDS AUTO_OPEN_MODE AUTO_OPEN_TASK AUTO_OPEN_ENTRY_STARTED_NS DOOR_MOTION GPU_IDS EE_RECORDING_MODE \
+    for name in DAGGER_ENDPOINT DAGGER_MODE DAGGER_MODEL_SECONDS DAGGER_INSTRUCTION DAGGER_TIMEOUT_SECONDS DAGGER_IMAGE_HZ DAGGER_TARGET_REALTIME_FACTOR SEED_START SEED_END DEBUG_SEEDS AUTO_OPEN_MODE AUTO_OPEN_TASK AUTO_OPEN_ENTRY_STARTED_NS DOOR_MOTION GPU_IDS EE_RECORDING_MODE \
         STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE RELEASE_HANDLE_HEIGHT_OFFSET_M \
+        DOOR_SCENE DOORWAY_CATALOG DOORWAY_ID DOOR_SCENE_ID VLNVERSE_SCENES_ROOT \
         RANK_AFFINITY_MANIFEST PICK_EPISODE_MANIFEST PICK_OPERATION \
         PICK_GEOMETRY_BACKEND USDC_USE_PREAD AUTO_OPEN_DERIVED_CACHE_ROOT BASKET_APPEARANCE_RANDOMIZATION ARM_COLOR_RANDOMIZATION; do
         if [[ -v "${name}" ]]; then
@@ -91,10 +92,9 @@ if [[ "${AUTO_OPEN_TASK}" != door && "${AUTO_OPEN_TASK}" != pick_external && "${
     echo "AUTO_OPEN_TASK must be door, pick_external, or pick_basket." >&2
     exit 2
 fi
-if [[ "${AUTO_OPEN_TASK}" != door ]]; then
+if [[ "${AUTO_OPEN_TASK}" != door || "${DOOR_SCENE:-doorman}" == vlnverse ]]; then
     # Heterogeneous room layers can exceed Linux's per-process mmap count.
     export USDC_USE_PREAD="${USDC_USE_PREAD:-1}"
-    export AUTO_OPEN_DERIVED_CACHE_ROOT="${AUTO_OPEN_DERIVED_CACHE_ROOT:-${REPO_ROOT}/datasets/pick/.cache/derived_data}"
     echo "[workflow] USD asset I/O: USDC_USE_PREAD=${USDC_USE_PREAD}"
 fi
 FULL_TERMINAL_STAGE=PASS_THROUGH_DOORWAY
@@ -125,6 +125,8 @@ RELEASE_STAMP="$(date +%Y%m%dT%H%M%S)"
 source_fingerprint() {
     find \
         "${REPO_ROOT}/gr00t/rl/auto_open" \
+        "${REPO_ROOT}/gr00t/rl/vlnverse_doors" \
+        "${REPO_ROOT}/gr00t/rl/config/vlnverse" \
         "${REPO_ROOT}/gr00t/rl/envs/door/reset_sampling.py" \
         "${REPO_ROOT}/gr00t/rl/data/tasks/door/scenario_cfg/isaacsim.py" \
         "${REPO_ROOT}/gr00t/rl/task_runtime.py" \
@@ -173,8 +175,8 @@ if [[ ! "${REPLAY_RENDER_BATCH_SIZE}" =~ ^[1-9][0-9]*$ ]]; then
     exit 2
 fi
 if [[ "${AUTO_OPEN_MODE}" != official && "${AUTO_OPEN_MODE}" != canonical \
-      && "${AUTO_OPEN_MODE}" != debug ]]; then
-    echo "AUTO_OPEN_MODE must be official, canonical, or debug." >&2
+      && "${AUTO_OPEN_MODE}" != debug && "${AUTO_OPEN_MODE}" != dagger ]]; then
+    echo "AUTO_OPEN_MODE must be official, canonical, debug, or dagger." >&2
     exit 2
 fi
 if [[ "${DOOR_MOTION}" != push && "${DOOR_MOTION}" != pull ]]; then
@@ -245,6 +247,10 @@ else
         ALL_SEEDS+=("${seed}")
     done
 fi
+if [[ "${AUTO_OPEN_MODE}" == dagger && ${#ALL_SEEDS[@]} -ne 1 ]]; then
+    echo "The VLA endpoint leases one robot session; DAgger requires exactly one seed per run." >&2
+    exit 2
+fi
 SOURCE_FINGERPRINT="$(source_fingerprint)"
 mkdir -p "${FORMAL_DATA_ROOT}/canonical" "${FORMAL_DATA_ROOT}/debug" \
     "${FORMAL_DATA_ROOT}/releases" "${FORMAL_DATA_ROOT}/work"
@@ -253,6 +259,8 @@ export AUTO_OPEN_FIXED_ENTRY=run_auto_open.sh
 declare -a ACTIVE_PIDS=()
 ACTIVE_MONITOR_PID=""
 LEASE_WATCHDOG_PID=""
+BATCH_DERIVED_CACHE_DIR=""
+source "${REPO_ROOT}/gr00t/rl/scripts/batch_derived_cache.sh"
 cleanup() {
     local pid deadline any_alive
     trap - HUP INT PIPE TERM EXIT
@@ -287,8 +295,12 @@ cleanup() {
         wait "${pid}" 2>/dev/null || true
     done
     ACTIVE_PIDS=()
+    remove_batch_derived_cache
 }
-trap cleanup HUP INT PIPE TERM EXIT
+trap cleanup EXIT
+trap 'exit 130' HUP INT PIPE TERM
+
+create_batch_derived_cache "${AUTO_OPEN_DERIVED_CACHE_ROOT:-${REPO_ROOT}/datasets/auto_open/.cache/derived_data}"
 
 if [[ -n "${AUTO_OPEN_LAUNCH_LEASE:-}" ]]; then
     LAUNCHER_PID="$$"
@@ -337,9 +349,28 @@ run_phase() {
         --task_kind "${AUTO_OPEN_TASK}"
         --release_handle_height_offset_m "${RELEASE_HANDLE_HEIGHT_OFFSET_M:-0.01}"
         --doorman_door_open_io "${DOOR_OPEN_IO}"
+        --door_scene "${DOOR_SCENE:-doorman}"
+        --door_motion "${DOOR_MOTION}"
         --pick_geometry_backend "${PICK_GEOMETRY_BACKEND:-native}"
         --pick_operation "${PICK_OPERATION:-pick_only}"
     )
+    if [[ "${AUTO_OPEN_MODE}" == dagger ]]; then
+        common_args+=(
+            --dagger
+            --dagger_endpoint "${DAGGER_ENDPOINT:-tcp://172.23.63.45:54322}"
+            --dagger_mode "${DAGGER_MODE:-RTC}"
+            --dagger_model_seconds "${DAGGER_MODEL_SECONDS:-10}"
+            --dagger_instruction "${DAGGER_INSTRUCTION:-}"
+            --dagger_timeout_seconds "${DAGGER_TIMEOUT_SECONDS:-30}"
+            --dagger_image_hz "${DAGGER_IMAGE_HZ:-4}"
+            --dagger_target_realtime_factor "${DAGGER_TARGET_REALTIME_FACTOR:-1}"
+        )
+    fi
+    if [[ "${DOOR_SCENE:-doorman}" == vlnverse ]]; then
+        [[ -n "${DOORWAY_CATALOG:-}" ]] && common_args+=(--doorway_catalog "${DOORWAY_CATALOG}")
+        [[ -n "${DOORWAY_ID:-}" ]] && common_args+=(--doorway_id "${DOORWAY_ID}")
+        [[ -n "${DOOR_SCENE_ID:-}" ]] && common_args+=(--door_scene_id "${DOOR_SCENE_ID}")
+    fi
     common_args+=(--terminal_stage "${STOP_AFTER_STAGE}")
     if [[ "${AUTO_OPEN_TASK}" != door && -n "${PICK_EPISODE_MANIFEST:-}" ]]; then
         common_args+=(--pick_episode_manifest "${PICK_EPISODE_MANIFEST}")
@@ -357,7 +388,7 @@ run_phase() {
             --camera_principal_point_noise_px 5.0
             --camera_distortion_noise_fraction 0.10
         )
-        if [[ "${camera_mode}" == dual ]]; then
+        if [[ "${camera_mode}" == dual && -n "${replay_source}" ]]; then
             collection_args+=(
                 --replay_source_dataset_dir "${replay_source}"
                 --replay_render_batch_size "${REPLAY_RENDER_BATCH_SIZE}"
@@ -367,8 +398,8 @@ run_phase() {
 
     phase_start="$(date +%s)"
     local -a supervisor_args=()
-    if [[ "${camera_mode}" == dual ]]; then supervisor_args+=(--replay); fi
-    if [[ "${camera_mode}" == dual && "${AUTO_OPEN_TASK}" != door ]]; then
+    if [[ "${camera_mode}" == dual && -n "${replay_source}" ]]; then supervisor_args+=(--replay); fi
+    if [[ "${camera_mode}" == dual && -n "${replay_source}" && "${AUTO_OPEN_TASK}" != door ]]; then
         supervisor_args+=(--max-envs-per-rank "${REPLAY_RENDER_BATCH_SIZE}")
     fi
     if [[ -n "${RANK_AFFINITY_MANIFEST:-}" ]]; then
@@ -412,6 +443,13 @@ aggregate_standard_shards(
 PY
     echo "AutoOpen ${camera_mode} phase completed: ${dataset_root}/manifest.json"
 }
+
+if [[ "${AUTO_OPEN_MODE}" == dagger ]]; then
+    dagger_root="${FORMAL_DATA_ROOT}/work/dagger_${TASK_LABEL}_${range_tag}_${RELEASE_STAMP}_$$"
+    run_phase "${dagger_root}" dual "" ALL_SEEDS
+    echo "[workflow] DAgger collection completed: ${dagger_root}"
+    exit 0
+fi
 
 if [[ "${AUTO_OPEN_MODE}" == debug ]]; then
     debug_work_root="${FORMAL_DATA_ROOT}/work/debug_${range_tag}_${RELEASE_STAMP}_$$"
@@ -525,7 +563,6 @@ PY
         echo "[workflow] debug ${STOP_AFTER_STAGE} completion: ${debug_result_count}/${#ALL_SEEDS[@]}"
     fi
     echo "[workflow] debug dataset completed: ${debug_root}"
-    trap - INT TERM EXIT
     exit 0
 fi
 
@@ -566,7 +603,6 @@ print(f"[workflow] {terminal} prefix completion: {len(completed)}/{len(metadata)
 PY
     rmdir "${work_root}"
     echo "[workflow] partial canonical validation completed: ${canonical_root}"
-    trap - INT TERM EXIT
     exit 0
 fi
 SOURCE_FINGERPRINT="${SOURCE_FINGERPRINT}" SEED_START="${SEED_START}" \
@@ -626,7 +662,6 @@ if [[ "${AUTO_OPEN_MODE}" == canonical ]]; then
     rm -f "${accepted_seed_file}"
     rmdir "${work_root}"
     echo "[workflow] canonical validation completed: ${canonical_root}"
-    trap - INT TERM EXIT
     exit 0
 fi
 
@@ -676,4 +711,3 @@ mv "${pending_root}" "${release_root}"
 rm -f "${accepted_seed_file}"
 rmdir "${work_root}"
 echo "[workflow] official release completed: ${release_root}"
-trap - INT TERM EXIT

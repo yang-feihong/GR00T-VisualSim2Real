@@ -1169,7 +1169,10 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                             continue
                         assignments[key] = owner
                         annotators = rig.setdefault("render_sync_annotators", {})
-                        if key in previous and (
+                        if key not in previous:
+                            # First use also needs settled temporal RGB history.
+                            history_changed = True
+                        elif (
                             previous[key] != owner or rig.get("render_configuration_dirty", False)
                         ):
                             self._reset_rgb_camera_history(camera)
@@ -2516,6 +2519,35 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         if self.contact_sensor is not None:
             self._refresh_contact_compat_buffers()
         
+    def refresh_policy_command_observation(self, observations):
+        """Replace this tick's command fields without advancing observation history."""
+        if not self.teleop_mode:
+            return observations
+        self._update_curr_ee_goal(refresh_base_yaw=True)
+        if self.cfg.env.ee_goal_obs_mode == "command":
+            goal = self.curr_ee_goal_cart
+        elif self.cfg.env.ee_goal_obs_mode == "arm_base_target":
+            index = self.body_names_to_idx[self.cfg.asset.arm_waist_name]
+            goal = quat_rotate_inverse(
+                self.base_quat,
+                self.curr_ee_goal_cart_world - self.robot.data.body_state_w[:, index, :3],
+            )
+        else:
+            raise ValueError(f"Unsupported ee_goal_obs_mode: {self.cfg.env.ee_goal_obs_mode}")
+        offset = 2 + 3 + 18 + 18 + 12 + (4 if self.cfg.env.observe_foot_contacts else 0)
+        fields = [self.commands[:, :3] * self.commands_scale,
+                  self._get_policy_ee_goal_local_cart(goal), self._ee_goal_orientation_dummy]
+        if self._observe_goal_height_reference_mask():
+            fields.append(self._get_policy_trunk_follow_mask().unsqueeze(1))
+        values = torch.cat(fields, dim=1)
+        values.clamp_(-self.cfg.control.clip_observations, self.cfg.control.clip_observations)
+        end = offset + values.shape[1]
+        observations[:, offset:end] = values
+        self._proprio_buf[:, offset:end] = values
+        # _get_observations already appended this physical state exactly once.
+        self.obs_history_buf[:, -1, offset:end] = values
+        return observations
+
     def _get_observations(self):
         profile_start = time.perf_counter()
         section_start = time.perf_counter()
@@ -3286,12 +3318,16 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             side_sign = 1.0 if robot_side == "positive_x" else -1.0
             if not hasattr(self, "_door_robot_reset_geometry"):
                 self._door_robot_reset_geometry = RobotResetGeometry(self.robot.joint_names, self.device)
-            pose = sample_door_resets(
-                reset_seeds, joint_pos, self._door_robot_reset_geometry,
-                tuple(value[env_ids] for value in self._door_reset_obstacles),
-                self._door_reset_widths[env_ids], side_sign,
-                self.cfg.doorman_front_camera_offset_xy, float(self.cfg.doorman_robot_init_height),
-            )
+            room_sampler = getattr(self, "_sample_room_door_reset", None)
+            if room_sampler is not None:
+                pose = room_sampler(env_ids, reset_seeds, joint_pos, self._door_robot_reset_geometry)
+            else:
+                pose = sample_door_resets(
+                    reset_seeds, joint_pos, self._door_robot_reset_geometry,
+                    tuple(value[env_ids] for value in self._door_reset_obstacles),
+                    self._door_reset_widths[env_ids], side_sign,
+                    self.cfg.doorman_front_camera_offset_xy, float(self.cfg.doorman_robot_init_height),
+                )
             root_state[:, :3] = pose[:, :3] + self.scene.env_origins[env_ids]
             base_yaw = pose[:, 3]
             zero_angle = torch.zeros_like(base_yaw)

@@ -66,7 +66,7 @@ def check_withdrawal_paths(runtime, coordinator, state, owners, end, orientation
         maximum_distance_m=GRASP_CLEARANCE_M + 0.0001,
     )
     active = torch.ones_like(gap, dtype=torch.bool)
-    clear = path_clearance_with_escape(gap, positions, active)
+    clear = path_clearance_with_escape(gap, positions, active, orientations=orientations)
     fixed, moving = model._gripper_local_surfaces(end)
     delta = torch.pi / 3 - aperture
     rotation = torch.stack(((delta / 2).cos(), delta * 0, (delta / 2).sin(), delta * 0), -1)
@@ -84,7 +84,7 @@ def check_withdrawal_paths(runtime, coordinator, state, owners, end, orientation
     )
     # Only the just-released target can have solver contact at the start.
     # Environment clearance is independent and never receives this allowance.
-    contact_okay = (target_gap[:, 0] >= -0.002) & (
+    contact_okay = torch.isfinite(target_gap).all(-1) & (
         target_gap >= target_gap[:, :1].clamp_max(0) - 0.0001
     ).all(-1)
     target_clear = path_clearance_with_escape(
@@ -92,6 +92,7 @@ def check_withdrawal_paths(runtime, coordinator, state, owners, end, orientation
         positions,
         active,
         escape_distance_m=0.05,
+        orientations=orientations,
     )
     connected = clear & contact_okay & target_clear
     nodes = torch.stack((local["ee_pos"], end), 1)
@@ -295,7 +296,8 @@ def base_retreat_clear(runtime, coordinator, state, owners, roots):
         maximum_distance_m=GRASP_CLEARANCE_M + 0.0001,
     )[:, 0]
     gap = torch.minimum(gap, body_gap).reshape(len(owners), len(phase))
-    return path_clearance_with_escape(gap, path[..., :3], torch.ones_like(gap, dtype=torch.bool))
+    return path_clearance_with_escape(gap, path[..., :3], torch.ones_like(gap, dtype=torch.bool),
+                                      orientations=path[..., 3:7])
 
 
 def install_reset_clearance(runtime, coordinator, state, rows):

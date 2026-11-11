@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import queue
+import re
 import shutil
 import threading
 import time
@@ -138,6 +139,7 @@ class AutoOpenEpisodeData:
     event_frames: Mapping[str, int | None] = field(default_factory=dict)
     acceptance_reasons: Sequence[str] = field(default_factory=tuple)
     provenance: Mapping[str, Any] = field(default_factory=dict)
+    camera_timing: Sequence[Mapping[str, Any]] = field(default_factory=tuple)
 
 
 def _json_dump(path: Path, value):
@@ -270,6 +272,8 @@ def _write_raw_contacts(path: Path, rows: Sequence[Mapping[str, Any]]):
             ("episode_index", pa.int64()),
             ("frame_index", pa.int64()),
             ("sim_time_ns", pa.int64()),
+            ("interval_start_sim_time_ns", pa.int64()),
+            ("interval_end_sim_time_ns", pa.int64()),
             ("body_a_path", pa.string()),
             ("body_b_path", pa.string()),
             ("max_normal_impulse", pa.float32()),
@@ -723,6 +727,38 @@ def _handle_release_contact_pairs(episode, stages):
     return allowed
 
 
+def _is_walkable_ground_path(path):
+    """Recognize native scene floors by complete path segment, not leaf mesh name."""
+    return ('ground' in path.lower()
+            or re.search(r'/(?:floor|floor_\d+)(?:/|$)',path,re.IGNORECASE) is not None)
+
+
+def _native_door_ground_support(episode,row,path_a,path_b):
+    """VLN collision meshes can include horizontal floor faces at ground level.
+
+    Only foot support below the measured closed leaf bottom (+2mm) qualifies;
+    side impacts and raised wall/furniture surfaces retain normal rejection.
+    """
+    provenance=getattr(episode,'provenance',None) or {}
+    record=provenance.get('vlnverse_doorway')
+    if record is None:
+        return False
+    robot=path_a if '/Robot/' in path_a else path_b
+    scene=path_b if robot==path_a else path_a
+    if not robot.rsplit('/',1)[-1].endswith('_foot'):
+        return False
+    if '/VlnverseScene/' not in scene:
+        return False
+    point=row.get('contact_point_world');normal=row.get('contact_normal_world')
+    if point is None or normal is None:
+        return False
+    support_top=max(.005,float(record['center'][2])+.002)
+    # Native convex-mesh edge contacts can blend a horizontal floor normal
+    # with an adjacent side face. A <=20deg support normal at ground height
+    # is walkable; vertical obstacle contacts remain abnormal.
+    return -.005<=float(point[2])<=support_top and abs(float(normal[2]))>=float(np.cos(np.deg2rad(20.)))
+
+
 def _contact_acceptance_summary(episode, stages):
     abnormal = []
     release_frames = _panel_release_contact_frames(episode, stages)
@@ -748,8 +784,8 @@ def _contact_acceptance_summary(episode, stages):
         leaves = {leaf_a, leaf_b}
         joined = path_a + "|" + path_b
         contact_class = None
-        if "ground" in joined.lower():
-            robot_leaf = leaf_b if "ground" in path_a.lower() else leaf_a
+        if _is_walkable_ground_path(path_a) or _is_walkable_ground_path(path_b):
+            robot_leaf = leaf_b if _is_walkable_ground_path(path_a) else leaf_a
             if robot_leaf.endswith("_foot"):
                 contact_class = "foot_ground"
             else:
@@ -763,6 +799,8 @@ def _contact_acceptance_summary(episode, stages):
                         "reason": "non_foot_robot_ground_contact",
                     }
                 )
+        elif _native_door_ground_support(episode,row,path_a,path_b):
+            contact_class = "foot_ground"
         elif "door_handle" in leaves and leaves & {"link06", "gripperMover"}:
             inherited_rear = any((frame, body) in handle_release_pairs
                                  for body in leaves & {"link06", "gripperMover"})
@@ -1202,7 +1240,7 @@ def _episode_acceptance_metrics(episode, boundary, reasons):
             "max_sim_tick_jitter_ns": int(
                 np.max(np.abs(np.diff(sim_ns) - 20_000_000)) if frames > 1 else 0
             ),
-            "max_camera_skew_ns": int(np.max(np.abs(base_ns - wrist_ns)) if frames else 0),
+            "max_camera_source_time_skew_ns": int(np.max(np.abs(base_ns - wrist_ns)) if frames else 0),
         },
         "control": {
             "max_arm_target_step_rad": (
@@ -1302,6 +1340,8 @@ class AutoOpenDatasetWriter:
         self.root = Path(root)
         self.camera_calibration = dict(camera_calibration)
         self.simulation_provenance = dict(simulation_provenance)
+        from .timing import TIMING_SEMANTICS
+        self.simulation_provenance["timing_semantics"] = dict(TIMING_SEMANTICS)
         self.ee_recording_mode = validate_ee_recording_mode(
             self.simulation_provenance.get("ee_recording_mode", DEFAULT_EE_RECORDING_MODE)
         )
@@ -1477,6 +1517,9 @@ class AutoOpenDatasetWriter:
             raw_root / "raw_contacts" / chunk_name / f"{episode_name}.parquet",
             episode.raw_contacts,
         )
+        if episode.camera_timing:
+            _jsonl_write(raw_root / "camera_timing" / chunk_name / f"{episode_name}.jsonl",
+                         episode.camera_timing)
         for key in camera_keys if images_enabled else ():
             destination = raw_root / "videos" / key / chunk_name / f"{episode_name}.mp4"
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -1738,8 +1781,8 @@ def aggregate_standard_shards(
             (int(row.get("timing", {}).get("max_sim_tick_jitter_ns", 0)) for row in episode_rows),
             default=0,
         ),
-        "max_camera_skew_ns": max(
-            (int(row.get("timing", {}).get("max_camera_skew_ns", 0)) for row in episode_rows),
+        "max_camera_source_time_skew_ns": max(
+            (int(row.get("timing", {}).get("max_camera_source_time_skew_ns", 0)) for row in episode_rows),
             default=0,
         ),
         "max_stage2_entry_q5_target_step_rad": max(
@@ -1793,7 +1836,7 @@ def aggregate_standard_shards(
                 "total_frames",
                 "nominal_hz",
                 "max_sim_tick_jitter_ns",
-                "max_camera_skew_ns",
+                "max_camera_source_time_skew_ns",
             )
         }
     machine_report = {
@@ -1873,7 +1916,7 @@ def aggregate_standard_shards(
         f"- 隔离：`{len(episode_rows) - accepted}`\n"
         f"- 四卡整批墙钟耗时：`{int(collection_wall_time_s)} s`\n"
         f"- 总训练帧：`{total_frames}`；状态、动作及两路相机：`{CONTROL_HZ} Hz`\n"
-        f"- 最大仿真时钟抖动：`{delivery_metrics['max_sim_tick_jitter_ns']} ns`；最大跨相机偏差：`{delivery_metrics['max_camera_skew_ns']} ns`\n"
+        f"- 最大仿真时钟抖动：`{delivery_metrics['max_sim_tick_jitter_ns']} ns`；最大跨相机源状态时间偏差：`{delivery_metrics['max_camera_source_time_skew_ns']} ns`\n"
         f"- Stage2入口最大q5目标步进：`{delivery_metrics['max_stage2_entry_q5_target_step_rad']:.6f} rad`\n"
         f"- 把手最小最大按压角：`{delivery_metrics['min_handle_angle_deg']:.3f} deg`；释放前最小最大门缝：`{delivery_metrics['min_door_gap_before_release_m']:.4f} m`；Stage2结束最小门缝：`{delivery_metrics['min_door_gap_at_stage2_end_m']:.4f} m`；最小最终门角：`{delivery_metrics['min_final_door_angle_deg']:.3f} deg`\n"
         f"- 把手非零唯一帧/物体对记录总数：`{delivery_metrics['nonzero_handle_unique_frame_pair_rows']}`；最大穿透：`{delivery_metrics['max_penetration_m']:.6f} m`\n"

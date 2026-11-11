@@ -717,6 +717,13 @@ def _measure_handle_geometry(self, handle_state, grasp_state):
         from pxr import Gf, Usd, UsdGeom
 
         stage = omni.usd.get_context().get_stage()
+        from gr00t.rl.vlnverse_doors.native_measurements import native_handle_measurements
+        native=native_handle_measurements(stage,self._door_prim_path(),self.robot_side)
+        if native is not None:
+            self.handle_axis_local=native['axis_local']
+            self.handle_free_axis_local=native['free_axis_local']
+            self.handle_half_length=native['half_length']
+            return native['center_local'],native['radius'],native['source_mesh_paths'][0]
         collider_name = "handle_outside" if self.robot_side == "positive_x" else "handle_inside"
         path = f"{self._door_prim_path()}/door_handle/{collider_name}"
         prim = stage.GetPrimAtPath(path)
@@ -769,8 +776,20 @@ def _measure_panel_geometry(self):
         panel_corners = None
         if not panel_prim or not panel_prim.IsValid():
             return
+        from gr00t.rl.vlnverse_doors.native_measurements import native_mesh_points
+        native=native_mesh_points(stage,self._door_prim_path(),'panel_body')
+        if native is not None:
+            points=np.concatenate(native[0])
+            normal=np.asarray(self.door_normal,dtype=float)
+            tangent=np.cross([0.,0.,1.],normal)
+            basis=np.stack([normal,tangent,np.array([0.,0.,1.])])
+            projected=points@basis.T;low=projected.min(0);high=projected.max(0)
+            panel_corners=np.asarray([[x,y,z] for x in (low[0],high[0]) for y in (low[1],high[1]) for z in (low[2],high[2])])@basis
+            self.panel_half_thickness=float((high[0]-low[0])/2)
+            self.panel_center_world=((low+high)/2@basis).astype(np.float32)
+            self.panel_projection_corners_world=panel_corners.astype(np.float32)
         for prim in Usd.PrimRange(panel_prim, Usd.TraverseInstanceProxies()):
-            if prim.IsA(UsdGeom.Cube):
+            if panel_corners is None and prim.IsA(UsdGeom.Cube):
                 cube = UsdGeom.Cube(prim)
                 size = 0.5 * float(cube.GetSizeAttr().Get() or 0.0)
                 if size > 0.0:

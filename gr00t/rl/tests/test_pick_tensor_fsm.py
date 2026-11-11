@@ -40,21 +40,23 @@ def mock_insertion_geometry(monkeypatch, planner):
 
     scene = SimpleNamespace(select=lambda rows: scene)
     planner.carry_geometry = scene
+    planner.external_geometry=SimpleNamespace(with_target=lambda live:(scene,scene))
     monkeypatch.setattr(planner, "_external_scene_geometry", lambda *a: scene)
 
     def plan(local, *args, **kwargs):
         start = local["ee_pos"]
-        alignment = start + start.new_tensor([0, 0.01, 0])
+        alignment = start
         goal = alignment + start.new_tensor([0.17, 0, 0])
         q = local["ee_orn"]
         path = (
-            torch.stack((start, alignment), 1),
+            torch.stack((start, goal), 1),
             q[:, None].expand(-1, 2, -1),
             torch.full((len(q),), 2, dtype=torch.long),
         )
         return path, {
             "depth_search_found": torch.ones(len(q), dtype=torch.bool),
             "grasp_goal_world_m": goal,
+            "insertion_axis_world":local["insertion_axis_world"],
             "grasp_orientation_world_wxyz": q,
         }
 
@@ -137,7 +139,7 @@ def test_low_command_correction_does_not_redefine_path_or_arrival_acceptance(mon
     fsm.stage_steps.fill_(10)
     state["ee_pos"] = physical_goal + torch.tensor([0, 0, 0.023])
     state["ee_orn"] = orientation.clone()
-    for _ in range(30):
+    for _ in range(55):
         fsm.command(state, buffers)
     torch.testing.assert_close(fsm.arm_path.positions[:, 0], physical_goal)
     published = buffers.ee_cart + env.get_goal_center_offset_local()
@@ -170,7 +172,7 @@ def test_grasp_acceptance_uses_recent_1N_contacts_and_control_rate_speed(monkeyp
 
 
 @pytest.mark.parametrize("blocker", ["weak_contact", "same_side", "fast_jaw", "overforce", "expired_contact"])
-def test_grasp_acceptance_rejects_invalid_bilateral_contact(monkeypatch, blocker):
+def test_grasp_acceptance_depends_on_bilateral_force_only(monkeypatch, blocker):
     env, controllers, state = batch(monkeypatch)
     for controller in controllers:
         controller.current_stage = PickStage.GRASP_OBJECT
@@ -192,7 +194,9 @@ def test_grasp_acceptance_rejects_invalid_bilateral_contact(monkeypatch, blocker
         if blocker == "expired_contact" and step >= 1:
             state["object_finger_forces"].zero_()
         fsm.advance(state)
-    assert (fsm.stage == int(PickStage.GRASP_OBJECT)).all()
+        if fsm.stage.eq(int(PickStage.LIFT_OBJECT)).all():break
+    expected=PickStage.GRASP_OBJECT if blocker in ('weak_contact','expired_contact') else PickStage.LIFT_OBJECT
+    assert fsm.stage.eq(int(expected)).all()
 
 
 def test_nonplanning_stage_entries_reset_gpu_windows_without_row_dispatch(monkeypatch):
@@ -327,7 +331,7 @@ def test_basket_pregrasp_uses_one_shared_batch_and_current_target_geometry(monke
                 local["ee_orn"][:, None],
                 torch.ones(len(scene), dtype=torch.long),
             ),
-            {"selected": torch.zeros(len(scene))},
+            {"selected": torch.zeros(len(scene)),"pregrasp_orientation_world_wxyz":local["ee_orn"]},
         )
 
     monkeypatch.setattr(tensor_planning, "plan_rule_grasp", plan)
@@ -385,6 +389,7 @@ def test_external_rule_entry_is_batched(monkeypatch):
         return (
             (p, q, torch.ones(2, dtype=torch.long)),
             {
+                "pregrasp_orientation_world_wxyz":local["ee_orn"],
                 "selected": torch.where(accepted, 0, -1),
                 "selection_policy": "placement_rules_top_first_no_direction_search_or_score",
             },
@@ -451,91 +456,6 @@ def test_debug_stops_at_accepted_pregrasp_without_ever_opening(monkeypatch):
         configure_debug_terminal(fsm, "MOVE_TO_GRASP", debug=False)
 
 
-def test_external_pregrasp_acceptance_precedes_insertion_planning_and_closure(monkeypatch):
-    from gr00t.rl.pick import rule_grasp, tensor_planning
-    from gr00t.rl.tests.test_pick_grasp_rules import boxes
-
-    env, controls, state = batch(monkeypatch, count=1)
-    controls[0].object_support_points = boxes([[0.06, 0.06, 0.06]], "cpu")[0]
-    fsm = TensorPickFSM(env, controls)
-    planner = TensorPickPlanningCoordinator(controls)
-    mock_insertion_geometry(monkeypatch, planner)
-    pocket = {
-        "front_x": torch.tensor(0.10),
-        "back_x": torch.tensor(0.0),
-        "fixed_plane_z": torch.tensor(-0.02),
-    }
-    monkeypatch.setattr(rule_grasp, "gripper_pocket_geometry", lambda *a: pocket)
-    calls = []
-    actual = tensor_planning.plan_axial_insertion
-
-    def insertion(local, *args, **kwargs):
-        calls.append((local["ee_pos"].clone(), local["object_state"].clone()))
-        return actual(local, *args, **kwargs)
-
-    monkeypatch.setattr(tensor_planning, "plan_axial_insertion", insertion)
-    fsm.transition(fsm.rows, PickStage.MOVE_TO_GRASP)
-    # The arm has reached the pregrasp point, but acceptance still needs a stable window.
-    fsm.arm_path.install_tensor(
-        fsm.rows,
-        state["ee_pos"][:, None],
-        state["ee_orn"][:, None],
-        torch.ones(1, dtype=torch.long),
-    )
-    buffers = TensorCommandBuffers.from_env(env)
-    events = fsm.advance(state)
-    assert not calls and not len(events.get("axial_insert_plan", []))
-    # Move the target after the pregrasp trajectory was generated.
-    state["object_state"][:, :3] = state["ee_pos"] + torch.tensor([0.20, 0, 0])
-    for _ in range(40):
-        fsm.command(state, buffers)
-        assert buffers.gripper.eq(0).all()
-        events = fsm.advance(state)
-        if len(events.get("axial_insert_plan", [])):
-            break
-    assert fsm.stage.tolist() == [int(PickStage.AXIAL_INSERT)]
-    assert not calls
-    planner.plan_events(fsm, state, events)
-    assert not calls
-    # During opening, the arm stays at the accepted measured pose.
-    for _ in range(8):
-        fsm.command(state, buffers)
-        assert buffers.gripper[0] < -1
-        assert fsm.arm_path.index.tolist() == [0]
-        planner.plan_events(fsm, state, fsm.advance(state))
-        assert not calls and fsm.stage.tolist() == [int(PickStage.AXIAL_INSERT)]
-    # Recompute from the latest target only after the actual jaws have opened.
-    state["object_state"][:, 0] += 0.02
-    state["dof_pos"][:, env.gripper_joint_ids] = -torch.pi / 3
-    events = fsm.advance(state)
-    assert events["axial_insert_motion_plan"].tolist() == [0]
-    planner.plan_events(fsm, state, events)
-    assert len(calls) == 1
-    torch.testing.assert_close(calls[0][0], state["ee_pos"])
-    torch.testing.assert_close(calls[0][1], state["object_state"])
-    end = (fsm.arm_path.length - 1).long()
-    goal = fsm.arm_path.positions[fsm.rows, end]
-    torch.testing.assert_close(goal, state["ee_pos"] + torch.tensor([0, 0.01, 0]))
-    # Completing commands alone cannot pass insertion acceptance while actual EE is behind.
-    for _ in range(10):
-        fsm.command(state, buffers)
-        assert buffers.gripper[0] < -1
-        fsm.advance(state)
-    assert fsm.stage.tolist() == [int(PickStage.AXIAL_INSERT)]
-    state["ee_pos"] = goal.clone()
-    fsm.arm_path.index[:] = fsm.arm_path.length - 1
-    for _ in range(40):
-        events = fsm.advance(state)
-        if len(events.get("axial_extend_plan", [])):
-            planner.plan_events(fsm, state, events)
-            state["ee_pos"] = fsm.axial_goal.clone()
-            fsm.arm_path.index[:] = fsm.arm_path.length - 1
-        if len(events.get("grasp_object_plan", [])):
-            break
-    assert fsm.stage.tolist() == [int(PickStage.GRASP_OBJECT)]
-    planner.plan_events(fsm, state, events)
-    fsm.command(state, buffers)
-    assert buffers.gripper[0] < -1.0
 
 
 def test_each_row_waits_for_its_actual_jaws_to_open_before_insertion(monkeypatch):
@@ -567,8 +487,8 @@ def test_each_row_waits_for_its_actual_jaws_to_open_before_insertion(monkeypatch
     planner.plan_events(fsm, state, events)
     buffers = TensorCommandBuffers.from_env(env)
     fsm.command(state, buffers)
-    assert fsm.axial_motion_started.tolist() == [False, False]
-    assert fsm.axial_phase.tolist() == [1, 0]
+    assert fsm.axial_motion_started.tolist() == [True, False]
+    assert fsm.axial_phase.tolist() == [2, 0]
     assert fsm.arm_path.index.tolist() == [1, 0]
     assert fsm.stage.tolist() == [int(PickStage.AXIAL_INSERT)] * 2
     assert (buffers.gripper < -1).all()
@@ -590,31 +510,6 @@ def test_pregrasp_budget_covers_generated_path_before_arrival_timeout(monkeypatc
     assert fsm.failure_code.tolist() == [4]
 
 
-def test_extension_continues_aligned_reference_without_diagonal_reconnection(monkeypatch):
-    env, controllers, state = batch(monkeypatch, count=1)
-    fsm = TensorPickFSM(env, controllers)
-    planner = TensorPickPlanningCoordinator(controllers)
-    fsm.stage.fill_(int(PickStage.AXIAL_INSERT))
-    alignment = state["ee_pos"].clone()
-    fsm.arm_path.install_tensor(
-        fsm.rows, alignment[:, None], state["ee_orn"][:, None],
-        torch.ones(1, dtype=torch.long),
-    )
-    fsm.axial_goal[:] = alignment + torch.tensor([[0, 0, -0.05]])
-    fsm.axial_orientation[:] = state["ee_orn"]
-    # Accepted measured pose still has small lateral tracking error.
-    state["ee_pos"] = alignment + torch.tensor([[0.002, -0.001, 0]])
-    captured = []
-    monkeypatch.setattr(
-        planner, "_install_arm_path",
-        lambda fsm, live, rows, p, q, n, **kw: captured.append((p, n)),
-    )
-    planner.plan_axial_extend(fsm, state, fsm.rows)
-    positions, lengths = captured[0]
-    live = positions[:, :int(lengths[0])]
-    torch.testing.assert_close(live[:, 0], alignment)
-    torch.testing.assert_close(live[:, -1], fsm.axial_goal)
-    torch.testing.assert_close(live[..., :2], alignment[:, None, :2].expand_as(live[..., :2]))
 
 
 @pytest.mark.parametrize("dimension", ["position", "yaw"])

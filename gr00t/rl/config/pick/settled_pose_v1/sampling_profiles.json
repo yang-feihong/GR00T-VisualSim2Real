@@ -1,0 +1,985 @@
+{
+  "schema": "reviewed_posture_sampling_profiles_v1",
+  "review_basis": "148个原始纹理视图、实测落稳方向、用户对001/007/011/016的采样语义；逐物体保存规则与说明",
+  "assets": {
+    "005_tomato_soup_can": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "585a26815a693d41684ec44d760118a1be8aada04afe19458c9063bc7d6d1cef",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "012_strawberry": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "bc7d5262c1bd109e913917bc6ef8248a59ff1b5288510b96c1f500927e902ffb",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "013_apple": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "65fe0c1b2f7a263b579f1ccc670ea6389c927ee5c5fa803606a890230f7ccf9d",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "014_lemon": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "a3b2398cae233643149a36a89781d8028839905223a8c322ef103ea96e6af0f5",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "015_peach": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "0eec74aceac17b413f1c62584f3ab2eef023661694a7dc9e027df18e930a46ce",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "016_pear": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "712c7894625d0d83d4d29c82cce9a11ec2f81e168045debc6207ec65baf35509",
+      "review_note": "已核对梨形长轴与端部差异：长轴两端朝向和侧放分别分配概率；端部组只保留实测存在的方向。",
+      "axis": 1,
+      "labels": {
+        "positive": "端向A",
+        "negative": "端向B",
+        "side": "侧放"
+      }
+    },
+    "017_orange": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "b0686ef1d290f0726206d7c83bd776672bd33985841581c680f0950974dd895b",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "018_plum": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "6a8d0f18ac92d83625800d6ce9cab9e7708823cf2fd0c5596645667888123322",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "040_large_marker": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "3e45cb582fd25fb2a70c9f269256c7e866942bb7e795f4a3b9889fb36184c22c",
+      "review_note": "已核对长条或圆柱外形：端部支撑的立放与侧面支撑的平放分别均分总概率；两个端部若均存在，归立放组。",
+      "axis": 1
+    },
+    "055_baseball": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "bb2e976791953dabe51bd260b2abcc608693c1a3c3e4e33e19b02b1d7e38e34c",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "056_tennis_ball": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "7b9a3171122356538032b432b7a910ebd3472c64e13165cce8b96161e7ee7bd9",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "057_racquetball": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "0b9a6b96d70245fade1dd9d782a9c92a0119e34db77bc1b02fcc91b9f3d917af",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "058_golf_ball": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "d9420f8128d4cfa617190cdfc5b6031168b046f6f011cff93b306a7f4130c5f0",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "061_foam_brick": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "9cd2380966dda480c5a01e41e85750e8d47060a269b0318acb08e81e859f553b",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "062_dice": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "97d86726f26435a49e8b43c73dd3a05ebe9921dd6fcbeb4d319bdacc2eb00506",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "073-a_lego_duplo": {
+      "template": "explicit",
+      "review_status": "reviewed",
+      "source_fingerprint": "9100f50fdef69b4545ffb472c9109c5d5c1433af05ead902f2be2fa59608dec7",
+      "review_note": "已结合实测图像和用户核对：ID2/3均为侧立，ID4/5均为斜靠；左右镜像不拆组，支撑方式不同则分组。",
+      "groups": [
+        {
+          "group_id": "flat_up",
+          "label": "正放",
+          "class_ids": [
+            0
+          ]
+        },
+        {
+          "group_id": "flat_down",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ]
+        },
+        {
+          "group_id": "upright_side",
+          "label": "侧立",
+          "class_ids": [
+            2,
+            3
+          ]
+        },
+        {
+          "group_id": "leaning",
+          "label": "斜靠",
+          "class_ids": [
+            4,
+            5
+          ]
+        }
+      ]
+    },
+    "073-b_lego_duplo": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "c92afb18050745b443bf85bfdc94c0b8dde280aeb2fb85d1adf95201b02626c9",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "073-c_lego_duplo": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "ce81aebd0a1185b6e2975abb6e26ff901ebd685fbff7bd0ef5137ea62df95044",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "extwin_bottle_001": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "13d5d83667f9a501ed3c22bad3c8e1376155710a234268f5ff809f909a343c73",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "extwin_bottle_030": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "782b791fac32366419c8d209488aa2af5c8207d802dca3a96582a98918e705b7",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "extwin_bottle_032": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "0d274b5bb3577cdb2822a24811eb131d7045c1deb0315c91047333768be3ad2a",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "extwin_lemon_001": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "fcca6236791773f14a8bb6c802e2bdeaf31b9e91e678d05c3a1ab68dccc53458",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "extwin_lemon_002": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "285a765c4e7bee8a3e6151d9690d8bbf64e608c9e7908bec6af8ba5d8aee37f4",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "extwin_lemon_003": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "3b5fa3dd47616f6d186349003da10c6ef62d95c8849a3fbef7fb94dcff76b38f",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "extwin_pear_002": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "5c7677c9a24751cb4f0dd3daeb781d9de009ebab74dda3bedfb0e3d476cf49ae",
+      "review_note": "已核对梨形长轴与端部差异：长轴两端朝向和侧放分别分配概率；端部组只保留实测存在的方向。",
+      "axis": 1,
+      "labels": {
+        "positive": "端向A",
+        "negative": "端向B",
+        "side": "侧放"
+      }
+    },
+    "extwin_rubik_cube_001": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "0d1d22d7e13437226ea35bc0c119e1c1033674046611764a67dec78ff57b41ac",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "extwin_rubik_cube_002": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "346b323bcf8b34d03b4e541ff25973088aebb255fdb745756d1868f2eb3434aa",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "extwin_rubik_cube_010": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "98c16232d35c7c45e6b0e3f4e3e1473278b1346eae7fbfc34984acff9a08b598",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "extwin_shampoo_001": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "0d5231e9931e07286cb9c8ecacedebbc6e7810bb677c0bc6a069372739756cb4",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "extwin_shampoo_003": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "2f211c3fe3950ed8ec9744ff42d38b265e8479429c048bd31ca769ddb6a77407",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "extwin_soap_001": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "2cf11a9b8d3e3bb6c54e9155e4ff9576bf1717360fd0fbad8ce223475edb4b5f",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "extwin_soap_002": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "68a413b5ebab43c443ca3d99322e32f07ee9992c7305b1e9dac6adb48a52c9f1",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "extwin_soap_003": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "1380fd8c9b4c4057592530a8152971ee4ae80731ba076c6c6b4417acae8f1cde",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "gso_3D_Dollhouse_Lamp": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "0204c0164c51be1a332a86f8ebd0d7e329cac9b585a4d7bd03b3566a8f23ca89",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "gso_5_HTP": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "ecf0a86db3b71a50db2dfbec0309e72999882eb287693eb08206cc73f42d8fee",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "gso_Android_Figure_Chrome": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "39f610ce049fc30edeaea460e86031ef91c3d136690c757bc6587e30e5156e70",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "gso_Android_Figure_Orange": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "2e6f2b5610ac73e5bfc50241a4e78c6df5aadea89ec1d3bf1e0a57f157c8bee3",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "gso_Android_Figure_Panda": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "a6a562e4dfc050a13cba010d8a13ee30ea8ea67159c6245fcfeb2707aa5d4be9",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "gso_CoQ10": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "41557fe629a9b3c9916d336777882addf6f675cefe1ef4b7784b16f47595b181",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "gso_CoQ10_BjTLbuRVt1t": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "e8c1ebf74129be9a45fec1552744041f4d302a7af7ea1968ce2919e7fef181c7",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "gso_Cole_Hardware_Mini_Honey_Dipper": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "c825de9080da0a2a8af084e0206b306b1f2be48b128640a2de828adb1a205356",
+      "review_note": "已核对长条或圆柱外形：端部支撑的立放与侧面支撑的平放分别均分总概率；两个端部若均存在，归立放组。",
+      "axis": 2
+    },
+    "gso_Kong_Puppy_Teething_Rubber_Small_Pink": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "463733515d822d008fe111a8ab0a72dd7f2a569008205e7094ed0d96a5c3e6e5",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "gso_LADYBUG_BEAD": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "35f85611768980ffa5e53db3db95dfae3a577d194fd8f0125bdc9c162425e507",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "gso_Nintendo_Mario_Action_Figure": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "5db813dc2091dae246c20e4fd40ef689869eae76b4a3ce7cdf32c2c2052b3f54",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "gso_Nintendo_Yoshi_Action_Figure": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "b5d7e8503b079779ccdf3a31e02f3639e18f2f4d00f1dba3ba7831f4734b49a3",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "gso_Perricone_MD_Face_Finishing_Moisturizer": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "b33f72a954004a52568a6e823e76e78724875c86955d72665995a9182093f583",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "gso_Perricone_MD_No_Foundation_Serum": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "57ce61f599aa696cf3d149c951149892ad4d26e3a34a6d7d34c2ac50c33fcc3c",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "gso_Perricone_MD_No_Lipstick_Lipstick": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "9561a8f92bef85e8f9e5bed2c9ab451fff5341de20a3f1075959bc527145f653",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "gso_Perricone_MD_No_Mascara_Mascara": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "16116e5327b38d0dfc23e57afad71b142e7dd20562dc365c78d50dfa83784299",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "gso_SNAIL_MEASURING_TAPE": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "3858d4a807cdeb1782604da4ec02b7df1a0bd1a50c41c85691952cc1852cfa86",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "gso_Schleich_African_Black_Rhino": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "b3084449965a6e9a54a3de79b932d281fba9e0d46bcf501c93ffdddc96c74666",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "gso_Schleich_Lion_Action_Figure": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "ceb28ec4bc112cacb21cc42cb2567d98defb72a2d7bbcad394fd6952e6a30468",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "gso_Thomas_Friends_Woodan_Railway_Henry": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "c85561951f45cab0aaea161d67b0962879964342ce300737df5eb328f3ee4fa9",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "gso_Thomas_Friends_Wooden_Railway_Porter_5JzRhMm3a9o": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "c250797abe0f40e4495293bc095cb0bcb65b37fc2eae2023c8a47604b0a59944",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "gso_Toysmith_Windem_Up_Flippin_Animals_Dog": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "9f146dfaf64f48efaf0201397981a054eeedd299dfb0189cbc0a21136df72d61",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_ChickenDrumstick001": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "f543e0719058d74cbcf5ddb742d4c94602b539d6bc2f701f9d036380ab0ff4a7",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_ChickenDrumstick002": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "07c135e990d68a6ad15cde21c8dc06542a25476ea9df0c6ab28ca95baf97b96e",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_ChickenDrumstick005": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "b087344133f7b713852e9e41045ef7cb6cda7d727e9c5f29c15d60587ed535f0",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_ChickenDrumstick007": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "45cdfaece77d8c8e8b5424da15b0a6fe62c1682f9c6b5a904e30697317320a48",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_ChickenDrumstick009": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "014efbbd35393baaa78ba40b2fdd1ef129a2e4f92192bf82ff68c7447fe8a202",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_ChickenDrumstick010": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "b47e67d5e3425f53c025a5007dafbb37a23e360b8e897def132ee6547be7c227",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_ChickenDrumstick011": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "1c00be3641abe51448e55f2c0eda55ed4b2b1437a4ea1169592272e0c5cc5d6c",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_ChickenDrumstick012": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "c91621304310f4abe152cbed36a7fbbaa6aae9719f9ad19adfe3466f350df6dd",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_ChickenDrumstick013": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "94ef11adcdbfa304dc5ac37d63c9c51c31850c2682c5ae83f91c31e41d1612d6",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_ChickenDrumstick014": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "007b95cd173cef8c9d059a217a1ba31231e7fa594c866e643c3c8e0170fd49f2",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_CookieDoughBall001": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "3dddf878fe25d091738748a767550d09f1447d4e297e143ca503abc715177ef3",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "lightwheel_CookieDoughBall002": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "337e0c54bd4fe253ff6662f638ca5b41c1115a09bb6f44c5214a72d3e70c568a",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "lightwheel_CookieDoughBall003": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "32da782a6f2578dbb0b383a9b0e2c735b0cfd3dddee125226625ae7d4e13b7ad",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "lightwheel_CookieDoughBall004": {
+      "template": "flat_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "8eed2e5ed7544c19fa560bae1494d14c9e9ff96d6c67a2c92e5df32d5a330359",
+      "review_note": "已核对扁圆盖或底面明显的圆顶形状：正放、翻面、侧立分别归组，连续绕边滚转合并为侧立组。",
+      "axis": 2
+    },
+    "lightwheel_CookieDoughBall005": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "f36044e2f6a1c9e0dd2984109756d3b7623fdbfb8410832abff3e3f2ba348ad9",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "lightwheel_CookieDoughBall006": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "1b761bd713929c704d07cace13128a77ba418358a0c93ad1408bff04c419df19",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "lightwheel_CookieDoughBall007": {
+      "template": "flat_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "c37cc964129273ef3ed4788aaf7037c90e43a371deb2415d722f675013584a2f",
+      "review_note": "已核对扁圆盖或底面明显的圆顶形状：正放、翻面、侧立分别归组，连续绕边滚转合并为侧立组。",
+      "axis": 2
+    },
+    "lightwheel_CookieDoughBall008": {
+      "template": "flat_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "d3ef2494eb4254137443d4a469276c081de69ca99236b19a5bcd451bb934a298",
+      "review_note": "已核对扁圆盖或底面明显的圆顶形状：正放、翻面、侧立分别归组，连续绕边滚转合并为侧立组。",
+      "axis": 2
+    },
+    "lightwheel_CookieDoughBall009": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "36bb5a51d329aa083ad25b9621d8b234319d12de367edfc021e51be5423e0ca7",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。"
+    },
+    "lightwheel_CookieDoughBall010": {
+      "template": "flat_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "84ba7ee727e5834cc93440f64cb8abec5a0bf47abb0cee8555eb8bc53df01fb1",
+      "review_note": "已核对扁圆盖或底面明显的圆顶形状：正放、翻面、侧立分别归组，连续绕边滚转合并为侧立组。",
+      "axis": 2
+    },
+    "lightwheel_CookieDoughBall011": {
+      "template": "flat_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "e02d38990d4dfe05a310c57d2d3128ec5e760833ec3c14ea88378acc978ebebc",
+      "review_note": "已核对扁圆盖或底面明显的圆顶形状：正放、翻面、侧立分别归组，连续绕边滚转合并为侧立组。",
+      "axis": 2
+    },
+    "lightwheel_CookieDoughBall012": {
+      "template": "flat_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "1fa413431ee6aaab315c5300254a9fee0e834f6a1c1a35b65787bb8facb67d7a",
+      "review_note": "已核对扁圆盖或底面明显的圆顶形状：正放、翻面、侧立分别归组，连续绕边滚转合并为侧立组。",
+      "axis": 2
+    },
+    "lightwheel_CreamCheeseStick001": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "72aa9673c13aba30606da67cbb22559a0061b7ab359129b58d495baffbc74a2d",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_CreamCheeseStick005": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "04c8b2387a277455d64ce11d8777bb2ef4bcb8b687f32a7d18cfacda6c01e15c",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_HotdogBun001": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "5a32319b5a4746dfbcdbcc84bbc6f7d636c2aec137772c2991f1fd26277f2cb9",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_HotdogBun002": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "3aa0e4c9625b4c8c195035a27b95070599d8e68bae8693331efea5c133ead753",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_HotdogBun003": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "c228ee1109d788e9b9bdec0d4a5e801b466c612588a9f512ad2156b620050a91",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_HotdogBun004": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "b477d55fdb4c9485f8a0fc8dd2164ac2bb8354ddd6bf89457fc88ef733c21f05",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_HotdogBun005": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "4facbe2812fb920df02c1e53fa62deaf06d33d2da5e0a8c1c15715c36a515dff",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_HotdogBun006": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "ff473e0b3042958a1d54a788a1fbd6a945176497351fa1080f7a6a3dbb2bbda7",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_HotdogBun007": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "8234b9835871e1d2f9d303701d9d2c42fc453ca2c178d1840e86cb69e6b17a38",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_HotdogBun008": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "0df7a226a14a46baf9e9ca76077e6d5543d25269782718cc6a0d91d0d6970880",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_HotdogBun009": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "8046b4a875de0fabc75aba9f1de0a34db4055a342f7fa8d2109518277fcc073b",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_HotdogBun010": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "d65a7fbe57fdd9599227560c30ecd5fe421441a66d576ad42d8c89ad92fd257f",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_HotdogBun011": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "aae0c9a7bf2f5698a6e137926185dbf08c3985dbfc0fb0b93ee1c8995fd83e39",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_HotdogBun012": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "7fe650334f590a852cb22ca75b51d7e8bf8c4ae0f2a9fd05362fb127915b5c56",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_IceCube001": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "7c124a0c93c62c47c0bbe895d137c4522a4d0854234e123a1559b86c970c297f",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_Juice012": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "96545a028d0bc89aa485b60040fb8cdb51a3c4353b33a0eb77527def3dff5e15",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_LemonWedge001": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "8d53bf9686188bdea24c2635c1d8b83ca951868f9fe59224702832035ff2e1d4",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_LemonWedge002": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "f1df8704373ad0f2841e1c1c825429bebfa5d00f0404fa251de8a73ec9575007",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_LemonWedge006": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "d7700c4d896f73d78cfbc6e8e8f5c458d0faf55763168bb9e2254484a08baabd",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_LemonWedge007": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "2336ef3759b728049d20874de2d073e999a0ea89a17d8cbed3d2327de32dd673",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_LemonWedge008": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "273afe689b40cdeafa10d5339fcc270e8e0e00c3a7407ad349f26f8b0cd24c6e",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_LemonWedge009": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "dd2ea881ec4be5976d41a1cecbe539e76f0067242630c20fa221fca807e64d48",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_LemonWedge010": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "08afe4559bcc8f2c284012a31091bc4ea0dbe3da8e7a908a954b4ff5ede2ff57",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_LemonWedge011": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "47132e7ab6e5be04c24b421777626e46b7ac7592896f913965a1b6260e28e7d3",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_LemonWedge012": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "a0e9a6527aee9bc16d5649c3871f62341dbe40374801163c200f3af271fd0f8f",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_Marshmallow001": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "a76c915f2699ce3f4da8c9fd51bf50ba22b35806e7e064268d4a7ac925234d4c",
+      "review_note": "已核对长条或圆柱外形：端部支撑的立放与侧面支撑的平放分别均分总概率；两个端部若均存在，归立放组。",
+      "axis": 0
+    },
+    "lightwheel_Marshmallow002": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "8609c865285c5678eb194080c2f8c9c506260e5dffeab464f467c368e43e3705",
+      "review_note": "已核对长条或圆柱外形：端部支撑的立放与侧面支撑的平放分别均分总概率；两个端部若均存在，归立放组。",
+      "axis": 0
+    },
+    "lightwheel_Marshmallow003": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "df818d8ab140d3a6e11cd6e8d85354fc4b76877ab2e71ea6286ff61725e40f0e",
+      "review_note": "已核对长条或圆柱外形：端部支撑的立放与侧面支撑的平放分别均分总概率；两个端部若均存在，归立放组。",
+      "axis": 0
+    },
+    "lightwheel_Marshmallow004": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "5dcf826e039689325dec8f57087c4756a3333e04543c377bcbc8d3306592284c",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_Marshmallow005": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "eb074afb2642d120dcf151472ccb226458fac9e4f14d74e3330e254672bebc3c",
+      "review_note": "已核对长条或圆柱外形：端部支撑的立放与侧面支撑的平放分别均分总概率；两个端部若均存在，归立放组。",
+      "axis": 0
+    },
+    "lightwheel_Marshmallow006": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "f29a304e2650288414f9e60b7e6cb36441b0a653423280846dc14b32061b03ab",
+      "review_note": "已核对长条或圆柱外形：端部支撑的立放与侧面支撑的平放分别均分总概率；两个端部若均存在，归立放组。",
+      "axis": 0
+    },
+    "lightwheel_Mayonnaise007": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "21c3fd0536469e3e6b7f130db6e97f2bf09cc6b150e2583412d641b557141911",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_Mayonnaise011": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "55c146a142c4ebb6ef671e289fe1cd326841abef5d03bbee9b41448a81c36b4e",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_Mayonnaise012": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "c40c057aac5280e5a7408e43b8ccfe87b764ce4445524082264d2b6c5522d29f",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_Mustard001": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "2d5e5438aaa5bb49d6c86c1a481882f5b9b006cf51d984315ca6ac85f8cfaa2f",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_Mustard002": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "a70889ccd6a3fcc1eb42d17d1eb4dcbe25da265dc38661dce5c4572e6a785bef",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_Mustard003": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "ef57a8290ec5d0e634dcaf98598ad9f2246e236d166e386a49dcec3433c5b891",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_Mustard004": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "1b147bd303bc7ecff50f426ccf7662b9163fc3394c02907693dfee591c7fc5ca",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_Mustard005": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "f06cfd9fbe03f22aa32e13430b92a81710ec52173f4ad7ace90adcb614bc660a",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_Mustard006": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "2e768d8eb16ba1b1f61ca92665f27d542a4bf4f45c0e13e055356191fd704d95",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_Mustard007": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "89bb11808f5ad5852ca8c749b713a3a7f2db31f7930b250497221201d6e2c74b",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_Mustard008": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "7bfc6554791a7114e8f3a69b3e05303f7b910e71ec659b1db57b5bb769b7e125",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_Mustard009": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "b77ddb2edbd2e05c6b35cc8ac5c611fa3bcaf17a013aba302ce8b79513c99b08",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_Mustard010": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "747cf46e40f7614da64ce8475ef957cce3515f5eb4416a42141173d88bd5e80b",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_Mustard011": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "e252db3da308aa60e479f4fcb1991739fd3e27cf6676ffc369f80d316ff0c1f8",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_PepperShaker002": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "2f5afea64c6f0096eedac8c6429d01baec8772762b2cc53b6ffeb7b92b2efd17",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_PepperShaker003": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "2f5afea64c6f0096eedac8c6429d01baec8772762b2cc53b6ffeb7b92b2efd17",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_PepperShaker004": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "803995c12cc469630cf6ab26dfc50654eebe8561fdd3dcee7e0a5efaea85b998",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_PepperShaker005": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "958ff062eb749275a96c7446bbbc3630904edd06421c6c85a7cf3500aab22061",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_PepperShaker010": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "346b689b53a47f655de5bc52de58b41f54017fde7def68cf59265d13a080f4dd",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_PepperShaker011": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "fdcc749c2e32abc8eddd26f86a92109b70b72478b09215491806d9b38bf4cd21",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_PepperShaker012": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "80e97dda7dd7900106197a8985eed2aa003db2572e751763003c111e219549e9",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_SM_P_Flavour_03_Cover": {
+      "template": "flat_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "9ce384097762cf303cfe4b73bd78b187fda09949b52e1abf734d0dabd4a1dd73",
+      "review_note": "已核对扁圆盖或底面明显的圆顶形状：正放、翻面、侧立分别归组，连续绕边滚转合并为侧立组。",
+      "axis": 2
+    },
+    "lightwheel_SM_P_Flavour_04": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "b08077e2e1bba183ba6abbbc3eccd25076e582b86f7222be50522618671fbdd5",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_SaltShaker002": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "3cabdfeaa4600bfb78f3c54c7628813d6c3e97837ea9fdd72358fc196dbfc449",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_SaltShaker003": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "98bf768ff99748252edf55c02c06e5d22fa5a10630370500a46553e9b3b44701",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_SaltShaker004": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "803995c12cc469630cf6ab26dfc50654eebe8561fdd3dcee7e0a5efaea85b998",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_SaltShaker005": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "5e9adfdcfb5471d2aed135eeaa9b015ab810ee70fc88d078c06203268427ed36",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_SaltShaker010": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "346b689b53a47f655de5bc52de58b41f54017fde7def68cf59265d13a080f4dd",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_SaltShaker011": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "49d6d482e325cd3ab3b47ebfe4de496d55b8d248c5a47f0e79ad698d45572a01",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_SaltShaker012": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "3bbee98984a82f8a9571d6d27b9321e9d1a0a57d00b41dc78740fed9f459aea6",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "axis": 2
+    },
+    "lightwheel_Shrimp008": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "95266275b77de924496c5e895876b4291eb9e1a4c0f5e77c8bcafe1fa5ff2d06",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_Shrimp009": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "137811ad5ad974927d77023facc09e42770be1ec1a1d381615bdf1480646bb7b",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_Shrimp012": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "90260f4f777ee5dcc9571a0cbfd9a148a3e9b9ac118adae2532df1269e0c863f",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_SugarCube002": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "89cf6b47018d5e09bc2c9bc691e730b2111af08953e14fa8fb8cb9fb9a27c043",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_SugarCube005": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "0e5669a7c73306a60bc240aea731e64cbe7600c3b8249f7aef04b0bdb1223826",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_SugarCube006": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "99d8e7c97bf0f96943e8ddb7a0f1943b6ec6e153720fd6400276cf33f6221de9",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_TurkeySlice004": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "49dfc3d848eed994df7333cc4467af7700574cb599fbf097d40f53e28154d25a",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_TurkeySlice006": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "1c54e80664f51836b21b4b0eb3e513263f7f00945b5713c2207011ca7e6b9a69",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_TurkeySlice008": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "39b6332471a2e0cac502f7f967d45df858f6153a6925a351d0b7862b2240c780",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "lightwheel_TurkeySlice012": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "750ddeb19a61b9f75b45b94b7d213d22410aab98943fda256f96e667c3308173",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    }
+  }
+}

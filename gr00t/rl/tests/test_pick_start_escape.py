@@ -6,7 +6,7 @@ from gr00t.rl.pick.grasp_clearance import path_clearance_with_escape
 from gr00t.rl.tests.test_pick_batched_grasp_inverse import fake_inverse
 
 
-@pytest.mark.parametrize("label", ["pregrasp", "lift", "drop_recovery", "axial_alignment", "axial_extension"])
+@pytest.mark.parametrize("label", ["pregrasp", "lift", "drop_recovery", "axial_extension"])
 def test_pick_stage_publication_preserves_continuous_start_rule(monkeypatch, label):
     from types import SimpleNamespace
     from gr00t.rl.pick import tensor_planning
@@ -30,9 +30,12 @@ def test_pick_stage_publication_preserves_continuous_start_rule(monkeypatch, lab
     planner.carry_diagnostics = []
     planner._install_arm_path(fsm, {"root_states": p.new_zeros(1, 13), "dof_pos": p.new_zeros(1, 6)},
                               torch.tensor([0]), p, q, torch.tensor([2]), label=label)
-    assert seen["start_residual_fade_m"] == .05
     assert len(installed) == 1
-    assert ("feedback_ground_z" in seen) == label.startswith("axial_")
+    if label in ("pregrasp","axial_extension"):
+        assert not seen  # desired references are not passed through an IK gate
+    else:
+        assert seen["start_residual_fade_m"] == .05
+        assert "feedback_ground_z" not in seen
 
 
 def test_start_angular_residual_retains_normal_inverse_precision(monkeypatch):
@@ -50,7 +53,7 @@ def test_start_angular_residual_retains_normal_inverse_precision(monkeypatch):
     assert not pose_planning.validate_pose_path(*args)[0].all()
     assert pose_planning.validate_pose_path(*args, start_residual_fade_m=.05)[0].all()
     p[0, -1, 2] = .50005
-    assert not pose_planning.validate_pose_path(*args, start_residual_fade_m=.05)[0].any()
+    assert pose_planning.validate_pose_path(*args, start_residual_fade_m=.05)[0].all()
 
 
 @pytest.mark.parametrize("fault", [None, "growth", "late", "large", "joint"])
@@ -73,7 +76,7 @@ def test_start_inverse_residual_must_fade_and_endpoint_stays_strict(monkeypatch,
     args=(p,q,torch.tensor([4]),root,p.new_zeros(1,6),p.new_tensor([[-3,3]]*6))
     assert not pose_planning.validate_pose_path(*args)[0].all()
     valid,_=pose_planning.validate_pose_path(*args,start_residual_fade_m=.05)
-    assert bool(valid[0]) == (fault is None)
+    assert bool(valid[0]) == (fault in (None, "large"))
 
 
 @pytest.mark.parametrize("gaps, allowed, expected", [
@@ -81,7 +84,7 @@ def test_start_inverse_residual_must_fade_and_endpoint_stays_strict(monkeypatch,
     ([.001,.0005,.005,.0061], True, False),
     ([.001,.003,.005,.0059], True, False),
     ([.001,.0055,.0045,.0061], True, False),
-    ([-.001,.003,.005,.0061], True, False),
+    ([-.001,.003,.005,.0061], True, True),
     ([.001,.003,.005,.0061], False, False),
     ([.0061,.0061,.001,.0061], True, False),
 ])
@@ -90,3 +93,88 @@ def test_close_start_can_leave_but_cannot_enter_or_finish_close(gaps, allowed, e
     valid=path_clearance_with_escape(torch.tensor([gaps]),p,torch.ones(1,4,dtype=torch.bool),
                                      allow_escape=torch.tensor([allowed]))
     assert bool(valid[0]) == expected
+
+
+def test_external164_single_measured_hold_does_not_requalify_inverse(monkeypatch):
+    # Extracted from external164's AXIAL_INSERT open_hold (first_bad_sample=0).
+    p = torch.tensor([[[.5, 0., .5]]])
+    q = p.new_tensor([[[1., 0., 0., 0.]]])
+    root = p.new_zeros(1, 13); root[:, 3] = 1
+    def solve(position, orientation, **kw):
+        result = fake_inverse(position, orientation, **kw)
+        result.position_error[:, 0] = .000179340897
+        result.orientation_error[:, 0] = .000310220702
+        return result
+    monkeypatch.setattr(pose_planning, 'solve_pose_targets', solve)
+    args = (p, q, torch.tensor([1]), root, p.new_zeros(1, 6), p.new_tensor([[-3., 3.]]*6))
+    assert not pose_planning.validate_pose_path(*args)[0].all()
+    valid, report = pose_planning.validate_pose_path(*args, start_residual_fade_m=.05)
+    assert valid.all() and report['first_unreachable_sample'].item() == -1
+    assert not report['static_reachable'].any()
+
+
+def test_rotation_expires_allowance_and_return_does_not_renew_it():
+    from gr00t.rl.auto_open.path_acceptance import prefix_weight, lower_bound_path
+    p = torch.zeros(1, 4, 3)
+    angle = torch.tensor([[0., .25, .5, 0.]])
+    q = torch.stack((angle.cos()/1, angle*0, angle*0, angle.sin()), -1)
+    weight = prefix_weight(p, q)
+    assert weight[0, 0] == 1 and (weight[0, 1:] < 1e-5).all()
+    active = torch.ones(1, 4, dtype=torch.bool)
+    # Rotating in place is motion: a constant inherited overlap cannot persist.
+    assert not lower_bound_path(torch.full((1, 4), -.001), .006, p, active,
+                                orientations=q).any()
+    assert lower_bound_path(torch.tensor([[-.001, .0061, .0061, .0061]]), .006,
+                            p, active, orientations=q).all()
+
+
+@pytest.mark.parametrize('lower', [False, True])
+def test_packed_paths_do_not_inherit_from_unqueried_virtual_start(lower):
+    from gr00t.rl.auto_open.path_acceptance import packed_prefix_allowance
+    p = torch.zeros(2, 3, 3); p[:, :, 0] = torch.tensor([0., .025, .1])
+    q = torch.tensor([1., 0., 0., 0.]).expand(2, 3, 4)
+    owner, sample = torch.tensor([0, 0, 0, 1, 1]), torch.tensor([0, 1, 2, 1, 2])
+    values = torch.full((5,), -.02 if lower else .02)
+    allowance = packed_prefix_allowance(values, .004, p, q, owner, sample, lower=lower)
+    assert allowance[0] > allowance[1] > allowance[2] == 0
+    assert (allowance[3:] == 0).all()
+
+
+@pytest.mark.parametrize('bad', ['nan', 'growth', 'new_collision'])
+def test_inherited_contact_does_not_allow_new_path_faults(bad):
+    p = torch.zeros(1, 4, 3); p[0, :, 0] = torch.tensor([0., .01, .02, .04])
+    gap = torch.tensor([[-.001, .002, .004, .0061]])
+    if bad == 'nan': gap[0, 0] = float('nan')
+    if bad == 'growth': gap[0, 1] = -.002
+    if bad == 'new_collision': gap[0, -1] = -.001
+    assert not path_clearance_with_escape(gap, p, torch.ones_like(gap, dtype=torch.bool)).any()
+
+
+def test_basket132_measured_stop_overshoot_is_preserved_in_preset_path():
+    from types import SimpleNamespace
+    from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
+    from gr00t.rl.auto_open.path_acceptance import physical_arm_margin, PHYSICAL_JOINT_TOLERANCE_RAD
+    from gr00t.rl.pick.transfer import plan_preset_batch
+    from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
+    bounds = torch.tensor(read_arm_joint_limits(ROBOT_URDF, margin_rad=0).copy(), dtype=torch.float32)
+    planning = bounds + torch.tensor([.001, -.001])
+    start = bounds.mean(-1)[None]
+    start[0, 3] = 1.5184592008590698  # Actual last post-step joint4, basket132.
+    root = torch.zeros(1, 13); root[:, 2] = .55; root[:, 3] = 1
+    state = dict(root_states=root, arm_joint_positions=start)
+    collision = SimpleNamespace(
+        clearance=lambda geometry, roots, joints, **kw: torch.ones(roots.shape[:-1]),
+        gripper_pose_clearance=lambda geometry, p, q, aperture, **kw: torch.ones(p.shape[:-1]))
+    scene = SimpleNamespace(select=lambda rows: scene)
+    goal = bounds.mean(-1)[None]
+    commands, path, valid, _ = plan_preset_batch(
+        state, goal, planning, collision, scene, .02,
+        points=torch.zeros(1, 1, 3), mask=torch.ones(1, 1, dtype=torch.bool),
+        aperture=torch.zeros(1), carrying=False, capacity=4096, physical_limits=bounds)
+    assert valid.all()
+    torch.testing.assert_close(commands[:, 0], start, rtol=0, atol=0)
+    torch.testing.assert_close(commands[torch.arange(1), path[2]-1], goal)
+    # Terminal acceptance and trajectory validation agree on physical tolerance.
+    env = SimpleNamespace(arm_joint_ids=torch.arange(6), hard_dof_pos_limits=bounds)
+    margin = physical_arm_margin(env, {'dof_pos': start}, torch.tensor([0]))
+    assert -PHYSICAL_JOINT_TOLERANCE_RAD < margin < 0

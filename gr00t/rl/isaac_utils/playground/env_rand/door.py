@@ -213,6 +213,17 @@ class DoorSpawnerCfg(sim_utils.RigidObjectSpawnerCfg):
     source_asset_inherited_snapshot: Optional[dict] = None
     articulation_props: sim_utils.ArticulationRootPropertiesCfg = None
     articulation_root_name: str = "root"
+    # Optional measured-opening integration; None preserves training geometry.
+    frame_side_width_m: Optional[float] = None
+    frame_top_height_m: float = 0.04
+    source_frame_geometry: Optional[dict] = None
+    native_geometry_binding: Optional[dict] = None
+    fitted_handle_local_m: Optional[tuple] = None
+    panel_thickness_m: float = 0.04
+    fitted_hinge_local_m: Optional[tuple] = None
+    hinge_upper_limit_deg: float = 150.0
+    fitted_position: Optional[tuple] = None
+    fitted_orientation: Optional[tuple] = None
     door_width: tuple[float, float] = (0.8, 1.1)
     door_height: tuple[float, float] = (1.9, 2.2)
     door_handle_tblr: tuple[float, float, float, float] = (1.0, 0.85, 0.08, 0.15)
@@ -471,6 +482,8 @@ def spawn_door(
     add_mass(stage, grasp_target_prim_path, mass=0.001)
 
     total_width = max(cfg.wall_maximum_clearance_fblr[2], cfg.wall_maximum_clearance_fblr[3]) * 2
+    if cfg.frame_side_width_m is not None:
+        total_width = door_width + 2.0 * float(cfg.frame_side_width_m)
     total_length = max(cfg.wall_maximum_clearance_fblr[0], cfg.wall_maximum_clearance_fblr[1]) * 2
     wall_total_length = (total_width - door_width) / 2
     half_wall_length = wall_total_length / 2
@@ -481,6 +494,8 @@ def spawn_door(
         if cfg.rand_total_wall_height is None
         else cfg.rand_total_wall_height
     )
+    if cfg.frame_side_width_m is not None:
+        total_wall_height = door_height + float(cfg.frame_top_height_m)
     half_wall_height = total_wall_height / 2
     gap_width = 0.002
     axle_length = (
@@ -577,12 +592,12 @@ def spawn_door(
         panel_shape_prim_path,
         (0, 0, half_door_height),
         (0, 0, 0),
-        (0.02, half_door_width - gap_width, half_door_height - gap_width),
+        (float(cfg.panel_thickness_m)/2, half_door_width - gap_width, half_door_height - gap_width),
     )
     add_mass(stage, panel_shape_prim_path, mass=door_weight)
     add_collider(stage, panel_shape_prim_path)
     visual_metadata["subpanels"] = build_frame(
-        stage, panel_prim_path, panel_shape_prim_path, door_width, door_height, 0.02, gap_width,
+        stage, panel_prim_path, panel_shape_prim_path, door_width, door_height, float(cfg.panel_thickness_m)/2, gap_width,
         visual_rng=visual_rng,
     )
 
@@ -591,7 +606,7 @@ def spawn_door(
     set_prim_transform(
         stage,
         handle_prim_path,
-        (0, (half_door_width - door_handle_width) * door_open_lr, door_handle_height),
+        cfg.fitted_handle_local_m or (0, (half_door_width - door_handle_width) * door_open_lr, door_handle_height),
         (0, 0, 0),
         (1.0, 1.0, 1.0),
     )
@@ -705,7 +720,7 @@ def spawn_door(
     hinge_joint.CreateBody0Rel().SetTargets([root_prim_path])
     hinge_joint.CreateBody1Rel().SetTargets([panel_prim_path])
     hinge_joint.GetAxisAttr().Set("Z")
-    hinge_joint.CreateLocalPos0Attr().Set(Gf.Vec3f(0.02, -half_door_width * door_open_lr, 0))
+    hinge_joint.CreateLocalPos0Attr().Set(Gf.Vec3f(*(cfg.fitted_hinge_local_m or (0.02, -half_door_width * door_open_lr, 0))))
     # ``in`` doors open away from a robot standing on +X (push), while
     # ``out`` doors open toward it (pull).  The previous implementation
     # ignored door_open_io and therefore generated pull doors only.
@@ -713,7 +728,7 @@ def spawn_door(
     if hinge_axis_sign < 0:
         hinge_joint.CreateLocalRot0Attr().Set(Gf.Quatf(real=0.0, imaginary=(Gf.Vec3f(1, 0, 0))))
     hinge_joint.GetLowerLimitAttr().Set(0.0)
-    hinge_joint.GetUpperLimitAttr().Set(150)
+    hinge_joint.GetUpperLimitAttr().Set(float(cfg.hinge_upper_limit_deg))
     resistance_band, hinge_joint_friction, hinge_drive_damping, hinge_drive_max_force = (
         sample_hinge_resistance(cfg)
     )
@@ -740,7 +755,7 @@ def spawn_door(
     handle_joint.CreateBody1Rel().SetTargets([handle_prim_path])
     handle_joint.GetAxisAttr().Set("X")
     handle_joint.CreateLocalPos0Attr().Set(
-        Gf.Vec3f(0, (half_door_width - door_handle_width) * door_open_lr, door_handle_height)
+        Gf.Vec3f(*(cfg.fitted_handle_local_m or (0, (half_door_width - door_handle_width) * door_open_lr, door_handle_height)))
     )
     if door_open_lr == -1:
         handle_joint.CreateLocalRot0Attr().Set(Gf.Quatf(real=0.0, imaginary=(Gf.Vec3f(0, 0, 1))))
@@ -888,6 +903,31 @@ def spawn_door(
                 cfg.dynamic_material_randomization_interval,
                 handle_material_prim_paths,
             )
+
+    if cfg.native_geometry_binding is not None:
+        from gr00t.rl.vlnverse_doors.native_install import install_native_cad
+        install_native_cad(stage,prim_path,cfg.native_geometry_binding)
+        UsdPhysics.MassAPI.Apply(stage.GetPrimAtPath(panel_prim_path)).CreateMassAttr(door_weight)
+    elif cfg.source_frame_geometry is not None:
+        # Retain the source rebate and jamb dimensions. The generated proxy
+        # cubes remain only as parents for the functional latch strike pocket.
+        for path in (left_frame_prim_path, right_frame_prim_path, top_frame_prim_path):
+            UsdPhysics.CollisionAPI(stage.GetPrimAtPath(path)).CreateCollisionEnabledAttr(False)
+            UsdGeom.Imageable(stage.GetPrimAtPath(path)).CreateVisibilityAttr('invisible')
+        UsdGeom.Imageable(stage.GetPrimAtPath(covers_prim_path)).CreateVisibilityAttr('invisible')
+        from gr00t.rl.vlnverse_doors.dimensions import install_source_frame
+        original_frame = install_source_frame(stage, prim_path, cfg.source_frame_geometry)
+        # Use measured leaf body meshes, excluding its old handle and hinges.
+        # A single thick bounding cube would fill the source leaf's rebates.
+        for child in Usd.PrimRange(stage.GetPrimAtPath(panel_prim_path)):
+            if child.IsA(UsdGeom.Gprim):
+                UsdGeom.Imageable(child).CreateVisibilityAttr('invisible')
+                if child.HasAPI(UsdPhysics.CollisionAPI):
+                    UsdPhysics.CollisionAPI(child).CreateCollisionEnabledAttr(False)
+        install_source_frame(stage, panel_prim_path, cfg.source_frame_geometry, leaf=True)
+        UsdPhysics.MassAPI.Apply(stage.GetPrimAtPath(panel_prim_path)).CreateMassAttr(door_weight)
+        if cfg.randomize_material and door_frame_material_prim_paths:
+            bind_visual_material(original_frame, door_frame_material_prim_path, stage)
 
     if cfg.articulation_props is not None:
         schemas.modify_articulation_root_properties(prim_path, cfg.articulation_props)
@@ -1307,9 +1347,9 @@ def spawn_door(
     write_custom_data_to_prim(stage, prim_path, metadata_value)
 
     if translation is None:
-        translation = (0.0, 0.0, 0.0)
+        translation = cfg.fitted_position or (0.0, 0.0, 0.0)
     if orientation is None:
-        orientation = (1.0, 0.0, 0.0, 0.0)
+        orientation = cfg.fitted_orientation or (1.0, 0.0, 0.0, 0.0)
     set_prim_transform(
         stage,
         prim_path,

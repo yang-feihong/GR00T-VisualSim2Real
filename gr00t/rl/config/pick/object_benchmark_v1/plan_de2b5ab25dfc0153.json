@@ -1,0 +1,796 @@
+{
+  "protocol_id": "pick_object_controlled_v1",
+  "created": 1794211913.1926925,
+  "assets": {
+    "lightwheel_TurkeySlice004": {
+      "name": "lightwheel_TurkeySlice004",
+      "source": "lightwheel",
+      "source_url": "https://huggingface.co/datasets/IIFAN/robocasa365-lightwheel-objects/resolve/main/objects_lightwheel.zip",
+      "source_page": "https://github.com/robocasa/robocasa/blob/be22d659b02db8f6d7f3a3c3edc742934fdcbaae/robocasa/models/assets/box_links/box_links_assets.json",
+      "archive_sha256": "a1db739b0e80fc4d56d4be27d89dba3aa60000e9648c5607874700e0f14b7955",
+      "source_member": "lightwheel/turkey_slice/TurkeySlice004/model.xml",
+      "category": "turkey slice",
+      "instance_id": "lightwheel_TurkeySlice004",
+      "family": "household",
+      "license": "CC-BY-NC-4.0",
+      "license_page": "https://creativecommons.org/licenses/by-nc/4.0/",
+      "license_evidence": "https://github.com/LightwheelAI/Lightwheel-simready-asset/blob/main/LICENSE",
+      "attribution": "Lightwheel AI; RoboCasa Lightwheel object collection",
+      "usage_scope": "non_commercial_research",
+      "enabled": true,
+      "physical_grasp_verified": false,
+      "mass_source": "configured_not_measured",
+      "usd_path": "/workspace/GR00T-VisualSim2Real/gr00t/rl/data/pick_assets/lightwheel_TurkeySlice004/object.usda",
+      "size_m": [
+        0.113694,
+        0.066416,
+        0.025572
+      ],
+      "mass_kg": 0.1,
+      "scale": 1.0,
+      "collision": "convexHull",
+      "collision_support_path": "/workspace/GR00T-VisualSim2Real/gr00t/rl/data/pick_assets/lightwheel_TurkeySlice004/collision_support.npy",
+      "collision_support_vertices": 201,
+      "collision_faces_path": "/workspace/GR00T-VisualSim2Real/gr00t/rl/data/pick_assets/lightwheel_TurkeySlice004/collision_faces.npy",
+      "admitted_scale_xyz": [
+        [
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "stable_placement_rotations": [
+        [
+          [
+            0.0,
+            0.24703651376987815,
+            -0.9690061717370146
+          ],
+          [
+            0.9999815345190425,
+            -0.005888705672011125,
+            -0.0015012549581834283
+          ],
+          [
+            -0.006077056930870923,
+            -0.9689882785720028,
+            -0.24703195212183732
+          ]
+        ]
+      ],
+      "supported_placement_shapes": [
+        {
+          "scale_xyz": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "poses": [
+            {
+              "rotation": [
+                [
+                  0.0,
+                  0.24703651376987815,
+                  -0.9690061717370146
+                ],
+                [
+                  0.9999815345190425,
+                  -0.005888705672011125,
+                  -0.0015012549581834283
+                ],
+                [
+                  -0.006077056930870923,
+                  -0.9689882785720028,
+                  -0.24703195212183732
+                ]
+              ],
+              "resting_basin_probability": null,
+              "supported_grasp_count": 17,
+              "top_down_grasp_count": 12,
+              "basket_top_down_grasp_count": 12,
+              "diagnostics": {
+                "depth_candidate_gate_counts": {
+                  "pocket_fit": 3294,
+                  "antipodal": 488,
+                  "level_pinch": 217,
+                  "clearance": 36
+                },
+                "best_clearance_after_contact_checks_m": 0.01590891182422638,
+                "blocking_gate": null
+              }
+            }
+          ]
+        }
+      ],
+      "stable_placement_audit": {
+        "support_model": "infinite_horizontal_plane_not_furniture_edge",
+        "minimum_environment_clearance_m": 0.006,
+        "admitted_shape_count": 1,
+        "physical_grasp_verified": false,
+        "joint_input_sha256": "a842010407f1361033e15ab2caf4a79c26822999f93ac5d9fd6363ec63aa62b3"
+      },
+      "placement_profiles": {
+        "basket": {
+          "supported_shapes": [
+            {
+              "scale_xyz": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "poses": [
+                {
+                  "rotation": [
+                    [
+                      0.0,
+                      0.24703651376987815,
+                      -0.9690061717370146
+                    ],
+                    [
+                      0.9999815345190425,
+                      -0.005888705672011125,
+                      -0.0015012549581834283
+                    ],
+                    [
+                      -0.006077056930870923,
+                      -0.9689882785720028,
+                      -0.24703195212183732
+                    ]
+                  ],
+                  "resting_basin_probability": null,
+                  "supported_grasp_count": 12,
+                  "top_down_grasp_count": 12,
+                  "basket_top_down_grasp_count": 12,
+                  "diagnostics": {
+                    "depth_candidate_gate_counts": {
+                      "pocket_fit": 3294,
+                      "antipodal": 488,
+                      "level_pinch": 217,
+                      "clearance": 36
+                    },
+                    "best_clearance_after_contact_checks_m": 0.01590891182422638,
+                    "blocking_gate": null
+                  }
+                }
+              ]
+            }
+          ],
+          "audit": {
+            "minimum_environment_clearance_m": 0.006,
+            "admitted_shape_count": 1,
+            "physical_grasp_verified": false,
+            "joint_input_sha256": "bc4f87664c43827d9a4c84dd90e2cdca59e1eed1c47da414119400b33cf60f03"
+          }
+        }
+      },
+      "lightwheel_admission_complete": true,
+      "clearance_unverified_scale_xyz": [],
+      "clearance_checked_rejected_scale_xyz": []
+    }
+  },
+  "poses": {
+    "lightwheel_TurkeySlice004": {
+      "asset": "lightwheel_TurkeySlice004",
+      "natural_stable_pose_count": 4,
+      "rotations": [
+        [
+          [
+            -0.9941016007509996,
+            -0.10845278873454631,
+            0.0
+          ],
+          [
+            -0.10292737016241094,
+            0.9434544250400684,
+            0.315118556013073
+          ],
+          [
+            -0.034175486181621105,
+            0.31325986095893943,
+            -0.9490523144991724
+          ]
+        ],
+        [
+          [
+            -0.3914822449612096,
+            -0.9201856616358091,
+            0.0
+          ],
+          [
+            0.9200429916383533,
+            -0.39142154767671455,
+            0.017608678301182058
+          ],
+          [
+            -0.016203253293105322,
+            0.006893484912146489,
+            0.9998449552047984
+          ]
+        ],
+        [
+          [
+            0.9999803344201742,
+            -0.006271425110506311,
+            0.0
+          ],
+          [
+            -0.0015492423876342833,
+            -0.24702709409526333,
+            0.9690073346630945
+          ],
+          [
+            -0.006077056930870923,
+            -0.9689882785720028,
+            -0.2470319521218373
+          ]
+        ],
+        [
+          [
+            0.9999388146547362,
+            -0.011061959450351681,
+            0.0
+          ],
+          [
+            -0.0038050033747322946,
+            -0.3439508688640258,
+            0.938979936823466
+          ],
+          [
+            -0.010386957985834963,
+            -0.9389224850118356,
+            -0.34397191490440027
+          ]
+        ]
+      ],
+      "probabilities": [
+        0.4915398702577364,
+        0.48273223733753395,
+        0.013796983187297654,
+        0.011930909217436805
+      ],
+      "systematic_representative_indices": [
+        0,
+        1,
+        2
+      ],
+      "source_fingerprint": "49dfc3d848eed994df7333cc4467af7700574cb599fbf097d40f53e28154d25a"
+    }
+  },
+  "requested": 48,
+  "cases": [
+    {
+      "seed": 260000,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.35,
+      "height_group": 0,
+      "stable_pose": 0,
+      "pose_group": 0,
+      "yaw_deg": 0,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260001,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.35,
+      "height_group": 0,
+      "stable_pose": 0,
+      "pose_group": 0,
+      "yaw_deg": 180,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260002,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.35,
+      "height_group": 0,
+      "stable_pose": 0,
+      "pose_group": 0,
+      "yaw_deg": 90,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260003,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.35,
+      "height_group": 0,
+      "stable_pose": 0,
+      "pose_group": 0,
+      "yaw_deg": 270,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260004,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.45,
+      "height_group": 1,
+      "stable_pose": 0,
+      "pose_group": 0,
+      "yaw_deg": 0,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260005,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.45,
+      "height_group": 1,
+      "stable_pose": 0,
+      "pose_group": 0,
+      "yaw_deg": 180,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260006,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.45,
+      "height_group": 1,
+      "stable_pose": 0,
+      "pose_group": 0,
+      "yaw_deg": 90,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260007,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.45,
+      "height_group": 1,
+      "stable_pose": 0,
+      "pose_group": 0,
+      "yaw_deg": 270,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260008,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.55,
+      "height_group": 2,
+      "stable_pose": 0,
+      "pose_group": 0,
+      "yaw_deg": 0,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260009,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.55,
+      "height_group": 2,
+      "stable_pose": 0,
+      "pose_group": 0,
+      "yaw_deg": 180,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260010,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.55,
+      "height_group": 2,
+      "stable_pose": 0,
+      "pose_group": 0,
+      "yaw_deg": 90,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260011,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.55,
+      "height_group": 2,
+      "stable_pose": 0,
+      "pose_group": 0,
+      "yaw_deg": 270,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260012,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.65,
+      "height_group": 3,
+      "stable_pose": 0,
+      "pose_group": 0,
+      "yaw_deg": 0,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260013,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.65,
+      "height_group": 3,
+      "stable_pose": 0,
+      "pose_group": 0,
+      "yaw_deg": 180,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260014,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.65,
+      "height_group": 3,
+      "stable_pose": 0,
+      "pose_group": 0,
+      "yaw_deg": 90,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260015,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.65,
+      "height_group": 3,
+      "stable_pose": 0,
+      "pose_group": 0,
+      "yaw_deg": 270,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260016,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.35,
+      "height_group": 0,
+      "stable_pose": 1,
+      "pose_group": 1,
+      "yaw_deg": 0,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260017,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.35,
+      "height_group": 0,
+      "stable_pose": 1,
+      "pose_group": 1,
+      "yaw_deg": 180,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260018,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.35,
+      "height_group": 0,
+      "stable_pose": 1,
+      "pose_group": 1,
+      "yaw_deg": 90,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260019,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.35,
+      "height_group": 0,
+      "stable_pose": 1,
+      "pose_group": 1,
+      "yaw_deg": 270,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260020,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.45,
+      "height_group": 1,
+      "stable_pose": 1,
+      "pose_group": 1,
+      "yaw_deg": 0,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260021,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.45,
+      "height_group": 1,
+      "stable_pose": 1,
+      "pose_group": 1,
+      "yaw_deg": 180,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260022,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.45,
+      "height_group": 1,
+      "stable_pose": 1,
+      "pose_group": 1,
+      "yaw_deg": 90,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260023,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.45,
+      "height_group": 1,
+      "stable_pose": 1,
+      "pose_group": 1,
+      "yaw_deg": 270,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260024,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.55,
+      "height_group": 2,
+      "stable_pose": 1,
+      "pose_group": 1,
+      "yaw_deg": 0,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260025,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.55,
+      "height_group": 2,
+      "stable_pose": 1,
+      "pose_group": 1,
+      "yaw_deg": 180,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260026,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.55,
+      "height_group": 2,
+      "stable_pose": 1,
+      "pose_group": 1,
+      "yaw_deg": 90,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260027,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.55,
+      "height_group": 2,
+      "stable_pose": 1,
+      "pose_group": 1,
+      "yaw_deg": 270,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260028,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.65,
+      "height_group": 3,
+      "stable_pose": 1,
+      "pose_group": 1,
+      "yaw_deg": 0,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260029,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.65,
+      "height_group": 3,
+      "stable_pose": 1,
+      "pose_group": 1,
+      "yaw_deg": 180,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260030,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.65,
+      "height_group": 3,
+      "stable_pose": 1,
+      "pose_group": 1,
+      "yaw_deg": 90,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260031,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.65,
+      "height_group": 3,
+      "stable_pose": 1,
+      "pose_group": 1,
+      "yaw_deg": 270,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260032,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.35,
+      "height_group": 0,
+      "stable_pose": 2,
+      "pose_group": 2,
+      "yaw_deg": 0,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260033,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.35,
+      "height_group": 0,
+      "stable_pose": 2,
+      "pose_group": 2,
+      "yaw_deg": 180,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260034,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.35,
+      "height_group": 0,
+      "stable_pose": 2,
+      "pose_group": 2,
+      "yaw_deg": 90,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260035,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.35,
+      "height_group": 0,
+      "stable_pose": 2,
+      "pose_group": 2,
+      "yaw_deg": 270,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260036,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.45,
+      "height_group": 1,
+      "stable_pose": 2,
+      "pose_group": 2,
+      "yaw_deg": 0,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260037,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.45,
+      "height_group": 1,
+      "stable_pose": 2,
+      "pose_group": 2,
+      "yaw_deg": 180,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260038,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.45,
+      "height_group": 1,
+      "stable_pose": 2,
+      "pose_group": 2,
+      "yaw_deg": 90,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260039,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.45,
+      "height_group": 1,
+      "stable_pose": 2,
+      "pose_group": 2,
+      "yaw_deg": 270,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260040,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.55,
+      "height_group": 2,
+      "stable_pose": 2,
+      "pose_group": 2,
+      "yaw_deg": 0,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260041,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.55,
+      "height_group": 2,
+      "stable_pose": 2,
+      "pose_group": 2,
+      "yaw_deg": 180,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260042,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.55,
+      "height_group": 2,
+      "stable_pose": 2,
+      "pose_group": 2,
+      "yaw_deg": 90,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260043,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.55,
+      "height_group": 2,
+      "stable_pose": 2,
+      "pose_group": 2,
+      "yaw_deg": 270,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260044,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.65,
+      "height_group": 3,
+      "stable_pose": 2,
+      "pose_group": 2,
+      "yaw_deg": 0,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260045,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.65,
+      "height_group": 3,
+      "stable_pose": 2,
+      "pose_group": 2,
+      "yaw_deg": 180,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260046,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.65,
+      "height_group": 3,
+      "stable_pose": 2,
+      "pose_group": 2,
+      "yaw_deg": 90,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    },
+    {
+      "seed": 260047,
+      "asset": "lightwheel_TurkeySlice004",
+      "height": 0.65,
+      "height_group": 3,
+      "stable_pose": 2,
+      "pose_group": 2,
+      "yaw_deg": 270,
+      "carry_roll_deg": 30,
+      "fixture_policy_version": 2
+    }
+  ],
+  "jobs": [
+    "/workspace/GR00T-VisualSim2Real/datasets/pick/analysis/object_benchmark_turkey004_20261109/jobs/batch_000.json"
+  ],
+  "working_tree_root_at_plan": "/workspace/GR00T-VisualSim2Real",
+  "orientation_sampling": "deterministic geometric selection, cap4; no grasp-based pose gate",
+  "score": "verified complete endpoint / comfortable actual closure attempts"
+}

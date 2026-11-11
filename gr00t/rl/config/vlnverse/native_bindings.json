@@ -1,0 +1,57 @@
+{
+  "schema": "vlnverse_native_body_bindings_v1",
+  "bindings": [
+    {
+      "scene_id": "kujiale_0005",
+      "source_prim": "/Root/Meshes/other/door_0002",
+      "asset_id": "kujiale_0005:4b401626b19f",
+      "opening_world_z_sign": 1,
+      "probe_joint_limit_deg": 12.0,
+      "opening_direction_evidence": "datasets/auto_open/vlnverse/frame_motion_evidence/kujiale_0005_door_0002.json",
+      "handle_pivot_world_m": [
+        3.9878911973111775,
+        8.123620082277458,
+        1.246499615348863
+      ],
+      "handle_axis_world": [
+        -4.385561717382126e-06,
+        -0.9999999999903835,
+        -0.0
+      ],
+      "handle_mesh_source_prims": [
+        "/Root/Meshes/other/door_0002/Meshes/door_0002/group_0001/mesh_0031/SM_Clutter_0012_Part_0000",
+        "/Root/Meshes/other/door_0002/Meshes/door_0002/group_0001/mesh_0032/SM_Clutter_0013_Part_0000",
+        "/Root/Meshes/other/door_0002/Meshes/door_0002/group_0001/mesh_0033/SM_Clutter_0014_Part_0000",
+        "/Root/Meshes/other/door_0002/Meshes/door_0002/group_0001/mesh_0037/SM_Clutter_0018_Part_0000",
+        "/Root/Meshes/other/door_0002/Meshes/door_0002/group_0001/mesh_0039/SM_Clutter_0002_Part_0000_5",
+        "/Root/Meshes/other/door_0002/Meshes/door_0002/group_0001/mesh_0040/SM_Clutter_0003_Part_0000_6",
+        "/Root/Meshes/other/door_0002/Meshes/door_0002/group_0001/mesh_0041/SM_Clutter_0004_Part_0000_7",
+        "/Root/Meshes/other/door_0002/Meshes/door_0002/group_0001/mesh_0045/SM_Clutter_0008_Part_0000"
+      ]
+    },
+    {
+      "asset_id": "kujiale_0019:ac371d99f2a7",
+      "scene_id": "kujiale_0019",
+      "source_prim": "/Root/Meshes/other/door_0003",
+      "opening_world_z_sign": 1,
+      "probe_joint_limit_deg": 12.0,
+      "opening_direction_evidence": "datasets/auto_open/vlnverse/frame_motion_evidence/kujiale_0019/ac371d99f2a7.json",
+      "handle_pivot_world_m": [
+        0.9602198526351728,
+        0.4406458700200369,
+        1.0470976035595392
+      ],
+      "handle_axis_world": [
+        0.9999999958784296,
+        -9.079174425253289e-05,
+        0.0
+      ],
+      "handle_mesh_source_prims": [
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0024/SM_Clutter_0007_Part_0000_638",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0025/SM_Clutter_0006_Part_0000_637",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0028/SM_Clutter_0003_Part_0000_634",
+        "/Root/Meshes/other/door_0003/Meshes/door_0003/group_0001/mesh_0029/SM_Clutter_0002_Part_0000_633"
+      ]
+    }
+  ]
+}

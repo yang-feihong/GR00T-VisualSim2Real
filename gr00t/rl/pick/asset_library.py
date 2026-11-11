@@ -21,44 +21,32 @@ import numpy as np
 
 from gr00t.rl.pick.assets import ASSET_ROOT, prepare_mesh_asset
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M
-from gr00t.rl.pick.grasp_size import GRASP_WIDTH_MIN_M
+from gr00t.rl.pick.grasp_size import has_two_graspable_dimensions
 
 GSO_REVISION = "6139aa33f6163a9f1c7352dd386760f40691ce0d"
 GSO_ROOT = "https://huggingface.co/datasets/suvadityamuk/google-scanned-objects-raw"
 
-# Source-level policy, shared by external and basket target sampling. Keep these
-# assets installed and available as distractors and for recorded-episode replay.
-EXCLUDED_TARGET_SOURCES = frozenset({"lightwheel_TurkeySlice004"})
-
-
 def target_asset_eligible(asset):
-    """Apply the source target policy independently of geometry admission."""
-    source = asset.get("source_instance_id", asset.get("instance_id", asset["name"]))
-    return source not in EXCLUDED_TARGET_SOURCES
+    """Share measured target admission across both tasks; retain distractor assets."""
+    from gr00t.rl.pick.object_admission import target_admission
+
+    return target_admission(asset)["eligible"]
 
 
 def target_shape_eligible(size_m):
-    """Screen out plates; actual jaw compatibility is checked separately on the hull."""
-    size = np.sort(np.asarray(size_m, dtype=float))
-    return bool(
-        size.shape == (3,)
-        and np.isfinite(size).all()
-        and size[0] >= GRASP_WIDTH_MIN_M
-        and size[1] <= 0.10
-        and size[2] <= 0.22
-        and size[0] >= 0.35 * size[1]
-    )
+    """Require any two native dimensions in the shared closed width interval."""
+    return has_two_graspable_dimensions(size_m)
 
 
 def installed_assets(root=ASSET_ROOT, *, include_disabled=False):
-    """Only atomically published, geometry-admitted instances enter the pool."""
+    """Dimension/resource pool for benchmark inputs and distractors; targets use target_asset_eligible."""
     assets = []
     for path in sorted(Path(root).glob("*/asset.json")):
         if path.parent.name.startswith("."):
             continue
         asset = json.loads(path.read_text())
         if include_disabled or (
-            asset.get("enabled", True) and target_shape_eligible(asset["size_m"])
+            not asset.get("exclude_reason") and target_shape_eligible(asset["size_m"])
         ):
             asset.setdefault("category", asset["name"].split("_", 1)[-1])
             asset.setdefault("instance_id", asset["name"])
@@ -97,36 +85,23 @@ def variant_parameters(asset, seed, slot=0, *, placement_profile=None):
     scale = generator.uniform(0.90, 1.10) * generator.uniform(
         0.96 if organic else 0.99, 1.04 if organic else 1.01, 3
     )
+    scale = np.round(scale, 5)
     sizes = np.asarray(asset["size_m"]) * scale
     # Never enlarge a source beyond admission, or rescue an oversized scan by shrinking it.
-    if sizes.min() < 0.012 or sizes.max() > 0.22 or np.sort(sizes)[1] > 0.10:
+    if not target_shape_eligible(sizes):
         scale = np.ones(3)
-    admitted_scales = asset.get("admitted_scale_xyz")
-    if admitted_scales:
-        scale = np.asarray(admitted_scales[int(generator.integers(len(admitted_scales)))])
     tint = generator.uniform(0.88, 1.08, 3) if organic else generator.uniform(0.95, 1.05, 3)
-    resting = asset.get("stable_placement_rotations")
-    rotation = resting[int(generator.integers(len(resting)))] if resting else np.eye(3).tolist()
-    supported_shapes = asset.get("supported_placement_shapes")
-    if placement_profile is not None:
-        supported_shapes = (
-            asset.get("placement_profiles", {}).get(placement_profile, {}).get("supported_shapes")
-        )
-        if not supported_shapes:
-            raise ValueError(f"No admitted {placement_profile} placement for {asset['name']}")
-    if supported_shapes:
-        shape = supported_shapes[int(generator.integers(len(supported_shapes)))]
-        scale = np.asarray(shape["scale_xyz"])
-        poses = shape["poses"]
-        rotation = poses[int(generator.integers(len(poses)))]["rotation"]
+    from gr00t.rl.pick.settled_poses.catalog import sample_class
+    from gr00t.rl.pick.object_admission import POLICY_ID
+    rotation, settled_pose = sample_class(asset, generator, scale)
     return {
-        "schema": "pick_asset_variant_v6",
+        "schema": "pick_asset_variant_v10_balanced_posture_groups",
         "scale_xyz": np.round(scale, 5).tolist(),
         "canonical_rotation": rotation,
+        "settled_pose": settled_pose,
         "texture_rgb_multiplier": np.round(tint, 5).tolist(),
         "roughness": round(float(generator.uniform(0.45, 0.75)), 5),
-        "support_plane_admitted": None if supported_shapes is None else bool(supported_shapes),
-        **({} if placement_profile is None else {"placement_profile": placement_profile}),
+        "asset_admission_policy": POLICY_ID,
     }
 
 
@@ -144,7 +119,7 @@ def variant_geometry(asset, params):
     return points - center, center
 
 
-def materialize_variant(asset, seed, slot=0, *, root=ASSET_ROOT, placement_profile=None):
+def materialize_variant(asset, seed, slot=0, *, root=ASSET_ROOT, placement_profile=None, parameters=None):
     """Bake scaled visual/collider points and derive the matching planner hull.
 
     Reference source textures, rather than duplicating multi-megabyte images per episode.
@@ -158,7 +133,9 @@ def materialize_variant(asset, seed, slot=0, *, root=ASSET_ROOT, placement_profi
         seed, slot = asset["_variant_seed"], asset["_variant_slot"]
         placement_profile = asset.get("_variant_profile", placement_profile)
         asset = asset["_variant_source"]
-    params = variant_parameters(asset, seed, slot, placement_profile=placement_profile)
+    params = parameters if parameters is not None else variant_parameters(
+        asset, seed, slot, placement_profile=placement_profile
+    )
     key = hashlib.sha256(
         json.dumps(
             [
@@ -228,7 +205,7 @@ def materialize_variant(asset, seed, slot=0, *, root=ASSET_ROOT, placement_profi
             "source_instance_id": asset.get("instance_id", asset["name"]),
             "variant_id": key,
             "randomization": params,
-            "support_plane_admitted": params["support_plane_admitted"],
+            "asset_admission_policy": params["asset_admission_policy"],
             "collision_support_path": str(support_path.resolve()),
             "collision_faces_path": str(faces_path.resolve()),
         }
@@ -239,13 +216,8 @@ def materialize_variant(asset, seed, slot=0, *, root=ASSET_ROOT, placement_profi
 
 
 def episode_asset_pool(seed, *, root=ASSET_ROOT, names=None, placement_profile=None):
+    """Both tasks share the same size-filtered pool; profile is a legacy argument."""
     assets = installed_assets(root)
-    if placement_profile is not None:
-        assets = [
-            a
-            for a in assets
-            if a.get("placement_profiles", {}).get(placement_profile, {}).get("supported_shapes")
-        ]
     if names is not None:
         assets = [asset for asset in assets if asset["name"] in names]
         if {asset["name"] for asset in assets} != set(names):
@@ -262,11 +234,10 @@ def episode_asset_pool(seed, *, root=ASSET_ROOT, names=None, placement_profile=N
                 "size_m": np.ptp(points, axis=0).tolist(),
                 "intrinsic_size_m": (np.asarray(asset["size_m"]) * scale).tolist(),
                 "mass_kg": float(asset["mass_kg"] * scale.prod()),
-                "support_plane_admitted": params["support_plane_admitted"],
+                "asset_admission_policy": params["asset_admission_policy"],
                 "_variant_source": asset,
                 "_variant_seed": seed,
                 "_variant_slot": slot,
-                **({} if placement_profile is None else {"_variant_profile": placement_profile}),
             }
         )
     return result

@@ -31,7 +31,13 @@ mkdir -p "$(dirname "${PITCH_PROBE_OUTPUT}")" "$(dirname "${PITCH_PROBE_LOG}")" 
 cd "${REPO_ROOT}"
 export PYTHONPATH="${REPO_ROOT}:${PYTHONPATH:-}"
 export AUTO_OPEN_FIXED_ENTRY=run_auto_open_pitch_probe.sh
+scene_args=()
+if [[ "${DOOR_SCENE:-doorman}" == vlnverse ]]; then
+    scene_args+=(--door_scene vlnverse --door_motion "${DOOR_MOTION:-push}")
+    [[ -n "${DOORWAY_ID:-}" ]] && scene_args+=(--doorway_id "${DOORWAY_ID}")
+fi
 CUDA_VISIBLE_DEVICES="${PITCH_PROBE_GPU}" python "${ENTRY}" \
+    "${scene_args[@]}" \
     --headless \
     --device cuda:0 \
     --seed "${seeds[0]}" \

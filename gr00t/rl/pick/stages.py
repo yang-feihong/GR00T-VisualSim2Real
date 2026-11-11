@@ -42,8 +42,8 @@ def stage_definitions(*, basket, place=False):
             (S.AXIAL_INSERT, S.MOVE_TO_GRASP),
         ),
         S.AXIAL_INSERT: StageSpec(
-            "open jaws, align laterally, then extend along the tool axis",
-            "actual EE stable at the insertion endpoint",
+            "open jaws, follow the fixed horizontal/vertical insertion line with axial and lateral feedback",
+            "reach the line endpoint or finish after persistent no-motion under correction",
             700,
             (S.GRASP_OBJECT,),
         ),

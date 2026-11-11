@@ -357,6 +357,11 @@ def run_shared_rank(args):
             if layout:
                 rows = torch.where(active)[0].cpu().tolist()
                 frames = runner.rgb_camera_manager.render_images_batch(rows, rig_names=list(layout))
+                from gr00t.rl.data_collection.timing import camera_frame_timing
+                for row in rows:
+                    collector.camera_timing[row].extend(camera_frame_timing(
+                        runner.rgb_camera_manager, row, step, round(float(state["sim_time"]) * 1e9), layout,
+                    ))
                 for row in rows:
                     rendered = frames[row]
                     images = {name: rendered[name][0] for name in layout}
@@ -441,6 +446,7 @@ def run_shared_rank(args):
             capture_before=capture_before,
             capture_after=capture_after,
             report=report_tick,
+            dagger_args=args,
         ):
             pass
         fsm.fail(torch.where(fsm.active_mask())[0], 8)
@@ -502,7 +508,10 @@ def run_shared_rank(args):
                 "failure": reason,
                 "failed_stage": failed_stage,
                 "initial_accepted": checks[row]["accepted"],
-                "mode": "debug" if args.debug_trace else "canonical",
+                "mode": (
+                    "dagger" if getattr(args, "dagger", False)
+                    else ("debug" if args.debug_trace else "canonical")
+                ),
                 "camera_mode": args.collection_camera_mode,
                 "ee_recording_mode": args.ee_recording_mode,
                 "elapsed_s": time.monotonic() - started,

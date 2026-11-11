@@ -93,7 +93,8 @@ def test_real_usd_visual_only(tmp_path):
 
 @pytest.mark.parametrize("task,replay,enabled,expected", [
     ("basket", False, "on", True), ("basket", False, "off", False),
-    ("basket", True, "on", None), ("external", False, "on", None),
+    ("basket", True, "on", None), ("external", False, "on", True),
+    ("external", False, "off", False), ("external", True, "on", None),
 ])
 def test_preparation_entry_defaults(tmp_path, monkeypatch, task, replay, enabled, expected):
     from gr00t.rl.pick import prepare_batch

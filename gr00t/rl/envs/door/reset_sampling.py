@@ -69,7 +69,22 @@ def collider_boxes(stage, root, *, relative_to=None, omit_floors=False):
             continue
         if omit_floors and "floor" in str(prim.GetPath()).lower():
             continue
-        bounds = cache.ComputeUntransformedBound(prim).ComputeAlignedRange()
+        # Parametric shape attributes can change without authoring `extent`.
+        # BBoxCache then sees the schema's unit-shape extent (a metre-sized
+        # handle). Compute the actual primitive dimensions instead.
+        analytic_half = None
+        if prim.IsA(UsdGeom.Cube):
+            analytic_half = np.full(3, float(UsdGeom.Cube(prim).GetSizeAttr().Get()) / 2)
+        elif prim.IsA(UsdGeom.Sphere):
+            analytic_half = np.full(3, float(UsdGeom.Sphere(prim).GetRadiusAttr().Get()))
+        elif prim.IsA(UsdGeom.Cylinder) or prim.IsA(UsdGeom.Capsule):
+            shape = UsdGeom.Capsule(prim) if prim.IsA(UsdGeom.Capsule) else UsdGeom.Cylinder(prim)
+            radius = float(shape.GetRadiusAttr().Get())
+            analytic_half = np.full(3, radius)
+            axis = 'XYZ'.index(str(shape.GetAxisAttr().Get()))
+            analytic_half[axis] = float(shape.GetHeightAttr().Get()) / 2 + (radius if prim.IsA(UsdGeom.Capsule) else 0.)
+        bounds = (Gf.Range3d(Gf.Vec3d(*(-analytic_half)), Gf.Vec3d(*analytic_half))
+                  if analytic_half is not None else cache.ComputeUntransformedBound(prim).ComputeAlignedRange())
         if bounds.IsEmpty():
             raise RuntimeError(f"Empty reset collider: {prim.GetPath()}")
         transform = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default()) * inverse
@@ -195,7 +210,8 @@ class RobotResetGeometry:
         return valid
 
 
-def sample_door_resets(seeds, joint_positions, geometry, obstacles, widths, side, offset_xy, height):
+def sample_door_resets(seeds, joint_positions, geometry, obstacles, widths, side, offset_xy, height,
+                       *, pose_transform=None, extra_acceptance=None):
     """Reject invalid poses without excluding near-wall valid poses in advance."""
     count = 64
     local_boxes = geometry.local_boxes(joint_positions)
@@ -204,8 +220,16 @@ def sample_door_resets(seeds, joint_positions, geometry, obstacles, widths, side
     for round_index in range(8):
         uniform = reset_uniform(seeds[pending], count * 3, 524287, round_index).reshape(-1, count, 3)
         roots, yaw, visible = camera_candidates(uniform, widths[pending], side, offset_xy, height)
+        if pose_transform is not None:
+            roots, yaw = pose_transform(roots, yaw)
         row, candidate = torch.where(visible)
         safe = geometry.collision_free(roots[row, candidate], yaw[row, candidate], pending[row], local_boxes, obstacles)
+        if extra_acceptance is not None and bool(safe.any()):
+            accepted = torch.where(safe)[0]
+            safe[accepted] &= extra_acceptance(
+                roots[row[accepted], candidate[accepted]],
+                yaw[row[accepted], candidate[accepted]], pending[row[accepted]],
+            )
         valid = torch.zeros_like(visible)
         valid[row, candidate] = safe
         found = valid.any(-1)

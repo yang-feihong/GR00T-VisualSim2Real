@@ -195,7 +195,10 @@ def _write_batched_episode_result(
             "door_prim_path": door_path,
             "robot_side": controller.robot_side,
             "arm_appearance": getattr(args, "arm_appearances", {}).get(int(seed)),
+            "basket_appearance": getattr(args, "basket_appearances", {}).get(int(seed)),
             "door_randomization": door_randomization,
+            "vlnverse_doorway": (runner.env.vlnverse_doorways[controller.env_id]
+                                 if hasattr(runner.env,'vlnverse_doorways') else None),
         },
         "robot_state": {
             "initial_approach_clearance": controller.initial_approach_clearance,
@@ -251,11 +254,14 @@ def _finish_standard_collection(
         provenance={
             "seed": episode_seed,
             "arm_appearance": getattr(args, "arm_appearances", {}).get(int(episode_seed)),
+            "basket_appearance": getattr(args, "basket_appearances", {}).get(int(episode_seed)),
             "initial_root_pose_w": initial_root_state.tolist(),
             "initial_dof_position": initial_dof_position.tolist(),
             "initial_gripper_position": float(initial_gripper_position),
             "initial_approach_clearance": controller.initial_approach_clearance,
             "door_randomization": door_randomization,
+            "vlnverse_doorway": (runner.env.vlnverse_doorways[controller.env_id]
+                                 if hasattr(runner.env,'vlnverse_doorways') else None),
             "door_asset": door_asset_snapshot,
             "camera_mount_randomization": dict(
                 getattr(args, "camera_mount_randomizations", {}).get(
@@ -317,7 +323,7 @@ def _run_tensor_fsm_loop(
         approach_command_xy=approach_command_targets[0],
         approach_command_yaw=approach_command_targets[1],
         terminal_stage=Stage[args.terminal_stage],
-        pull_door=args.doorman_door_open_io == "out",
+        pull_door=(args.door_motion == "pull" if getattr(args,"door_motion",None) else args.doorman_door_open_io == "out"),
     )
     buffers = TensorCommandBuffers.from_env(env)
     planner = TensorPlanningCoordinator(controllers, Stage)
@@ -561,6 +567,7 @@ def _run_tensor_fsm_loop(
         capture_before=capture_before,
         capture_after=capture_after,
         report=report_tick,
+        dagger_args=args,
     ):
         if args.pitch_probe_output:
             planned = fsm.arm_align_path.length > 0
@@ -577,6 +584,23 @@ def _run_tensor_fsm_loop(
     through_offset_host = fsm.through_lateral_offset.detach().cpu().tolist()
     passage_requested_host = fsm.passage_requested_offset.detach().cpu().tolist()
     through_forward_host = fsm.through_forward_delta.detach().cpu().tolist()
+    if hasattr(env,'vlnverse_doorways'):
+        effective_xy=approach_command_targets[0]
+        fields={
+            'approach_requested_scene_xy_m':effective_xy-env.scene.env_origins[:,:2],
+            'approach_effective_scene_xy_m':effective_xy-env.scene.env_origins[:,:2],
+            'approach_yaw_scene_rad':approach_command_targets[1],
+            'through_requested_depth_m':fsm.room_original_traversal_depth,
+            'through_effective_depth_m':fsm.room_traversal_depth,
+            'through_goal_scene_xy_m':fsm.through_command_xy-env.scene.env_origins[:,:2],
+            'passage_requested_tangent_m':fsm.passage_requested_offset,
+            'passage_effective_tangent_m':fsm.through_lateral_offset,
+        }
+        fields={key:value.detach().cpu().tolist() for key,value in fields.items()}
+        for row,record in enumerate(env.vlnverse_doorways):
+            record['episode_targets']={key:value[row] for key,value in fields.items()}
+            record['episode_targets']['coordinate_frame']='original_scene_xy_z_up_metres'
+            record['episode_targets']['forward_gait_and_braking_reserve_m']=.15
     for env_id, controller in enumerate(controllers):
         config = controller.target_noise.config
         if config.through_forward_m:
@@ -648,6 +672,7 @@ def _run_tensor_fsm_loop(
         30: "through_robot_fallen",
         31: "through_door_swung_back_before_tail_clearance",
         32: "through_base_made_no_progress_for_150_frames",
+        33: "original_crossing_line_has_no_body_clear_endpoint_beyond_frame",
         40: "pregrasp_path_planning_failed",
         41: "center_handle_geometry_invalid",
         42: "center_handle_vertical_alignment_infeasible",
@@ -1005,7 +1030,8 @@ def _run_batched(args, *, controller_cls, stage_enum):
             sliced_state = state_rows[env_id]
             controller = DoorController(
                 runner,
-                robot_side=args.robot_side,
+                robot_side=(env.vlnverse_robot_sides[env_id]
+                            if hasattr(env,'vlnverse_robot_sides') else args.robot_side),
                 position_only_center=args.position_only_center,
                 disable_push_base_assist=args.disable_push_base_assist,
                 env_id=env_id,
@@ -1024,6 +1050,8 @@ def _run_batched(args, *, controller_cls, stage_enum):
                 reset_env=False,
                 close_gripper=False,
             )
+            if hasattr(env,'vlnverse_doorways'):
+                controller.push_goal_hinge_angle = math.radians(env.vlnverse_doorways[env_id]['goal_open_angle_deg'])
             controllers.append(controller)
             if shared_robot_geometry is None:
                 shared_robot_geometry = controller.center_geometry

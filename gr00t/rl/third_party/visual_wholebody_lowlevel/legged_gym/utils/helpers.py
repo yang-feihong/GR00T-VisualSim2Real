@@ -343,6 +343,9 @@ def _apply_cli_scene_args(cfg, args):
             if getattr(args, "episode_seeds", None) is None
             else tuple(int(value) for value in args.episode_seeds)
         )
+        if getattr(args, "door_scene", "doorman") == "vlnverse":
+            from gr00t.rl.vlnverse_doors.runtime import configure_scene
+            configure_scene(cfg, args)
         print("[doorman] using the high-level training DoorSpawner configuration")
 
 

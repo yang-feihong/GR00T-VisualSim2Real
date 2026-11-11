@@ -109,7 +109,6 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         "move_to_grasp_plan": "plan_move_to_grasp",
         "axial_insert_plan": "begin_axial_insert",
         "axial_insert_motion_plan": "plan_axial_insert",
-        "axial_extend_plan": "plan_axial_extend",
         "grasp_object_plan": "begin_external_close",
         "lift_object_plan": "plan_lift",
         "recover_dropped_object_plan": "plan_drop_recovery",
@@ -156,6 +155,10 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         accepted = torch.zeros(len(rows), device=rows.device, dtype=torch.bool)
         selected = rows[live]
         if not len(selected):
+            return accepted
+        if label in ('open_hold', 'axial_extension'):
+            fsm.arm_path.install_tensor(selected, positions[live], orientations[live], lengths[live])
+            accepted[live] = True
             return accepted
         env = fsm.env
         feedback_options = {}
@@ -486,6 +489,13 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         fsm.hold_xy[rows] = local["root_states"][:, :2]
         w, x, y, z = local["root_states"][:, 3:7].unbind(-1)
         fsm.hold_yaw[rows] = torch.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+        from gr00t.rl.pick.insertion import nominal_insertion_direction
+        fsm.axial_translation_axis[rows] = nominal_insertion_direction(diagnostics['pregrasp_orientation_world_wxyz'])
+        fsm.axial_start[rows] = path[0][torch.arange(len(rows),device=rows.device),(path[2]-1).long()]
+        fsm.axial_orientation[rows] = diagnostics['pregrasp_orientation_world_wxyz']
+        fsm.axial_reference_object[rows] = state['object_state'][rows]
+        fsm.axial_reference_root[rows] = state['root_states'][rows]
+        fsm.axial_reference_ready[rows] = True
         route_found = diagnostics.get("transit_collision_free_route_found")
         if route_found is not None:
             fsm.fail(rows[~route_found], 18)
@@ -494,20 +504,20 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         fsm.settled[rows] = 0
         fsm.grasp_retry_steps[rows] = 0
         fsm.arm_stability.clear(rows)
+        # Clear corrections inherited from a prior attempt. Alignment neither
+        # updates these buffers nor adds them to the precomputed reference.
+        fsm.target_tracking.offset[rows] = 0
+        fsm.command_compensation.bias[rows] = 0
+        fsm.command_compensation.applied[rows] = 0
         self.carry_diagnostics.append((rows.clone(), "grasp", published, diagnostics))
 
     def begin_axial_insert(self, fsm, state, rows):
         """Hold the accepted measured pose while the jaws open in this stage."""
         if not len(rows):
             return
-        if fsm.basket is not None:
-            from gr00t.rl.pick.insertion import object_opening_angle
-
-            if self.grasp_metadata is None:
-                self._cache_grasp_metadata(fsm)
-            _, hulls, mask = self.grasp_metadata
-            local = {k: state[k][rows] for k in ("ee_pos", "ee_orn", "object_state")}
-            fsm.axial_open_angle[rows] = object_opening_angle(local, hulls[rows], mask[rows])
+        fsm.axial_open_angle[rows] = torch.pi/3
+        fsm.axial_open_previous[rows] = -state['dof_pos'][rows, fsm.env.gripper_joint_ids[0]]
+        fsm.axial_open_still_time[rows] = 0
         self._install_arm_path(
             fsm,
             state,
@@ -529,74 +539,48 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             key: state[key][rows]
             for key in ("root_states", "ee_pos", "ee_orn", "object_state", "dof_pos")
         }
-        # The target can settle or fall onto a different support during a retry.
-        # Refresh the conservative support height at the actual insertion state,
-        # just as basket entry does; scene geometry still checks the true surface.
-        object_points = _quat_rotate(local["object_state"][:, None, 3:7], hulls[rows])
-        fsm.support_z[rows] = local["object_state"][:, 2] + object_points[..., 2].masked_fill(
-            ~hull_mask[rows], torch.inf
-        ).amin(-1)
-        local["support_z"] = fsm.support_z[rows]
-        local["open_angle"] = fsm.axial_open_angle[rows]
+        # Feedback must recover the chosen ideal line, never redefine it from drift.
+        ready = fsm.axial_reference_ready[rows]
+        local['ee_pos'] = torch.where(ready[:,None],fsm.axial_start[rows],local['ee_pos'])
+        local['ee_orn'] = torch.where(ready[:,None],fsm.axial_orientation[rows],local['ee_orn'])
+        local['object_state'] = torch.where(ready[:,None],fsm.axial_reference_object[rows],local['object_state'])
+        local['root_states'] = torch.where(ready[:,None],fsm.axial_reference_root[rows],local['root_states'])
+        object_points = _quat_rotate(local['object_state'][:,None,3:7], hulls[rows])
+        fsm.support_z[rows] = local['object_state'][:,2]+object_points[...,2].masked_fill(~hull_mask[rows],torch.inf).amin(-1)
+        local['support_z'] = fsm.support_z[rows]
         from gr00t.rl.pick.insertion import nominal_insertion_direction
-
-        local["insertion_axis_world"] = nominal_insertion_direction(local["ee_orn"])
+        chosen_axis = fsm.axial_translation_axis[rows]
+        local['insertion_axis_world'] = torch.where((chosen_axis.norm(dim=-1)>0)[:,None],chosen_axis,nominal_insertion_direction(local['ee_orn']))
         if fsm.basket is not None:
-            local["insertion_axis_world"][:] = local["ee_pos"].new_tensor([0, 0, -1])
-        local["arm_joint_positions"] = local["dof_pos"][:, fsm.env.arm_joint_ids]
-        local["arm_joint_limits"] = fsm.env.dof_pos_limits[fsm.env.arm_joint_ids][None].expand(
-            len(rows), -1, -1
-        )
-        if fsm.basket is None:
-            local["low_target_feedback_ground_z"] = fsm.command_compensation.ground_z[rows]
+            local['insertion_axis_world'][:] = local['ee_pos'].new_tensor([0,0,-1])
+            roots = local['root_states']
+            normal = _quat_rotate(roots[:,3:7], roots.new_tensor([0,0,1]))
+            point = fsm.basket.floor_upper.to(roots).expand(len(rows),-1).clone()
+            point[:,:2] = 0
+            local['support_point_world'] = roots[:,:3]+_quat_rotate(roots[:,3:7],point)
+            local['support_normal_world'] = normal
         self._external_scene_geometry(state)
+        factory = self.basket_geometry if fsm.basket is not None else self.external_geometry
+        target_geometry = factory.with_target(state)[1]
+        from gr00t.rl.pick.scene_object_geometry import bind_rigid_frames
+        insertion_target = target_geometry.select(rows)
+        bind_rigid_frames(insertion_target,local['object_state'][:,:3],local['object_state'][:,3:7])
         path, diagnostics = plan_axial_insertion(
-            local,
-            hulls[rows],
-            hull_mask[rows],
-            float(fsm.env.dt),
-            capacity=fsm.arm_path.capacity,
-            collision=self.controllers[0].collision,
-            geometry=self.carry_geometry.select(rows),
+            local,hulls[rows],hull_mask[rows],float(fsm.env.dt),capacity=fsm.arm_path.capacity,
+            collision=self.controllers[0].collision,target_geometry=insertion_target,
         )
-        found = diagnostics["depth_search_found"]
-        shallow = diagnostics.get("entry_depth_too_shallow", torch.zeros_like(found))
-        fsm.fail(rows[shallow], 16)
-        fsm.fail(rows[~found & ~shallow], 14)
-        fsm.axial_goal[rows] = diagnostics["grasp_goal_world_m"]
-        fsm.axial_orientation[rows] = diagnostics["grasp_orientation_world_wxyz"]
-        fsm.axial_phase[rows] = 1
         fsm.closing_hulls, fsm.closing_hull_mask = hulls, hull_mask
-        published = self._install_arm_path(fsm, state, rows, *path, label="axial_alignment")
+        fsm.axial_translation_axis[rows] = diagnostics['insertion_axis_world']
+        fsm.axial_goal[rows] = diagnostics['grasp_goal_world_m']
+        fsm.axial_orientation[rows] = diagnostics['grasp_orientation_world_wxyz']
+        fsm.axial_phase[rows] = 2
+        fsm.axial_motion_started[rows] = True
+        fsm.insertion_feedback.begin(rows,state['ee_pos'][rows],state['ee_orn'][rows])
+        published = self._install_arm_path(fsm,state,rows,*path,label='axial_extension')
         fsm.stage_steps[rows] = 0
         fsm.settled[rows] = 0
         fsm.arm_stability.clear(rows)
-        self.carry_diagnostics.append((rows.clone(), "axial_insertion", published, diagnostics))
-
-    def plan_axial_extend(self, fsm, state, rows):
-        if not len(rows):
-            return
-        goal = fsm.axial_goal[rows]
-        q = fsm.axial_orientation[rows]
-        # Continue the accepted alignment reference. Reconnecting the measured
-        # pose to the goal would turn transverse tracking error into a diagonal
-        # insertion, despite the planner having checked a fixed-direction path.
-        end = (fsm.arm_path.length[rows] - 1).long()
-        start = fsm.arm_path.positions[rows, end].clone()
-        path, _ = retime_grasp_approach_batch(
-            torch.stack((start, goal), 1),
-            q[:, None].expand(-1, 2, -1),
-            goal,
-            float(fsm.env.dt),
-            capacity=fsm.arm_path.capacity,
-            transit_speed_m_s=0.035,
-            capture_speed_m_s=0.035,
-        )
-        self._install_arm_path(fsm, state, rows, *path, label="axial_extension")
-        fsm.axial_phase[rows] = 2
-        fsm.axial_motion_started[rows] = True
-        fsm.stage_steps[rows] = 0
-        fsm.arm_stability.clear(rows)
+        self.carry_diagnostics.append((rows.clone(),'axial_insertion',published,diagnostics))
 
     def begin_external_close(self, fsm, state, rows):
         if not len(rows):

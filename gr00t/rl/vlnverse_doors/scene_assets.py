@@ -1,0 +1,100 @@
+"""Portable scene references for door tasks; source files remain untouched."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+
+
+def door_scene_path(usd_path):
+    """Keep mandatory corrections and repair exact scene-relative stale paths.
+
+    Only nonexistent references with an existing, exact scene-relative identity
+    are replaced. Valid references, prim paths, offsets and scene opinions stay
+    unchanged. This wrapper is deliberately scoped to the door integration.
+    """
+    from pxr import Sdf
+    from gr00t.rl.simulator.isaacsim.vlnverse_corrections import corrected_scene_path
+
+    source = Path(corrected_scene_path(usd_path)).resolve()
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    cache = Path(__file__).resolve().parents[3] / 'datasets/auto_open/vlnverse/.cache/portable_scenes'
+    directory = cache / hashlib.sha256(str(source).encode()).hexdigest()[:16] / digest
+    receipt_path = directory / 'references.json'
+    destination = directory / 'portable.usda'
+    if receipt_path.is_file():
+        receipt = json.loads(receipt_path.read_text())
+        if all(Path(r['replacement']).is_file() for r in receipt['repairs']):
+            if not receipt['repairs']:
+                return source
+            if destination.is_file():
+                return destination
+    layer = Sdf.Layer.FindOrOpen(str(source))
+    repairs = []
+    edits = []
+    scene = source.parent.name
+
+    def inspect(path):
+        spec = layer.GetObjectAtPath(path)
+        if not isinstance(spec, Sdf.PrimSpec):
+            return
+        for field in ('referenceList', 'payloadList'):
+            proxy = getattr(spec, field)
+            replacements = {}
+            for arc in proxy.GetAppliedItems():
+                if not arc.assetPath:
+                    continue
+                resolved = Sdf.ComputeAssetPathRelativeToLayer(layer, arc.assetPath)
+                if Path(resolved).is_file():
+                    continue
+                normalized = arc.assetPath.replace('\\', '/')
+                marker = '/' + scene + '/'
+                if marker not in normalized:
+                    continue
+                suffix = normalized.split(marker, 1)[1]
+                if '..' in Path(suffix).parts:
+                    continue
+                local = source.parent / suffix
+                if local.is_file():
+                    replacements[arc.assetPath] = str(local)
+                    repairs.append(dict(prim=str(path), field=field,
+                                        original=arc.assetPath, replacement=str(local)))
+            if replacements:
+                # Root-layer applied items are complete only without sublayers.
+                # Fail visibly rather than drop a weaker sublayer reference.
+                if layer.subLayerPaths:
+                    raise RuntimeError('Portable reference repair requires composed sublayer audit: ' + str(source))
+                values = []
+                for arc in proxy.GetAppliedItems():
+                    asset = arc.assetPath
+                    if asset:
+                        asset = replacements.get(asset, Sdf.ComputeAssetPathRelativeToLayer(layer, asset))
+                    if field == 'referenceList':
+                        values.append(Sdf.Reference(asset, arc.primPath, arc.layerOffset, arc.customData))
+                    else:
+                        values.append(Sdf.Payload(asset, arc.primPath, arc.layerOffset))
+                edits.append((path, field, values))
+
+    layer.Traverse(Sdf.Path.absoluteRootPath, inspect)
+    directory.mkdir(parents=True, exist_ok=True)
+    if edits:
+        overlay = Sdf.Layer.CreateAnonymous('portable.usda')
+        overlay.subLayerPaths = [str(source)]
+        overlay.defaultPrim = layer.defaultPrim
+        overlay.customLayerData = {'source_scene_path': str(source), 'source_sha256': digest}
+        for path, field, values in edits:
+            getattr(Sdf.CreatePrimInLayer(overlay, path), field).explicitItems = values
+        with tempfile.NamedTemporaryFile(dir=directory, suffix='.usda', delete=False) as stream:
+            temporary = Path(stream.name)
+        try:
+            overlay.Export(str(temporary))
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+    receipt = dict(source=str(source), source_sha256=digest, repairs=repairs,
+                   source_modified=False, runtime_asset_specific_rules=False)
+    with tempfile.NamedTemporaryFile(mode='w', dir=directory, suffix='.json', delete=False) as stream:
+        json.dump(receipt, stream, ensure_ascii=False, indent=2)
+        temporary = Path(stream.name)
+    os.replace(temporary, receipt_path)
+    return destination if edits else source

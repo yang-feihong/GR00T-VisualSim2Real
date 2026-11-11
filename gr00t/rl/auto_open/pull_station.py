@@ -255,6 +255,10 @@ def frame_boundaries(controller):
         ).max()
     )
     wall_points = np.concatenate((clouds["left_frame"], clouds["right_frame"]))
+    source_frame=stage.GetPrimAtPath(door.GetPath().AppendChild('source_frame'))
+    if source_frame:
+        from gr00t.rl.vlnverse_doors.catalog import _points
+        wall_points=_points(source_frame,UsdGeom.XformCache())
     wall_front = float(((wall_points - controller.hinge_world) @ controller.door_normal).max())
     return free_edge, wall_front
 

@@ -1,0 +1,108 @@
+{
+  "scope": "Asset review catalog, uniform selection and four production initialization entries; controller max_steps=1",
+  "review_protocol": "physical_resting_classes_v1",
+  "reviewed_assets": 148,
+  "physics_trials": 10036,
+  "stable_trials": 9403,
+  "stored_classes": 1506,
+  "dice_class_count": 6,
+  "unit_tests_passed": 70,
+  "initialization_trials": [
+    {
+      "task": "basket_pick",
+      "seed": 910,
+      "asset": "gso_Nintendo_Mario_Action_Figure",
+      "selected_class_id": 1,
+      "class_count": 5,
+      "accepted": true,
+      "class_matched": true,
+      "reference": "datasets/pick/canonical/auto_open_pick_basket_v1_seeds910-911_canonical_no_camera_20261109T194939/logs/rank0-control/seed_910/initial_acceptance.json"
+    },
+    {
+      "task": "basket_pick",
+      "seed": 911,
+      "asset": "extwin_soap_002",
+      "selected_class_id": 1,
+      "class_count": 6,
+      "accepted": true,
+      "class_matched": true,
+      "reference": "datasets/pick/canonical/auto_open_pick_basket_v1_seeds910-911_canonical_no_camera_20261109T194939/logs/rank0-control/seed_911/initial_acceptance.json"
+    },
+    {
+      "task": "external_pick",
+      "seed": 912,
+      "asset": "057_racquetball",
+      "selected_class_id": 14,
+      "class_count": 32,
+      "accepted": true,
+      "class_matched": true,
+      "reference": "datasets/pick/canonical/auto_open_pick_external_v1_seeds912-913_canonical_no_camera_20261109T194627/logs/rank0-control/seed_912/initial_acceptance.json"
+    },
+    {
+      "task": "external_pick",
+      "seed": 913,
+      "asset": "058_golf_ball",
+      "selected_class_id": 7,
+      "class_count": 33,
+      "accepted": true,
+      "class_matched": true,
+      "reference": "datasets/pick/canonical/auto_open_pick_external_v1_seeds912-913_canonical_no_camera_20261109T194627/logs/rank0-control/seed_913/initial_acceptance.json"
+    },
+    {
+      "task": "basket_to_external",
+      "seed": 914,
+      "asset": "lightwheel_Marshmallow006",
+      "selected_class_id": 2,
+      "class_count": 14,
+      "accepted": true,
+      "class_matched": true,
+      "reference": "datasets/pick/canonical/auto_open_pick_basket_v1_seeds914-915_canonical_no_camera_20261109T194945/logs/rank0-control/seed_914/initial_acceptance.json"
+    },
+    {
+      "task": "basket_to_external",
+      "seed": 915,
+      "asset": "073-a_lego_duplo",
+      "selected_class_id": 2,
+      "class_count": 6,
+      "accepted": true,
+      "class_matched": true,
+      "reference": "datasets/pick/canonical/auto_open_pick_basket_v1_seeds914-915_canonical_no_camera_20261109T194945/logs/rank0-control/seed_915/initial_acceptance.json"
+    },
+    {
+      "task": "external_to_basket",
+      "seed": 916,
+      "asset": "gso_Thomas_Friends_Wooden_Railway_Porter_5JzRhMm3a9o",
+      "selected_class_id": 2,
+      "class_count": 4,
+      "accepted": true,
+      "class_matched": true,
+      "reference": "datasets/pick/canonical/auto_open_pick_external_v1_seeds916-917_canonical_no_camera_20261109T194633/logs/rank0-control/seed_916/initial_acceptance.json"
+    },
+    {
+      "task": "external_to_basket",
+      "seed": 917,
+      "asset": "lightwheel_SaltShaker002",
+      "selected_class_id": 9,
+      "class_count": 12,
+      "accepted": true,
+      "class_matched": true,
+      "reference": "datasets/pick/canonical/auto_open_pick_external_v1_seeds916-917_canonical_no_camera_20261109T194633/logs/rank0-control/seed_917/initial_acceptance.json"
+    }
+  ],
+  "representative_replay": {
+    "trials": 3012,
+    "class_direction_within_15deg": 2973,
+    "stable_and_class_matched": 2796,
+    "reference": "datasets/pick/analysis/settled_pose_classes_20261109/replay/analysis.json"
+  },
+  "source_sha256": {
+    "gr00t/rl/pick/settled_poses/build.py": "0964793f2a3e77b55139fb5d722bcd8c941753e756f056e937a91fb21fdf0140",
+    "gr00t/rl/pick/settled_poses/catalog.py": "069c324a7f90fa073bcb225ebc61e44e9db194f2d610d4683658114724be80e7",
+    "gr00t/rl/pick/settled_poses/probe.py": "55e4a8c82c10b9472749c4c012b6d442f4e5deecb39abdd5eb7f7630beb248e6",
+    "gr00t/rl/pick/settled_poses/__init__.py": "03cb7a06f6b226e3bbd645abcd117f5a50eba8d0ce01215591d200ba84f910c2",
+    "gr00t/rl/pick/settled_poses/initialization.py": "85e314749498001b1e78a955ab1b3259e5fcb080b26fc8839a4ac1ef8599a6b6",
+    "gr00t/rl/pick/task_initialization.py": "f4f0cc554ef6d3f9b1a68b05c4ed7df2499536672581bd0b4671f6a0e920c4f3",
+    "gr00t/rl/pick/asset_library.py": "d52c9a99b3abaeb0fab7728560c0033ff8aff46b2d353f37cf08bb1cb93e3b6b",
+    "gr00t/rl/pick/object_admission.py": "a651a5ef4dcf2f5079a6cadb4eee9768c71d5a476def1b2232cb687cd7bb7326"
+  }
+}

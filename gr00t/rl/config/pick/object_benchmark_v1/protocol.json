@@ -1,0 +1,73 @@
+{
+  "protocol_id": "pick_object_controlled_v1",
+  "heights_m": [
+    0.35,
+    0.45,
+    0.55,
+    0.65
+  ],
+  "headings_deg": [
+    0,
+    180,
+    90,
+    270
+  ],
+  "orientation_selection": "most-likely geometric candidate, farthest directed normals up to3 with15deg separation, fourth novel unoriented gravity axis with15deg separation",
+  "maximum_selected_orientations": 4,
+  "native_scale": [
+    1,
+    1,
+    1
+  ],
+  "native_mass": true,
+  "no_distractors_or_room_obstacles": true,
+  "preset": "current MIDDLE_PRESET plus30deg wrist",
+  "hold_seconds": 2,
+  "minimum_actual_gravity_change_deg": 20,
+  "terminal_observation_seconds": 1,
+  "comfortable_precapture_joint_margin_rad": 0.15,
+  "source_run": {
+    "scope": "147 source native-size controlled object stability",
+    "sources": 147,
+    "requested": 9200,
+    "qualification_cases_retained_without_repeat": 62,
+    "remaining_requested": 9138,
+    "heights_m": [
+      0.35,
+      0.45,
+      0.55,
+      0.65
+    ],
+    "headings_deg": [
+      0,
+      90,
+      180,
+      270
+    ],
+    "pose_groups": 575,
+    "maximum_poses_per_source": 4,
+    "maximum_parallel_envs_per_rank": 96,
+    "gpus": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "retention": "Native object clear of support by >=10mm, target-pair contact,2s hold, >=20deg actual gravity change,1s terminal observation; slip recorded separately",
+    "not_full_pick_place": true,
+    "code_hashes": {
+      "frozen_entry.py": "50cecde6717b8552291d1467b3c6a36901019eb6e1657d2babca652d2ed256f8",
+      "frozen_prepare.py": "c2f1a6553c04d7cf0e0a0a93360b45753559654f8de6f66518eefb3439bba396",
+      "frozen_extract.py": "798934fea304d247f2ed5958ea7b82d30aff0190f17dba4a4b3eea11aa356437",
+      "full_cases_v2.json": "557f630b8a5243fb598e03a0910ef44e99c4ffc2fc9ccb097892d8c4be305771"
+    },
+    "source_snapshot": "/mnt/data1/yangfeihong/docker/doorman_docker_package/GR00T-VisualSim2Real/datasets/pick/work/pick147_controlled_source_20261109",
+    "native_geometry_control": "scale_xyz=[1,1,1]; source mass unchanged; common friction and contact settings; no distractors",
+    "fixture": "top uses front comfortable station; side uses geometry-axis-aligned comfortable station and initial arm heading; wide thin static support",
+    "prior_drift_only_calibrations_not_in_formal_denominator": true,
+    "per_case_role": "Setup/planning failure is distinct from grasp establishment and physical retention failure"
+  },
+  "raw_evidence_root": "datasets/pick/analysis/pick147_controlled_20261109",
+  "main_controller": "current gr00t.rl.pick modules; no frozen source dependency",
+  "exact_result_reproduction_required": false
+}

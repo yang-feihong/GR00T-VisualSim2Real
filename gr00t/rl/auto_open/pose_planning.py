@@ -239,15 +239,10 @@ def validate_pose_path(positions, orientations, lengths, roots, joints, limits,
             # may only shrink, and normal precision resumes after the prefix.
             span = positions.new_tensor(start_residual_fade_m) if not torch.is_tensor(start_residual_fade_m) else start_residual_fade_m.to(positions)
             span = span.expand(count)
-            travel = torch.cat((positions.new_zeros(count, 1),
-                                (positions[:, 1:] - positions[:, :-1]).norm(dim=-1).cumsum(-1)), -1)
-            weight = (1 - travel / span[:, None].clamp_min(1e-8)).clamp(0, 1)
+            from gr00t.rl.auto_open.path_acceptance import prefix_weight
+            weight = prefix_weight(positions, orientations, span)
             initial_p = result.position_error[:, 0].norm(dim=-1)
             initial_q = result.orientation_error[:, 0].norm(dim=-1)
-            eligible = (span > 0) & (initial_p <= .012) & (initial_q <= .06)
-            weight *= eligible[:, None]
-            last = (lengths - 1).clamp(0, width - 1).long()
-            weight[torch.arange(count, device=positions.device), last] = 0
             position_tolerance = torch.maximum(position_tolerance, initial_p[:, None] * weight)
             # Retain the inverse's ordinary angular precision around the
             # decaying inherited residual. Otherwise sub-tolerance solver

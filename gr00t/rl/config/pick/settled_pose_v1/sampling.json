@@ -1,0 +1,6291 @@
+{
+  "policy": "uniform_posture_groups_v1",
+  "rule": "uniform major posture group, then uniform measured class within that group",
+  "admission_unchanged": true,
+  "profiles_sha256": "fa8609cd66b7b6de97e4d8946c6ecb87ffceec0be939bc6d2a2de7ba2faa50b4",
+  "assets": {
+    "005_tomato_soup_can": {
+      "source_fingerprint": "585a26815a693d41684ec44d760118a1be8aada04afe19458c9063bc7d6d1cef",
+      "catalog_id": "84d608bf7b83d2ec903b",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "倒立",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "5c4e563c3a65b91e3793"
+    },
+    "012_strawberry": {
+      "source_fingerprint": "bc7d5262c1bd109e913917bc6ef8248a59ff1b5288510b96c1f500927e902ffb",
+      "catalog_id": "8d07e89a00b66c19b7e4",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "d1c5196f9efca302c34f"
+    },
+    "013_apple": {
+      "source_fingerprint": "65fe0c1b2f7a263b579f1ccc670ea6389c927ee5c5fa803606a890230f7ccf9d",
+      "catalog_id": "173608b2c34aceaac799",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "d6d0ce32bf87c1ed073b"
+    },
+    "014_lemon": {
+      "source_fingerprint": "a3b2398cae233643149a36a89781d8028839905223a8c322ef103ea96e6af0f5",
+      "catalog_id": "afdebb561d87f0b3bca6",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "dd18ac7f3fc53f01604c"
+    },
+    "015_peach": {
+      "source_fingerprint": "0eec74aceac17b413f1c62584f3ab2eef023661694a7dc9e027df18e930a46ce",
+      "catalog_id": "0f18f383001af2bf2b0c",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "0c111e93da1d41f8d90e"
+    },
+    "016_pear": {
+      "source_fingerprint": "712c7894625d0d83d4d29c82cce9a11ec2f81e168045debc6207ec65baf35509",
+      "catalog_id": "852b0bda4c0a0971b764",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对梨形长轴与端部差异：长轴两端朝向和侧放分别分配概率；端部组只保留实测存在的方向。",
+      "groups": [
+        {
+          "group_id": "side",
+          "label": "侧放",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "5eec99a328f2312c3aea"
+    },
+    "017_orange": {
+      "source_fingerprint": "b0686ef1d290f0726206d7c83bd776672bd33985841581c680f0950974dd895b",
+      "catalog_id": "7fb62cfba8a178ebf065",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "481b1948f8edb963493e"
+    },
+    "018_plum": {
+      "source_fingerprint": "6a8d0f18ac92d83625800d6ce9cab9e7708823cf2fd0c5596645667888123322",
+      "catalog_id": "c1e5789a54ee5b573ae1",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "f14c6a213ce8a2eb9393"
+    },
+    "040_large_marker": {
+      "source_fingerprint": "3e45cb582fd25fb2a70c9f269256c7e866942bb7e795f4a3b9889fb36184c22c",
+      "catalog_id": "82e219bbe4f663595094",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "已核对长条或圆柱外形：端部支撑的立放与侧面支撑的平放分别均分总概率；两个端部若均存在，归立放组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            7
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            8
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "a6aa5fe29edb5e19adf4"
+    },
+    "055_baseball": {
+      "source_fingerprint": "bb2e976791953dabe51bd260b2abcc608693c1a3c3e4e33e19b02b1d7e38e34c",
+      "catalog_id": "ec1c9f7cf94c91518208",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "986dae8be064a679aa08"
+    },
+    "056_tennis_ball": {
+      "source_fingerprint": "7b9a3171122356538032b432b7a910ebd3472c64e13165cce8b96161e7ee7bd9",
+      "catalog_id": "5365fda114afd7a0dd32",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "fcc5446bd670813d3fce"
+    },
+    "057_racquetball": {
+      "source_fingerprint": "0b9a6b96d70245fade1dd9d782a9c92a0119e34db77bc1b02fcc91b9f3d917af",
+      "catalog_id": "f20d4526bdbf6f508284",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "be5e25b644aac5a9fe49"
+    },
+    "058_golf_ball": {
+      "source_fingerprint": "d9420f8128d4cfa617190cdfc5b6031168b046f6f011cff93b306a7f4130c5f0",
+      "catalog_id": "f723331e3a5bb2d96eb5",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "1f1beabb25161a9cf20a"
+    },
+    "061_foam_brick": {
+      "source_fingerprint": "9cd2380966dda480c5a01e41e85750e8d47060a269b0318acb08e81e859f553b",
+      "catalog_id": "bc62f54c1f0306ec607e",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "491e90a52fd2ddf2f632"
+    },
+    "062_dice": {
+      "source_fingerprint": "97d86726f26435a49e8b43c73dd3a05ebe9921dd6fcbeb4d319bdacc2eb00506",
+      "catalog_id": "5735aded33425c24589e",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "79d36722cbf0e13866e4"
+    },
+    "073-a_lego_duplo": {
+      "source_fingerprint": "9100f50fdef69b4545ffb472c9109c5d5c1433af05ead902f2be2fa59608dec7",
+      "catalog_id": "ea9cbdfd3f0961f63642",
+      "review_status": "reviewed",
+      "template": "explicit",
+      "review_note": "已结合实测图像和用户核对：ID2/3均为侧立，ID4/5均为斜靠；左右镜像不拆组，支撑方式不同则分组。",
+      "groups": [
+        {
+          "group_id": "flat_up",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "flat_down",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "upright_side",
+          "label": "侧立",
+          "class_ids": [
+            2,
+            3
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "leaning",
+          "label": "斜靠",
+          "class_ids": [
+            4,
+            5
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "0fcb443509933a73fa1c"
+    },
+    "073-b_lego_duplo": {
+      "source_fingerprint": "c92afb18050745b443bf85bfdc94c0b8dde280aeb2fb85d1adf95201b02626c9",
+      "catalog_id": "f7e64d350b6994e75443",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "20f60659667c96f84d9b"
+    },
+    "073-c_lego_duplo": {
+      "source_fingerprint": "ce81aebd0a1185b6e2975abb6e26ff901ebd685fbff7bd0ef5137ea62df95044",
+      "catalog_id": "a98f34d8302401a0116c",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4,
+            6
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "bbeedd95c2e5311520ad"
+    },
+    "extwin_bottle_001": {
+      "source_fingerprint": "13d5d83667f9a501ed3c22bad3c8e1376155710a234268f5ff809f909a343c73",
+      "catalog_id": "9bebb3435be8b1dbaf7d",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            1,
+            2,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "132985b1a058b0d6479f"
+    },
+    "extwin_bottle_030": {
+      "source_fingerprint": "782b791fac32366419c8d209488aa2af5c8207d802dca3a96582a98918e705b7",
+      "catalog_id": "816348f9241d88a37205",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "倒立",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            1,
+            2,
+            3,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "a32cc5aae6e7fc0e87f4"
+    },
+    "extwin_bottle_032": {
+      "source_fingerprint": "0d274b5bb3577cdb2822a24811eb131d7045c1deb0315c91047333768be3ad2a",
+      "catalog_id": "e920c4f378eaebb5a0a3",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "685d85805c9076565dbb"
+    },
+    "extwin_lemon_001": {
+      "source_fingerprint": "fcca6236791773f14a8bb6c802e2bdeaf31b9e91e678d05c3a1ab68dccc53458",
+      "catalog_id": "229a1d5ed4eb6a79b688",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "f6618be866370f7befa2"
+    },
+    "extwin_lemon_002": {
+      "source_fingerprint": "285a765c4e7bee8a3e6151d9690d8bbf64e608c9e7908bec6af8ba5d8aee37f4",
+      "catalog_id": "ba323106c8c52b86f9f8",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "f8814f87bfeadaed9960"
+    },
+    "extwin_lemon_003": {
+      "source_fingerprint": "3b5fa3dd47616f6d186349003da10c6ef62d95c8849a3fbef7fb94dcff76b38f",
+      "catalog_id": "474ab2ec880fa27b393d",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "362b7e28f04fbb4cd9f4"
+    },
+    "extwin_pear_002": {
+      "source_fingerprint": "5c7677c9a24751cb4f0dd3daeb781d9de009ebab74dda3bedfb0e3d476cf49ae",
+      "catalog_id": "a972cd0d0c2ea3626edd",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对梨形长轴与端部差异：长轴两端朝向和侧放分别分配概率；端部组只保留实测存在的方向。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "端向A",
+          "class_ids": [
+            4,
+            8,
+            13
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "端向B",
+          "class_ids": [
+            9,
+            14,
+            15
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧放",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            5,
+            6,
+            7,
+            10,
+            11,
+            12
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "583ed9b7f8fa01e3d37f"
+    },
+    "extwin_rubik_cube_001": {
+      "source_fingerprint": "0d1d22d7e13437226ea35bc0c119e1c1033674046611764a67dec78ff57b41ac",
+      "catalog_id": "eae1e831c28e3ccbbb51",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "9a7729fcb6dc7f7521e1"
+    },
+    "extwin_rubik_cube_002": {
+      "source_fingerprint": "346b323bcf8b34d03b4e541ff25973088aebb255fdb745756d1868f2eb3434aa",
+      "catalog_id": "982b104e120e3e58897a",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "d9cecf5a518043590fe4"
+    },
+    "extwin_rubik_cube_010": {
+      "source_fingerprint": "98c16232d35c7c45e6b0e3f4e3e1473278b1346eae7fbfc34984acff9a08b598",
+      "catalog_id": "69d29fbd78bfd92588f4",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "7b4cd9271b4971d5be4c"
+    },
+    "extwin_shampoo_001": {
+      "source_fingerprint": "0d5231e9931e07286cb9c8ecacedebbc6e7810bb677c0bc6a069372739756cb4",
+      "catalog_id": "832245f585593e186420",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            1,
+            5
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "bec06f9469a51274bd62"
+    },
+    "extwin_shampoo_003": {
+      "source_fingerprint": "2f211c3fe3950ed8ec9744ff42d38b265e8479429c048bd31ca769ddb6a77407",
+      "catalog_id": "5785304081aad6ec6ddf",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "38636c4360fd38c2520e"
+    },
+    "extwin_soap_001": {
+      "source_fingerprint": "2cf11a9b8d3e3bb6c54e9155e4ff9576bf1717360fd0fbad8ce223475edb4b5f",
+      "catalog_id": "18dfa5d30dac4835089f",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "b1dd5d71767bc9e336d8"
+    },
+    "extwin_soap_002": {
+      "source_fingerprint": "68a413b5ebab43c443ca3d99322e32f07ee9992c7305b1e9dac6adb48a52c9f1",
+      "catalog_id": "5eb7cf0037e26825774c",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "08dc4dc3a1eb002d6cf1"
+    },
+    "extwin_soap_003": {
+      "source_fingerprint": "1380fd8c9b4c4057592530a8152971ee4ae80731ba076c6c6b4417acae8f1cde",
+      "catalog_id": "fa549ffa696da4b0587b",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "3763b80daaf1e3ff6f89"
+    },
+    "gso_3D_Dollhouse_Lamp": {
+      "source_fingerprint": "0204c0164c51be1a332a86f8ebd0d7e329cac9b585a4d7bd03b3566a8f23ca89",
+      "catalog_id": "35702109c59a59480783",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            1,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "e8fc1699afc1ae39a0ba"
+    },
+    "gso_5_HTP": {
+      "source_fingerprint": "ecf0a86db3b71a50db2dfbec0309e72999882eb287693eb08206cc73f42d8fee",
+      "catalog_id": "757028f3f0ea4dd59927",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "倒立",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            1,
+            2,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "fbab036ab14c89a44636"
+    },
+    "gso_Android_Figure_Chrome": {
+      "source_fingerprint": "39f610ce049fc30edeaea460e86031ef91c3d136690c757bc6587e30e5156e70",
+      "catalog_id": "9d98ce69ea5326d523e7",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            6
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            7
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            1,
+            2,
+            5,
+            8
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            3,
+            4,
+            9
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "0e2c5530fce100694e68"
+    },
+    "gso_Android_Figure_Orange": {
+      "source_fingerprint": "2e6f2b5610ac73e5bfc50241a4e78c6df5aadea89ec1d3bf1e0a57f157c8bee3",
+      "catalog_id": "3449c324c31d3ead7b91",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            1,
+            6
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            2,
+            5
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            0,
+            3
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "f92c0efdc5faaad68d8e"
+    },
+    "gso_Android_Figure_Panda": {
+      "source_fingerprint": "a6a562e4dfc050a13cba010d8a13ee30ea8ea67159c6245fcfeb2707aa5d4be9",
+      "catalog_id": "86e0894c0fd377722ade",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            2,
+            6
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            1,
+            5
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            3,
+            7,
+            8
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "3a0835f4f96d0cb1ab7c"
+    },
+    "gso_CoQ10": {
+      "source_fingerprint": "41557fe629a9b3c9916d336777882addf6f675cefe1ef4b7784b16f47595b181",
+      "catalog_id": "f6f58ab90763d36d8369",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            6
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "倒立",
+          "class_ids": [
+            12
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            7,
+            8,
+            9,
+            10,
+            11
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "158b57cf75f83c1096a3"
+    },
+    "gso_CoQ10_BjTLbuRVt1t": {
+      "source_fingerprint": "e8c1ebf74129be9a45fec1552744041f4d302a7af7ea1968ce2919e7fef181c7",
+      "catalog_id": "f8bb3199e0cbecc36855",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "倒立",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "9b666dab5d02b88d4593"
+    },
+    "gso_Cole_Hardware_Mini_Honey_Dipper": {
+      "source_fingerprint": "c825de9080da0a2a8af084e0206b306b1f2be48b128640a2de828adb1a205356",
+      "catalog_id": "92bc253b89f498175666",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "已核对长条或圆柱外形：端部支撑的立放与侧面支撑的平放分别均分总概率；两个端部若均存在，归立放组。",
+      "groups": [
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "95b80a966c3517d02669"
+    },
+    "gso_Kong_Puppy_Teething_Rubber_Small_Pink": {
+      "source_fingerprint": "463733515d822d008fe111a8ab0a72dd7f2a569008205e7094ed0d96a5c3e6e5",
+      "catalog_id": "f63ce6ea6a08645f3161",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "84759405e9e1a8870408"
+    },
+    "gso_LADYBUG_BEAD": {
+      "source_fingerprint": "35f85611768980ffa5e53db3db95dfae3a577d194fd8f0125bdc9c162425e507",
+      "catalog_id": "431369ddfc2dd096698e",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "d394d701b112d00d2c19"
+    },
+    "gso_Nintendo_Mario_Action_Figure": {
+      "source_fingerprint": "5db813dc2091dae246c20e4fd40ef689869eae76b4a3ce7cdf32c2c2052b3f54",
+      "catalog_id": "be03b32dc77125a00247",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            1,
+            4
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "95aaed61d8c452075b0e"
+    },
+    "gso_Nintendo_Yoshi_Action_Figure": {
+      "source_fingerprint": "b5d7e8503b079779ccdf3a31e02f3639e18f2f4d00f1dba3ba7831f4734b49a3",
+      "catalog_id": "d800a7b8f2961068d915",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "8053fb04638a1f715390"
+    },
+    "gso_Perricone_MD_Face_Finishing_Moisturizer": {
+      "source_fingerprint": "b33f72a954004a52568a6e823e76e78724875c86955d72665995a9182093f583",
+      "catalog_id": "17d2665eda074a50f62f",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "f0647a8ae109a258a8f2"
+    },
+    "gso_Perricone_MD_No_Foundation_Serum": {
+      "source_fingerprint": "57ce61f599aa696cf3d149c951149892ad4d26e3a34a6d7d34c2ac50c33fcc3c",
+      "catalog_id": "6d6dece782ddeeae62b5",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "cc7dc1142d7cda12b98f"
+    },
+    "gso_Perricone_MD_No_Lipstick_Lipstick": {
+      "source_fingerprint": "9561a8f92bef85e8f9e5bed2c9ab451fff5341de20a3f1075959bc527145f653",
+      "catalog_id": "548fe2d4f84e7838b637",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "eb5f083fa15b0f9a9892"
+    },
+    "gso_Perricone_MD_No_Mascara_Mascara": {
+      "source_fingerprint": "16116e5327b38d0dfc23e57afad71b142e7dd20562dc365c78d50dfa83784299",
+      "catalog_id": "cdb45de3cf947edb2cd2",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "bb7b4fef3ff41778259e"
+    },
+    "gso_SNAIL_MEASURING_TAPE": {
+      "source_fingerprint": "3858d4a807cdeb1782604da4ec02b7df1a0bd1a50c41c85691952cc1852cfa86",
+      "catalog_id": "e5835be975ccbc775596",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0,
+            5,
+            7
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            2,
+            3
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            1,
+            6,
+            8
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "6529f3764684fed13947"
+    },
+    "gso_Schleich_African_Black_Rhino": {
+      "source_fingerprint": "b3084449965a6e9a54a3de79b932d281fba9e0d46bcf501c93ffdddc96c74666",
+      "catalog_id": "3203dc7b5696b467a25a",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "8ec1f74a2963bb25a7b8"
+    },
+    "gso_Schleich_Lion_Action_Figure": {
+      "source_fingerprint": "ceb28ec4bc112cacb21cc42cb2567d98defb72a2d7bbcad394fd6952e6a30468",
+      "catalog_id": "704ab90a4b8e05df6f5d",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            1,
+            2
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "d286aafb6a00c0da909f"
+    },
+    "gso_Thomas_Friends_Woodan_Railway_Henry": {
+      "source_fingerprint": "c85561951f45cab0aaea161d67b0962879964342ce300737df5eb328f3ee4fa9",
+      "catalog_id": "2fb53c99f09461e94143",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "edf5afa5e7d04ffb34c8"
+    },
+    "gso_Thomas_Friends_Wooden_Railway_Porter_5JzRhMm3a9o": {
+      "source_fingerprint": "c250797abe0f40e4495293bc095cb0bcb65b37fc2eae2023c8a47604b0a59944",
+      "catalog_id": "d92824d1e02ec8e3302b",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "dec69713d85c1a2b513b"
+    },
+    "gso_Toysmith_Windem_Up_Flippin_Animals_Dog": {
+      "source_fingerprint": "9f146dfaf64f48efaf0201397981a054eeedd299dfb0189cbc0a21136df72d61",
+      "catalog_id": "01eb29eca527a4569338",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            6
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            3,
+            4
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            2,
+            5
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "f4ac8c87488955abcea0"
+    },
+    "lightwheel_ChickenDrumstick001": {
+      "source_fingerprint": "f543e0719058d74cbcf5ddb742d4c94602b539d6bc2f701f9d036380ab0ff4a7",
+      "catalog_id": "5669e58ced580fa06f8b",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "84bde5a14d8ca4cc9590"
+    },
+    "lightwheel_ChickenDrumstick002": {
+      "source_fingerprint": "07c135e990d68a6ad15cde21c8dc06542a25476ea9df0c6ab28ca95baf97b96e",
+      "catalog_id": "99b29d46b09fffc54b02",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "91b43858fa373f63c37f"
+    },
+    "lightwheel_ChickenDrumstick005": {
+      "source_fingerprint": "b087344133f7b713852e9e41045ef7cb6cda7d727e9c5f29c15d60587ed535f0",
+      "catalog_id": "3f8a25ab661a66efac26",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            0,
+            2
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "8fd62224bb8c871baf1b"
+    },
+    "lightwheel_ChickenDrumstick007": {
+      "source_fingerprint": "45cdfaece77d8c8e8b5424da15b0a6fe62c1682f9c6b5a904e30697317320a48",
+      "catalog_id": "3bb7ae96d7202845c718",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1,
+            3
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "ac8a60d6665fdd4c70c8"
+    },
+    "lightwheel_ChickenDrumstick009": {
+      "source_fingerprint": "014efbbd35393baaa78ba40b2fdd1ef129a2e4f92192bf82ff68c7447fe8a202",
+      "catalog_id": "351c6004b80efba85c1d",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "c3d9be5d297850615b6f"
+    },
+    "lightwheel_ChickenDrumstick010": {
+      "source_fingerprint": "b47e67d5e3425f53c025a5007dafbb37a23e360b8e897def132ee6547be7c227",
+      "catalog_id": "453677ee9f3e56e80d94",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            2,
+            3
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "b8a809dea1abd5af2c85"
+    },
+    "lightwheel_ChickenDrumstick011": {
+      "source_fingerprint": "1c00be3641abe51448e55f2c0eda55ed4b2b1437a4ea1169592272e0c5cc5d6c",
+      "catalog_id": "86b14959af25d327d8be",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            6,
+            8
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            0,
+            2,
+            4
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            3,
+            7,
+            9
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "b09950ee5215e278dfeb"
+    },
+    "lightwheel_ChickenDrumstick012": {
+      "source_fingerprint": "c91621304310f4abe152cbed36a7fbbaa6aae9719f9ad19adfe3466f350df6dd",
+      "catalog_id": "c69510f8fb8f34f66701",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1,
+            2
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0,
+            4
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            5,
+            6
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "10d6d521308bd2bda4c3"
+    },
+    "lightwheel_ChickenDrumstick013": {
+      "source_fingerprint": "94ef11adcdbfa304dc5ac37d63c9c51c31850c2682c5ae83f91c31e41d1612d6",
+      "catalog_id": "c00ff912f744dec7ed04",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1,
+            3,
+            4
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            2,
+            6,
+            7
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "874527b3bd1d7b3a018e"
+    },
+    "lightwheel_ChickenDrumstick014": {
+      "source_fingerprint": "007b95cd173cef8c9d059a217a1ba31231e7fa594c866e643c3c8e0170fd49f2",
+      "catalog_id": "7de98792e4086c9a9f1f",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2,
+            3
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1,
+            7
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            0,
+            6
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            4,
+            5,
+            8
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "06260c587920c39fd56d"
+    },
+    "lightwheel_CookieDoughBall001": {
+      "source_fingerprint": "3dddf878fe25d091738748a767550d09f1447d4e297e143ca503abc715177ef3",
+      "catalog_id": "26894c977d33a8f2c419",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "6c095e8c4740cad30b0c"
+    },
+    "lightwheel_CookieDoughBall002": {
+      "source_fingerprint": "337e0c54bd4fe253ff6662f638ca5b41c1115a09bb6f44c5214a72d3e70c568a",
+      "catalog_id": "b73de796b7eb6c067454",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "41eba47f5cb650794ee4"
+    },
+    "lightwheel_CookieDoughBall003": {
+      "source_fingerprint": "32da782a6f2578dbb0b383a9b0e2c735b0cfd3dddee125226625ae7d4e13b7ad",
+      "catalog_id": "483ab081eb5257e593d5",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "de5d8df31f8001482800"
+    },
+    "lightwheel_CookieDoughBall004": {
+      "source_fingerprint": "8eed2e5ed7544c19fa560bae1494d14c9e9ff96d6c67a2c92e5df32d5a330359",
+      "catalog_id": "c72fddf5f2c58438fc44",
+      "review_status": "reviewed",
+      "template": "flat_signed",
+      "review_note": "已核对扁圆盖或底面明显的圆顶形状：正放、翻面、侧立分别归组，连续绕边滚转合并为侧立组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "翻面",
+          "class_ids": [
+            5,
+            6,
+            9,
+            13,
+            17,
+            19
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧立",
+          "class_ids": [
+            1,
+            2,
+            3,
+            4,
+            7,
+            8,
+            10,
+            11,
+            12,
+            14,
+            15,
+            16,
+            18
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "2758de52375cf69c0e43"
+    },
+    "lightwheel_CookieDoughBall005": {
+      "source_fingerprint": "f36044e2f6a1c9e0dd2984109756d3b7623fdbfb8410832abff3e3f2ba348ad9",
+      "catalog_id": "a1492ea47f6288996ce7",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "2444e394307a3202f3b8"
+    },
+    "lightwheel_CookieDoughBall006": {
+      "source_fingerprint": "1b761bd713929c704d07cace13128a77ba418358a0c93ad1408bff04c419df19",
+      "catalog_id": "9d611933f406b85beabd",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "76131a4a4bf642551aff"
+    },
+    "lightwheel_CookieDoughBall007": {
+      "source_fingerprint": "c37cc964129273ef3ed4788aaf7037c90e43a371deb2415d722f675013584a2f",
+      "catalog_id": "a59c51f8d3b629ca24af",
+      "review_status": "reviewed",
+      "template": "flat_signed",
+      "review_note": "已核对扁圆盖或底面明显的圆顶形状：正放、翻面、侧立分别归组，连续绕边滚转合并为侧立组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正放",
+          "class_ids": [
+            6
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "翻面",
+          "class_ids": [
+            4,
+            10,
+            12
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧立",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            5,
+            7,
+            8,
+            9,
+            11
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "7393ff8aacd97703844d"
+    },
+    "lightwheel_CookieDoughBall008": {
+      "source_fingerprint": "d3ef2494eb4254137443d4a469276c081de69ca99236b19a5bcd451bb934a298",
+      "catalog_id": "609a413f599e87694a4e",
+      "review_status": "reviewed",
+      "template": "flat_signed",
+      "review_note": "已核对扁圆盖或底面明显的圆顶形状：正放、翻面、侧立分别归组，连续绕边滚转合并为侧立组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "翻面",
+          "class_ids": [
+            1,
+            2
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧立",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "930df4df507db0cfbe63"
+    },
+    "lightwheel_CookieDoughBall009": {
+      "source_fingerprint": "36bb5a51d329aa083ad25b9621d8b234319d12de367edfc021e51be5423e0ca7",
+      "catalog_id": "7df205f1cb758f8ad176",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "已核对近球形或圆润外形：没有需要单独加权的离散支撑形态；所有细分朝向归一组，在组内继续随机。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "946fc13ce8dd13755cf2"
+    },
+    "lightwheel_CookieDoughBall010": {
+      "source_fingerprint": "84ba7ee727e5834cc93440f64cb8abec5a0bf47abb0cee8555eb8bc53df01fb1",
+      "catalog_id": "2d30923ca63a2c0436a8",
+      "review_status": "reviewed",
+      "template": "flat_signed",
+      "review_note": "已核对扁圆盖或底面明显的圆顶形状：正放、翻面、侧立分别归组，连续绕边滚转合并为侧立组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "翻面",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧立",
+          "class_ids": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "edc26f207bbb96715cd5"
+    },
+    "lightwheel_CookieDoughBall011": {
+      "source_fingerprint": "e02d38990d4dfe05a310c57d2d3128ec5e760833ec3c14ea88378acc978ebebc",
+      "catalog_id": "c21a1fbe8a7263fceded",
+      "review_status": "reviewed",
+      "template": "flat_signed",
+      "review_note": "已核对扁圆盖或底面明显的圆顶形状：正放、翻面、侧立分别归组，连续绕边滚转合并为侧立组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "翻面",
+          "class_ids": [
+            0,
+            2
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧立",
+          "class_ids": [
+            3,
+            4,
+            5
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "a8ae7b914e219a1e9589"
+    },
+    "lightwheel_CookieDoughBall012": {
+      "source_fingerprint": "1fa413431ee6aaab315c5300254a9fee0e834f6a1c1a35b65787bb8facb67d7a",
+      "catalog_id": "ad72117e99f508ed007e",
+      "review_status": "reviewed",
+      "template": "flat_signed",
+      "review_note": "已核对扁圆盖或底面明显的圆顶形状：正放、翻面、侧立分别归组，连续绕边滚转合并为侧立组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "翻面",
+          "class_ids": [
+            0,
+            2
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧立",
+          "class_ids": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "003b9a50027c50a911c6"
+    },
+    "lightwheel_CreamCheeseStick001": {
+      "source_fingerprint": "72aa9673c13aba30606da67cbb22559a0061b7ab359129b58d495baffbc74a2d",
+      "catalog_id": "eae4176c8d88888d35fa",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "fe3148a26bc64fb6b815"
+    },
+    "lightwheel_CreamCheeseStick005": {
+      "source_fingerprint": "04c8b2387a277455d64ce11d8777bb2ef4bcb8b687f32a7d18cfacda6c01e15c",
+      "catalog_id": "8e171b29784a06007aa1",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "e6962c133b45a22f1f82"
+    },
+    "lightwheel_HotdogBun001": {
+      "source_fingerprint": "5a32319b5a4746dfbcdbcc84bbc6f7d636c2aec137772c2991f1fd26277f2cb9",
+      "catalog_id": "50c6a0e285ba23a6eecc",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2,
+            3
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0,
+            6
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            1,
+            5
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            4,
+            7,
+            8
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "820368cf9cf592c13241"
+    },
+    "lightwheel_HotdogBun002": {
+      "source_fingerprint": "3aa0e4c9625b4c8c195035a27b95070599d8e68bae8693331efea5c133ead753",
+      "catalog_id": "9890b2614a580ae224e1",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0,
+            5
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            1,
+            3
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "a4c25741d481c6e102d8"
+    },
+    "lightwheel_HotdogBun003": {
+      "source_fingerprint": "c228ee1109d788e9b9bdec0d4a5e801b466c612588a9f512ad2156b620050a91",
+      "catalog_id": "8b8b1297c33bf8f541d9",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            2,
+            3
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "5073b4812259082a2ea2"
+    },
+    "lightwheel_HotdogBun004": {
+      "source_fingerprint": "b477d55fdb4c9485f8a0fc8dd2164ac2bb8354ddd6bf89457fc88ef733c21f05",
+      "catalog_id": "9c036a3604a962801db7",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "b0da308db86fa703b4e0"
+    },
+    "lightwheel_HotdogBun005": {
+      "source_fingerprint": "4facbe2812fb920df02c1e53fa62deaf06d33d2da5e0a8c1c15715c36a515dff",
+      "catalog_id": "7dfa09b0e282172fe9e0",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0,
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3,
+            5
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            4,
+            7
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            6
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "c1f3319e225a28c5a725"
+    },
+    "lightwheel_HotdogBun006": {
+      "source_fingerprint": "ff473e0b3042958a1d54a788a1fbd6a945176497351fa1080f7a6a3dbb2bbda7",
+      "catalog_id": "623bd43a5576efcdf04a",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2,
+            3
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "f42827c6d76b1a9f2a1a"
+    },
+    "lightwheel_HotdogBun007": {
+      "source_fingerprint": "8234b9835871e1d2f9d303701d9d2c42fc453ca2c178d1840e86cb69e6b17a38",
+      "catalog_id": "a97e3cc4b469311af281",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "5112282a7968bc9acb73"
+    },
+    "lightwheel_HotdogBun008": {
+      "source_fingerprint": "0df7a226a14a46baf9e9ca76077e6d5543d25269782718cc6a0d91d0d6970880",
+      "catalog_id": "3c6f6c8b9a8d122fb0b4",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "e6a1d81eb0e01c92391e"
+    },
+    "lightwheel_HotdogBun009": {
+      "source_fingerprint": "8046b4a875de0fabc75aba9f1de0a34db4055a342f7fa8d2109518277fcc073b",
+      "catalog_id": "d8590bc297260b542333",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "75c0fec2406de402bee4"
+    },
+    "lightwheel_HotdogBun010": {
+      "source_fingerprint": "d65a7fbe57fdd9599227560c30ecd5fe421441a66d576ad42d8c89ad92fd257f",
+      "catalog_id": "f5ce1922050105b67047",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            1,
+            3
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "5c248705a62ae7be46a6"
+    },
+    "lightwheel_HotdogBun011": {
+      "source_fingerprint": "aae0c9a7bf2f5698a6e137926185dbf08c3985dbfc0fb0b93ee1c8995fd83e39",
+      "catalog_id": "c71e9cdf613193bc9b2d",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            3,
+            4
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "eb5b6ef1c5269e6ad8e9"
+    },
+    "lightwheel_HotdogBun012": {
+      "source_fingerprint": "7fe650334f590a852cb22ca75b51d7e8bf8c4ae0f2a9fd05362fb127915b5c56",
+      "catalog_id": "883bd6de7862339898a4",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            1,
+            3
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "5b5d784a37d1fd9da23b"
+    },
+    "lightwheel_IceCube001": {
+      "source_fingerprint": "7c124a0c93c62c47c0bbe895d137c4522a4d0854234e123a1559b86c970c297f",
+      "catalog_id": "4ba8a377acc70ff36a51",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "85769109eaa9c3c545e4"
+    },
+    "lightwheel_Juice012": {
+      "source_fingerprint": "96545a028d0bc89aa485b60040fb8cdb51a3c4353b33a0eb77527def3dff5e15",
+      "catalog_id": "f8a852515a53fdc2a3ee",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "倒立",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            1,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "4c7b62d8b2132306da8d"
+    },
+    "lightwheel_LemonWedge001": {
+      "source_fingerprint": "8d53bf9686188bdea24c2635c1d8b83ca951868f9fe59224702832035ff2e1d4",
+      "catalog_id": "1b84fd167dc749637d1a",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "07b283617dbdf8222905"
+    },
+    "lightwheel_LemonWedge002": {
+      "source_fingerprint": "f1df8704373ad0f2841e1c1c825429bebfa5d00f0404fa251de8a73ec9575007",
+      "catalog_id": "f6deba8c413b87fe431b",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1,
+            2,
+            4
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "3e61f2dc57f5867a7174"
+    },
+    "lightwheel_LemonWedge006": {
+      "source_fingerprint": "d7700c4d896f73d78cfbc6e8e8f5c458d0faf55763168bb9e2254484a08baabd",
+      "catalog_id": "2d9f0fa751b32696a28c",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0,
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "a7f50854520b225e66d5"
+    },
+    "lightwheel_LemonWedge007": {
+      "source_fingerprint": "2336ef3759b728049d20874de2d073e999a0ea89a17d8cbed3d2327de32dd673",
+      "catalog_id": "bb441263b19976f303be",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1,
+            2,
+            3
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "85ca03423690379cef7d"
+    },
+    "lightwheel_LemonWedge008": {
+      "source_fingerprint": "273afe689b40cdeafa10d5339fcc270e8e0e00c3a7407ad349f26f8b0cd24c6e",
+      "catalog_id": "66fc72f59b46a4e8cc82",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2,
+            3
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "031a4dc227b9eb241402"
+    },
+    "lightwheel_LemonWedge009": {
+      "source_fingerprint": "dd2ea881ec4be5976d41a1cecbe539e76f0067242630c20fa221fca807e64d48",
+      "catalog_id": "d319eff9465cfa20b269",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1,
+            2
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "b3f2c861634466462910"
+    },
+    "lightwheel_LemonWedge010": {
+      "source_fingerprint": "08afe4559bcc8f2c284012a31091bc4ea0dbe3da8e7a908a954b4ff5ede2ff57",
+      "catalog_id": "70fef2788dccfd805b5e",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "b4ddc3072523376a4605"
+    },
+    "lightwheel_LemonWedge011": {
+      "source_fingerprint": "47132e7ab6e5be04c24b421777626e46b7ac7592896f913965a1b6260e28e7d3",
+      "catalog_id": "9416cffc65978fa46a49",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1,
+            2
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "f48d9119472a15044cf7"
+    },
+    "lightwheel_LemonWedge012": {
+      "source_fingerprint": "a0e9a6527aee9bc16d5649c3871f62341dbe40374801163c200f3af271fd0f8f",
+      "catalog_id": "67d99704023d865b90a3",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "5dec8e0ee0eca2921f30"
+    },
+    "lightwheel_Marshmallow001": {
+      "source_fingerprint": "a76c915f2699ce3f4da8c9fd51bf50ba22b35806e7e064268d4a7ac925234d4c",
+      "catalog_id": "47b0c436a0879537f4f4",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "已核对长条或圆柱外形：端部支撑的立放与侧面支撑的平放分别均分总概率；两个端部若均存在，归立放组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            2,
+            5
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            0,
+            1,
+            3,
+            4,
+            6,
+            7,
+            8
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "cea13abd215ded24e3c6"
+    },
+    "lightwheel_Marshmallow002": {
+      "source_fingerprint": "8609c865285c5678eb194080c2f8c9c506260e5dffeab464f467c368e43e3705",
+      "catalog_id": "23003c8e483fd7cc30b9",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "已核对长条或圆柱外形：端部支撑的立放与侧面支撑的平放分别均分总概率；两个端部若均存在，归立放组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            4,
+            5
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            6,
+            7
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "66f860d5f3f3bfff6151"
+    },
+    "lightwheel_Marshmallow003": {
+      "source_fingerprint": "df818d8ab140d3a6e11cd6e8d85354fc4b76877ab2e71ea6286ff61725e40f0e",
+      "catalog_id": "e1fbf4993280cabf3674",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "已核对长条或圆柱外形：端部支撑的立放与侧面支撑的平放分别均分总概率；两个端部若均存在，归立放组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            2,
+            5,
+            11
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            0,
+            1,
+            3,
+            4,
+            6,
+            7,
+            8,
+            9,
+            10,
+            12
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "44c8c4d93bc8c0aebbeb"
+    },
+    "lightwheel_Marshmallow004": {
+      "source_fingerprint": "5dcf826e039689325dec8f57087c4756a3333e04543c377bcbc8d3306592284c",
+      "catalog_id": "3c8986edccc6d5d22e05",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1,
+            4
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0,
+            5
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            2,
+            3
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "e026f27dc3c8215c19ae"
+    },
+    "lightwheel_Marshmallow005": {
+      "source_fingerprint": "eb074afb2642d120dcf151472ccb226458fac9e4f14d74e3330e254672bebc3c",
+      "catalog_id": "6ead020012dcd04de6fa",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "已核对长条或圆柱外形：端部支撑的立放与侧面支撑的平放分别均分总概率；两个端部若均存在，归立放组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            2,
+            3
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            0,
+            1,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "2454b642539889bae617"
+    },
+    "lightwheel_Marshmallow006": {
+      "source_fingerprint": "f29a304e2650288414f9e60b7e6cb36441b0a653423280846dc14b32061b03ab",
+      "catalog_id": "f09547e62689b6bc82a3",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "已核对长条或圆柱外形：端部支撑的立放与侧面支撑的平放分别均分总概率；两个端部若均存在，归立放组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            1,
+            2
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            0,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "02cf16eb0b2fc12939fc"
+    },
+    "lightwheel_Mayonnaise007": {
+      "source_fingerprint": "21c3fd0536469e3e6b7f130db6e97f2bf09cc6b150e2583412d641b557141911",
+      "catalog_id": "0a79403657adb89bcfbf",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "倒立",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            1,
+            3,
+            4,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "249b3547930e5636ca47"
+    },
+    "lightwheel_Mayonnaise011": {
+      "source_fingerprint": "55c146a142c4ebb6ef671e289fe1cd326841abef5d03bbee9b41448a81c36b4e",
+      "catalog_id": "aa95b2103b55eb9d49f8",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "倒立",
+          "class_ids": [
+            10
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "28b58615867b03dc96c5"
+    },
+    "lightwheel_Mayonnaise012": {
+      "source_fingerprint": "c40c057aac5280e5a7408e43b8ccfe87b764ce4445524082264d2b6c5522d29f",
+      "catalog_id": "792b5c5c761f387d9357",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            7
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "倒立",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            1,
+            3,
+            4,
+            5,
+            6,
+            8,
+            9
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "ad0ab533df00f4225ca9"
+    },
+    "lightwheel_Mustard001": {
+      "source_fingerprint": "2d5e5438aaa5bb49d6c86c1a481882f5b9b006cf51d984315ca6ac85f8cfaa2f",
+      "catalog_id": "fdea63ee48cffb666ea3",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "5053b85db89b097e98ce"
+    },
+    "lightwheel_Mustard002": {
+      "source_fingerprint": "a70889ccd6a3fcc1eb42d17d1eb4dcbe25da265dc38661dce5c4572e6a785bef",
+      "catalog_id": "5a5e1996d8b9bf8acc8f",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "0342c8aa8bd712418378"
+    },
+    "lightwheel_Mustard003": {
+      "source_fingerprint": "ef57a8290ec5d0e634dcaf98598ad9f2246e236d166e386a49dcec3433c5b891",
+      "catalog_id": "6d7ed705f403cab44825",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "47f5a1081c1707c18447"
+    },
+    "lightwheel_Mustard004": {
+      "source_fingerprint": "1b147bd303bc7ecff50f426ccf7662b9163fc3394c02907693dfee591c7fc5ca",
+      "catalog_id": "8852826f279a5b626624",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "89c85ad722dc641a615c"
+    },
+    "lightwheel_Mustard005": {
+      "source_fingerprint": "f06cfd9fbe03f22aa32e13430b92a81710ec52173f4ad7ace90adcb614bc660a",
+      "catalog_id": "b8fd41e6becb45ecab27",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            6
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            1,
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "0fa52123f96bc64ac399"
+    },
+    "lightwheel_Mustard006": {
+      "source_fingerprint": "2e768d8eb16ba1b1f61ca92665f27d542a4bf4f45c0e13e055356191fd704d95",
+      "catalog_id": "5ca28d42b9044cf49543",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            1,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "753502f480725d8ad86b"
+    },
+    "lightwheel_Mustard007": {
+      "source_fingerprint": "89bb11808f5ad5852ca8c749b713a3a7f2db31f7930b250497221201d6e2c74b",
+      "catalog_id": "60b94128c0187fdc9470",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            2,
+            6
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "a872ff41528501d61152"
+    },
+    "lightwheel_Mustard008": {
+      "source_fingerprint": "7bfc6554791a7114e8f3a69b3e05303f7b910e71ec659b1db57b5bb769b7e125",
+      "catalog_id": "3e7810622e9a8c20ac4a",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "2174e9689ee19691190f"
+    },
+    "lightwheel_Mustard009": {
+      "source_fingerprint": "b77ddb2edbd2e05c6b35cc8ac5c611fa3bcaf17a013aba302ce8b79513c99b08",
+      "catalog_id": "a922f6bc5c32d79397fb",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "5d023c53f8dfb43f9e7e"
+    },
+    "lightwheel_Mustard010": {
+      "source_fingerprint": "747cf46e40f7614da64ce8475ef957cce3515f5eb4416a42141173d88bd5e80b",
+      "catalog_id": "32c1e042e4c2d8ce66df",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "e5e5f6669bf37d7884f9"
+    },
+    "lightwheel_Mustard011": {
+      "source_fingerprint": "e252db3da308aa60e479f4fcb1991739fd3e27cf6676ffc369f80d316ff0c1f8",
+      "catalog_id": "1dc3bd3f4898e12d40a3",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "倒立",
+          "class_ids": [
+            10
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            11,
+            12
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "ad5d288073636fb37c7f"
+    },
+    "lightwheel_PepperShaker002": {
+      "source_fingerprint": "2f5afea64c6f0096eedac8c6429d01baec8772762b2cc53b6ffeb7b92b2efd17",
+      "catalog_id": "b2b964473c92afb7432b",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "98d5b1b9d8c711d5d7d6"
+    },
+    "lightwheel_PepperShaker003": {
+      "source_fingerprint": "2f5afea64c6f0096eedac8c6429d01baec8772762b2cc53b6ffeb7b92b2efd17",
+      "catalog_id": "de4d14ec2651fbf8da3a",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "09a15c9af724ac064170"
+    },
+    "lightwheel_PepperShaker004": {
+      "source_fingerprint": "803995c12cc469630cf6ab26dfc50654eebe8561fdd3dcee7e0a5efaea85b998",
+      "catalog_id": "03431c30ae92ed181839",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            9,
+            12
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            10,
+            11
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "83795dfcc69984d372cd"
+    },
+    "lightwheel_PepperShaker005": {
+      "source_fingerprint": "958ff062eb749275a96c7446bbbc3630904edd06421c6c85a7cf3500aab22061",
+      "catalog_id": "bd40d521bd9e103b53c9",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "0bf598f1f994a334b78f"
+    },
+    "lightwheel_PepperShaker010": {
+      "source_fingerprint": "346b689b53a47f655de5bc52de58b41f54017fde7def68cf59265d13a080f4dd",
+      "catalog_id": "aa414421f2fa133ad966",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "倒立",
+          "class_ids": [
+            2,
+            9
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            1,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            10,
+            11,
+            12,
+            13
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "9e163a0ad80d6f7891d8"
+    },
+    "lightwheel_PepperShaker011": {
+      "source_fingerprint": "fdcc749c2e32abc8eddd26f86a92109b70b72478b09215491806d9b38bf4cd21",
+      "catalog_id": "822cb6570f351c347792",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            1,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "b15d63b50bd284e972f0"
+    },
+    "lightwheel_PepperShaker012": {
+      "source_fingerprint": "80e97dda7dd7900106197a8985eed2aa003db2572e751763003c111e219549e9",
+      "catalog_id": "7758d56a50a85fa6f318",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            1,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "3938e37c284fab3f23fa"
+    },
+    "lightwheel_SM_P_Flavour_03_Cover": {
+      "source_fingerprint": "9ce384097762cf303cfe4b73bd78b187fda09949b52e1abf734d0dabd4a1dd73",
+      "catalog_id": "726fab0d3b1db6cb0d51",
+      "review_status": "reviewed",
+      "template": "flat_signed",
+      "review_note": "已核对扁圆盖或底面明显的圆顶形状：正放、翻面、侧立分别归组，连续绕边滚转合并为侧立组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "翻面",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧立",
+          "class_ids": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "6e9048c571ff6917fc92"
+    },
+    "lightwheel_SM_P_Flavour_04": {
+      "source_fingerprint": "b08077e2e1bba183ba6abbbc3eccd25076e582b86f7222be50522618671fbdd5",
+      "catalog_id": "bca225cff9c56f1546d7",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "e56952d5a99732a1e0c5"
+    },
+    "lightwheel_SaltShaker002": {
+      "source_fingerprint": "3cabdfeaa4600bfb78f3c54c7628813d6c3e97837ea9fdd72358fc196dbfc449",
+      "catalog_id": "5822582f70e11a214e7c",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "e4a3d96474033ce731e3"
+    },
+    "lightwheel_SaltShaker003": {
+      "source_fingerprint": "98bf768ff99748252edf55c02c06e5d22fa5a10630370500a46553e9b3b44701",
+      "catalog_id": "816bf7b95e0f01a24ceb",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "0eda5db52050c22ecb8c"
+    },
+    "lightwheel_SaltShaker004": {
+      "source_fingerprint": "803995c12cc469630cf6ab26dfc50654eebe8561fdd3dcee7e0a5efaea85b998",
+      "catalog_id": "7c1250fb0284002627d5",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            7,
+            14
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "倒立",
+          "class_ids": [
+            12
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            8,
+            9,
+            10,
+            11,
+            13
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "07b7b16610cb62224a85"
+    },
+    "lightwheel_SaltShaker005": {
+      "source_fingerprint": "5e9adfdcfb5471d2aed135eeaa9b015ab810ee70fc88d078c06203268427ed36",
+      "catalog_id": "ca3adcb01d472baeb6c1",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "142a8c49db00f37c97b7"
+    },
+    "lightwheel_SaltShaker010": {
+      "source_fingerprint": "346b689b53a47f655de5bc52de58b41f54017fde7def68cf59265d13a080f4dd",
+      "catalog_id": "3ea6be972ca0dd668429",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "倒立",
+          "class_ids": [
+            7,
+            11
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            8,
+            9,
+            10,
+            12,
+            13
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "cd7ef842f5685c59674d"
+    },
+    "lightwheel_SaltShaker011": {
+      "source_fingerprint": "49d6d482e325cd3ab3b47ebfe4de496d55b8d248c5a47f0e79ad698d45572a01",
+      "catalog_id": "18e0057f5abe266c2142",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            1,
+            2,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "14e2936f733924a289a1"
+    },
+    "lightwheel_SaltShaker012": {
+      "source_fingerprint": "3bbee98984a82f8a9571d6d27b9321e9d1a0a57d00b41dc78740fed9f459aea6",
+      "catalog_id": "c0caca8e5eeec95e33d6",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "已核对沿Z轴的圆瓶、圆罐或近轴对称外形：正立、倒立、侧躺分别归组；侧躺的滚转方向不增加组概率，仅使用已实测存在的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "2acafdda90bea66d7a97"
+    },
+    "lightwheel_Shrimp008": {
+      "source_fingerprint": "95266275b77de924496c5e895876b4291eb9e1a4c0f5e77c8bcafe1fa5ff2d06",
+      "catalog_id": "7410e91954227845bafb",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1,
+            2
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            3,
+            5
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            0,
+            6
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "8013419de9b6543a2e77"
+    },
+    "lightwheel_Shrimp009": {
+      "source_fingerprint": "137811ad5ad974927d77023facc09e42770be1ec1a1d381615bdf1480646bb7b",
+      "catalog_id": "0fd6be3634d8fc096072",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "9f0f8075b27020d8e8fc"
+    },
+    "lightwheel_Shrimp012": {
+      "source_fingerprint": "90260f4f777ee5dcc9571a0cbfd9a148a3e9b9ac118adae2532df1269e0c863f",
+      "catalog_id": "cf4c2424efa458c316a8",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            3,
+            6
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            0,
+            1,
+            4,
+            7
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "a4993059002f8bc186ac"
+    },
+    "lightwheel_SugarCube002": {
+      "source_fingerprint": "89cf6b47018d5e09bc2c9bc691e730b2111af08953e14fa8fb8cb9fb9a27c043",
+      "catalog_id": "09b96bfc87effbb7e167",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "5b3a4e0009d6c3330450"
+    },
+    "lightwheel_SugarCube005": {
+      "source_fingerprint": "0e5669a7c73306a60bc240aea731e64cbe7600c3b8249f7aef04b0bdb1223826",
+      "catalog_id": "4d30f5657a89ec94c45d",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            4,
+            6
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "46cc4d74a4142310b45d"
+    },
+    "lightwheel_SugarCube006": {
+      "source_fingerprint": "99d8e7c97bf0f96943e8ddb7a0f1943b6ec6e153720fd6400276cf33f6221de9",
+      "catalog_id": "552da8bd6e7d027d346d",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "6bd7152fab8c60d86e75"
+    },
+    "lightwheel_TurkeySlice004": {
+      "source_fingerprint": "49dfc3d848eed994df7333cc4467af7700574cb599fbf097d40f53e28154d25a",
+      "catalog_id": "8a51e8afc7d1b61377cc",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "da67ebfe00c99e815e7a"
+    },
+    "lightwheel_TurkeySlice006": {
+      "source_fingerprint": "1c54e80664f51836b21b4b0eb3e513263f7f00945b5713c2207011ca7e6b9a69",
+      "catalog_id": "a95e451bc3db606254e7",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "cd9b1b30e8a8708b5661"
+    },
+    "lightwheel_TurkeySlice008": {
+      "source_fingerprint": "39b6332471a2e0cac502f7f967d45df858f6153a6925a351d0b7862b2240c780",
+      "catalog_id": "1d0b03030e4c68466709",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "a6b54ff2755f784bb30b"
+    },
+    "lightwheel_TurkeySlice012": {
+      "source_fingerprint": "750ddeb19a61b9f75b45b94b7d213d22410aab98943fda256f96e667c3308173",
+      "catalog_id": "66c81ffa8aee2d6b00c8",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "6e217b19627b7c811f2c"
+    }
+  }
+}

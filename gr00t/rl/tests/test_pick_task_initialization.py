@@ -463,7 +463,7 @@ def test_unstable_row_exhausts_only_the_original_physical_and_attempt_budgets(
 
 @pytest.mark.parametrize("component,delta", [(0, 0.01), (0, 0.0002)])
 @pytest.mark.parametrize("cached_rejected", [False, True])
-def test_accepted_rows_are_not_reset_but_revalidated_if_waiting_changes_their_pose(
+def test_accepted_rows_are_not_revalidated_only_for_pose_change(
     monkeypatch, tmp_path, component, delta, cached_rejected
 ):
     runner, episodes, state, calls, resets = batch_fixture(monkeypatch)
@@ -504,7 +504,7 @@ def test_accepted_rows_are_not_reset_but_revalidated_if_waiting_changes_their_po
     assert resets == [[0, 1], [1]]
     assert len(calls) == 64
     history = json.loads((tmp_path / "seed_1700/initial_attempts.json").read_text())
-    assert len(history) == (2 if delta > 0.001 else 1)
+    assert len(history) == 1
     assert not hasattr(plans[0], "initial_grasp_plan")
 
 
@@ -656,7 +656,7 @@ def test_final_recheck_retries_an_unstable_partner_within_its_own_budget(monkeyp
     assert checks[0]["attempt"] == 1 and checks[0]["settle_steps"] == 300
 
 
-def test_revalidation_reference_tracks_last_plan_not_each_waiting_round(monkeypatch, tmp_path):
+def test_accumulated_pose_drift_does_not_trigger_revalidation(monkeypatch, tmp_path):
     runner, episodes, state, calls, resets = batch_fixture(monkeypatch)
     original = runner.step_once
 
@@ -687,6 +687,6 @@ def test_revalidation_reference_tracks_last_plan_not_each_waiting_round(monkeypa
     assert all(check["accepted"] for check in checks)
     assert resets == [[0, 1], [1], [1]]
     history = json.loads((tmp_path / "seed_1700/initial_attempts.json").read_text())
-    assert [entry["attempt"] for entry in history] == [0, 0]
-    assert [entry["shared_physics_step"] for entry in history] == [32, 96]
+    assert [entry["attempt"] for entry in history] == [0]
+    assert [entry["shared_physics_step"] for entry in history] == [32]
     assert not hasattr(plans[0], "initial_grasp_plan")

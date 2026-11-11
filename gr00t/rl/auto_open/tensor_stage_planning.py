@@ -501,6 +501,15 @@ class GPUStagePlanningMixin:
         result, owner, sample = self._inverse_pose_bank(
             fsm, state, rows, positions, orientations, lengths
         )
+        if inverse_tolerance_m is not None:
+            from gr00t.rl.auto_open.path_acceptance import packed_prefix_allowance
+
+            p_error = result.position_error.norm(dim=-1)
+            q_error = result.orientation_error.norm(dim=-1)
+            accepted_p_error = p_error - packed_prefix_allowance(
+                p_error, inverse_tolerance_m, positions, orientations, owner, sample)
+            accepted_q_error = q_error - packed_prefix_allowance(
+                q_error, 1e-4, positions, orientations, owner, sample)
         positions[owner, sample] = result.command_position_world.to(positions.dtype)
         orientations[owner, sample] = result.command_orientation_world_wxyz.to(orientations.dtype)
         finite = torch.isfinite(positions).all(dim=(1, 2)) & torch.isfinite(orientations).all(
@@ -510,7 +519,12 @@ class GPUStagePlanningMixin:
             worst_position, worst_rotation = pose_bank_errors(
                 result.position_error, result.orientation_error, owner, len(rows)
             )
-            finite &= (worst_position <= inverse_tolerance_m) & (worst_rotation <= 1.0e-4)
+            bad = (~torch.isfinite(accepted_p_error) | ~torch.isfinite(accepted_q_error)
+                   | (accepted_p_error > inverse_tolerance_m + 1e-9)
+                   | (accepted_q_error > 1e-4 + 1e-9))
+            failed = torch.zeros(len(rows), device=rows.device, dtype=torch.int64)
+            failed.scatter_reduce_(0, owner, bad.long(), reduce="amax")
+            finite &= failed == 0
             self.path_diagnostics.append(
                 (
                     label + "_precision",

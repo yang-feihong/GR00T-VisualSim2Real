@@ -4,6 +4,7 @@ import copy
 import json
 import math
 import zipfile
+from itertools import permutations
 from pathlib import Path
 
 import numpy as np
@@ -31,19 +32,51 @@ from gr00t.rl.pick.distractors import target_semantics
         ([0.055, 0.060, 0.065], True),
         ([0.02, 0.02, 0.15], True),
         ([0.016, 0.08, 0.12], False),
-        ([0.005, 0.05, 0.05], False),
+        ([0.005, 0.05, 0.05], True),
+        ([0.012, 0.075, 0.5], True),
+        ([0.075, 0.001, 0.012], True),
+        ([0.0119, 0.05, 0.076], False),
+        ([0.03, 0.08, 0.08], False),
+        ([0, 0.03, 0.04], False),
         ([0.11, 0.12, 0.13], False),
         ([0.03, 0.04, float("nan")], False),
     ],
 )
-def test_target_shapes_require_two_graspable_dimensions_without_plate_geometry(size, expected):
-    assert target_shape_eligible(size) is expected
+def test_target_shapes_require_any_two_dimensions_in_closed_width_interval(size, expected):
+    for ordering in permutations(size):
+        assert target_shape_eligible(ordering) is expected
+
+
+@pytest.mark.parametrize("dimensions", [[0.005, 0.05, 0.05], [0.03, 0.04, 0.35]])
+def test_import_and_sampling_share_the_same_two_dimension_rule(tmp_path, dimensions):
+    import trimesh
+
+    mesh = tmp_path / "source.obj"
+    trimesh.creation.box(extents=dimensions).export(mesh)
+    asset = prepare_mesh_asset("test_shape", tmp_path / "shape", mesh, provenance={})
+    assert target_shape_eligible(asset["size_m"])
+
+
+def test_randomized_dimensions_obey_the_rule_without_grasp_audit_scales(scan):
+    source = {**scan, "size_m": [0.012, 0.075, 0.35], "admitted_scale_xyz": [[9, 9, 9]]}
+    for seed in range(100):
+        scale = np.asarray(variant_parameters(source, seed)["scale_xyz"])
+        assert target_shape_eligible(np.asarray(source["size_m"]) * scale)
 
 
 @pytest.fixture
-def scan(tmp_path):
+def scan(tmp_path, monkeypatch):
     import trimesh
 
+    from gr00t.rl.pick.settled_poses import catalog
+    from scipy.spatial.transform import Rotation
+    original=catalog.classes_for_asset
+    from gr00t.rl.pick.settled_poses import sampling
+    original_sampling=sampling.sampling_for_asset
+    monkeypatch.setattr(sampling,'sampling_for_asset',lambda a,e:dict(sampling_id='fixture',groups=[dict(group_id=str(i),label=str(i),class_ids=[i],probability=1./len(e['classes'])) for i in range(len(e['classes']))]) if a['name']=='test_apple' else original_sampling(a,e))
+    rotations=Rotation.from_euler('xy',[[0,0],[180,0],[90,0],[-90,0],[0,90],[0,-90]],degrees=True).as_matrix()
+    groups=[{'class_id':i,'rotation':r.tolist(),'up_native':r[2].tolist()} for i,r in enumerate(rotations)]
+    monkeypatch.setattr(catalog,'classes_for_asset',lambda asset: {'classes':groups,'catalog_id':'fixture'} if asset['name']=='test_apple' else original(asset))
     directory = tmp_path / "test_apple"
     directory.mkdir()
     mesh_path = directory / "source.obj"
@@ -78,32 +111,25 @@ def test_randomization_is_repeatable_varies_across_seeds_and_preserves_identity(
     assert scan == original
 
 
-def test_episode_shape_is_selected_only_from_gpu_admitted_bank(scan):
+def test_legacy_grasp_admitted_scales_do_not_restrict_variants(scan):
     bank = [[0.91, 0.93, 0.95], [0.96, 0.98, 0.97]]
     asset = {**scan, "admitted_scale_xyz": bank}
-    scales = [variant_parameters(asset, seed)["scale_xyz"] for seed in range(100)]
-    assert all(scale in bank for scale in scales)
-    assert len({tuple(scale) for scale in scales}) == 2
+    for seed in range(20):
+        assert variant_parameters(asset, seed) == variant_parameters(scan, seed)
 
 
-def test_size_and_stable_face_are_sampled_as_a_joint_admitted_pair(scan):
+def test_legacy_joint_grasp_bank_does_not_restrict_resting_faces_or_scales(scan):
     rotation = [[1, 0, 0], [0, 0, -1], [0, 1, 0]]
     bank = [
         {"scale_xyz": [0.91, 0.93, 0.95], "poses": [{"rotation": np.eye(3).tolist()}]},
         {"scale_xyz": [1.03, 1.02, 1.01], "poses": [{"rotation": rotation}]},
     ]
     asset = {**scan, "supported_placement_shapes": bank}
-    seen = set()
-    for seed in range(100):
-        params = variant_parameters(asset, seed)
-        index = next(i for i, entry in enumerate(bank) if entry["scale_xyz"] == params["scale_xyz"])
-        assert params["canonical_rotation"] == bank[index]["poses"][0]["rotation"]
-        assert params["support_plane_admitted"]
-        seen.add(index)
-    assert seen == {0, 1}
+    for seed in range(20):
+        assert variant_parameters(asset, seed) == variant_parameters(scan, seed)
 
 
-def test_basket_admission_uses_its_own_joint_shape_bank_without_changing_external(scan, tmp_path):
+def test_both_tasks_ignore_legacy_grasp_banks_and_materialize_identical_variants(scan, tmp_path):
     generic = [{"scale_xyz": [0.91, 0.93, 0.95], "poses": [{"rotation": np.eye(3).tolist()}]}]
     basket = [{"scale_xyz": [1.03, 1.02, 1.01], "poses": [{"rotation": np.eye(3).tolist()}]}]
     source = {
@@ -114,24 +140,30 @@ def test_basket_admission_uses_its_own_joint_shape_bank_without_changing_externa
     Path(scan["usd_path"]).with_name("asset.json").write_text(json.dumps(source))
     external = variant_parameters(source, 1700)
     params = variant_parameters(source, 1700, placement_profile="basket")
-    assert external["scale_xyz"] == generic[0]["scale_xyz"]
-    assert params["scale_xyz"] == basket[0]["scale_xyz"]
-    assert "placement_profile" not in external
+    assert external == params == variant_parameters(scan, 1700)
     preview = episode_asset_pool(1700, root=tmp_path, placement_profile="basket")[0]
     actual = materialize_variant(preview, 0, root=tmp_path)
     assert actual["randomization"] == params
     assert actual["size_m"] == pytest.approx(preview["size_m"])
     assert actual["mass_kg"] == pytest.approx(preview["mass_kg"])
     assert variant_parameters(source, 1700) == external
+    assert episode_asset_pool(1700, root=tmp_path) == episode_asset_pool(
+        1700, root=tmp_path, placement_profile="basket"
+    )
 
 
-def test_missing_basket_profile_is_not_treated_as_external_admission(scan, tmp_path):
-    with pytest.raises(ValueError, match="No admitted basket"):
-        variant_parameters(scan, 1700, placement_profile="basket")
-    assert episode_asset_pool(1700, root=tmp_path, placement_profile="basket") == []
+def test_missing_or_empty_basket_profile_never_excludes_dimension_eligible_assets(scan, tmp_path):
+    source = {**scan, "enabled": False, "supported_placement_shapes": [],
+              "placement_profiles": {"basket": {"supported_shapes": []}}}
+    Path(scan["usd_path"]).with_name("asset.json").write_text(json.dumps(source))
+    assert variant_parameters(source, 1700, placement_profile="basket") == variant_parameters(scan, 1700)
+    assert installed_assets(tmp_path) == [source]
+    assert episode_asset_pool(1700, root=tmp_path, placement_profile="basket") == episode_asset_pool(
+        1700, root=tmp_path
+    )
 
 
-def test_offline_placement_support_is_identical_to_the_materialized_asset(tmp_path):
+def test_offline_placement_support_is_identical_to_the_materialized_asset(tmp_path,monkeypatch):
     import trimesh
 
     from gr00t.rl.pick.grasp_quality import load_grasp_support
@@ -146,12 +178,16 @@ def test_offline_placement_support_is_identical_to_the_materialized_asset(tmp_pa
     scan = prepare_mesh_asset("dense_apple", directory, mesh_path, provenance={"category": "apple"})
     rotation = trimesh.transformations.euler_matrix(0.4, 0.7, -0.2)[:3, :3]
     source = {**scan, "stable_placement_rotations": [rotation.tolist()]}
+    from gr00t.rl.pick.settled_poses import catalog
+    monkeypatch.setattr(catalog,"classes_for_asset",lambda a:{"classes":[{"class_id":0,"rotation":rotation.tolist(),"up_native":rotation[2].tolist()}],"catalog_id":"geometry_fixture"})
+    from gr00t.rl.pick.settled_poses import sampling
+    monkeypatch.setattr(sampling,'sampling_for_asset',lambda a,e:dict(sampling_id='fixture',groups=[dict(group_id='one',label='one',class_ids=[0],probability=1.)]))
     params = variant_parameters(source, 1700)
     actual = materialize_variant(source, 1700, root=tmp_path)
     directory = Path(source["usd_path"]).parent
     points = np.load(directory / "collision_support.npy") * params["scale_xyz"]
     faces = np.load(directory / "collision_faces.npy")
-    audited = baked_pose_support(points, faces, rotation, "cpu")
+    audited = baked_pose_support(points, faces, np.asarray(params["canonical_rotation"]), "cpu")
     loaded = load_grasp_support(actual["usd_path"], "cpu")
     assert len(loaded) > 384
     torch.testing.assert_close(audited, loaded, rtol=0, atol=0)
@@ -166,10 +202,11 @@ def test_no_infinite_plane_solution_does_not_disable_furniture_edge_assets(scan,
     source = {**scan, "enabled": True, "supported_placement_shapes": []}
     Path(scan["usd_path"]).with_name("asset.json").write_text(json.dumps(source))
     preview = episode_asset_pool(1700, root=tmp_path)[0]
-    assert preview["support_plane_admitted"] is False
+    from gr00t.rl.pick.object_admission import POLICY_ID
+    assert preview["asset_admission_policy"] == POLICY_ID
     asset = materialize_variant(preview, 0, root=tmp_path)
     assert asset["enabled"]
-    assert asset["support_plane_admitted"] is False
+    assert asset["asset_admission_policy"] == POLICY_ID
     assert installed_assets(tmp_path) == [source]
 
 
@@ -191,7 +228,9 @@ def test_visual_collider_mass_and_planner_hull_use_identical_variant(scan, tmp_p
     directory = Path(asset["usd_path"]).parent
     hull = np.load(directory / "collision_support.npy")
     source_hull = np.load(Path(scan["usd_path"]).with_name("collision_support.npy"))
-    np.testing.assert_allclose(hull, source_hull * scale, atol=1e-8)
+    expected = (source_hull * scale) @ np.asarray(asset["randomization"]["canonical_rotation"]).T
+    expected -= (expected.min(0) + expected.max(0)) / 2
+    np.testing.assert_allclose(hull, expected, atol=1e-8)
     stage = Usd.Stage.Open(asset["usd_path"])
     mesh = UsdGeom.Mesh(stage.GetPrimAtPath("/Object/Scan"))
     points = np.asarray(mesh.GetPointsAttr().Get())
@@ -215,7 +254,7 @@ def test_pool_defers_geometry_work_until_only_chosen_assets_are_materialized(sca
     assert asset["randomization"] == variant_parameters(scan, 1700, 0)
 
 
-def test_arbitrary_resting_rotation_preserves_preview_and_recenters_both_meshes(scan, tmp_path):
+def test_legacy_resting_rotation_is_ignored_but_preview_and_both_meshes_still_match(scan, tmp_path):
     from pxr import Usd, UsdGeom
 
     angle = 0.37
@@ -228,7 +267,7 @@ def test_arbitrary_resting_rotation_preserves_preview_and_recenters_both_meshes(
     Path(scan["usd_path"]).with_name("asset.json").write_text(json.dumps(source))
     preview = episode_asset_pool(1700, root=tmp_path)[0]
     asset = materialize_variant(preview, 0, root=tmp_path)
-    assert asset["randomization"]["canonical_rotation"] == rotation
+    assert asset["randomization"]["canonical_rotation"] != rotation
     stage = Usd.Stage.Open(asset["usd_path"])
     visual = np.asarray(UsdGeom.Mesh(stage.GetPrimAtPath("/Object/Scan")).GetPointsAttr().Get())
     hull = np.load(Path(asset["usd_path"]).with_name("collision_support.npy"))
@@ -236,7 +275,6 @@ def test_arbitrary_resting_rotation_preserves_preview_and_recenters_both_meshes(
     np.testing.assert_allclose(
         asset["intrinsic_size_m"], np.asarray(scan["size_m"]) * asset["randomization"]["scale_xyz"]
     )
-    assert not np.allclose(asset["intrinsic_size_m"], asset["size_m"])
     np.testing.assert_allclose(hull.min(0), visual.min(0), atol=2e-8)
     np.testing.assert_allclose(hull.max(0), visual.max(0), atol=2e-8)
     np.testing.assert_allclose(hull.min(0) + hull.max(0), 0, atol=2e-8)

@@ -140,6 +140,7 @@ def render_shared_rank(args, runner, episodes):
         for episode in episodes
     ]
     maximum_error = 0.0
+    capture_timings = [[] for _ in episodes]
     distractor_template = env.get_control_state()["distractor_states"].clone()
     translation = env.scene.env_origins - env.scene.env_origins.new_tensor(source_origins)
     try:
@@ -167,6 +168,10 @@ def render_shared_rank(args, runner, episodes):
             frames = manager.render_images_batch(active_rows, rig_names=list(layout))
             for row in active_rows:
                 rendered = frames[row]
+                from gr00t.rl.data_collection.timing import camera_frame_timing
+                capture_timings[row].extend(camera_frame_timing(
+                    manager, row, frame, round(float(records[row]["sim_times"][frame]) * 1e9), layout,
+                ))
                 images = transform_collection_images(
                     {name: rendered[name][0] for name in layout}, "dual"
                 )
@@ -185,6 +190,9 @@ def render_shared_rank(args, runner, episodes):
             source_dataset = episode_dataset_root(source)
             shard = args.standard_dataset_dir / f"episode-seed{seed}"
             shutil.copytree(source_dataset, shard)
+            from gr00t.rl.data_collection.auto_open_writer import _jsonl_write
+            from gr00t.rl.data_collection.timing import TIMING_SEMANTICS
+            _jsonl_write(shard / "camera_timing/chunk-000/episode_000000.jsonl", capture_timings[row])
             info = json.loads((shard / "meta/info.json").read_text())
             for stream in layout.values():
                 key = stream["key"]
@@ -203,6 +211,7 @@ def render_shared_rank(args, runner, episodes):
             _json_dump(report_path, source_report)
             provenance.update(
                 mode="official",
+                timing_semantics=dict(TIMING_SEMANTICS),
                 camera_mode="dual",
                 images_enabled=True,
                 physics_steps_during_replay=0,

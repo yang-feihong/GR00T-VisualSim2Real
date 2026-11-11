@@ -20,6 +20,16 @@ def pocket(reference):
     }
 
 
+@pytest.fixture(autouse=True)
+def synthetic_jaw_profiles(monkeypatch):
+    from gr00t.rl.pick import straight_insertion as line
+    from gr00t.rl.tests.test_pick_insertion_feedback import planar_profiles
+    def profiles(device):
+        return planar_profiles(monkeypatch,device)
+    monkeypatch.setattr(line,'gripper_contact_profiles',profiles)
+    monkeypatch.setattr(line,'gripper_pocket_geometry',lambda device,*a:pocket(torch.empty((),device=device)))
+
+
 @pytest.mark.parametrize("device", DEVICES)
 def test_generation_detours_without_an_inverse_solver(monkeypatch, device):
     from gr00t.rl.auto_open import pose_planning
@@ -128,48 +138,6 @@ def test_pregrasp_generation_has_no_grip_or_post_path_rejection(
     )
 
 
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("top", [True, False])
-def test_insertion_length_uses_latest_object_and_actual_ee(monkeypatch, device, top):
-    from gr00t.rl.tests.test_pick_insertion_feedback import planar_profiles
-
-    planar_profiles(monkeypatch, device)
-    root = torch.zeros(1, 13, device=device)
-    root[:, 3] = 1
-    q = _euler_xyz_quat(root.new_tensor([[torch.pi / 2, torch.pi / 2 if top else 0, 0.4]]))
-    axis = _quat_rotate(q, root.new_tensor([1, 0, 0]))
-    state = dict(
-        root_states=root,
-        object_state=root.clone(),
-        ee_pos=root.new_tensor([[0.2, 0.1, 0.6]]),
-        ee_orn=q,
-    )
-    state["object_state"][:, :3] = state["ee_pos"] + 0.20 * axis
-    points = boxes([[0.06, 0.06, 0.06]], device)
-    mask = torch.ones(1, 8, device=device, dtype=torch.bool)
-    monkeypatch.setattr(rule_grasp, "gripper_pocket_geometry", lambda *a: pocket(root))
-    path, report = rule_grasp.plan_axial_insertion(state, points, mask, 0.02, capacity=512)
-    assert report["depth_samples_m"].shape == (1, 50)
-    assert report["depth_search_found"].all()
-    # The object moves farther away and the measured EE advances slightly.
-    latest = {
-        **state,
-        "ee_pos": state["ee_pos"] + 0.01 * axis,
-        "object_state": state["object_state"].clone(),
-    }
-    latest["object_state"][:, :3] += 0.03 * axis
-    changed, detail = rule_grasp.plan_axial_insertion(latest, points, mask, 0.02, capacity=512)
-    torch.testing.assert_close(
-        detail["insertion_distance_m"], report["insertion_distance_m"] + 0.02
-    )
-    n = int(changed[2][0])
-    p, orn = changed[0][:, :n], changed[1][:, :n]
-    torch.testing.assert_close(p[:, 0], latest["ee_pos"])
-    offsets = p - latest["ee_pos"][:, None]
-    along = (offsets * axis[:, None]).sum(-1)
-    # This first path is lateral alignment; axial motion is a subsequent event.
-    assert along.abs().max() < 1e-6
-    torch.testing.assert_close(orn, q[:, None].expand(-1, n, -1))
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -209,5 +177,4 @@ def test_low_top_pregrasp_stages_above_ground_without_changing_orientation(monke
     assert (report["pregrasp_tip_standoff_m"] > 0.08).all()
     axis = _quat_rotate(path[1][:, -1], root.new_tensor([1, 0, 0]))
     torch.testing.assert_close(axis[:, 2], ground.new_full((2,), -1.0))
-    assert report["ee_additional_roll_rad"].eq(0).all()
-    assert report["ee_additional_yaw_rad"].eq(0).all()
+    torch.testing.assert_close(path[1][:,-1],report["pregrasp_orientation_world_wxyz"])

@@ -47,7 +47,7 @@ def acquire_extwin(entry, root):
     mesh_path, texture = usd_visual_source(source_root / member, temporary)
     native = trimesh.load(mesh_path, force="mesh", process=False)
     native_size = np.asarray(native.extents)
-    if not target_shape_eligible(native_size) or native_size.min() > 0.075:
+    if not target_shape_eligible(native_size):
         raise ValueError(f"Native Extwin dimensions are outside admission: {native_size}")
     mesh_path, geometry = simplify_scan(mesh_path, temporary)
     asset = prepare_mesh_asset(

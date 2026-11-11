@@ -35,7 +35,7 @@ def plan_drop_retreat(state, command, orientation, ground, dt, *, limits, collis
     options = ({'physical_positions': intended} if low_target_feedback else {})
     reachable, _ = validate_pick_pose_path(
         *paths, state['root_states'][owners], state['arm_joint_positions'][owners], limits,
-        inherited_until_z=ground[owners] + .30, **options,
+        inherited_until_z=ground[owners] + .30, start_residual_fade_m=.05, **options,
     )
     width = int(paths[2].max())
     # Use the same open-jaw volume that the subsequent pregrasp planner needs.
@@ -59,7 +59,8 @@ def plan_drop_retreat(state, command, orientation, ground, dt, *, limits, collis
         geometry, state['ee_pos'][:, None], state.get('ee_orn', orientation)[:, None],
         maximum_distance_m=GRASP_CLEARANCE_M + .0001,
     )[:, 0]
-    valid &= ~holding | (measured_gap[owners] >= GRASP_CLEARANCE_M)
+    hold_safe = torch.isfinite(measured_gap[owners]) & (measured_gap[owners] >= 0)
+    valid = torch.where(holding, reachable & ~report["trajectory_capacity_exceeded"] & hold_safe, valid)
     valid = valid.reshape(count, choices)
     found = valid.any(-1)
     choice = valid.long().argmax(-1)

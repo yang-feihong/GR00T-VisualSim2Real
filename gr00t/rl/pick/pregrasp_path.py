@@ -55,17 +55,22 @@ def check_edges(
     original_start = (((p0 - state["ee_pos"]).norm(dim=-1) < 1e-6)
                       & ((q0 * state["ee_orn"]).sum(-1).abs() > 1 - 1e-6))
     valid = (steps <= 256) & path_clearance_with_escape(
-        gap, p, active, allow_escape=original_start
+        gap, p, active, allow_escape=original_start, orientations=q
     )
     if require_reachability:
         from gr00t.rl.auto_open.pose_planning import validate_pose_path
 
-        reachable, _ = validate_pose_path(
-            p, q, (steps + 1).clamp_max(257), state["root_states"],
-            state["arm_joint_positions"], limits,
-            start_residual_fade_m=original_start.to(p.dtype) * .05,
-        )
-        valid &= reachable
+        # A colliding connection cannot be used; do not spend inverse solves
+        # on its samples. This preserves the exact existing acceptance gates.
+        rows = torch.where(valid)[0]
+        if len(rows):
+            reachable, _ = validate_pose_path(
+                p[rows], q[rows], (steps[rows] + 1).clamp_max(257),
+                state["root_states"][rows], state["arm_joint_positions"][rows], limits,
+                start_residual_fade_m=original_start[rows].to(p.dtype) * .05,
+                deduplicate_requests=True,
+            )
+            valid[rows] &= reachable
     return valid
 
 
@@ -155,9 +160,30 @@ def plan_pregrasp_path(state, end, end_q, limits, collision, geometry, *, rotati
     owner = torch.arange(len(rows), device=p.device)[:, None].expand_as(sources).flatten()
     src, dst = sources.flatten(), destinations.flatten()
     allowed = torch.zeros_like(src, dtype=torch.bool)
+    if require_reachability:
+        # Reject impossible vertices once before densely checking connections.
+        # Vertex zero is the measured initial pose; inherited residual is handled
+        # only by check_edges' bounded initial-prefix rule.
+        from gr00t.rl.auto_open.pose_planning import solve_pose_grid, PLANNING_POSITION_TOLERANCE_M
+        inverse = solve_pose_grid(
+            p.double(), q.double(), local['root_states'].double(),
+            local['arm_joint_positions'].double(), limits.double(),
+            deduplicate_requests=True,
+        )
+        joints = inverse.arm_joint_positions
+        margin = torch.minimum(joints - limits[:, 0], limits[:, 1] - joints).amin(-1)
+        reachable = ((inverse.position_error.norm(dim=-1) <= PLANNING_POSITION_TOLERANCE_M)
+                     & (inverse.orientation_error.norm(dim=-1) <= 1e-4) & (margin >= 0))
+        inherited = ((p - local['ee_pos'][:, None]).norm(dim=-1) < 1e-6) & (
+            (q * local['ee_orn'][:, None]).sum(-1).abs() > 1 - 1e-6)
+        reachable |= inherited
+        needed = reachable[owner, src] & reachable[owner, dst]
+        query_edges = torch.where(needed)[0]
+    else:
+        query_edges = torch.arange(len(src), device=p.device)
     # Bound inverse/collision workspace without looping over environments.
-    for offset in range(0, len(src), 32):
-        sl = slice(offset, offset + 32)
+    for offset in range(0, len(query_edges), 32):
+        sl = query_edges[offset:offset + 32]
         batch = owner[sl]
         allowed[sl] = check_edges(
             {key: value[batch] for key, value in local.items()},

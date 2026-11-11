@@ -65,6 +65,7 @@ def test_episode_reset_does_not_command_a_stale_arm_or_gripper_pose(device, task
         _joint_position_target_buf=torch.zeros(3, 7, device=device),
         teleop_arm_joint_pos_targets=torch.zeros(3, 6, device=device),
         teleop_arm_joint_limited_targets=torch.zeros(3, 6, device=device),
+        arm_joint_safety_targets=torch.zeros(3, 6, device=device),
         teleop_cartesian_transition_targets=torch.zeros(3, 6, device=device),
         teleop_cartesian_transition_active=torch.tensor([False, True, False], device=device),
         teleop_arm_joint_control_mask=torch.zeros(3, dtype=torch.bool, device=device),
@@ -78,6 +79,7 @@ def test_episode_reset_does_not_command_a_stale_arm_or_gripper_pose(device, task
     for name in (
         "teleop_arm_joint_pos_targets",
         "teleop_arm_joint_limited_targets",
+        "arm_joint_safety_targets",
         "teleop_cartesian_transition_targets",
     ):
         torch.testing.assert_close(getattr(env, name)[rows], expected)

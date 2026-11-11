@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from gr00t.rl.pick.grasp_size import GRASP_WIDTH_MAX_M, GRASP_WIDTH_MIN_M
+from gr00t.rl.pick.grasp_size import has_two_graspable_dimensions
 
 OBJECTS = ("014_lemon", "015_peach", "018_plum", "012_strawberry")
 ASSET_ROOT = Path(__file__).resolve().parents[1] / "data/pick_assets"
@@ -87,11 +87,7 @@ def prepare_mesh_asset(name, directory, mesh_path, *, provenance, mass_kg=0.10, 
     mesh = trimesh.load(mesh_path, force="mesh", process=False)
     vertices = np.asarray(mesh.vertices, dtype=np.float64)
     dimensions = np.ptp(vertices, axis=0)
-    if not np.isfinite(vertices).all() or not (
-        GRASP_WIDTH_MIN_M <= dimensions.min() <= GRASP_WIDTH_MAX_M
-        and np.sort(dimensions)[1] <= 0.10
-        and dimensions.max() <= 0.22
-    ):
+    if not np.isfinite(vertices).all() or not has_two_graspable_dimensions(dimensions):
         raise ValueError(f"Scan is not a small graspable object: {name} {dimensions}")
     uv = getattr(mesh.visual, "uv", None)
     if texture_path is not None and uv is None:

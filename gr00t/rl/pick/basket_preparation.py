@@ -8,6 +8,7 @@ from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
 from gr00t.rl.auto_open.planning_geometry import _quat_rotate
 from gr00t.rl.auto_open.tensor_metadata import to_host
 from gr00t.rl.pick.asset_library import episode_asset_pool, materialize_variant, target_asset_eligible
+from gr00t.rl.pick.object_admission import POLICY_ID
 from gr00t.rl.pick.basket import BASKET_GRASP_CLEARANCE_M, BasketConfig, BasketGeometry
 from gr00t.rl.pick.basket_layout import sample_layouts
 from gr00t.rl.pick.distractors import target_semantics
@@ -32,11 +33,11 @@ def prepare_basket_batch(
     if not seeds:
         return {}
     if asset_name and not target_asset_eligible({"name": asset_name}):
-        raise ValueError(f"Pick asset is excluded as a target: {asset_name}")
+        raise ValueError(f"Pick asset is ineligible under dimension/4-pose/85% benchmark rules: {asset_name}")
     basket = BasketGeometry.from_robot_usd()
     assets = {
         seed: episode_asset_pool(
-            seed, names=[asset_name] if asset_name else None, placement_profile="basket"
+            seed, names=[asset_name] if asset_name else None
         )
         for seed in seeds
     }
@@ -67,7 +68,7 @@ def prepare_basket_batch(
                 diagnostics.update(
                     layout_seed=layout_seed,
                     combination_rejections=rejections[seed],
-                    asset_placement_profile="basket",
+                    asset_admission_policy=POLICY_ID,
                     eligible_asset_category_count=len({a["category"] for a in assets[seed]}),
                     required_gripper_clearance_m=BASKET_GRASP_CLEARANCE_M,
                 )

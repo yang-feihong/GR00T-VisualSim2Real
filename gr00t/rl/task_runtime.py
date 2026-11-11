@@ -230,36 +230,59 @@ class BatchedTaskLoop:
         capture_before=None,
         capture_after=None,
         report=None,
+        dagger_args=None,
+        dagger=None,
     ):
         """Execute the existing command/advance/event API for every task graph.
 
-        Scene callbacks only observe geometry, record data and report progress.
-        They cannot replace the stage command/transition/planning lifecycle.
+        Optional DAgger control owns the model prefix and freezes the expert
+        lifecycle until takeover. Capture and physics remain shared in both modes.
         """
-        for step, active in self.ticks(fsm.stage):
-            if prepare is not None:
-                prepare(state, active)
-            context = {} if geometry is None else geometry(state)
-            stage_before = fsm.stage.clone()
-            started = time.perf_counter()
-            fsm.command(state, buffers, **context)
-            timing["command_s"] += time.perf_counter() - started
-            timing["teleop_prepare_s"] += self.publish(buffers)
-            if capture_before is not None:
-                capture_before(step, active, state)
-            started = time.perf_counter()
-            result = self.step()
-            timing["policy_physics_s"] += time.perf_counter() - started
-            if capture_after is not None:
-                capture_after(step, active, result)
-            state = result["state"]
-            context = {} if geometry is None else geometry(state)
-            started = time.perf_counter()
-            events = fsm.advance(state, **context)
-            timing["advance_s"] += time.perf_counter() - started
-            if report is not None:
-                report(step, stage_before, events)
-            started = time.perf_counter()
-            planner.plan_events(fsm, state, events)
-            timing["planning_s"] += time.perf_counter() - started
-            yield step, state, events
+        if dagger is None and dagger_args is not None:
+            from gr00t.rl.data_collection.dagger import create_dagger
+
+            dagger = create_dagger(dagger_args, self.runner, self.identity.seeds)
+        try:
+            for step, active in self.ticks(fsm.stage):
+                model_control = dagger is not None and dagger.use_model(
+                    step, state, fsm, planner, buffers
+                )
+                if not model_control and prepare is not None:
+                    prepare(state, active)
+                context = {} if model_control or geometry is None else geometry(state)
+                stage_before = fsm.stage.clone()
+                started = time.perf_counter()
+                if model_control:
+                    dagger.command(step, state, fsm, buffers)
+                else:
+                    fsm.command(state, buffers, **context)
+                timing["command_s"] += time.perf_counter() - started
+                timing["teleop_prepare_s"] += self.publish(buffers)
+                if capture_before is not None:
+                    capture_before(step, active, state)
+                started = time.perf_counter()
+                result = self.step()
+                timing["policy_physics_s"] += time.perf_counter() - started
+                if capture_after is not None:
+                    capture_after(step, active, result)
+                state = result["state"]
+                if dagger is not None:
+                    dagger.record(step, active, "model" if model_control else "expert")
+                if model_control:
+                    dagger.after_step(step + 1, state)
+                    events = {}
+                else:
+                    context = {} if geometry is None else geometry(state)
+                    started = time.perf_counter()
+                    events = fsm.advance(state, **context)
+                    timing["advance_s"] += time.perf_counter() - started
+                if report is not None:
+                    report(step, stage_before, events)
+                if not model_control:
+                    started = time.perf_counter()
+                    planner.plan_events(fsm, state, events)
+                    timing["planning_s"] += time.perf_counter() - started
+                yield step, state, events
+        finally:
+            if dagger is not None:
+                dagger.close()

@@ -1,4 +1,4 @@
-"""Relax placement alignment with the shared tilt bank and pregrasp roadmap."""
+"""Bounded release-pose search; endpoint pruning precedes complete route checks."""
 
 import torch
 
@@ -6,131 +6,255 @@ from gr00t.rl.auto_open.motion_math import _quat_multiply
 from gr00t.rl.auto_open.planning_geometry import _quat_rotate
 from gr00t.rl.auto_open.pose_planning import PLANNING_POSITION_TOLERANCE_M, solve_pose_grid
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M
-from gr00t.rl.pick.grasp_rules import wrist_tilt_bank
 from gr00t.rl.pick.planning import retime_grasp_approach_batch
 from gr00t.rl.pick.pregrasp_path import plan_pregrasp_path
-from gr00t.rl.pick.transfer import CarriedCollision, CarriedScene, held_points, release_pose
 from gr00t.rl.pick.whole_body_reachability import validate_pick_pose_path
 
+HEIGHT_CANDIDATES = 3
+FALLBACK_ROUTE_LIMIT = 3
 
-def plan_tilted_release(runtime, coordinator, state, rows, orientation, destination, surface):
-    """Pool endpoint alternatives; fully validate at most four best routes.
 
-    The prescribed destination is unchanged. Small wrist tilts are legal for
-    placing and do not relax any inverse, collision or physical support test.
+def release_height_bank(minimum, current):
+    """The geometric/30cm floor is a lower bound, not a prescribed endpoint."""
+    upper = torch.maximum(minimum, current)
+    heights = torch.stack((minimum, (minimum + upper) / 2, upper), -1)
+    distinct = torch.ones_like(heights, dtype=torch.bool)
+    distinct[:, 1:] = heights[:, 1:] - heights[:, :-1] > 1e-5
+    return heights, distinct
+
+
+def fallback_wrist_bank(reference):
+    """Four uniform tilt directions at 5/10/15/20 degrees, no asset rules."""
+    angles = reference.new_tensor([5, 10, 15, 20]).repeat_interleave(4)
+    azimuth = torch.arange(4, device=reference.device).repeat(4) * (torch.pi / 2)
+    half = angles * (torch.pi / 360)
+    delta = torch.stack(
+        (half.cos(), half * 0, half.sin() * azimuth.cos(), half.sin() * azimuth.sin()), -1
+    )
+    return delta, angles
+
+
+def plan_release_search(
+    runtime, coordinator, state, rows, orientation, destination, surface, base_end, base_world
+):
+    """Three central heights first; only failed rows use 24 local alternatives.
+
+    At most six complete routes per request. Endpoint IK, held/open clearance,
+    and basket fit prune candidates before any roadmap work. No execution or
+    acceptance condition is changed here.
     """
+    from gr00t.rl.pick.transfer import CarriedCollision, CarriedScene, held_points, release_pose
+
     fsm, env = runtime.fsm, runtime.fsm.env
     model, limits = coordinator.controllers[0].collision, coordinator.controllers[0].limits
     count, capacity = len(rows), fsm.arm_path.capacity
-    delta, angles = wrist_tilt_bank(state["ee_pos"])
-    delta, angles = delta[1:], angles[1:]
-    choices = len(delta)
-    owners = rows.repeat_interleave(choices)
-    candidate_q = _quat_multiply(orientation[:, None], delta[None])
+    geometry = runtime.scene(coordinator, state)
     held = held_points(state, runtime.points)
     aperture = -state["dof_pos"][:, env.gripper_joint_ids[0]]
-    local = {key: state[key][owners] for key in ("root_states", "ee_pos", "ee_orn", "object_state")}
-    endpoints, world = release_pose(
-        local,
-        held[owners],
-        runtime.point_mask[owners],
-        destination.repeat_interleave(choices, 0),
-        surface.repeat_interleave(choices),
-        candidate_q.flatten(0, 1),
-        model,
-    )
-    endpoints = endpoints.reshape(count, choices, 3)
-    solution = solve_pose_grid(
-        endpoints.double(),
-        candidate_q.double(),
-        state["root_states"][rows].double(),
-        state["dof_pos"][rows][:, env.arm_joint_ids].double(),
-        limits.double(),
-    )
-    margin = torch.minimum(
-        solution.arm_joint_positions - limits[:, 0], limits[:, 1] - solution.arm_joint_positions
-    ).amin(-1)
-    feasible = (
-        (solution.position_error.norm(dim=-1) <= PLANNING_POSITION_TOLERANCE_M)
-        & (solution.orientation_error.norm(dim=-1) <= 1e-4)
-        & (margin >= 0)
-    )
-    geometry = runtime.scene(coordinator, state)
-    carried_scene = CarriedScene(
-        geometry.select(rows), held[rows], runtime.point_mask[rows], aperture[rows]
-    )
-    carried = CarriedCollision(model, held[rows], runtime.point_mask[rows], aperture[rows])
-    options = dict(query_mask=feasible, maximum_distance_m=GRASP_CLEARANCE_M + 0.0001)
-    closed_gap = carried.gripper_clearance(carried_scene, endpoints, candidate_q, **options)
-    open_gap = model.gripper_clearance(geometry.select(rows), endpoints, candidate_q, **options)
-    feasible &= (closed_gap >= GRASP_CLEARANCE_M) & (open_gap >= GRASP_CLEARANCE_M)
-    if runtime.to_basket:
-        inverse = state["root_states"][owners, 3:7].clone()
-        inverse[:, 1:] *= -1
-        corners = _quat_rotate(
-            inverse[:, None],
-            endpoints.flatten(0, 1)[:, None] + world - state["root_states"][owners, None, :3],
-        )
-        lo = corners[..., :2].masked_fill(~runtime.point_mask[owners, :, None], torch.inf).amin(1)
-        hi = corners[..., :2].masked_fill(~runtime.point_mask[owners, :, None], -torch.inf).amax(1)
-        fits = (
-            (lo >= runtime.basket.floor_lower[:2] + 0.006)
-            & (hi <= runtime.basket.floor_upper[:2] - 0.006)
-        ).all(-1)
-        feasible &= fits.reshape(count, choices)
-    cost = angles[None] + (0.035 - margin).clamp_min(0)
-    cost = cost.masked_fill(~feasible, torch.inf)
-    best = cost.argsort(dim=-1, stable=True)[:, :4]
-    parents = torch.where(feasible.any(-1))[0]
+    ground = fsm.command_compensation.ground_z
     p_out = state["ee_pos"][rows, None].expand(-1, capacity, -1).clone()
     q_out = state["ee_orn"][rows, None].expand(-1, capacity, -1).clone()
     lengths = torch.ones(count, device=fsm.device, dtype=torch.long)
     valid = torch.zeros(count, device=fsm.device, dtype=torch.bool)
-    selected_angle = angles.new_full((count,), -1)
-    if len(parents):
-        selected = parents.repeat_interleave(4) * choices + best[parents].flatten()
-        owner = rows[parents].repeat_interleave(4)
-        end, q = endpoints.flatten(0, 1)[selected], candidate_q.flatten(0, 1)[selected]
+    selected = torch.full_like(lengths, -1)
+    selected_tilt = base_end.new_full((count,), -1)
+    selected_end = base_end.clone()
+    endpoint_count = torch.zeros_like(lengths)
+    feasible_count = torch.zeros_like(lengths)
+    route_count = torch.zeros_like(lengths)
+    heights, distinct = release_height_bank(base_end[:, 2], state["ee_pos"][rows, 2])
+
+    def search(parents, endpoints, quaternions, world, query_mask, angles, ids, route_limit):
+        if not len(parents):
+            return
+        choices = endpoints.shape[1]
+        owners = rows[parents].repeat_interleave(choices)
+        solution = solve_pose_grid(
+            endpoints.double(),
+            quaternions.double(),
+            state["root_states"][rows[parents]].double(),
+            state["dof_pos"][rows[parents]][:, env.arm_joint_ids].double(),
+            limits.double(),
+            query_mask=query_mask,
+        )
+        endpoint_count[parents] += query_mask.sum(-1)
+        if solution is None:
+            return
+        margin = torch.minimum(
+            solution.arm_joint_positions - limits[:, 0], limits[:, 1] - solution.arm_joint_positions
+        ).amin(-1)
+        feasible = query_mask & (
+            solution.position_error.norm(dim=-1) <= PLANNING_POSITION_TOLERANCE_M
+        )
+        feasible &= (solution.orientation_error.norm(dim=-1) <= 1e-4) & (margin >= 0)
+        scene = CarriedScene(
+            geometry.select(rows[parents]),
+            held[rows[parents]],
+            runtime.point_mask[rows[parents]],
+            aperture[rows[parents]],
+        )
+        collision = CarriedCollision(
+            model, held[rows[parents]], runtime.point_mask[rows[parents]], aperture[rows[parents]]
+        )
+        options = dict(query_mask=feasible, maximum_distance_m=GRASP_CLEARANCE_M + 0.0001)
+        closed_gap = collision.gripper_clearance(scene, endpoints, quaternions, **options)
+        open_gap = model.gripper_clearance(
+            geometry.select(rows[parents]), endpoints, quaternions, **options
+        )
+        feasible &= (closed_gap >= GRASP_CLEARANCE_M) & (open_gap >= GRASP_CLEARANCE_M)
+        if runtime.to_basket:
+            inverse = state["root_states"][owners, 3:7].clone()
+            inverse[:, 1:] *= -1
+            corners = _quat_rotate(
+                inverse[:, None],
+                endpoints.flatten(0, 1)[:, None] + world - state["root_states"][owners, None, :3],
+            )
+            mask = runtime.point_mask[owners, :, None]
+            lo = corners[..., :2].masked_fill(~mask, torch.inf).amin(1)
+            hi = corners[..., :2].masked_fill(~mask, -torch.inf).amax(1)
+            feasible &= (
+                (
+                    (lo >= runtime.basket.floor_lower[:2] + 0.006)
+                    & (hi <= runtime.basket.floor_upper[:2] - 0.006)
+                )
+                .all(-1)
+                .reshape_as(feasible)
+            )
+        feasible_count[parents] += feasible.sum(-1)
+        # Prefer low drops and little wrist travel; deterministic ties retain bank order.
+        travel = (
+            (
+                solution.arm_joint_positions
+                - state["dof_pos"][rows[parents]][:, env.arm_joint_ids][:, None]
+            )
+            .square()
+            .sum(-1)
+        )
+        cost = endpoints[..., 2] - base_end[parents, None, 2] + 0.02 * travel + angles[None] / 180
+        cost = cost.masked_fill(~feasible, torch.inf)
+        ranking = cost.argsort(dim=-1, stable=True)
+        for attempt in range(min(route_limit, choices)):
+            pending = torch.where(~valid[parents])[0]
+            choice = ranking[pending, attempt]
+            keep = feasible[pending, choice]
+            pending, choice = pending[keep], choice[keep]
+            if not len(pending):
+                continue
+            owner = rows[parents[pending]]
+            end, q = endpoints[pending, choice], quaternions[pending, choice]
+            local = {
+                key: state[key][owner]
+                for key in ("root_states", "ee_pos", "ee_orn", "object_state")
+            }
+            local["arm_joint_positions"] = state["dof_pos"][owner][:, env.arm_joint_ids]
+            carried_scene = CarriedScene(
+                geometry.select(owner), held[owner], runtime.point_mask[owner], aperture[owner]
+            )
+            carried = CarriedCollision(
+                model, held[owner], runtime.point_mask[owner], aperture[owner]
+            )
+            nodes, node_q, _, connected, _ = plan_pregrasp_path(
+                local,
+                end,
+                q,
+                limits,
+                carried,
+                carried_scene,
+                require_reachability=True,
+            )
+            path, timed = retime_grasp_approach_batch(
+                nodes, node_q, end, float(env.dt), capacity=capacity
+            )
+            reachable, _ = validate_pick_pose_path(
+                *path,
+                local["root_states"],
+                local["arm_joint_positions"],
+                limits,
+                feedback_ground_z=ground[owner],
+                descent_target_z=end[:, 2],
+                start_residual_fade_m=0.05,
+            )
+            route_count[parents[pending]] += 1
+            okay = connected & timed & reachable
+            accepted = parents[pending[okay]]
+            p_out[accepted], q_out[accepted], lengths[accepted] = (v[okay] for v in path)
+            valid[accepted] = True
+            selected[accepted] = ids[choice[okay]]
+            selected_tilt[accepted] = angles[choice[okay]]
+            selected_end[accepted] = end[okay]
+
+    ends = base_end[:, None].expand(-1, HEIGHT_CANDIDATES, -1).clone()
+    ends[..., 2] = heights
+    q = orientation[rows, None].expand(-1, HEIGHT_CANDIDATES, -1)
+    world = base_world[:, None].expand(-1, HEIGHT_CANDIDATES, -1, -1).flatten(0, 1)
+    search(
+        torch.arange(count, device=fsm.device),
+        ends,
+        q,
+        world,
+        distinct,
+        base_end.new_zeros(HEIGHT_CANDIDATES),
+        torch.arange(HEIGHT_CANDIDATES, device=fsm.device),
+        HEIGHT_CANDIDATES,
+    )
+    pending = torch.where(~valid)[0]
+    if len(pending):
+        delta, tilt = fallback_wrist_bank(base_end)
+        offsets = base_end.new_tensor(
+            [
+                [-0.03, 0],
+                [0.03, 0],
+                [0, -0.03],
+                [0, 0.03],
+                [-0.03, -0.03],
+                [-0.03, 0.03],
+                [0.03, -0.03],
+                [0.03, 0.03],
+            ]
+        )
+        choices = len(offsets) + len(delta)
+        owner = rows[pending].repeat_interleave(choices)
+        q0 = orientation[rows[pending]]
+        wrist = torch.cat(
+            (q0[:, None].expand(-1, len(offsets), -1), _quat_multiply(q0[:, None], delta[None])), 1
+        )
         local = {
             key: state[key][owner] for key in ("root_states", "ee_pos", "ee_orn", "object_state")
         }
-        local["arm_joint_positions"] = state["dof_pos"][owner][:, env.arm_joint_ids]
-        scene = CarriedScene(
-            geometry.select(owner), held[owner], runtime.point_mask[owner], aperture[owner]
-        )
-        collision = CarriedCollision(model, held[owner], runtime.point_mask[owner], aperture[owner])
-        nodes, node_q, _, connected, _ = plan_pregrasp_path(
+        end, world = release_pose(
             local,
+            held[owner],
+            runtime.point_mask[owner],
+            destination[owner],
+            surface[owner],
+            wrist.flatten(0, 1),
+            model,
+            ground_z=ground[owner],
+        )
+        end = end.reshape(len(pending), choices, 3)
+        end[:, : len(offsets), :2] += offsets
+        end[..., 2] = torch.maximum(end[..., 2], heights[pending, -1:])
+        search(
+            pending,
             end,
-            q,
-            limits,
-            collision,
-            scene,
-            require_reachability=True,
+            wrist,
+            world,
+            torch.ones_like(end[..., 0], dtype=torch.bool),
+            torch.cat((tilt.new_zeros(len(offsets)), tilt)),
+            torch.arange(HEIGHT_CANDIDATES, HEIGHT_CANDIDATES + choices, device=fsm.device),
+            FALLBACK_ROUTE_LIMIT,
         )
-        path, timed = retime_grasp_approach_batch(
-            nodes, node_q, end, float(env.dt), capacity=capacity
-        )
-        reachable, _ = validate_pick_pose_path(
-            *path,
-            local["root_states"],
-            local["arm_joint_positions"],
-            limits,
-            start_residual_fade_m=0.05,
-        )
-        passed = (connected & timed & reachable & feasible.flatten()[selected]).reshape(-1, 4)
-        found = passed.any(-1)
-        first = passed.long().argmax(-1)
-        chosen = torch.arange(len(parents), device=fsm.device)[found] * 4 + first[found]
-        accepted = parents[found]
-        p_out[accepted], q_out[accepted], lengths[accepted] = (v[chosen] for v in path)
-        valid[accepted] = True
-        selected_angle[accepted] = angles[best[parents[found], first[found]]]
     return (
         (p_out, q_out, lengths),
         valid,
         {
-            "placement_tilt_deg": selected_angle,
-            "tilt_endpoint_feasible_count": feasible.sum(-1),
+            "selected_release_candidate": selected,
+            "placement_tilt_deg": selected_tilt,
+            "release_position_world_m": selected_end,
+            "release_height_above_ground_m": selected_end[:, 2] - ground[rows],
+            "release_height_raise_m": selected_end[:, 2] - base_end[:, 2],
+            "release_endpoint_candidates": endpoint_count,
+            "release_feasible_endpoint_count": feasible_count,
+            "release_path_attempts": route_count,
         },
     )

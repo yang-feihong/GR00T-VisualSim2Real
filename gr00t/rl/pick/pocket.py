@@ -163,10 +163,12 @@ def gripper_pocket_geometry(device="cpu", dtype=torch.float32):
     opened = moving @ rotation.T
     fixed_tip = fixed[fixed[:, 0] >= torch.quantile(fixed[:, 0], 0.95), 0].mean()
     moving_tip = opened[opened[:, 0] >= torch.quantile(opened[:, 0], 0.95), 0].mean()
-    # AutoOpen seats the captured target 10 mm past the proximal jaw envelope.
+    # Legacy placement seed only; back_x is NOT an object/root clearance.
     back = torch.maximum(fixed[:, 0].min(), opened[:, 0].min()) - 0.010
     return {
-        "back_x": back,
+        "back_x": back,  # Deprecated compatibility value; no clearance constraint.
+        "audit_seed_x": back,
+        "finger_contact_min_x": fixed[:, 0].min(),
         "front_x": fixed[:, 0].max(),
         "open_tip_midpoint_x": (fixed_tip + moving_tip) / 2,
         "half_width": torch.minimum(fixed[:, 1].abs().max(), moving[:, 1].abs().max()),

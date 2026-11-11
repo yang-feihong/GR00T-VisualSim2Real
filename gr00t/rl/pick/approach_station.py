@@ -15,8 +15,8 @@ def approach_station(
     direction = delta / distance[:, None]
     heading = torch.atan2(direction[:, 1], direction[:, 0])
     blend = ((support_height - 0.20) / 0.20).clamp(0, 1)
-    minimum = 0.20 + 0.10 * blend
-    maximum = 0.30 + 0.10 * blend
+    minimum = 0.20 + 0.20 * blend
+    maximum = 0.30 + 0.20 * blend
     random = episode_uniform(seeds, 0x41505053, 1, lanes=2)[:, 0]
     gap = minimum + random[:, 0] * (maximum - minimum)
     yaw_offset = (random[:, 1] * 2 - 1) * (torch.pi / 12)
@@ -28,11 +28,6 @@ def approach_station(
         - base_points[None, :, 1] * yaw_offset[:, None].sin()
     ).amax(-1)
     standoff = front + gap
-    if not allow_retreat:
-        torch._assert_async(
-            (standoff <= distance).all(),
-            "Approach endpoint must lie between initial base and object",
-        )
     xy = object_xy - standoff[:, None] * direction
     yaw = torch.atan2(yaw.sin(), yaw.cos())
     pose = torch.cat((xy, yaw[:, None]), -1)

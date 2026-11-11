@@ -178,6 +178,7 @@ def _route_graph(start, end, offsets, rectangles, *, max_nodes=16, query_chunk=1
         (points >= low[:, None]) & (points <= high[:, None])
     ).all(-1)
     available &= torch.cat((torch.ones_like(available[:, :2]), *masks), 1)
+    available[:, 0] = torch.isfinite(start).all(-1)
     population = available[:, 2:].sum(1) + 2
     route = end[:, None].expand(-1, max_nodes, -1).clone()
     route[:, 0] = start
@@ -205,6 +206,8 @@ def _route_graph(start, end, offsets, rectangles, *, max_nodes=16, query_chunk=1
 
 def _solve_visibility(points, available, obstacles, max_nodes, query_chunk):
     batch, count, _ = points.shape
+    available = available.clone()
+    available[:, 0] = torch.isfinite(points[:, 0]).all(-1)
     obstacles = _pack_obstacles(obstacles)
     if points.is_cuda:
         # Fused slab kernels store one boolean per obstacle, not every plane.
@@ -235,7 +238,7 @@ def _solve_visibility(points, available, obstacles, max_nodes, query_chunk):
         better = alternative < distance
         previous = torch.where(better, chosen[:, None], previous)
         distance = torch.minimum(distance, alternative)
-    reachable = available[:, 0] & available[:, 1] & torch.isfinite(distance[:, 1])
+    reachable = available[:, 1] & torch.isfinite(distance[:, 1])
     node = torch.ones(batch, dtype=torch.long, device=points.device)
     reverse = torch.zeros((batch, max_nodes), dtype=torch.long, device=points.device)
     length = torch.zeros(batch, dtype=torch.long, device=points.device)
@@ -262,7 +265,7 @@ def _route_polygons(
     ]
     obstacles = _pack_obstacles(obstacles)
     endpoint_free = _free(torch.stack((start, end), 1), obstacles)
-    endpoints_safe = endpoint_free.all(1)
+    endpoints_safe = endpoint_free[:, 1]
     direct = _visible(start[:, None], end[:, None], obstacles).squeeze(1)
     if diagnostics is not None:
         diagnostics.update(
@@ -936,6 +939,9 @@ class PullEntryGPU:
         owner, sample = torch.where(
             torch.arange(positions.shape[1], device=positions.device)[None] < lengths[:, None]
         )
+        from gr00t.rl.auto_open.path_acceptance import prefix_weight
+
+        wall_buffer = .002 * (1 - prefix_weight(positions, quats))
         bad = torch.zeros(positions.shape[0], dtype=torch.int32, device=positions.device)
         sample_chunk = min(4096, max(1, 1_000_000 // max(x.edges.shape[0] for x in self.parts)))
         for begin in range(0, len(owner), sample_chunk):
@@ -970,12 +976,12 @@ class PullEntryGPU:
                     (
                         wall,
                         torch.stack((neg, neg), -1),
-                        torch.stack((front[ids] + 0.002, zero), -1),
+                        torch.stack((front[ids] + wall_buffer[ids, times], zero), -1),
                     ),
                     (
                         wall,
                         torch.stack((neg, edge[ids]), -1),
-                        torch.stack((front[ids] + 0.002, pos), -1),
+                        torch.stack((front[ids] + wall_buffer[ids, times], pos), -1),
                     ),
                 ):
                     first, last, boundary = _silhouette(points, topology)

@@ -80,6 +80,7 @@ def standard_simulation_provenance(args, runner, base_seed):
         "scene_id": "door_open_b2z1_autoopen",
         "robot_asset": hashed(args.robot_usd_path),
         "arm_appearance": getattr(args, "arm_appearances", {}).get(int(base_seed)),
+        "basket_appearance": getattr(args, "basket_appearances", {}).get(int(base_seed)),
         "door_asset": {
             "kind": "procedural_usd_stage",
             "generator_source": hashed(door_source),
