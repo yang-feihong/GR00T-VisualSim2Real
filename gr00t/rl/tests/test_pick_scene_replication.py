@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from gr00t.rl.pick import scene_replication
+from gr00t.rl.simulator.isaacsim import scene_replication
 
 
 def test_only_identical_static_rooms_are_replicated(monkeypatch):

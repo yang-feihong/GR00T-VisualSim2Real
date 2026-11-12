@@ -7,7 +7,7 @@ import pytest
 from gr00t.rl.auto_open.panel_arrival import panel_arrival_path
 from gr00t.rl.auto_open.tensor_stage_planning import _quat_rotate
 from gr00t.rl.auto_open.first_pull_wall import retime_first_pull_paths
-from gr00t.rl.auto_open.motion_targets import PaddedPathBank
+from gr00t.rl.robot_control.motion_targets import PaddedPathBank
 from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
 
 

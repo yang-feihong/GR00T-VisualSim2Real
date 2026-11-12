@@ -121,14 +121,11 @@ def run_shared_rank(args):
     from legged_gym.scripts.rgb_camera_debug import SimRgbCameraManager
     from legged_gym.utils.run_metadata import checkpoint_model_path
 
-    from gr00t.rl.auto_open.execution import TensorCommandBuffers
-    from gr00t.rl.auto_open.runtime import _write_stage_progress
-    from gr00t.rl.auto_open.tensor_metadata import to_host
-    from gr00t.rl.data_collection.auto_open_standard import (
-        camera_streams_for_mode,
-        transform_collection_images,
-    )
-    from gr00t.rl.data_collection.auto_open_writer import StreamingVideoEncoder
+    from gr00t.rl.robot_control.execution import TensorCommandBuffers
+    from gr00t.rl.data_collection.progress import _write_stage_progress
+    from gr00t.rl.robot_control.tensor_metadata import to_host
+    from gr00t.rl.data_collection.schema import camera_streams_for_mode, transform_collection_images
+    from gr00t.rl.data_collection.recording import StreamingVideoEncoder
     from gr00t.rl.pick.collection import (
         InitializationDebugRecorder,
         PickEpisodeCollector,
@@ -209,6 +206,7 @@ def run_shared_rank(args):
                     Path(episode["geometry_cache_root"]),
                     return_labels=True,
                     return_support_ids=True,
+                    scene_provider=episode.get("scene_provider", "vlnverse"),
                 )
                 cached[path] = static_scene_geometry(
                     points,

@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 def main():
-    from gr00t.rl.auto_open.cli import _parser
+    from gr00t.rl.apps.manipulation_cli import _parser
     from legged_gym.utils.isaaclab_app import launch_app
     parser=_parser()
     parser.add_argument('--native_binding',default='datasets/auto_open/vlnverse/native_articulation/prototype_binding.json')

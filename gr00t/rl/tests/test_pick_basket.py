@@ -111,7 +111,7 @@ def test_basket_with_only_excluded_target_reports_no_layout(basket):
 def test_admission_resamples_only_payload_layout_and_preserves_object_identity(basket):
     import copy
 
-    from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
     from gr00t.rl.pick.basket_initialization import resample_basket_payloads
 
     layout, selected, diagnostics = one_layout(assets(), basket, 1701, count=2)
@@ -188,7 +188,7 @@ def test_prepare_basket_episode_in_vlnverse_is_stationary_and_semantic(basket, t
     root = basket.boxes.new_tensor([*episode["base_xy"], 0.55, 1, 0, 0, 0])
     yaw = root.new_tensor(episode["base_yaw"])
     root[3], root[6] = (yaw / 2).cos(), (yaw / 2).sin()
-    from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
     for item in items:
         expected = (
@@ -199,7 +199,7 @@ def test_prepare_basket_episode_in_vlnverse_is_stationary_and_semantic(basket, t
 
 
 def test_basket_command_publishes_zero_base_and_shared_ee_path(monkeypatch):
-    from gr00t.rl.auto_open.execution import TensorCommandBuffers
+    from gr00t.rl.robot_control.execution import TensorCommandBuffers
     from gr00t.rl.tests.test_pick_workflow import fake_controller, tensor_task
 
     config, state = fake_controller(monkeypatch)
@@ -240,8 +240,8 @@ def test_basket_payload_reaction_is_not_misclassified_as_environment_contact():
 
 
 def test_supported_pinch_alignment_is_frame_invariant_and_symmetric_between_jaws():
-    from gr00t.rl.auto_open.motion_math import _euler_xyz_quat
-    from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+    from gr00t.rl.robot_control.motion_math import _euler_xyz_quat
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
     from gr00t.rl.pick.grasp_quality import supported_pinch_alignment
 
     fixed = torch.zeros(1, 4, 3)

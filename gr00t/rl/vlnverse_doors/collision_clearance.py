@@ -1,5 +1,4 @@
 """Offline collision-only floor/ceiling clearance; never change visible CAD."""
-import hashlib
 import json
 from pathlib import Path
 
@@ -62,7 +61,7 @@ def _collision_clone(stage, source, destination, minimum_z):
                 visible_geometry_sha256=before)
 
 
-def _overlay(source, destination):
+def _overlay(source):
     from pxr import Sdf, Usd
     layer = Sdf.Layer.CreateAnonymous('collision_clearance.usda')
     layer.subLayerPaths = [str(Path(source).resolve())]
@@ -75,10 +74,10 @@ def _overlay(source, destination):
 
 def derive_candidate(candidate, destination, floor_top_m, *, max_intrusion_m=FLOOR_MAX_INTRUSION_M):
     """Raise the lower collision boundary within the caller's authorized limit."""
-    from pxr import Usd, UsdGeom, UsdPhysics
+    from pxr import UsdGeom, UsdPhysics
     source = Path(candidate['generated_usd'])
     destination = Path(destination)
-    layer, stage = _overlay(source, destination)
+    layer, stage = _overlay(source)
     cache = UsdGeom.XformCache()
     active = []
     for row in candidate['assembly']['copied_geometry']:
@@ -100,7 +99,7 @@ def derive_candidate(candidate, destination, floor_top_m, *, max_intrusion_m=FLO
         return dict(status='already_above_floor', intrusion_m=intrusion)
     edits = []
     added_rows = []
-    for row, prim, points in active:
+    for row, prim, _ in active:
         target = str(prim.GetPath()) + '_clearance_collision'
         edit = _collision_clone(stage, prim, target, floor_top_m + CLEARANCE_M)
         if edit:
@@ -125,7 +124,7 @@ def derive_candidate(candidate, destination, floor_top_m, *, max_intrusion_m=FLO
 def derive_ceiling_scene(source, destination, ceiling_paths, door_top_m):
     """Lift lower ceiling collision vertices; retain original visible meshes."""
     from pxr import Usd, UsdGeom, UsdPhysics
-    layer, stage = _overlay(source, destination)
+    layer, stage = _overlay(source)
     edits = []
     for path in sorted(set(ceiling_paths)):
         root = stage.GetPrimAtPath(path)

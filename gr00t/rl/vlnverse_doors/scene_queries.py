@@ -1,5 +1,4 @@
 """GPU static-room clearance queries; per-environment source grids stay on device."""
-import math
 import numpy as np
 import torch
 from scipy.ndimage import distance_transform_edt
@@ -120,4 +119,3 @@ class RoomClearance:
                 groups[key][1].append(row)
             self._geometry_groups=list(groups.values())
         return self._geometry_groups
-

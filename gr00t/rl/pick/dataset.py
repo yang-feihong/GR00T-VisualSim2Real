@@ -13,25 +13,8 @@ from gr00t.rl.data_collection.ee_commands import (
     ACTION_SEMANTICS_VERSION, LEGACY_ACTION_SEMANTICS_VERSION, action_semantics_metadata, action_audit_reasons,
 )
 
-from gr00t.rl.data_collection.auto_open_standard import (
-    ACTION_NAMES,
-    CONTROL_HZ,
-    DEFAULT_EE_RECORDING_MODE,
-    OBSERVATION_STATE_NAMES,
-    SCHEMA_VERSION,
-    camera_streams_for_mode,
-    ee_recording_metadata,
-    read_ee_recording_mode,
-)
-from gr00t.rl.data_collection.auto_open_writer import (
-    _feature_stats,
-    _fixed_list_array,
-    _json_dump,
-    _jsonl_write,
-    _verify_video,
-    _write_raw_contacts,
-    _write_training_parquet,
-)
+from gr00t.rl.data_collection.schema import ACTION_NAMES, CONTROL_HZ, DEFAULT_EE_RECORDING_MODE, OBSERVATION_STATE_NAMES, SCHEMA_VERSION, camera_streams_for_mode, ee_recording_metadata, read_ee_recording_mode
+from gr00t.rl.data_collection.recording import _feature_stats, _fixed_list_array, _json_dump, _jsonl_write, _verify_video, _write_raw_contacts, _write_training_parquet
 from gr00t.rl.pick.lift import LIFT_ACCEPTANCE_MIN_M, LIFT_HEIGHT_ACCEPTANCE_MIN_M
 
 

@@ -26,7 +26,7 @@ def _planner(contacts):
     fsm.mask = lambda stage: fsm.stage == stage
     root = torch.zeros(count, 13)
     fsm.device = root.device
-    from gr00t.rl.auto_open.base_trajectory import BasePoseTrajectory
+    from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
     fsm.panel_station_trajectory = BasePoseTrajectory(count, fsm.device)
     fsm.panel_station_prefix_steps = torch.zeros(count, dtype=torch.int32)
     fsm.base_arrival_inner_distance = torch.full((count,), .02)
@@ -142,7 +142,7 @@ def test_frame_limit_also_caps_the_five_centimeter_forward_lead():
 
 
 def test_first_panel_station_is_one_path_with_only_final_acceptance():
-    from gr00t.rl.auto_open.base_trajectory import BasePoseTrajectory
+    from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
 
     fsm, state = _planner([[.8, .2, .7]])
     fsm.Stage = SimpleNamespace(MOVE_TO_PANEL_STATION=1, MOVE_TO_PANEL_STANDOFF=2)

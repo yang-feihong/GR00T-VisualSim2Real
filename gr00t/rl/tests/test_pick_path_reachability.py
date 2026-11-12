@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from gr00t.rl.auto_open import pose_planning
-from gr00t.rl.auto_open.motion_targets import PaddedPathBank
+from gr00t.rl.robot_control import pose_planning
+from gr00t.rl.robot_control.motion_targets import PaddedPathBank
 from gr00t.rl.pick.stages import PickStage
 from gr00t.rl.pick.tensor_planning import TensorPickPlanningCoordinator
 from gr00t.rl.tests.test_pick_batched_grasp_inverse import fake_inverse
@@ -65,8 +65,7 @@ def test_invalid_lengths_nonfinite_and_outside_limits_reject(monkeypatch, device
     assert diag["first_unreachable_sample"][0] == 0
 
 
-@pytest.mark.parametrize("label", ["approach_gaze", "pregrasp", "open_hold", "axial_alignment",
-                                    "axial_extension", "lift", "drop_recovery", "retry_approach_gaze"])
+@pytest.mark.parametrize("label", ["approach_gaze", "pregrasp", "lift", "drop_recovery", "retry_approach_gaze"])
 def test_failed_path_never_replaces_installed_commands(monkeypatch, label):
     p, q, lengths, roots, joints, limits = inputs("cpu")
 
@@ -104,30 +103,6 @@ def test_failed_path_never_replaces_installed_commands(monkeypatch, label):
     torch.testing.assert_close(p, before)  # Do not snap a continuous command to achieved FK.
 
 
-@pytest.mark.parametrize("device", DEVICES)
-def test_pregrasp_search_moves_unreachable_nominal_before_route_planning(monkeypatch, device):
-    from gr00t.rl.pick.reachable_pregrasp import reachable_pregrasp_position
-
-    p = torch.tensor([[.5, 0, .3]], device=device)
-    q = p.new_tensor([[1, 0, 0, 0]])
-    root = p.new_zeros(1, 13)
-    root[:, 3] = 1
-    limits = p.new_tensor([[-3, 3]] * 6)
-
-    def solve(p, q, **kw):
-        r = fake_inverse(p, q, **kw)
-        r.position_error[:, 2] = torch.where(p[:, 2] < .329, .015, 0.)
-        return r
-
-    monkeypatch.setattr(pose_planning, "solve_pose_targets", solve)
-    collision = SimpleNamespace(gripper_clearance=lambda scene,p,q,**kw:p.new_ones(p.shape[:-1]))
-    target, diag = reachable_pregrasp_position(
-        dict(root_states=root, arm_joint_positions=p.new_zeros(1, 6)), p, q,
-        limits, collision, None,
-    )
-    torch.testing.assert_close(target, p + p.new_tensor([0, 0, .03]))
-    assert diag["pregrasp_position_search_found"].all()
-    assert not diag["pregrasp_candidate_reachable"][0, 0]
 
 
 def test_low_lift_preserves_inherited_offset_but_rejects_growing_error(monkeypatch):
@@ -175,9 +150,9 @@ def test_low_insertion_feedback_defers_static_residual_without_waiving_high_poin
     assert not pose_planning.validate_pose_path(p, q, lengths, roots, joints, limits)[0].any()
 
 
-@pytest.mark.parametrize("label", ["axial_alignment", "axial_extension", "pregrasp"])
+@pytest.mark.parametrize("label", ["axial_extension", "pregrasp"])
 @pytest.mark.parametrize("basket", [False, True])
-def test_feedback_policy_reaches_publication_only_for_external_insertion(monkeypatch, label, basket):
+def test_insertion_publication_does_not_apply_alignment_reachability_rejection(monkeypatch, label, basket):
     p, q, lengths, roots, joints, limits = inputs("cpu")
     p[..., 2] = .1
 
@@ -201,7 +176,7 @@ def test_feedback_policy_reaches_publication_only_for_external_insertion(monkeyp
         fsm, {"root_states": roots[:, 0], "dof_pos": joints}, torch.arange(3), p, q,
         lengths, label=label,
     )
-    assert valid.tolist() == [not basket and label != "pregrasp"] * 3
+    assert valid.tolist() == [label == "axial_extension"] * 3
 
 
 def test_feedback_does_not_admit_nonfinite_inverse_or_joint_limit_violation(monkeypatch):
@@ -243,7 +218,6 @@ def test_descent_inherits_measured_start_residual_without_growing_it(monkeypatch
 
 @pytest.mark.parametrize("device", DEVICES)
 def test_four_mm_position_standard_applies_to_candidates_paths_and_pregrasp(monkeypatch, device):
-    from gr00t.rl.pick.reachable_pregrasp import reachable_pregrasp_position
 
     p, q, lengths, roots, joints, limits = inputs(device)
     errors = p.new_tensor([.0016, .0039, .0041])
@@ -262,18 +236,3 @@ def test_four_mm_position_standard_applies_to_candidates_paths_and_pregrasp(monk
     valid, diag = pose_planning.validate_pose_path(p, q, lengths, roots, joints, limits)
     assert valid.tolist() == [True, True, False]
     assert diag["static_reachable"].tolist() == [True, True, False]
-
-    def staging_solve(p, q, **kw):
-        r = fake_inverse(p, q, **kw)
-        r.position_error[:, 0] = .0039
-        return r
-
-    monkeypatch.setattr(pose_planning, "solve_pose_targets", staging_solve)
-    collision = SimpleNamespace(gripper_clearance=lambda scene,p,q,**kw:p.new_ones(p.shape[:-1]))
-    nominal = p.new_tensor([[.5, 0, .4]])
-    target, diag = reachable_pregrasp_position(
-        dict(root_states=roots[:1, 0], arm_joint_positions=joints[:1]),
-        nominal, q[:1, 0], limits, collision, None,
-    )
-    assert diag["pregrasp_position_search_found"].all()
-    torch.testing.assert_close(target, nominal)

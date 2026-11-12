@@ -274,7 +274,7 @@ def test_reset_prediction_moves_only_robot_owned_geometry(to_basket):
 def test_reset_retreat_is_optional_shortest_safe_and_checked_in_one_batch(monkeypatch):
     from types import SimpleNamespace
 
-    from gr00t.rl.auto_open.base_trajectory import BasePoseTrajectory
+    from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
     from gr00t.rl.pick import placement_exit
 
     roots = torch.zeros(3, 13)
@@ -320,7 +320,7 @@ def test_reset_retreat_is_optional_shortest_safe_and_checked_in_one_batch(monkey
 def test_clear_for_reset_commands_base_trajectory_and_holds_arm_in_joint_mode(monkeypatch):
     from types import SimpleNamespace
 
-    from gr00t.rl.auto_open.execution import TensorCommandBuffers
+    from gr00t.rl.robot_control.execution import TensorCommandBuffers
     from gr00t.rl.pick.tensor_fsm import TensorPickFSM
     from gr00t.rl.tests.test_pick_tensor_fsm import batch
 
@@ -396,7 +396,7 @@ def test_floor_support_identity_does_not_alias_furniture_or_missing_hits():
 
 
 def test_carry_and_place_loss_use_one_shared_retry_budget(monkeypatch):
-    from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
     from gr00t.rl.pick.tensor_fsm import TensorPickFSM
     from gr00t.rl.tests.test_pick_tensor_fsm import batch
 
@@ -423,7 +423,7 @@ def test_carry_and_place_loss_use_one_shared_retry_budget(monkeypatch):
 
 
 def test_reset_arrival_restarts_after_braking_drift_outside_25mm():
-    from gr00t.rl.auto_open.control import update_base_target_arrival
+    from gr00t.rl.robot_control.arrival import update_base_target_arrival
     from gr00t.rl.pick.task_config import RESET_ARRIVAL
 
     assert RESET_ARRIVAL.inner_distance_m == .015

@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 import torch
 
-from gr00t.rl.auto_open.motion_math import _euler_xyz_quat, _quat_multiply
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.motion_math import _euler_xyz_quat, _quat_multiply
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.asset_grasp_sampling import asset_orientation_bank
 from gr00t.rl.pick.grasp_quality import convex_grasp_quality
 from gr00t.rl.pick.pocket import BASKET_MINIMUM_CENTER_DEPTH_M

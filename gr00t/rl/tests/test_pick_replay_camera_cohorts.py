@@ -2,7 +2,7 @@ from collections import defaultdict
 
 import pytest
 
-from gr00t.rl.pick.replay import render_frame_batches
+from gr00t.rl.data_collection.replay import render_frame_batches
 
 
 @pytest.mark.parametrize("pool_size", [1, 2, 3, 8])

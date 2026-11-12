@@ -4,7 +4,7 @@ import math
 
 import torch
 
-from gr00t.rl.auto_open.tensor_metadata import to_host
+from gr00t.rl.robot_control.tensor_metadata import to_host
 from gr00t.rl.pick.asset_library import target_asset_eligible
 
 
@@ -35,7 +35,7 @@ def sample_layouts(
             raise ValueError("Each requested basket target must occur once in its asset row")
     # A partner's object count must not change this seed's random stream stride.
     width = config.max_objects
-    from gr00t.rl.auto_open.tensor_random import episode_uniform
+    from gr00t.rl.robot_control.tensor_random import episode_uniform
 
     for assets, count in zip(asset_rows, counts, strict=True):
         maximum = min(config.max_objects, len(assets))

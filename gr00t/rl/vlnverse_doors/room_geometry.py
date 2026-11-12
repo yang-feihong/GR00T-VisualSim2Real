@@ -58,30 +58,14 @@ def boxes_clear(mesh: wp.uint64, centers: wp.array(dtype=wp.vec3),
             break
 
 
-def clone_preserving_asset_specs(stage,paths,clone):
-    """Preserve physics schemas, references and values across env0 cloning."""
-    from pxr import Sdf
-    layer=stage.GetRootLayer()
-    saved=Sdf.Layer.CreateAnonymous('native_room_assets.usda')
-    for path in paths:
-        Sdf.CreatePrimInLayer(saved,Sdf.Path(path).GetParentPath())
-        if not Sdf.CopySpec(layer,path,saved,path):
-            raise RuntimeError('Could not preserve native room asset: '+path)
-    result=clone()
-    for path in paths:
-        if not Sdf.CopySpec(saved,path,layer,path):
-            raise RuntimeError('Could not restore native room asset: '+path)
-    return result
-
-
 def room_triangles(record):
     """Cache only enabled static colliders, using original scene coordinates."""
     from pxr import Usd, UsdGeom, UsdPhysics
     from gr00t.rl.vlnverse_doors.catalog import mesh_triangles
-    from gr00t.rl.vlnverse_doors.scene_assets import door_scene_path
-    from gr00t.rl.data_collection.auto_open_writer import _is_walkable_ground_path
+    from gr00t.rl.simulator.isaacsim.scene_assets import resolved_vlnverse_scene_path
+    from gr00t.rl.simulator.isaacsim.scene_semantics import is_walkable_ground_path
 
-    source = door_scene_path(record.get('collision_scene_usd',record['source_usd']))
+    source = resolved_vlnverse_scene_path(record.get('collision_scene_usd',record['source_usd']))
     identity = f"{source}:{source.stat().st_mtime_ns}:{record['source_prim']}:enabled-room-v4-ground-support"
     path = Path(record['collision_grid']).parent / ('room_'+hashlib.sha256(identity.encode()).hexdigest()[:20]+'.npz')
     if path.is_file():
@@ -96,7 +80,7 @@ def room_triangles(record):
     transforms = UsdGeom.XformCache()
     triangles = []
     for prim in Usd.PrimRange(stage.GetPseudoRoot(), Usd.TraverseInstanceProxies()):
-        if not prim.IsA(UsdGeom.Mesh) or _is_walkable_ground_path(str(prim.GetPath())):
+        if not prim.IsA(UsdGeom.Mesh) or is_walkable_ground_path(str(prim.GetPath())):
             continue
         collider = prim
         while collider and not collider.HasAPI(UsdPhysics.CollisionAPI):

@@ -2,11 +2,11 @@
 
 import torch
 
-from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
-from gr00t.rl.auto_open.base_trajectory import BasePoseTrajectory
-from gr00t.rl.auto_open.control import APPROACH_ARRIVAL
-from gr00t.rl.auto_open.execution import StageExecutionMixin
-from gr00t.rl.auto_open.motion_targets import PaddedPathBank
+from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
+from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
+from gr00t.rl.pick.task_config import APPROACH_ARRIVAL
+from gr00t.rl.robot_control.execution import StageExecutionMixin
+from gr00t.rl.robot_control.motion_targets import PaddedPathBank
 from gr00t.rl.pick.collision import ArmCollisionSamples
 from gr00t.rl.pick.gaze import sample_approach_offsets
 from gr00t.rl.pick.lift import LIFT_TARGET_MIN_M

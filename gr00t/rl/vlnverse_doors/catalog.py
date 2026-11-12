@@ -183,7 +183,6 @@ def measure_door(stage, root_path):
             raise ValueError('not_one_verified_leaf_and_hinge_marker')
         marker = markers[0]
         hinge = np.asarray(cache.GetLocalToWorldTransform(marker).Transform(Gf.Vec3d(0,0,0)))
-        xf = cache.GetLocalToWorldTransform(leaves[0])
         points = _points(leaves[0], cache)
         if not len(points):
             raise ValueError('missing_leaf_geometry')
@@ -223,7 +222,7 @@ def measure_door(stage, root_path):
         if (hinge[:2]@normal-measured_plane)<-.001:
             normal=-normal;measured_plane=-measured_plane
         tangent = np.array([-normal[1], normal[0]])
-        along, depth = points[:,:2] @ tangent, points[:,:2] @ normal
+        along = points[:,:2] @ tangent
         low, high = np.min(along), np.max(along)
         bottom, top = points[:,2].min(), points[:,2].max()
         if abs(float(bottom))>.05:
@@ -268,7 +267,7 @@ def measure_door(stage, root_path):
 
 
 def build_scene(scene_dir, output_dir, resolution=.02):
-    from pxr import Sdf, Usd, UsdGeom, UsdPhysics
+    from pxr import Usd, UsdGeom, UsdPhysics
     import cv2
     scene_dir, output_dir = Path(scene_dir), Path(output_dir)
     output_dir.mkdir(parents=True,exist_ok=True)
@@ -348,7 +347,7 @@ def build_scene(scene_dir, output_dir, resolution=.02):
             record['sweep_limits_deg']=limits
             # Existing asset export has no signed joint limits. Retain both measured
             # options, choose the hinge-face direction where source geometry permits.
-            n = np.asarray(record['normal_xy']); t = np.asarray(record['tangent_xy'])
+            n = np.asarray(record['normal_xy'])
             radial = np.mean(corners,0)-hinge
             preferred = 1 if np.cross(radial,n)*record['hinge_face_offset_m'] >= 0 else -1
             minimum_angle = math.degrees(math.acos(max(-1.,1.-.68/record['leaf_width_m'])))

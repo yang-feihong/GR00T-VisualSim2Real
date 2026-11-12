@@ -17,21 +17,6 @@ def _wrap_angle(value: float) -> float:
     return math.atan2(math.sin(value), math.cos(value))
 
 
-def _relative_se2_target_to_world(relative_pose: np.ndarray, anchor: np.ndarray) -> np.ndarray:
-    if relative_pose.shape != (3,) or anchor.shape != (3,):
-        raise ValueError("SE(2) target and anchor must both have shape (3,)")
-    anchor_cos = math.cos(float(anchor[2]))
-    anchor_sin = math.sin(float(anchor[2]))
-    return np.asarray(
-        (
-            anchor[0] + anchor_cos * relative_pose[0] - anchor_sin * relative_pose[1],
-            anchor[1] + anchor_sin * relative_pose[0] + anchor_cos * relative_pose[1],
-            _wrap_angle(float(anchor[2] + relative_pose[2])),
-        ),
-        dtype=np.float64,
-    )
-
-
 def trajectory_reference(
     poses: np.ndarray, index: int, dt: float,
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -127,18 +112,3 @@ class SE2TrajectoryController:
         self._last_step = sim_step
         self._last_command = command
         return command.copy()
-
-
-def chunk_velocity(controller, chunk, control_epoch, step, index, actual_pose):
-    relative_target, relative_velocity = trajectory_reference(
-        chunk.b2_reference, index, 1.0 / controller.control_frequency_hz)
-    target = _relative_se2_target_to_world(relative_target, chunk.b2_anchor)
-    yaw = float(chunk.b2_anchor[2])
-    c, s = math.cos(yaw), math.sin(yaw)
-    velocity_world = np.asarray((
-        c * relative_velocity[0] - s * relative_velocity[1],
-        s * relative_velocity[0] + c * relative_velocity[1], relative_velocity[2],
-    ))
-    return controller.command(control_epoch=control_epoch, sim_step=step,
-                              actual_pose=np.asarray(actual_pose), target_pose=target,
-                              reference_velocity_world=velocity_world)

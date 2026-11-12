@@ -7,8 +7,8 @@ import math
 
 import torch
 
-from gr00t.rl.auto_open.motion_math import _euler_xyz_quat, _quat_multiply
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate, align_vectors
+from gr00t.rl.robot_control.motion_math import _euler_xyz_quat, _quat_multiply
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate, align_vectors
 from gr00t.rl.pick.planning import grasp_aperture_angle
 from gr00t.rl.pick.pocket import gripper_pocket_geometry
 

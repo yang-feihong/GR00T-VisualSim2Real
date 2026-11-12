@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from gr00t.rl.auto_open.pose_planning import solve_pose_grid
+from gr00t.rl.robot_control.pose_planning import solve_pose_grid
 from gr00t.rl.tests.test_pick_batched_grasp_inverse import fake_inverse
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU request grids")
@@ -110,9 +110,9 @@ def test_invalid_shared_limits_are_rejected_before_gpu_solver_dispatch():
 @pytest.mark.parametrize('shared_limits', [False, True])
 def test_exact_duplicate_requests_preserve_every_inverse_output(shared_limits):
     from dataclasses import fields
-    from gr00t.rl.auto_open.pose_planning import solve_pose_targets
-    from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
-    from gr00t.rl.envs.door.b2z1_reset_geometry import b2z1_gripper_pose_and_jacobian
+    from gr00t.rl.robot_control.pose_planning import solve_pose_targets
+    from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
+    from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
     from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
     from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
 

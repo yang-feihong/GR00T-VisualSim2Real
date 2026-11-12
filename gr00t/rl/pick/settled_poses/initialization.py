@@ -1,7 +1,7 @@
 """GPU validation against the offline-reviewed major posture group."""
 import math
 import torch
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
 
 class SelectedSettledClasses:

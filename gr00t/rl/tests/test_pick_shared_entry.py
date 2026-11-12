@@ -10,7 +10,7 @@ from gr00t.rl.pick.entry import dispatch
 
 @pytest.mark.parametrize("task", ["pick_external", "pick_basket"])
 def test_pick_defaults_to_pick_only_with_explicit_place_opt_in(task, tmp_path):
-    from gr00t.rl.auto_open.cli import _parser
+    from gr00t.rl.apps.manipulation_cli import _parser
 
     parser = _parser()
     arguments = ["--task_kind", task, "--output_dir", str(tmp_path)]

@@ -2,8 +2,8 @@
 
 from enum import IntEnum
 
-from gr00t.rl.auto_open.stage_interfaces import ArmMode, BaseMode, GoalSource, StageInterface
-from gr00t.rl.auto_open.stages import StageSpec, validate_stage_graph
+from gr00t.rl.robot_control.stage_interfaces import ArmMode, BaseMode, GoalSource, StageInterface
+from gr00t.rl.robot_control.stages import StageSpec, validate_stage_graph
 
 
 class PickStage(IntEnum):

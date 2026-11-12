@@ -14,8 +14,8 @@ import torch
 def test_recorded_floor_box_against_real_collider_extrema(tmp_path):
     from scipy.spatial import ConvexHull
 
-    from gr00t.rl.auto_open.motion_math import _quat_multiply
-    from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+    from gr00t.rl.robot_control.motion_math import _quat_multiply
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
     from gr00t.rl.pick.collision import ArmCollisionSamples
 
     directory = Path(os.environ["PICK_GRASP_FAILURE_ROOT"])

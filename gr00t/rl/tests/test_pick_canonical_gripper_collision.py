@@ -9,7 +9,7 @@ import pytest
 import torch
 from pxr import Gf, Usd, UsdGeom, UsdPhysics
 
-from gr00t.rl.auto_open.geometry import _read_collider_points
+from gr00t.rl.robot_control.geometry import _read_collider_points
 from gr00t.rl.pick.collision import ArmCollisionSamples, moving_jaw_in_wrist
 from gr00t.rl.utils.b2z1_asset import ROBOT_USD
 

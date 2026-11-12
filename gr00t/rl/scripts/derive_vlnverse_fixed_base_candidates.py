@@ -9,7 +9,7 @@ from pathlib import Path
 
 def derive_one(task):
     import numpy as np
-    from pxr import Usd,UsdGeom,UsdPhysics
+    from pxr import Usd,UsdGeom
     from gr00t.rl.vlnverse_doors.native_articulation import configure_native_fixed_base
     from gr00t.rl.vlnverse_doors.source_geometry import mesh_digest
     entry,output=task;output=Path(output)

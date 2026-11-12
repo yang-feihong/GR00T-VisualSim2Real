@@ -7,7 +7,7 @@ from isaaclab.sensors import ContactSensor, ContactSensorCfg
 from legged_gym.envs.manip_loco.manip_loco import ManipLocoIsaacLab
 from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
 
-from gr00t.rl.auto_open.acceptance import BILATERAL_CONTACT_FORCE_N
+from gr00t.rl.robot_control.acceptance import BILATERAL_CONTACT_FORCE_N
 from gr00t.rl.pick.pocket import (
     GRIP_DYNAMIC_FRICTION,
     GRIP_STATIC_FRICTION,
@@ -94,30 +94,19 @@ class PickEnvironment(ManipLocoIsaacLab):
     def _setup_scene(self):
         super()._setup_scene()
         stage = sim_utils.get_current_stage()
-        from gr00t.rl.pick.cameras import hide_auxiliary_ground_mesh
+        from gr00t.rl.simulator.isaacsim.scene_assembly import SceneAssembly
 
-        hide_auxiliary_ground_mesh(stage, self.cfg.terrain.prim_path)
         episode = self.pick_episode
-        from gr00t.rl.simulator.isaacsim.vlnverse_corrections import (
-            corrected_scene_path,
-            scope_scene_lights,
+        providers = {item.get("scene_provider", "vlnverse") for item in episode}
+        if len(providers) != 1:
+            raise ValueError("One batch must use one scene provider's terrain and lighting policy")
+        self.scene_assembly = SceneAssembly(
+            [(f"/World/envs/env_{row}/VlnverseScene", item["scene_usd_path"])
+             for row, item in enumerate(episode)],
+            provider=providers.pop(),
         )
-
-        scenes = sim_utils.MultiUsdFileCfg(
-            usd_path=[str(corrected_scene_path(item["scene_usd_path"])) for item in episode],
-            random_choice=False,
-        )
-        scenes.func("/World/envs/env_.*/VlnverseScene", scenes)
-        from gr00t.rl.pick.scene_selection import disable_embedded_physics_scenes
-
-        disable_embedded_physics_scenes(
-            stage,
-            [
-                (f"/World/envs/env_{row}/VlnverseScene", item["scene_usd_path"])
-                for row, item in enumerate(episode)
-            ],
-        )
-        from gr00t.rl.pick.scene_replication import register_static_room_replication
+        self.scene_assembly.spawn(sim_utils)
+        from gr00t.rl.simulator.isaacsim.scene_replication import register_static_room_replication
 
         self._static_room_replication = register_static_room_replication(
             stage,
@@ -204,11 +193,8 @@ class PickEnvironment(ManipLocoIsaacLab):
                 self.basket_support_sensors.append(sensor)
 
         if self._rgb_camera_rigs:
-            from gr00t.rl.auto_open.robot_appearance import (
-                apply_arm_appearance,
-                isolate_arm_material_bindings,
-            )
-            from gr00t.rl.pick.basket_appearance import apply_appearance
+            from gr00t.rl.robot_control.appearance import apply_arm_appearance, isolate_arm_material_bindings
+            from gr00t.rl.robot_control.basket_appearance import apply_appearance
 
             if any(
                 not item.get("arm_appearance", {"original": True})["original"] for item in episode
@@ -226,12 +212,8 @@ class PickEnvironment(ManipLocoIsaacLab):
 
         # Resolve geometry membership after target/distractor meshes exist.
         # Physics-only collection keeps the original ancestor-based links.
-        scope_scene_lights(
-            stage,
-            [
-                (f"/World/envs/env_{row}/VlnverseScene", item["scene_usd_path"])
-                for row, item in enumerate(episode)
-            ],
+        self.scene_assembly.finalize_rendering(
+            stage, self.cfg.terrain.prim_path,
             explicit_renderables=bool(self._rgb_camera_rigs),
         )
 

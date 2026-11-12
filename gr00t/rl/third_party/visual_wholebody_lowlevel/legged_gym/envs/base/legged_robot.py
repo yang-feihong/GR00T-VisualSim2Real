@@ -2,15 +2,14 @@ from __future__ import annotations
 import math
 import time
 import torch
-from typing import Tuple
 
 from isaaclab.envs import DirectRLEnv
-from isaaclab.assets import Articulation, RigidObject, RigidObjectCfg
+from isaaclab.assets import Articulation
 from isaaclab.sensors import ContactSensor
 import isaaclab.sim as sim_utils
 from isaaclab.utils.math import quat_from_matrix, quat_inv
 
-from legged_gym.utils.isaaclab_math import quat_rotate_inverse, quat_mul, quat_apply, quat_from_euler_xyz, euler_from_quat, torch_rand_float, wrap_to_pi
+from legged_gym.utils.isaaclab_math import quat_rotate_inverse, quat_mul, quat_apply, quat_from_euler_xyz, euler_from_quat, torch_rand_float
 from legged_gym.utils.door_diagnostic_camera import (
     closed_leaf_pose,
     panel_normal_toward_reference,
@@ -36,49 +35,6 @@ def resolve_schedule_value(schedule, counter=0.0, default_end_iter=None):
         return end_value if counter >= end_iter else start_value
     alpha = min(max((float(counter) - start_iter) / (end_iter - start_iter), 0.0), 1.0)
     return start_value + alpha * (end_value - start_value)
-
-
-_FAST_GAIT_UPDATE = None
-
-
-def _fast_gait_update_impl(
-    gait_indices: torch.Tensor,
-    commands: torch.Tensor,
-    phase_offsets: torch.Tensor,
-    dt: float,
-    min_frequency: float,
-    max_frequency: float,
-    lin_vel_ref: float,
-    ang_vel_ref: float,
-    ang_vel_weight: float,
-    lin_vel_x_clip: float,
-    ang_vel_yaw_clip: float,
-) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    cmd_x = commands[:, 0]
-    cmd_y = commands[:, 1]
-    cmd_yaw = commands[:, 2]
-    lin_cmd_level = torch.sqrt(cmd_x * cmd_x + cmd_y * cmd_y) / lin_vel_ref
-    yaw_cmd_level = torch.abs(cmd_yaw) / ang_vel_ref
-    gait_level = torch.clamp(lin_cmd_level + ang_vel_weight * yaw_cmd_level, 0.0, 1.0)
-    frequencies = min_frequency + (max_frequency - min_frequency) * gait_level
-    walking_mask = (
-        (torch.abs(cmd_x) > lin_vel_x_clip)
-        | (torch.abs(cmd_y) > lin_vel_x_clip)
-        | (torch.abs(cmd_yaw) > ang_vel_yaw_clip)
-    )
-    frequencies = torch.where(walking_mask, frequencies, torch.zeros_like(frequencies))
-    next_gait_indices = torch.remainder(gait_indices + dt * frequencies, 1.0)
-    next_gait_indices = torch.where(walking_mask, next_gait_indices, torch.zeros_like(next_gait_indices))
-    foot_phase = torch.remainder(next_gait_indices.unsqueeze(1) + phase_offsets.unsqueeze(0), 1.0)
-    clock_inputs = torch.sin(foot_phase * 6.283185307179586)
-    return next_gait_indices, clock_inputs, frequencies
-
-
-def _fast_gait_update(*args):
-    global _FAST_GAIT_UPDATE
-    if _FAST_GAIT_UPDATE is None:
-        _FAST_GAIT_UPDATE = torch.jit.script(_fast_gait_update_impl)
-    return _FAST_GAIT_UPDATE(*args)
 
 
 class LeggedRobotIsaacLab(DirectRLEnv):
@@ -507,7 +463,6 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             # capsule.  Filtering the parent door_handle articulation also
             # reports contacts with its axle, which can look like a grasp even
             # though the fingers never touch the lever itself.
-            robot_side = getattr(self.cfg, "doorman_robot_side", "positive_x")
             # GPU PhysX cannot filter a ContactSensor directly against the
             # handle_outside collider.  Filter to its rigid parent here; the
             # DoorMan controller then accepts only contact points lying on the
@@ -1872,8 +1827,8 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         # Policy observations exclude the gripper joints using this count.
         self.num_gripper_joints = int(self.gripper_joint_ids.numel())
         print("[arm_joint_ids]", self.arm_joint_ids.detach().cpu().tolist())
-        print("[gripper_joint_ids]", self.gripper_joint_ids.detach().cpu().tolist())        
-        ############################################        
+        print("[gripper_joint_ids]", self.gripper_joint_ids.detach().cpu().tolist())
+        ############################################
         self.policy_all_joint_names = list(self.cfg.policy_joint_names)
         for gripper_joint_name in self.cfg.gripper_joint_names:
             if gripper_joint_name in self.dof_names_to_idx and gripper_joint_name not in self.policy_all_joint_names:
@@ -1883,7 +1838,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             [self.dof_names_to_idx[n] for n in self.policy_all_joint_names],
             dtype=torch.long,
             device=self.device,
-        )#  
+        )#
 
     def _env_to_policy_all(self, vec: torch.Tensor) -> torch.Tensor:
         """Convert a sim-order 19-DOF tensor to policy-all order.
@@ -1910,7 +1865,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
     def _policy_to_env_all(self, actions: torch.Tensor) -> torch.Tensor:
         # Input is 18 policy actions. Return same 18 policy order here.
         # Actual sim-order mapping happens via self.policy_joint_ids in _compute_torques.
-        return actions               
+        return actions
 
     def _init_policy_compat_buffers(self):
         # Policy-side buffers used by the ManipLoco observation path.
@@ -2022,7 +1977,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             self.cfg.initial_ee_goal_cart,
             dtype=torch.float32,
             device=self.device,
-        ).repeat(self.num_envs, 1)        
+        ).repeat(self.num_envs, 1)
         self.curr_ee_goal_sphere = torch.zeros(self.num_envs, 3, device=self.device)
         self.curr_ee_goal_cart_world = None
         self.ee_goal_orn_quat = None
@@ -2204,7 +2159,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         # Optional effort target. The ManipLoco control path
         # arm/gripper torque is zeroed in _compute_torques().
         self.robot.set_joint_effort_target(self.torques)
-                    
+
         # arm/gripper: only position target
         pos_targets = self._joint_position_target_buf
         pos_targets.copy_(self.dof_pos)
@@ -2292,7 +2247,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         torch.maximum(torques_unclipped, -self.torque_limits, out=torques)
         torch.minimum(torques, self.torque_limits, out=torques)
 
-        return torques 
+        return torques
 
     def _get_body_orientation(self, return_yaw: bool = False):
         r, p, y = euler_from_quat(self.base_quat)
@@ -2518,7 +2473,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
     def _update_policy_aux_obs(self):
         if self.contact_sensor is not None:
             self._refresh_contact_compat_buffers()
-        
+
     def refresh_policy_command_observation(self, observations):
         """Replace this tick's command fields without advancing observation history."""
         if not self.teleop_mode:
@@ -3084,7 +3039,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             ),
             dim=-1,
         )
-    
+
     def _get_walking_cmd_mask(self, env_ids=None, return_all=False):
         if env_ids is None:
             commands = self.commands
@@ -3097,7 +3052,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         if return_all:
             return walking_mask0, walking_mask1, walking_mask2, walking_mask
         return walking_mask
-        
+
     def _reward_tracking_lin_vel(self):
         lin_err = torch.sum((self.commands[:, :2] - self.base_lin_vel[:, :2]) ** 2, dim=-1)
         return torch.exp(-lin_err / float(self.cfg.rewards.tracking_lin_vel_sigma))

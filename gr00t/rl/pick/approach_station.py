@@ -2,7 +2,7 @@
 
 import torch
 
-from gr00t.rl.auto_open.tensor_random import episode_uniform
+from gr00t.rl.robot_control.tensor_random import episode_uniform
 
 
 def approach_station(

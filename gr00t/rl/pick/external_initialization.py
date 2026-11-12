@@ -2,7 +2,7 @@
 
 import torch
 
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.admission_policy import SUPPORT_TOLERANCE_M
 from gr00t.rl.pick.distractors import object_category
 from gr00t.rl.pick.grasp_rules import asset_rule_support, placement_profile

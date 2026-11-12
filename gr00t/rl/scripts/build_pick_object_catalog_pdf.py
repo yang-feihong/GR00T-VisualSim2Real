@@ -11,7 +11,7 @@ import math
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from PIL import Image
-from reportlab.lib.colors import HexColor, white
+from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import A3
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics

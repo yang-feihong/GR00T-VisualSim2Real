@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 import torch
 
-from gr00t.rl.auto_open.arm_model import ARM_JOINT_NAMES, read_arm_joint_limits
-from gr00t.rl.auto_open.cli import DEFAULT_ARM_RETRACT_POSE_LOCAL, _parser
+from gr00t.rl.robot_control.arm_model import ARM_JOINT_NAMES, read_arm_joint_limits
+from gr00t.rl.apps.manipulation_cli import DEFAULT_ARM_RETRACT_POSE_LOCAL, _parser
 from gr00t.rl.auto_open.tensor_stage_planning import GPUStagePlanningMixin
 from gr00t.rl.scripts.doorman_auto_open import DoorController
 

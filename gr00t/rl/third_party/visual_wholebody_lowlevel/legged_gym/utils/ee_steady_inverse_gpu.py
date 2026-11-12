@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import torch
 
-from gr00t.rl.envs.door.b2z1_reset_geometry import (
+from gr00t.rl.robot_control.kinematics import (
     b2z1_gripper_pose_and_jacobian,
 )
 

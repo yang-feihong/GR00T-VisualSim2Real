@@ -4,7 +4,7 @@ from functools import lru_cache
 
 import torch
 
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
 DIAGNOSTIC_VIEWS = (
     "robot_top_diagnostic",
@@ -12,17 +12,6 @@ DIAGNOSTIC_VIEWS = (
     "object_top_diagnostic",
     "robot_rear_diagnostic",
 )
-
-
-def hide_auxiliary_ground_mesh(stage, terrain_prim_path):
-    from pxr import UsdGeom
-
-    path = f"{terrain_prim_path}/terrain/Environment/Geometry"
-    mesh = stage.GetPrimAtPath(path)
-    if not mesh.IsValid() or not mesh.IsA(UsdGeom.Mesh):
-        raise RuntimeError(f"Expected auxiliary ground visual mesh at {path}")
-    # Only the render mesh is hidden; the sibling GroundPlane collider stays intact.
-    UsdGeom.Imageable(mesh).MakeInvisible()
 
 
 @lru_cache(maxsize=8)

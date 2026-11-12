@@ -99,8 +99,8 @@ def test_native_floor_contact_retains_nonfoot_rejection(body,allowed):
 
 
 def test_floor_lamp_is_not_ground():
-    from gr00t.rl.data_collection.auto_open_writer import _is_walkable_ground_path
-    assert not _is_walkable_ground_path('/World/envs/env_0/VlnverseScene/Meshes/other/floor_lamp_0000')
+    from gr00t.rl.simulator.isaacsim.scene_semantics import is_walkable_ground_path
+    assert not is_walkable_ground_path('/World/envs/env_0/VlnverseScene/Meshes/other/floor_lamp_0000')
 
 
 @pytest.mark.parametrize('yaw',[0.,.37,1.91])
@@ -211,7 +211,7 @@ def test_room_collision_excludes_disabled_mesh_and_ground_wall_faces(tmp_path):
 
 def test_env0_clone_retains_each_rooms_native_door_schemas():
     from pxr import Sdf,Usd,UsdGeom,UsdPhysics
-    from gr00t.rl.vlnverse_doors.room_geometry import clone_preserving_asset_specs
+    from gr00t.rl.simulator.isaacsim.scene_physics import clone_preserving_asset_specs
     stage=Usd.Stage.CreateInMemory();paths=[]
     for row,side in enumerate(('right','left')):
         prefix=f'/World/envs/env_{row}'

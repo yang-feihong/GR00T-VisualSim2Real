@@ -96,9 +96,29 @@ def test_exhausted_room_rejection_raises_instead_of_accepting_static_fallback():
         def clear(self, corners, margin):
             return torch.zeros(corners.shape[:-2], dtype=torch.bool)
 
-    with pytest.raises(RuntimeError, match='512 candidates'):
+    with pytest.raises(RuntimeError, match='8192 candidates'):
         sample_room_reset(*arguments(1.), center=[0., 0., 0.], door_yaw=0.,
                           grid=CollisionGrid([-4, -4], [4, 4], .02), room=BlockedRoom())
+
+
+def test_extended_budget_continues_original_stream_after_eight_rejected_rounds():
+    args = arguments(1.)
+    calls = []
+
+    def accept(roots, yaw, owners):
+        calls.append(roots.clone())
+        return torch.full((len(roots),), len(calls) > 8, dtype=torch.bool)
+
+    with pytest.raises(RuntimeError, match='512 candidates'):
+        sample_door_resets(*args, extra_acceptance=accept)
+    calls.clear()
+    actual = sample_door_resets(*args, extra_acceptance=accept, max_candidates=8192)
+    uniform = reset_uniform(args[0], 192, 524287, 8).reshape(-1, 64, 3)
+    roots, yaw, visible = camera_candidates(uniform, args[4], args[5], args[6], args[7])
+    first = visible.long().argmax(-1)
+    expected = torch.cat([roots[torch.arange(3), first], yaw[torch.arange(3), first, None]], -1)
+    torch.testing.assert_close(actual, expected, atol=0., rtol=0.)
+    assert len(calls) == 9
 
 
 def test_initial_door_connectivity_does_not_inflate_the_position_segment():

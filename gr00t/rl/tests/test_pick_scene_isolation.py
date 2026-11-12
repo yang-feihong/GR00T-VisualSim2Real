@@ -7,7 +7,7 @@ import pytest
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
 
-def test_rooms_reuse_standard_multi_asset_spawner_in_memory_stage():
+def test_scene_assembly_precedes_task_objects_and_final_rendering():
     path = Path(__file__).resolve().parents[1] / "pick/environment.py"
     tree = ast.parse(path.read_text())
     cls = next(
@@ -21,10 +21,11 @@ def test_rooms_reuse_standard_multi_asset_spawner_in_memory_stage():
         if isinstance(node, ast.FunctionDef) and node.name == "_setup_scene"
     )
     source = ast.unparse(setup)
-    assert "MultiUsdFileCfg" in source
-    assert "scenes.func('/World/envs/env_.*/VlnverseScene', scenes)" in source
-    assert "scene.func(path, scene)" not in source
-    assert "_spawn_object(episode, 'PickObject')" in source
+    assert "SceneAssembly" in source
+    assert "MultiUsdFileCfg" not in source
+    assert source.index("self.scene_assembly.spawn(sim_utils)") < source.index(
+        "_spawn_object(episode, 'PickObject')"
+    ) < source.index("self.scene_assembly.finalize_rendering(")
 
 
 def test_direct_room_references_match_template_copies_including_physics_and_transforms():

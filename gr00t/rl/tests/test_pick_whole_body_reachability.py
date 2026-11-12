@@ -1,7 +1,7 @@
 """Whole-body hypotheses cannot relax pose gates or switch bodies per sample."""
 
 import torch
-from gr00t.rl.auto_open import pose_planning
+from gr00t.rl.robot_control import pose_planning
 from gr00t.rl.pick.whole_body_reachability import descent_root_paths, validate_pick_pose_path
 from gr00t.rl.tests.test_pick_batched_grasp_inverse import fake_inverse
 

@@ -11,7 +11,7 @@ from typing import Any, Sequence
 import numpy as np
 from PIL import Image
 
-from gr00t.rl.simulator.isaacsim.vlnverse_corrections import corrected_scene_path, scope_scene_lights
+from gr00t.rl.simulator.isaacsim.vlnverse_corrections import corrected_scene_path
 
 
 @dataclass(frozen=True)
@@ -198,30 +198,17 @@ def install_vlnverse_scenes(simulator: Any, config: Any, sim_utils: Any) -> None
         fixed_scene_id=_cfg_get(selection, "fixed_scene_id"),
     )
 
-    usd_cfg = sim_utils.MultiUsdFileCfg(
-        usd_path=[str(record.usd_path) for record in selected],
-        random_choice=False,
-    )
-    prim_name = str(_cfg_get(config, "prim_name", "VlnverseScene"))
-    usd_cfg.func(f"/World/envs/env_.*/{prim_name}", usd_cfg)
-    scope_scene_lights(sim_utils.get_current_stage(), [
-        (f"/World/envs/env_{env_id}/{prim_name}", str(record.usd_path))
-        for env_id, record in enumerate(selected)
-    ])
-    disabled_physics_scenes = 0
-    if bool(_cfg_get(config, "disable_embedded_physics_scenes", True)):
-        from pxr import Usd, UsdPhysics
+    from .scene_assembly import SceneAssembly
 
-        stage = sim_utils.get_current_stage()
-        physics_scene_prims = []
-        for env_id in range(simulator.num_envs):
-            scene_prim = stage.GetPrimAtPath(f"/World/envs/env_{env_id}/{prim_name}")
-            physics_scene_prims.extend(
-                prim for prim in Usd.PrimRange(scene_prim) if prim.IsA(UsdPhysics.Scene)
-            )
-        for prim in physics_scene_prims:
-            prim.SetActive(False)
-        disabled_physics_scenes = len(physics_scene_prims)
+    prim_name = str(_cfg_get(config, "prim_name", "VlnverseScene"))
+    assembly = SceneAssembly(
+        [(f"/World/envs/env_{env_id}/{prim_name}", str(record.usd_path))
+         for env_id, record in enumerate(selected)],
+        provider="vlnverse",
+    )
+    assembly.spawn(sim_utils)
+    simulator.scene_assembly = assembly
+    disabled_physics_scenes = assembly.disabled_physics_scenes
 
     if bool(_cfg_get(spawn, "enabled", True)):
         candidate_count = int(_cfg_get(spawn, "candidate_count", 256))

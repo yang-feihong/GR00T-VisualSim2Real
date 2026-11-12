@@ -8,7 +8,7 @@ def main():
     import numpy as np
     import pyarrow.parquet as pq
     import torch
-    from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
+    from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
     from legged_gym.utils.ee_steady_inverse_gpu import batched_steady_ee_inverse_no_gravity
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--probe',type=Path,required=True)

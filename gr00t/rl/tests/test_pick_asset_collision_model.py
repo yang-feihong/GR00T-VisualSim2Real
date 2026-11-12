@@ -38,7 +38,7 @@ def test_asset_collision_model_matches_referenced_scene(device):
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU source-point compaction")
 def test_cached_gripper_surfaces_preserve_the_exact_query_point_sets(tmp_path):
-    from gr00t.rl.envs.door.b2z1_reset_geometry import _arm_offset_tensors
+    from gr00t.rl.robot_control.kinematics import _arm_offset_tensors
 
     arm = ArmCollisionSamples.from_robot_usd(device="cuda")
     p = torch.zeros(1, 1, 3, device="cuda")

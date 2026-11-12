@@ -13,7 +13,7 @@ import torch
 
 @pytest.mark.skipif(not os.environ.get("PICK_SENSOR_BASELINE"), reason="Recorded probes required")
 def test_recorded_current_only_sensor_equivalence(tmp_path):
-    from gr00t.rl.auto_open.tensor_metadata import to_host
+    from gr00t.rl.robot_control.tensor_metadata import to_host
 
     baseline = Path(os.environ["PICK_SENSOR_BASELINE"])
     candidate = Path(os.environ["PICK_SENSOR_CANDIDATE"])

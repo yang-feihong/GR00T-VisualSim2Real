@@ -7,10 +7,7 @@ import math
 import numpy as np
 import torch
 
-from gr00t.rl.envs.door.b2z1_reset_geometry import (
-    _axis_rotation,
-    oriented_boxes_overlap,
-)
+from gr00t.rl.robot_control.kinematics import _axis_rotation, oriented_boxes_overlap
 
 
 def reset_uniform(seeds, width, stream, round_index=0):
@@ -211,13 +208,13 @@ class RobotResetGeometry:
 
 
 def sample_door_resets(seeds, joint_positions, geometry, obstacles, widths, side, offset_xy, height,
-                       *, pose_transform=None, extra_acceptance=None):
+                       *, pose_transform=None, extra_acceptance=None, max_candidates=512):
     """Reject invalid poses without excluding near-wall valid poses in advance."""
     count = 64
     local_boxes = geometry.local_boxes(joint_positions)
     result = torch.zeros((len(seeds), 4), device=seeds.device)
     pending = torch.arange(len(seeds), device=seeds.device)
-    for round_index in range(8):
+    for round_index in range((max_candidates + count - 1) // count):
         uniform = reset_uniform(seeds[pending], count * 3, 524287, round_index).reshape(-1, count, 3)
         roots, yaw, visible = camera_candidates(uniform, widths[pending], side, offset_xy, height)
         if pose_transform is not None:
@@ -240,4 +237,4 @@ def sample_door_resets(seeds, joint_positions, geometry, obstacles, widths, side
         pending = pending[~found]
         if not len(pending):
             return result
-    raise RuntimeError(f"No collision-free door reset after 512 candidates for {len(pending)} environments")
+    raise RuntimeError(f"No collision-free door reset after {max_candidates} candidates for {len(pending)} environments")

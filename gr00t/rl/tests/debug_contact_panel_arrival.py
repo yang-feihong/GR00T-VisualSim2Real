@@ -11,8 +11,8 @@ import pyarrow.parquet as pq
 from scipy.spatial.transform import Rotation
 import torch
 
-from gr00t.rl.auto_open.geometry import _read_collider_points
-from gr00t.rl.envs.door.b2z1_reset_geometry import b2z1_gripper_pose_and_jacobian
+from gr00t.rl.robot_control.geometry import _read_collider_points
+from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
 from gr00t.rl.scripts.probe_auto_open_arm_wall import Robot, points_at
 
 

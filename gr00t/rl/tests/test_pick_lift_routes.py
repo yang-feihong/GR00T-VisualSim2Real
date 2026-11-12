@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from gr00t.rl.auto_open import pose_planning
+from gr00t.rl.robot_control import pose_planning
 from gr00t.rl.pick.lift import plan_continuous_lift
 from gr00t.rl.pick.lift_routes import plan_reachable_lift
 from gr00t.rl.tests.test_pick_batched_grasp_inverse import fake_inverse
@@ -128,7 +128,7 @@ def test_pitching_held_object_keeps_required_center_height(monkeypatch):
     collision=SimpleNamespace(gripper_pose_clearance=lambda scene,p,q,aperture,**kw:p.new_full(p.shape[:-1],.1))
     path,reference,d=plan_reachable_lift(state,command,physical,q,ground,dt,collision=collision,geometry=scene,**extra)
     assert d['lift_route_search_found'].all()
-    from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
     end=path[2]-1;owners=torch.arange(2)
     relative=state['object_state'][:,:3]-state['ee_pos']
     final_z=reference[owners,end,2]+_quat_rotate(path[1][owners,end],relative)[:,2]

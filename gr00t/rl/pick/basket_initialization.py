@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.admission_policy import SUPPORT_TOLERANCE_M
 from gr00t.rl.pick.basket import (
     BasketConfig,
@@ -30,7 +30,7 @@ def resample_basket_payloads(
     attempt,
 ):
     """One spatial proposal batch; the shared env.reset applies accepted descriptors."""
-    from gr00t.rl.auto_open.tensor_metadata import to_host
+    from gr00t.rl.robot_control.tensor_metadata import to_host
     from gr00t.rl.pick.basket_layout import sample_layouts
 
     source = [episodes[row] for row in rows]

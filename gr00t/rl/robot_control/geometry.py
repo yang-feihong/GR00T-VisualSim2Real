@@ -1,0 +1,205 @@
+"""Robot collision samples and quaternion geometry, independent of task."""
+import math
+import numpy as np
+
+ROBOT_COLLIDER_SPECS = (
+    ("link06", "wrist", ("link06/collisions/mesh_0",)),
+    ("link06", "fixed_finger", ("fixed_convex_023", "fixed_convex_024")),
+    ("gripperMover", "moving_finger", ("moving_convex_000",)),
+    ("link06", "fixed_contact_surfaces", ("link06/collisions/",)),
+    ("gripperMover", "moving_contact_surfaces", ("grippermover/collisions/",)),
+    ("gripper_link", "tcp", ("gripper_link/collisions",)),
+)
+
+
+def _quat_rotate_np(quat, vector):
+    """Rotate a 3-D vector by a wxyz quaternion."""
+    quat = np.asarray(quat, dtype=np.float32)
+    vector = np.asarray(vector, dtype=np.float32)
+    w, x, y, z = quat
+    vx, vy, vz = vector
+    cross_x = y * vz - z * vy
+    cross_y = z * vx - x * vz
+    cross_z = x * vy - y * vx
+    nested_x = y * cross_z - z * cross_y
+    nested_y = z * cross_x - x * cross_z
+    nested_z = x * cross_y - y * cross_x
+    return np.array(
+        (
+            vx + 2.0 * (w * cross_x + nested_x),
+            vy + 2.0 * (w * cross_y + nested_y),
+            vz + 2.0 * (w * cross_z + nested_z),
+        ),
+        dtype=np.float32,
+    )
+
+
+def _quat_rotate_inverse_np(quat, vector):
+    conjugate = np.asarray(quat, dtype=np.float32).copy()
+    conjugate[1:] *= -1.0
+    return _quat_rotate_np(conjugate, vector)
+
+
+def _quat_rotate_points_np(quat, points):
+    quat = np.asarray(quat, dtype=np.float32)
+    points = np.asarray(points, dtype=np.float32)
+    q_vec = quat[1:]
+    q = np.broadcast_to(q_vec, points.shape)
+    return points + 2.0 * (quat[0] * np.cross(q, points) + np.cross(q, np.cross(q, points)))
+
+
+def _quat_mul_np(left, right):
+    lw, lx, ly, lz = np.asarray(left, dtype=np.float32)
+    rw, rx, ry, rz = np.asarray(right, dtype=np.float32)
+    return np.array(
+        [
+            lw * rw - lx * rx - ly * ry - lz * rz,
+            lw * rx + lx * rw + ly * rz - lz * ry,
+            lw * ry - lx * rz + ly * rw + lz * rx,
+            lw * rz + lx * ry - ly * rx + lz * rw,
+        ],
+        dtype=np.float32,
+    )
+
+
+def _quat_conjugate_np(quat):
+    output = np.asarray(quat, dtype=np.float32).copy()
+    output[1:] *= -1.0
+    return output
+
+
+def _quat_axis_angle_np(axis, angle):
+    """Return a wxyz quaternion rotating by ``angle`` about ``axis``."""
+    axis = np.asarray(axis, dtype=np.float32)
+    axis = axis / max(float(np.linalg.norm(axis)), 1.0e-8)
+    half = 0.5 * float(angle)
+    return np.array(
+        [
+            math.cos(half),
+            axis[0] * math.sin(half),
+            axis[1] * math.sin(half),
+            axis[2] * math.sin(half),
+        ],
+        dtype=np.float32,
+    )
+
+
+class ColliderGeometry:
+    """Small point-cloud representation of the loaded USD collision geometry.
+
+    The point cloud is deliberately sampled from the collision prims, not from
+    visual meshes or rigid-body origins.  It is used for deterministic target
+    placement and conservative clearance checks; PhysX remains responsible for
+    the final contact response.
+    """
+
+    def __init__(
+        self,
+        name,
+        body_name,
+        points_body,
+        source_paths,
+        triangles_body=None,
+        convex_parts_body=None,
+    ):
+        self.name = name
+        self.body_name = body_name
+        self.points_body = np.asarray(points_body, dtype=np.float32)
+        self.source_paths = list(source_paths)
+        self.convex_parts_body = (
+            [self.points_body]
+            if convex_parts_body is None
+            else [np.asarray(part, dtype=np.float32) for part in convex_parts_body]
+        )
+        self.triangles_body = (
+            np.empty((0, 3, 3), dtype=np.float32)
+            if triangles_body is None
+            else np.asarray(triangles_body, dtype=np.float32)
+        )
+        if (
+            self.points_body.ndim != 2
+            or self.points_body.shape[1] != 3
+            or not len(self.points_body)
+        ):
+            raise RuntimeError(f"empty collision geometry for {name}: {source_paths}")
+
+    def world_points(self, body_pose):
+        pos = np.asarray(body_pose[:3], dtype=np.float32)
+        quat = np.asarray(body_pose[3:7], dtype=np.float32)
+        return _quat_rotate_points_np(quat, self.points_body) + pos
+
+    def bounds(self):
+        return self.points_body.min(axis=0), self.points_body.max(axis=0)
+
+
+def _read_collider_points(stage, body_prim, tokens):
+    """Read sampled points from all collision descendants matching tokens."""
+    from pxr import Gf, Usd, UsdGeom
+
+    body_xf = UsdGeom.Xformable(body_prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+    inv_body_xf = body_xf.GetInverse()
+    points = []
+    paths = []
+    triangles = []
+    parts = []
+    for prim in Usd.PrimRange(body_prim, Usd.TraverseInstanceProxies()):
+        path_text = str(prim.GetPath())
+        low = path_text.lower()
+        if "/collisions/" not in low:
+            continue
+        if not any(token in low for token in tokens):
+            continue
+        local_points = None
+        if prim.IsA(UsdGeom.Mesh):
+            raw = UsdGeom.Mesh(prim).GetPointsAttr().Get() or []
+            if raw:
+                local_points = [Gf.Vec3d(p) for p in raw]
+        elif prim.IsA(UsdGeom.Cube):
+            size = float(UsdGeom.Cube(prim).GetSizeAttr().Get() or 1.0) * 0.5
+            local_points = [
+                Gf.Vec3d(x, y, z)
+                for x in (-size, size)
+                for y in (-size, size)
+                for z in (-size, size)
+            ]
+        elif prim.IsA(UsdGeom.Capsule):
+            capsule = UsdGeom.Capsule(prim)
+            radius = float(capsule.GetRadiusAttr().Get() or 0.0)
+            height = float(capsule.GetHeightAttr().Get() or 0.0) * 0.5
+            # Conservative extrema for a Z-axis capsule.  The generated
+            # robot asset uses capsules only as small wrist colliders.
+            local_points = [
+                Gf.Vec3d(x, y, z)
+                for x in (-radius, radius)
+                for y in (-radius, radius)
+                for z in (-height, height)
+            ]
+        if local_points:
+            xf = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+            transformed = [inv_body_xf.Transform(xf.Transform(p)) for p in local_points]
+            if prim.IsA(UsdGeom.Mesh):
+                mesh = UsdGeom.Mesh(prim)
+                indices = list(mesh.GetFaceVertexIndicesAttr().Get() or [])
+                counts = list(mesh.GetFaceVertexCountsAttr().Get() or [])
+                vertices = np.asarray(transformed, dtype=np.float32)
+                center = vertices.mean(axis=0)
+                offset = 0
+                for count in counts:
+                    face = indices[offset : offset + count]
+                    for index in range(1, count - 1):
+                        triangle = vertices[[face[0], face[index], face[index + 1]]].copy()
+                        normal = np.cross(triangle[1] - triangle[0], triangle[2] - triangle[0])
+                        if np.dot(normal, triangle.mean(axis=0) - center) < 0:
+                            triangle = triangle[[0, 2, 1]]
+                        if np.dot(normal, normal) > 1e-16:
+                            triangles.append(triangle)
+                    offset += count
+            # Large jaw meshes are reduced to a deterministic hull sample.
+            stride = max(1, len(transformed) // 1024)
+            part = np.asarray(transformed[::stride], dtype=np.float32)
+            points.extend(part)
+            parts.append(part)
+            paths.append(path_text)
+    if not points:
+        return None
+    return ColliderGeometry("", body_prim.GetName(), np.asarray(points), paths, triangles, parts)

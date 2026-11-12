@@ -7,7 +7,7 @@ import torch
 
 
 def _recorded_batch(root, *, count=8, frame=0):
-    from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
+    from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
     from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
     from gr00t.rl.pick.collision import ArmCollisionSamples
     from gr00t.rl.pick.gaze import sample_approach_offsets_batch

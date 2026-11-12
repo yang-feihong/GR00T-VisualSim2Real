@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import torch
 
-from gr00t.rl.auto_open.pose_planning import PLANNING_POSITION_TOLERANCE_M
+from gr00t.rl.robot_control.pose_planning import PLANNING_POSITION_TOLERANCE_M
 
 from gr00t.rl.third_party.visual_wholebody_lowlevel.legged_gym.utils.batch_invariant_math import (
     fixed_norm,

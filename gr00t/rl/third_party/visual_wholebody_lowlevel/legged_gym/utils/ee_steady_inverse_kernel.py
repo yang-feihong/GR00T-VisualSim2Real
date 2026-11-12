@@ -4,7 +4,7 @@ import warp as wp
 
 from gr00t.rl.utils.b2z1_asset import read_arm_mount
 
-from gr00t.rl.envs.door.b2z1_reset_geometry import (
+from gr00t.rl.robot_control.kinematics import (
     _ARM_JOINT_AXES,
     _ARM_JOINT_ORIGINS,
 )

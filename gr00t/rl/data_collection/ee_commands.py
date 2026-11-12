@@ -27,8 +27,8 @@ def action_semantics_metadata(version):
 def command_height_invariant_poses(root_states, position_world, quaternion_world_wxyz, *, ee_recording_mode):
     """Convert the recorded raw command; never infer it from joint targets."""
     import torch
-    from gr00t.rl.data_collection.auto_open_standard import dataset_tool_rotation
-    from gr00t.rl.envs.door.b2z1_reset_geometry import quaternion_xyzw_to_matrix
+    from gr00t.rl.data_collection.schema import dataset_tool_rotation
+    from gr00t.rl.robot_control.kinematics import quaternion_xyzw_to_matrix
 
     roots = root_states.to(torch.float64)
     rotation = quaternion_xyzw_to_matrix(roots[:, [4, 5, 6, 3]])

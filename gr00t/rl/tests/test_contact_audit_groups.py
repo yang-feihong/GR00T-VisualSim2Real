@@ -5,6 +5,19 @@ from types import SimpleNamespace
 from gr00t.rl.data_collection.contact_audit import _create_contact_views
 
 
+def test_native_room_audit_has_capacity_without_changing_other_tasks():
+    from gr00t.rl.data_collection.contact_audit import SubstepContactAudit
+
+    class Audit(SubstepContactAudit):
+        def __init__(self, env, *, max_contact_data_per_env=256):
+            self.capacity = max_contact_data_per_env
+
+    assert Audit.create(SimpleNamespace(scene=None)).capacity == 256
+    room = SimpleNamespace(scene=None, vlnverse_doorways=[{'id': 'door'}])
+    assert Audit.create(room).capacity == 4096
+    assert Audit.create(room, max_contact_data_per_env=8192).capacity == 8192
+
+
 def test_heterogeneous_views_preserve_every_filter_and_actual_sensor_order():
     calls = []
 

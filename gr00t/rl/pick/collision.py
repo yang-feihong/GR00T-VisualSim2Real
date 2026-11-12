@@ -6,17 +6,10 @@ import numpy as np
 import torch
 from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
 
-from gr00t.rl.auto_open.first_pull_wall import _asset_envelopes
-from gr00t.rl.auto_open.geometry import _read_collider_points
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
-from gr00t.rl.envs.door.b2z1_reset_geometry import (
-    _ARM_JOINT_AXES,
-    _arm_offset_tensors,
-    _axis_rotation,
-    _fixed_matmul_3x3,
-    _fixed_matvec_3,
-    quaternion_xyzw_to_matrix,
-)
+from gr00t.rl.robot_control.asset_envelopes import _asset_envelopes
+from gr00t.rl.robot_control.geometry import _read_collider_points
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.kinematics import _ARM_JOINT_AXES, _arm_offset_tensors, _axis_rotation, _fixed_matmul_3x3, _fixed_matvec_3, quaternion_xyzw_to_matrix
 from gr00t.rl.utils.b2z1_asset import read_arm_mount
 
 
@@ -258,7 +251,7 @@ class ArmCollisionSamples:
         maximum_distance_m=None,
     ):
         """Actual held aperture, not the open-to-closed approach sweep."""
-        from gr00t.rl.auto_open.motion_math import _quat_multiply
+        from gr00t.rl.robot_control.motion_math import _quat_multiply
 
         fixed, moving = self._gripper_local_surfaces(positions)
         delta = torch.pi / 3 - aperture
@@ -286,7 +279,7 @@ class ArmCollisionSamples:
         query_mask=None,
         maximum_distance_m=None,
     ):
-        from gr00t.rl.auto_open.motion_math import _quat_multiply
+        from gr00t.rl.robot_control.motion_math import _quat_multiply
 
         if not hasattr(self, "_closing_gripper_surface"):
             self._gripper_local_surfaces(positions)

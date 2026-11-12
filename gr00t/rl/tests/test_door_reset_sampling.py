@@ -9,7 +9,7 @@ from gr00t.rl.envs.door.reset_sampling import (
     RobotResetGeometry, camera_candidates, collider_boxes, pack_door_reset_obstacles,
     reset_uniform, sample_door_resets,
 )
-from gr00t.rl.envs.door.b2z1_reset_geometry import b2z1_gripper_pose_and_jacobian
+from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
 from gr00t.rl.utils.b2z1_asset import ROBOT_USD
 
 

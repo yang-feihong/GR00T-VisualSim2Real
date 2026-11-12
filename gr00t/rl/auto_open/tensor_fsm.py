@@ -11,7 +11,7 @@ import math
 
 import torch
 
-from gr00t.rl.auto_open.acceptance import (
+from gr00t.rl.robot_control.acceptance import (
     MIDDLE_PRESET_POSITION_TOLERANCE_RAD,
     MIDDLE_PRESET_STABLE_FRAMES,
     StageAcceptanceMixin,
@@ -19,10 +19,8 @@ from gr00t.rl.auto_open.acceptance import (
     consecutive_steps,
     update_robot_stability,
 )
-from gr00t.rl.auto_open.base_trajectory import (
-    BasePoseTrajectory, approach_retreat_waypoints, frame_traversal_waypoints,
-    panel_station_waypoints, wrapped_angle,
-)
+from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory, wrapped_angle
+from gr00t.rl.auto_open.base_trajectory import approach_retreat_waypoints, frame_traversal_waypoints, panel_station_waypoints
 from gr00t.rl.auto_open.contact_surface import separating_rear_contact
 from gr00t.rl.auto_open.doorway_clearance import (
     DoorwayProjection, THROUGH_PROJECTION_CLEARANCE_M, shared_passage_targets,
@@ -36,10 +34,10 @@ from gr00t.rl.auto_open.control import (
     THROUGH_TARGET_LEAD_DISTANCE,
     through_forward_targets_gpu,
 )
-from gr00t.rl.auto_open.execution import StageExecutionMixin, TensorCommandBuffers
+from gr00t.rl.robot_control.execution import StageExecutionMixin, TensorCommandBuffers
 from gr00t.rl.auto_open.geometry import _quat_rotate_points_torch
-from gr00t.rl.auto_open.planning_geometry import align_vectors
-from gr00t.rl.auto_open.motion_math import (
+from gr00t.rl.robot_control.planning_geometry import align_vectors
+from gr00t.rl.robot_control.motion_math import (
     _axis_angle_quat,
     _euler_xyz_quat,
     _quat_conjugate,
@@ -54,7 +52,7 @@ from gr00t.rl.auto_open.motion_math import (
     _yaw_from_wxyz,
     _yaw_quat,
 )
-from gr00t.rl.auto_open.motion_targets import PaddedPathBank
+from gr00t.rl.robot_control.motion_targets import PaddedPathBank
 from gr00t.rl.auto_open.panel_motion import (
     PullPanelConfig,
     PUSH_STATION_TIP_CLEARANCE_M,
@@ -79,7 +77,7 @@ from gr00t.rl.auto_open.pull_station import (
     shoulder_wall_curve,
 )
 from gr00t.rl.auto_open.stage_interfaces import stage_interfaces
-from gr00t.rl.auto_open.stages import TensorStageLifecycle, validate_stage_graph
+from gr00t.rl.robot_control.stages import TensorStageLifecycle, validate_stage_graph
 from gr00t.rl.third_party.visual_wholebody_lowlevel.legged_gym.utils.batch_invariant_math import (
     fixed_dot,
     fixed_norm,
@@ -145,7 +143,7 @@ class PullTensorHistory:
 
 def _pull_cycle_uniform(seeds, cycles, candidate_count):
     """Keep the existing pull stream bitwise unchanged through the shared GPU RNG."""
-    from gr00t.rl.auto_open.tensor_random import episode_uniform
+    from gr00t.rl.robot_control.tensor_random import episode_uniform
 
     return episode_uniform(seeds, cycles, candidate_count)
 
@@ -333,7 +331,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.hinge_world = stack("hinge_world")
         self.hinge_axis_sign = stack("hinge_axis_sign")
         self.turn_gap_angle = stack("turn_gap_angle")
-        from gr00t.rl.auto_open.tensor_random import episode_uniform
+        from gr00t.rl.robot_control.tensor_random import episode_uniform
 
         episode_seeds = torch.tensor(
             [c.target_noise._seed & 0x7FFFFFFFFFFFFFFF for c in controllers],
@@ -722,7 +720,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.gripper_target(rows, self.q_closed[rows], buffers)
 
     def _terminal_physical_conditions(self, state, rows):
-        from gr00t.rl.auto_open.path_acceptance import (
+        from gr00t.rl.robot_control.path_acceptance import (
             PHYSICAL_JOINT_TOLERANCE_RAD, physical_arm_margin,
         )
 
@@ -3043,9 +3041,11 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             max_angular_speed_rad_s=TERMINAL_BASE_ANGULAR_SPEED_RAD_S,
             min_base_height_m=self.through_min_base_height[rows],
             min_upright_cos=THROUGH_ENTRY_UPRIGHT_COS,
-            door_speed_rad_s=state["door_joint_velocity"][rows, self.hinge_idx],
-            max_door_speed_rad_s=self.turn_release_max_hinge_speed[rows],
-            additional_condition=recontact_station_ready,
+            additional_condition=(
+                recontact_station_ready
+                & (state["door_joint_velocity"][rows, self.hinge_idx].abs()
+                   < self.turn_release_max_hinge_speed[rows])
+            ),
         )
         self.push_recovery_settle_steps[rows] = settled
         base = state["root_states"][rows]
@@ -3349,9 +3349,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             max_angular_speed_rad_s=TERMINAL_BASE_ANGULAR_SPEED_RAD_S,
             min_base_height_m=self.through_min_base_height[rows],
             min_upright_cos=THROUGH_ENTRY_UPRIGHT_COS,
-            door_speed_rad_s=door_speed,
-            max_door_speed_rad_s=TERMINAL_DOOR_SPEED_RAD_S,
-            additional_condition=terminal_extra,
+            additional_condition=(terminal_extra & (door_speed.abs() < TERMINAL_DOOR_SPEED_RAD_S)),
         )
         self.through_settle_steps[rows] = settled
         base_linear_speed = fixed_norm(base[:, 7:10])

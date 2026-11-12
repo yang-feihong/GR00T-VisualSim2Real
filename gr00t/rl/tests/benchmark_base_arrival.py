@@ -288,12 +288,12 @@ def worker(args):
     import torch
 
     sys.path.insert(0, str(LOWLEVEL))
-    from gr00t.rl.auto_open.cli import _parser, _default_paths
+    from gr00t.rl.apps.manipulation_cli import _parser, _default_paths
     from legged_gym.utils.isaaclab_app import launch_app
     from legged_gym.scripts.manip_loco_interface import ManipLoco_Policy
     from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
-    from gr00t.rl.auto_open.execution import TensorCommandBuffers
-    from gr00t.rl.auto_open.motion_math import _yaw_from_wxyz
+    from gr00t.rl.robot_control.execution import TensorCommandBuffers
+    from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
 
     all_profiles = profiles(args.phase, args.position, args.yaw)
     cases = scenarios(args.expanded_cases, args.phase == "recovery")

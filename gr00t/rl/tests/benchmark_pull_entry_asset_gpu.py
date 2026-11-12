@@ -16,7 +16,7 @@ from gr00t.rl.tests.test_auto_open_pull_entry_gpu import fixture, plan
 
 def main():
     from pxr import Usd
-    from gr00t.rl.auto_open.geometry import ROBOT_COLLIDER_SPECS, _read_collider_points
+    from gr00t.rl.robot_control.geometry import ROBOT_COLLIDER_SPECS, _read_collider_points
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--environments", type=int, default=4)

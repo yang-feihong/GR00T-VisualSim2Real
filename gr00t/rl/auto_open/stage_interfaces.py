@@ -2,31 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from enum import Enum
-
-
-class BaseMode(str, Enum):
-    TARGET = "target"
-    TRAJECTORY = "trajectory"
-
-
-class ArmMode(str, Enum):
-    TARGET = "ee_target"
-    TRAJECTORY = "ee_trajectory"
-    JOINT = "joint_target"
-
-
-class GoalSource(str, Enum):
-    DIRECT = "direct"
-    CANDIDATES = "candidates"
-
-
-@dataclass(frozen=True)
-class StageInterface:
-    base: BaseMode
-    arm: ArmMode | None
-    goal_source: GoalSource = GoalSource.DIRECT
+from gr00t.rl.robot_control.stage_interfaces import BaseMode, ArmMode, GoalSource, StageInterface
 
 
 def stage_interfaces(stage_enum, *, pull):

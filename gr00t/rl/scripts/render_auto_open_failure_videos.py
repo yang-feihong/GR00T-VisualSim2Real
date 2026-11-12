@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "third_party/visual
 import numpy as np
 import torch
 
-from gr00t.rl.auto_open.cli import _default_paths, _parser
+from gr00t.rl.apps.manipulation_cli import _default_paths, _parser
 from legged_gym.utils.isaaclab_app import launch_app
 
 
@@ -87,7 +87,7 @@ def render(args, cases, loaded):
     import cv2
     from legged_gym.scripts.manip_loco_interface import ManipLoco_Policy
     from gr00t.rl.auto_open.replay import _assert_source_scene, _joint_index, _table_mapping
-    from gr00t.rl.data_collection.auto_open_standard import B2_JOINT_NAMES, SIX_CAMERA_NAMES
+    from gr00t.rl.data_collection.schema import B2_JOINT_NAMES, SIX_CAMERA_NAMES
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)

@@ -14,10 +14,8 @@ SCRIPT_ROOT = Path(__file__).resolve().parents[1]
 
 def standard_simulation_provenance(args, runner, base_seed):
     """Build reproducibility metadata without changing simulator state."""
-    from gr00t.rl.data_collection.auto_open_writer import file_sha256
-    from gr00t.rl.data_collection.auto_open_standard import (
-        DEFAULT_EE_RECORDING_MODE, ee_recording_metadata,
-    )
+    from gr00t.rl.data_collection.recording import file_sha256
+    from gr00t.rl.data_collection.schema import DEFAULT_EE_RECORDING_MODE, ee_recording_metadata
 
     repo = SCRIPT_ROOT.parent.parent
 

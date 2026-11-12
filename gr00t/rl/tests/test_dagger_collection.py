@@ -51,7 +51,7 @@ class Worker:
 
 
 def setup(monkeypatch, tmp_path, mode="RTC", model_seconds=10.0, hooks=None):
-    from gr00t.rl.data_collection.auto_open_standard import B2_JOINT_NAMES
+    from gr00t.rl.data_collection.schema import B2_JOINT_NAMES
 
     monkeypatch.setattr("gr00t.rl.data_collection.dagger_async.AsyncModelClient", Worker)
     names = [f"joint{i}" for i in range(1, 7)] + list(B2_JOINT_NAMES) + ["gripper"]

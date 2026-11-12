@@ -3,7 +3,7 @@
 import numpy as np
 import torch
 
-from gr00t.rl.envs.door.b2z1_reset_geometry import _axis_rotation
+from gr00t.rl.robot_control.kinematics import _axis_rotation
 from gr00t.rl.envs.door.reset_sampling import sample_door_resets
 
 
@@ -54,7 +54,8 @@ def sample_room_reset(seeds, joints, geometry, obstacles, widths, side, offset_x
 
     All doors use the same predicates. No spawn lists, approach anchors, heading
     overrides or fallback positions participate in sampling. The proposal RNG,
-    half disk, visibility checks and 512-proposal budget belong to Doorman.
+    half disk and visibility checks belong to Doorman. Room rejection permits
+    additional rounds of the same proposal stream without weakening any check.
     """
     local_center, local_axes = geometry.local_boxes(joints)
     signs = joints.new_tensor([[x, y, z] for x in (-1, 1)
@@ -86,10 +87,11 @@ def sample_room_reset(seeds, joints, geometry, obstacles, widths, side, offset_x
             seeds, joints, geometry, obstacles, widths, side, offset_xy, height,
             pose_transform=scene_pose_transform(center, door_yaw),
             extra_acceptance=accept,
+            max_candidates=8192,
         )
     except RuntimeError as error:
-        if 'No collision-free door reset after 512 candidates' not in str(error):
+        if 'No collision-free door reset after' not in str(error):
             raise
         # Diagnostics only: retain the original proposal order, predicates,
-        # rejection budget and error. No fallback or alternative proposal.
-        raise RuntimeError(f'{error}; room_filter_counts={rejection_counts}') from error
+        # predicates and error. No fallback or alternative proposal.
+        raise RuntimeError(f'{error}; reset_seeds={seeds.detach().cpu().tolist()}; room_filter_counts={rejection_counts}') from error

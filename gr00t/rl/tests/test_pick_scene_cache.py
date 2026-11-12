@@ -116,7 +116,7 @@ def test_cache_writer_avoids_cpu_deflate_without_dropping_arrays(tmp_path):
 
 def test_parallel_cache_misses_flatten_once_and_reuse_published_arrays(tmp_path, monkeypatch):
     source = tmp_path / "room.usda"
-    source.touch()
+    source.write_text("#usda 1.0\n")
     entered = []
 
     def flatten(path):

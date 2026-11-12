@@ -1,7 +1,7 @@
 """An inherited start may escape; new errors and unsafe endpoints may not."""
 import pytest
 import torch
-from gr00t.rl.auto_open import pose_planning
+from gr00t.rl.robot_control import pose_planning
 from gr00t.rl.pick.grasp_clearance import path_clearance_with_escape
 from gr00t.rl.tests.test_pick_batched_grasp_inverse import fake_inverse
 
@@ -114,7 +114,7 @@ def test_external164_single_measured_hold_does_not_requalify_inverse(monkeypatch
 
 
 def test_rotation_expires_allowance_and_return_does_not_renew_it():
-    from gr00t.rl.auto_open.path_acceptance import prefix_weight, lower_bound_path
+    from gr00t.rl.robot_control.path_acceptance import prefix_weight, lower_bound_path
     p = torch.zeros(1, 4, 3)
     angle = torch.tensor([[0., .25, .5, 0.]])
     q = torch.stack((angle.cos()/1, angle*0, angle*0, angle.sin()), -1)
@@ -130,7 +130,7 @@ def test_rotation_expires_allowance_and_return_does_not_renew_it():
 
 @pytest.mark.parametrize('lower', [False, True])
 def test_packed_paths_do_not_inherit_from_unqueried_virtual_start(lower):
-    from gr00t.rl.auto_open.path_acceptance import packed_prefix_allowance
+    from gr00t.rl.robot_control.path_acceptance import packed_prefix_allowance
     p = torch.zeros(2, 3, 3); p[:, :, 0] = torch.tensor([0., .025, .1])
     q = torch.tensor([1., 0., 0., 0.]).expand(2, 3, 4)
     owner, sample = torch.tensor([0, 0, 0, 1, 1]), torch.tensor([0, 1, 2, 1, 2])
@@ -152,8 +152,8 @@ def test_inherited_contact_does_not_allow_new_path_faults(bad):
 
 def test_basket132_measured_stop_overshoot_is_preserved_in_preset_path():
     from types import SimpleNamespace
-    from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
-    from gr00t.rl.auto_open.path_acceptance import physical_arm_margin, PHYSICAL_JOINT_TOLERANCE_RAD
+    from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
+    from gr00t.rl.robot_control.path_acceptance import physical_arm_margin, PHYSICAL_JOINT_TOLERANCE_RAD
     from gr00t.rl.pick.transfer import plan_preset_batch
     from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
     bounds = torch.tensor(read_arm_joint_limits(ROBOT_URDF, margin_rad=0).copy(), dtype=torch.float32)

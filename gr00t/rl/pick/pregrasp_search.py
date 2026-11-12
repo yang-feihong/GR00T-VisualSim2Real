@@ -1,9 +1,9 @@
 """Bounded pose search for a reachable, collision-checked insertion start."""
 import math
 import torch
-from gr00t.rl.auto_open.motion_math import _quat_multiply
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
-from gr00t.rl.auto_open.pose_planning import solve_pose_grid, PLANNING_POSITION_TOLERANCE_M
+from gr00t.rl.robot_control.motion_math import _quat_multiply
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.pose_planning import solve_pose_grid, PLANNING_POSITION_TOLERANCE_M
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M
 from gr00t.rl.pick.planning import retime_grasp_approach_batch
 from gr00t.rl.pick.pregrasp_path import plan_pregrasp_path
@@ -88,7 +88,7 @@ def pose_candidates(state, points, mask, ground, nominal_q, profile, collision, 
     # fixed centimetre offsets to a low nominal pose. Projection changes only
     # the distance along each permitted straight insertion line.
     from gr00t.rl.utils.b2z1_asset import read_arm_mount
-    from gr00t.rl.envs.door.b2z1_reset_geometry import _ARM_JOINT_ORIGINS
+    from gr00t.rl.robot_control.kinematics import _ARM_JOINT_ORIGINS
     mount = points.new_tensor(read_arm_mount()[0])
     mount = mount + points.new_tensor(_ARM_JOINT_ORIGINS[:2]).sum(0)
     shoulder = state['root_states'][:, :3] + _quat_rotate(state['root_states'][:, 3:7], mount)
@@ -167,9 +167,9 @@ def search_pregrasp(state, points, mask, ground, nominal_q, profile, limits, col
     valid = torch.zeros(len(owner), device=points.device, dtype=torch.bool)
     if len(pending):
         routed_state = select_state(local, pending)
-        p, q, count, route_found, _ = plan_pregrasp_path(
+        p, q, count, route_found = plan_pregrasp_path(
             routed_state, end[pending], end_q[pending], limits, collision,
-            scene.select(pending), require_reachability=True)
+            scene.select(pending))
         routed_path, fits = retime_grasp_approach_batch(p, q, end[pending], dt,
             capacity=capacity, transit_speed_m_s=.15, capture_speed_m_s=.15)
         route_found &= fits

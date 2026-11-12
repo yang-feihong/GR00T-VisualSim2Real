@@ -1,11 +1,10 @@
 """Independent CPU audit/scoring of actual records produced by the current controller."""
 import json
 import hashlib
-import math
 from pathlib import Path
 import numpy as np
 import torch
-from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
+from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
 from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
 from gr00t.rl.pick.object_benchmark.protocol import HOLD_SECONDS, frames_for_seconds
 
@@ -43,7 +42,7 @@ def extract_job(job_path, outfile=None):
         planning = s.get('planning', {})
         r = {**case, 'job': job['id'], 'summary_path': str(sf), 'summary_sha256': hashlib.sha256(sf.read_bytes()).hexdigest(), 'initial_accepted': bool(s.get('initial_accepted')), 'success': bool(s.get('success')), 'failed_stage': s.get('failed_stage'), 'failure': s.get('failure'), 'grasp_pass': has_edge(trans, 'GRASP_OBJECT', 'LIFT_OBJECT'), 'lift_pass': has_edge(trans, 'LIFT_OBJECT', 'VERIFY_RETENTION'), 'hold_pass': has_edge(trans, 'VERIFY_RETENTION', 'TRANSFER_PRESET'), 'carry_pass': bool(s.get('success')), 'transitions': trans, 'fixture': e.get('controlled_stability', {}), 'object_position': e['object_position'], 'initial_arm_joints': e['initial_arm_joints'], 'actual_mode': planning.get('grasp', {}).get('mode'), 'workflow_retries': s.get('workflow_retries', 0), 'source_mass_kg': e['asset']['mass_kg']}
         assert r['workflow_retries'] == 0, (case['seed'], 'Drop retry invalidates initial-condition control')
-        path_checks = {k: v for k, v in planning.items() if k in ['trajectory_reachability.pregrasp', 'trajectory_reachability.axial_alignment', 'trajectory_reachability.axial_extension']}
+        path_checks = {k: v for k, v in planning.items() if k in ['trajectory_reachability.pregrasp', 'trajectory_reachability.axial_extension']}
         margins = [v.get('minimum_joint_margin_rad', -1) for v in path_checks.values()]
         r['minimum_planned_precapture_margin_rad'] = min(margins) if margins else None
         r['precapture_path_checks'] = path_checks
@@ -75,7 +74,6 @@ def extract_job(job_path, outfile=None):
             r['initial_target_contact_free'] = bool((force[0] < 1).all())
             points = np.load(e['asset']['collision_support_path']).astype(float)
             support_z = float(e['support_z'])
-            local = np.broadcast_to(np.array([0.0, 0.0, 1.0]), (n, 3))
             for phase in ['MOVE_TO_GRASP', 'AXIAL_INSERT', 'GRASP_OBJECT', 'LIFT_OBJECT', 'VERIFY_RETENTION', 'TRANSFER_PRESET']:
                 active = np.where(stages == phase)[0]
                 v = r[phase]

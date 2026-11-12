@@ -4,7 +4,7 @@ import math
 
 import torch
 
-from gr00t.rl.auto_open.planning_geometry import _slerp
+from gr00t.rl.robot_control.planning_geometry import _slerp
 from gr00t.rl.pick.pocket import gripper_pocket_geometry
 
 GRASP_TRANSIT_SPEED_M_S = 0.20

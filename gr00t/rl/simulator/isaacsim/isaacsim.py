@@ -37,9 +37,6 @@ if DEFAULT_ISAACSIM_VERSION == "4.5":
 
     # Common imports for all IsaacSim versions
     import torch.nn.functional as F
-    from gr00t.rl.simulator.isaacsim.isaaclab_viewpoint_camera_controller import (
-        ViewportCameraController,
-    )
     from isaaclab.actuators import ImplicitActuatorCfg
     from isaaclab.assets import (
         Articulation,
@@ -389,7 +386,8 @@ class IsaacSim(BaseSimulator):
             )
             self.event_types.add("startup")
 
-        if self.domain_rand_config.get("randomize_dome_light", False):
+        if (self.domain_rand_config.get("randomize_dome_light", False)
+                and not static_scene_enabled(getattr(self.env_config, "static_scene", None))):
             texture_folder_paths = self.domain_rand_config["dome_light_texture_folder_paths"]
             texture_list = []
             for texture_folder_path in texture_folder_paths:
@@ -1112,10 +1110,6 @@ class IsaacSim(BaseSimulator):
                 filter_prim_paths_expr=contact_links,
             )
 
-            target_obj_table_contact_sensor_config: ContactSensorCfg = ContactSensorCfg(
-                prim_path="/World/envs/env_.*/table_grid",
-                filter_prim_paths_expr=object_contact_prim_path,
-            )
         elif "task_config" in self.__dict__ and hasattr(self.task_config, "hold_object"):
             which_hand = self.task_config.get("which_hand", "right_hand")
             g1_right_hand_links = [
@@ -1753,8 +1747,13 @@ class IsaacSim(BaseSimulator):
         else:
             self.table_top_pos = None
 
-        # add lights
-        if self.config.simulator.config.get("randomize_dome_light", False):
+        # The selected scene provider owns lighting, independent of the task.
+        if hasattr(self, "scene_assembly"):
+            self.scene_assembly.finalize_rendering(
+                sim_utils.get_current_stage(), terrain_config.prim_path,
+                explicit_renderables=True,
+            )
+        elif self.config.simulator.config.get("randomize_dome_light", False):
             from gr00t.rl.isaac_utils.playground.env_rand.domelight import RandomDomeLightCfg
 
             dome_light_cfg = RandomDomeLightCfg(
@@ -1806,35 +1805,35 @@ class IsaacSim(BaseSimulator):
             #         visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(1.0, 0.0, 0.0))),
             #         }))
 
-            self.visual_cube_red = None
-            self.visual_cube_green = None
-            if self.visual_markers_enabled:
-                self.visual_cube_red = VisualizationMarkers(
-                    VisualizationMarkersCfg(
-                        prim_path="/Visuals/goal_marker_cube_red",
-                        markers={
-                            "cube": sim_utils.CuboidCfg(
-                                size=(0.075, 0.075, 0.075),
-                                visual_material=sim_utils.PreviewSurfaceCfg(
-                                    diffuse_color=(1.0, 0.0, 0.0)
-                                ),
+        self.visual_cube_red = None
+        self.visual_cube_green = None
+        if self.visual_markers_enabled:
+            self.visual_cube_red = VisualizationMarkers(
+                VisualizationMarkersCfg(
+                    prim_path="/Visuals/goal_marker_cube_red",
+                    markers={
+                        "cube": sim_utils.CuboidCfg(
+                            size=(0.075, 0.075, 0.075),
+                            visual_material=sim_utils.PreviewSurfaceCfg(
+                                diffuse_color=(1.0, 0.0, 0.0)
                             ),
-                        },
-                    )
+                        ),
+                    },
                 )
-                self.visual_cube_green = VisualizationMarkers(
-                    VisualizationMarkersCfg(
-                        prim_path="/Visuals/goal_marker_cube_green",
-                        markers={
-                            "cube": sim_utils.CuboidCfg(
-                                size=(0.075, 0.075, 0.075),
-                                visual_material=sim_utils.PreviewSurfaceCfg(
-                                    diffuse_color=(0.0, 1.0, 0.0)
-                                ),
+            )
+            self.visual_cube_green = VisualizationMarkers(
+                VisualizationMarkersCfg(
+                    prim_path="/Visuals/goal_marker_cube_green",
+                    markers={
+                        "cube": sim_utils.CuboidCfg(
+                            size=(0.075, 0.075, 0.075),
+                            visual_material=sim_utils.PreviewSurfaceCfg(
+                                diffuse_color=(0.0, 1.0, 0.0)
                             ),
-                        },
-                    )
+                        ),
+                    },
                 )
+            )
 
         # Add visualization markers for object position prediction
         # self.pred_obj_pos_marker = VisualizationMarkers(VisualizationMarkersCfg( prim_path="/Visuals/predicted_obj_pos",

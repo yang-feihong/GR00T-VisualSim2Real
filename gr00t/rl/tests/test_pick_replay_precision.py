@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from gr00t.rl.pick.replay import state_restore_error, state_restore_validation
+from gr00t.rl.pick.replay import state_restore_validation
 
 
 def state():
@@ -31,7 +31,7 @@ def test_adjacent_world_position_is_accepted_and_raw_error_is_retained(position,
     result = state_restore_validation(env, pre, 0)
     assert result['valid']
     assert result['absolute_error'] > 1e-5
-    assert state_restore_error(env, pre, 0) == result['absolute_error']
+    assert state_restore_validation(env, pre, 0)["absolute_error"] == result['absolute_error']
 
 
 def test_millimeter_translation_at_large_coordinates_is_rejected():

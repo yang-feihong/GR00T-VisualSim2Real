@@ -98,7 +98,7 @@ def test_compensation_is_batch_independent_and_inactive_until_enabled():
 
 
 def test_low_alignment_feedback_runs_before_axial_extension(monkeypatch):
-    from gr00t.rl.auto_open.execution import TensorCommandBuffers
+    from gr00t.rl.robot_control.execution import TensorCommandBuffers
     from gr00t.rl.pick.stages import PickStage
     from gr00t.rl.tests.test_pick_lift_retry import setup_lift
 

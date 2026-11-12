@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.collision import ArmCollisionSamples
 
 

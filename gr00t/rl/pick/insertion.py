@@ -2,25 +2,8 @@
 
 import torch
 
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
-from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M
-from gr00t.rl.pick.pocket import gripper_contact_profiles, gripper_pocket_geometry
-
-
-
-def object_opening_angle(state, points, mask, *, clearance_m=0.012):
-    """All grasp/regrasp openings are60deg; legacy clearance arg is ignored."""
-    return points.new_full((len(points),), torch.pi / 3)
-
-
-def axial_entry_metrics(near_tcp_x, far_tcp_x, tip_tcp_x):
-    """Entry is a projection on gripper +X, never world-Z travel.
-
-    Both object support bounds and the selected physical fingertip must be
-    expressed in the same TCP frame. Negative entry means not yet inserted.
-    """
-    extent = far_tcp_x - near_tcp_x
-    return tip_tcp_x - near_tcp_x, extent, torch.minimum(extent * .25, extent.new_full(extent.shape, .03))
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+from gr00t.rl.pick.pocket import gripper_contact_profiles
 
 
 def tool_cloud(state, points, mask):
@@ -79,37 +62,10 @@ def jaw_gaps(state, points, mask, aperture):
     return torch.stack((fixed, moving), -1).masked_fill(~valid[:, 0, 0, None], torch.inf)
 
 
-def balanced_placement(state, local, centers, pocket, profiles, collision=None):
-    q = state["ee_orn"]
-    opening_angle = state.get("open_angle", torch.pi / 3)
-    if torch.is_tensor(opening_angle) and opening_angle.ndim:
-        opening_angle = opening_angle[:, None, None]
-    # For horizontal side entry, fit the jaw width above the support plane.
-    # This is transverse placement, independent of the 1-D depth candidates.
-    if collision is not None and "support_z" in state:
-        fixed_surface, moving_surface = collision._gripper_local_surfaces(state["ee_pos"])
-        surface = torch.cat((fixed_surface, moving_surface))
-        shape_low_z = _quat_rotate(q[:, None], surface[None])[..., 2].amin(-1)
-        tool_y = _quat_rotate(q, q.new_tensor([0, 1, 0]))
-        side = _quat_rotate(q, q.new_tensor([1, 0, 0]))[:, 2].abs() < 0.1
-        # A preliminary balanced Z estimate determines the independent width
-        # shift needed to keep the lowest open-jaw point above its support.
-        provisional, _ = fixed_touch(local[:, None], centers, profiles)
-        gap = moving_gap(local[:, None], provisional, centers[..., 0] * 0 + opening_angle, profiles)
-        provisional[..., 2] += torch.nan_to_num(gap, posinf=0).clamp_min(0) / 2
-        world = state["object_state"][:, None, :3] - _quat_rotate(q[:, None], provisional[:, 0])
-        deficit = (
-            state["support_z"][:, None]
-            + GRASP_CLEARANCE_M
-            + 0.001
-            - world[..., 2]
-            - shape_low_z[:, None]
-        ).clamp_min(0)
-        # Use the signed lateral axis, including robots facing either way.
-        denominator = torch.where(tool_y[:, 2:3].abs() > 0.1, tool_y[:, 2:3], 1)
-        shift = torch.where(side[:, None], deficit / denominator, 0)
-        centers[:, 0, :, 1] -= shift
-    touching, fixed_valid = fixed_touch(local[:, None], centers, profiles)
+def balanced_placement(local, centers, profiles):
+    """Place the fully open jaws with equal gaps around the target."""
+    opening_angle = centers.new_full((len(centers), 1, 1), torch.pi / 3)
+    touching, _ = fixed_touch(local[:, None], centers, profiles)
     opening = centers[..., 0] * 0 + opening_angle
     open_gap = moving_gap(local[:, None], touching, opening, profiles)
     # Place the open gripper on both sides with equal initial gaps. No contact
@@ -125,7 +81,7 @@ def balanced_placement(state, local, centers, pocket, profiles, collision=None):
         lower = torch.where(mg > fg, mid, lower)
         upper = torch.where(mg > fg, upper, mid)
     balanced[..., 2] = (lower + upper) / 2
-    return balanced, touching, fixed_valid, opening, open_gap
+    return balanced
 
 
 def nominal_insertion_direction(orientation):
@@ -137,5 +93,3 @@ def nominal_insertion_direction(orientation):
     down = torch.zeros_like(tool_axis)
     down[:, 2] = -1
     return torch.where((tool_axis[:, 2] < -0.7)[:, None], down, horizontal)
-
-

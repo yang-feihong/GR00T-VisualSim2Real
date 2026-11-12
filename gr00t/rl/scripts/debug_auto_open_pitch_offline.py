@@ -18,9 +18,7 @@ LOWLEVEL = REPO / "gr00t/rl/third_party/visual_wholebody_lowlevel"
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(LOWLEVEL))
 
-from gr00t.rl.envs.door.b2z1_reset_geometry import (  # noqa: E402
-    b2z1_gripper_pose_and_jacobian as fk,
-)
+from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian as fk
 from legged_gym.utils.constrained_ik import (  # noqa: E402
     batched_constrained_dls_delta,
 )

@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from gr00t.rl.data_collection.auto_open_writer import file_sha256
+from gr00t.rl.data_collection.recording import file_sha256
 from gr00t.rl.pick.dataset import episode_dataset_root
 
 

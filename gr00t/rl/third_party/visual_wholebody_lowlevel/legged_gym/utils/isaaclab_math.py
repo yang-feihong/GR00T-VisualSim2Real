@@ -90,19 +90,8 @@ def wrap_to_pi(angles):
     return (angles + math.pi) % (2 * math.pi) - math.pi
 
 
-def torch_wrap_to_pi_minuspi(angles):
-    return wrap_to_pi(angles)
-
-
 def quat_apply_yaw(quat, vec):
     quat_yaw = quat.clone().view(-1, 4)
     quat_yaw[:, 1:3] = 0.0
     quat_yaw = normalize(quat_yaw)
     return quat_apply(quat_yaw, vec)
-
-
-def torch_rand_sqrt_float(lower, upper, shape, device):
-    r = 2 * torch.rand(*shape, device=device) - 1
-    r = torch.where(r < 0.0, -torch.sqrt(-r), torch.sqrt(r))
-    r = (r + 1.0) / 2.0
-    return (upper - lower) * r + lower

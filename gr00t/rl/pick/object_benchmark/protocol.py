@@ -39,7 +39,6 @@ def _fingerprint(size, mass, files):
     return digest.hexdigest()
 
 
-
 def select_pose_indices(rotations, probabilities):
     """Match the 2026-11-09 baseline: three directed normals plus a novel gravity axis.
 

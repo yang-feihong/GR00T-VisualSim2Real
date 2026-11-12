@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from gr00t.rl.auto_open.stages import (
+from gr00t.rl.robot_control.stages import (
     StagePlanningEvents,
     StageSpec,
     TensorStageLifecycle,

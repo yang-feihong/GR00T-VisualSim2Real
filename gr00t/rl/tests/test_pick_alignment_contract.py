@@ -2,7 +2,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 from gr00t.rl.tests.test_pick_tensor_fsm import batch
-from gr00t.rl.auto_open.execution import TensorCommandBuffers
+from gr00t.rl.robot_control.execution import TensorCommandBuffers
 from gr00t.rl.pick.tensor_fsm import TensorPickFSM
 from gr00t.rl.pick.controller import PickStage
 from gr00t.rl.pick.tensor_planning import TensorPickPlanningCoordinator
@@ -81,7 +81,7 @@ def test_search_never_accepts_a_filtered_endpoint_without_a_valid_route(monkeypa
   def select(self,rows):return self
  scene=Scene();collision=SimpleNamespace(gripper_clearance=lambda g,p,q,**kw:torch.ones(p.shape[:2]))
  def route(local,end,end_q,*a,**kw):
-  calls.append('route');return torch.stack((local['ee_pos'],end),1),torch.stack((local['ee_orn'],end_q),1),torch.full((len(end),),2),torch.ones(len(end),dtype=torch.bool),torch.zeros(len(end),2)
+  calls.append('route');return torch.stack((local['ee_pos'],end),1),torch.stack((local['ee_orn'],end_q),1),torch.full((len(end),),2),torch.ones(len(end),dtype=torch.bool)
  monkeypatch.setattr(search,'plan_pregrasp_path',route)
  monkeypatch.setattr(search,'validate_pick_pose_path',lambda p,*a,**kw:(torch.full((len(p),),route_valid),{}))
  _,report=search.search_pregrasp(state,torch.zeros(1,8,3),torch.ones(1,8,dtype=torch.bool),torch.zeros(1),root[:,3:7],{},torch.tensor([[-3.,3.]]*6),collision,scene,.02,capacity=32)

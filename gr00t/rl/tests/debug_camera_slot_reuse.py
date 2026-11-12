@@ -64,7 +64,7 @@ def main():
     from isaaclab.sensors import Camera, CameraCfg
     from PIL import Image
 
-    from gr00t.rl.data_collection.auto_open_writer import StreamingVideoEncoder
+    from gr00t.rl.data_collection.recording import StreamingVideoEncoder
 
     root = Path(__file__).resolve().parents[3]
     source = root / "gr00t/rl/third_party/visual_wholebody_lowlevel/legged_gym"

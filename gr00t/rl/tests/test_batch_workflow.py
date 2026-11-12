@@ -14,9 +14,64 @@ import pytest
 from gr00t.rl.batch_workflow import BatchRankError, bind_rank_parent_lifetime, run_rank_batches
 
 
-def test_bounded_replay_waves_keep_both_gpus_busy_and_finalize_every_seed(tmp_path, monkeypatch):
+@pytest.mark.parametrize('count,free_values,expected', [(4, ['4000', '6000', '24000'], 4),
+                                                        (8, ['4000', '6000', '24000'], 4)])
+def test_room_memory_wait_preserves_cancellation_and_does_not_launch_early(monkeypatch, count, free_values, expected):
+    from gr00t.rl.batch_workflow import wait_for_room_memory
+
+    available = iter(free_values)
+    checks, sleeps = [], []
+    monkeypatch.setattr('gr00t.rl.batch_workflow.subprocess.check_output', lambda *a, **k: next(available))
+    monkeypatch.setattr('gr00t.rl.batch_workflow.time.sleep', lambda delay: sleeps.append(delay))
+    assert wait_for_room_memory(['--door_scene', 'vlnverse'], 2, count, lambda: checks.append(True)) == expected
+    assert len(checks) == 3
+    assert sleeps == [2, 2]
+
+
+@pytest.mark.parametrize('free_mib,expected', [(36000, 8), (24000, 4), (12000, 2), (9000, 1)])
+def test_room_memory_uses_available_wave_capacity(monkeypatch, free_mib, expected):
+    from gr00t.rl.batch_workflow import wait_for_room_memory
+
+    monkeypatch.setattr('gr00t.rl.batch_workflow.subprocess.check_output', lambda *a, **k: str(free_mib))
+    assert wait_for_room_memory(['--door_scene', 'vlnverse'], 0, 8, lambda: None) == expected
+
+
+def test_room_memory_wait_does_not_query_other_tasks(monkeypatch):
+    from gr00t.rl.batch_workflow import wait_for_room_memory
+
+    monkeypatch.setattr('gr00t.rl.batch_workflow.subprocess.check_output', lambda *a, **k: pytest.fail('unrelated task'))
+    wait_for_room_memory(['--task_kind', 'pick'], 0, 4, lambda: None)
+
+
+@pytest.mark.parametrize('age,expires', [(30, False), (120, False), (121, True)])
+def test_launch_lease_allows_load_delays_but_expires(tmp_path, monkeypatch, age, expires):
+    from gr00t.rl.batch_workflow import check_launch_lease
+
+    lease = tmp_path / 'lease'
+    lease.touch()
+    os.utime(lease, (1000, 1000))
+    monkeypatch.setenv('AUTO_OPEN_LAUNCH_LEASE', str(lease))
+    monkeypatch.setattr('gr00t.rl.batch_workflow.time.time', lambda: 1000 + age)
+    if expires:
+        with pytest.raises(InterruptedError, match='heartbeat expired: age=121.0s'):
+            check_launch_lease()
+    else:
+        check_launch_lease()
+
+
+def test_removed_launch_lease_still_stops_immediately(tmp_path, monkeypatch):
+    from gr00t.rl.batch_workflow import check_launch_lease
+
+    monkeypatch.setenv('AUTO_OPEN_LAUNCH_LEASE', str(tmp_path / 'missing'))
+    with pytest.raises(InterruptedError, match='lease removed'):
+        check_launch_lease()
+
+
+@pytest.mark.parametrize('configured_limit', [2, 4])
+def test_bounded_replay_waves_keep_both_gpus_busy_and_finalize_every_seed(tmp_path, monkeypatch, configured_limit):
     calls = []
     monkeypatch.setattr("gr00t.rl.batch_workflow.os.killpg", lambda *args: None)
+    monkeypatch.setattr('gr00t.rl.batch_workflow.wait_for_room_memory', lambda args, gpu, count, check: min(count, 2))
 
     def popen(command, **kwargs):
         begin = command.index("--episode_seeds") + 1
@@ -30,12 +85,12 @@ def test_bounded_replay_waves_keep_both_gpus_busy_and_finalize_every_seed(tmp_pa
         return SimpleNamespace(pid=1000000000 + len(calls), poll=lambda: 0, wait=lambda **kw: 0)
 
     run_rank_batches(tmp_path, range(11), [0, 1], entry="task.py", require_summary=False,
-                     max_envs_per_rank=2, popen=popen)
+                     max_envs_per_rank=configured_limit, popen=popen)
     assert calls == [("0", [0, 2]), ("1", [1, 3]), ("0", [4, 6]),
                      ("1", [5, 7]), ("0", [8, 10]), ("1", [9])]
     assert sorted(seed for _, assigned in calls for seed in assigned) == list(range(11))
     manifest = json.loads((tmp_path / "rank_assignment.json").read_text())
-    assert [r["simultaneous_environments"] for r in manifest["ranks"]] == [2, 2]
+    assert [r["simultaneous_environments"] for r in manifest["ranks"]] == [configured_limit, configured_limit]
 
 
 def test_later_replay_wave_cannot_succeed_with_missing_seed_data(tmp_path, monkeypatch):

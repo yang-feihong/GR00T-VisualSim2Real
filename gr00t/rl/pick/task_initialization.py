@@ -8,15 +8,15 @@ from types import SimpleNamespace
 import numpy as np
 import torch
 
-from gr00t.rl.auto_open.acceptance import (
+from gr00t.rl.robot_control.acceptance import (
     TensorStabilityWindow,
     update_robot_stability,
 )
-from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
-from gr00t.rl.auto_open.execution import TensorCommandBuffers
-from gr00t.rl.auto_open.motion_math import _quat_multiply
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
-from gr00t.rl.auto_open.tensor_metadata import to_host
+from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
+from gr00t.rl.robot_control.execution import TensorCommandBuffers
+from gr00t.rl.robot_control.motion_math import _quat_multiply
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.tensor_metadata import to_host
 from gr00t.rl.pick.admission_policy import CONTACT_LIMIT_N, physical_checks
 from gr00t.rl.pick.admission_schedule import AdmissionSchedule
 from gr00t.rl.pick.basket import BasketGeometry

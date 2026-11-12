@@ -9,9 +9,9 @@ import torch
 
 from gr00t.rl.auto_open.panel_motion import PullPanelConfig
 from gr00t.rl.auto_open.pull_station import PullStationConfig
-from gr00t.rl.auto_open.base_trajectory import BasePoseTrajectory
+from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
 from gr00t.rl.auto_open.target_noise import EpisodeTargetNoise
-from gr00t.rl.auto_open.motion_targets import PaddedPathBank
+from gr00t.rl.robot_control.motion_targets import PaddedPathBank
 from gr00t.rl.auto_open.tensor_fsm import (
     PullTensorHistory,
     TensorDoorFSM,
@@ -212,7 +212,7 @@ def test_follow_gate_measures_rotated_finite_panel_and_is_batch_independent(devi
 
 def test_push_retract_preserves_push_station_controller(device):
     from gr00t.rl.scripts.doorman_auto_open import Stage
-    from gr00t.rl.auto_open.base_trajectory import BasePoseTrajectory
+    from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
 
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.device, fsm.Stage, fsm.pull_door = device, Stage, False

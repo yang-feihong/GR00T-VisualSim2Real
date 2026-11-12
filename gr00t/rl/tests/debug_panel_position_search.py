@@ -50,13 +50,10 @@ def main():
 
     asset.ARM_MOUNT_XYZ = recorded_mount
     from pxr import Usd
-    from gr00t.rl.auto_open.geometry import ROBOT_COLLIDER_SPECS, _read_collider_points
+    from gr00t.rl.robot_control.geometry import ROBOT_COLLIDER_SPECS, _read_collider_points
     from gr00t.rl.auto_open.tensor_stage_planning import align_vectors, _quat_rotate
     from gr00t.rl.auto_open.planning_ik import solve_candidate_ik
-    from gr00t.rl.envs.door.b2z1_reset_geometry import (
-        b2z1_gripper_pose_and_jacobian,
-        quaternion_xyzw_to_matrix,
-    )
+    from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian, quaternion_xyzw_to_matrix
     from legged_gym.utils.ee_steady_inverse_gpu import batched_steady_ee_inverse_no_gravity
 
     def tensor(value):

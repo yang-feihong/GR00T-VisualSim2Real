@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 
-
 import gymnasium as gym
 import numpy as np
 import torch
@@ -13,8 +12,6 @@ from gr00t.rl.simulator.base_simulator.base_simulator import BaseSimulator
 from gr00t.rl.utils.torch_utils import to_torch
 
 # from gr00t.rl.envs.env_utils.terrain import Terrain
-
-
 
 
 # Base class for RL tasks

@@ -9,7 +9,8 @@ import numpy as np
 from pxr import Gf, Usd, UsdGeom, UsdPhysics
 from scipy.spatial.transform import Rotation
 
-from gr00t.rl.auto_open.pull_station import collider_local_corners, PullStationConfig
+from gr00t.rl.robot_control.collider_shapes import collider_local_corners
+from gr00t.rl.auto_open.pull_station import PullStationConfig
 
 
 def rotation(pose):

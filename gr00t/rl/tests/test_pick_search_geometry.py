@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 import torch
 from gr00t.rl.pick import pregrasp_search as search,pregrasp_path
-from gr00t.rl.auto_open import pose_planning
+from gr00t.rl.robot_control import pose_planning
 from gr00t.rl.utils import b2z1_asset
 
 def profile(n,top):
@@ -38,7 +38,7 @@ def test_colliding_edges_do_not_spend_inverse_requests(monkeypatch):
  def forbidden(*a,**kw):raise AssertionError('A colliding edge cannot contribute a route')
  monkeypatch.setattr(pose_planning,'validate_pose_path',forbidden)
  collision=SimpleNamespace(gripper_clearance=lambda g,p,q,**kw:p.new_full(p.shape[:2],-1.))
- ok=pregrasp_path.check_edges(state,p,q,p+torch.tensor([.1,0,0]),q,None,collision,None,require_reachability=True)
+ ok=pregrasp_path.check_edges(state,p,q,p+torch.tensor([.1,0,0]),q,None,collision,None)
  assert not ok.any()
 
 

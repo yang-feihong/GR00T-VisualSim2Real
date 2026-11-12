@@ -5,7 +5,7 @@ from types import ModuleType, SimpleNamespace
 
 import torch
 
-from gr00t.rl.auto_open.motion_targets import PaddedPathBank
+from gr00t.rl.robot_control.motion_targets import PaddedPathBank
 from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
 from legged_gym.envs.manip_loco.training_doorman_scene import (
     build_training_doorman_door_cfg,

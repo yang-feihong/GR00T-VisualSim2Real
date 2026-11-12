@@ -25,15 +25,6 @@ def planar_profiles(monkeypatch, device="cpu"):
         field[:, 4] = ((xx >= 0.045) & (xx <= 0.10) & (yy.abs() <= 0.04)).float()
         profiles.maps[name] = field
     monkeypatch.setattr(insertion, "gripper_contact_profiles", lambda *a: profiles)
-    monkeypatch.setattr(
-        insertion,
-        "gripper_pocket_geometry",
-        lambda *a: {
-            "front_x": torch.tensor(0.1, device=device),
-            "back_x": torch.tensor(0.035, device=device),
-            "open_angle": torch.tensor(torch.pi / 3, device=device),
-        },
-    )
     return profiles
 
 
@@ -145,8 +136,3 @@ def test_bilateral_1N_touch_holds_without_mass_dependent_force_target(monkeypatc
         rows, state, None, None, torch.tensor([0.5]), 0.02
     )
     torch.testing.assert_close(second, first)
-
-
-
-
-

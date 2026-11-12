@@ -312,7 +312,8 @@ if [[ -n "${AUTO_OPEN_LAUNCH_LEASE:-}" ]]; then
             fi
             now="$(date +%s)"
             modified="$(stat -c %Y "${AUTO_OPEN_LAUNCH_LEASE}" 2>/dev/null || echo 0)"
-            if (( now - modified > 8 )); then
+            if (( now - modified > 120 )); then
+                echo "[workflow] launcher heartbeat expired: age=$((now - modified))s lease=${AUTO_OPEN_LAUNCH_LEASE}" >&2
                 kill -TERM "${LAUNCHER_PID}" 2>/dev/null || true
                 exit 0
             fi
@@ -401,6 +402,9 @@ run_phase() {
     if [[ "${camera_mode}" == dual && -n "${replay_source}" ]]; then supervisor_args+=(--replay); fi
     if [[ "${camera_mode}" == dual && -n "${replay_source}" && "${AUTO_OPEN_TASK}" != door ]]; then
         supervisor_args+=(--max-envs-per-rank "${REPLAY_RENDER_BATCH_SIZE}")
+    elif [[ "${AUTO_OPEN_TASK}" == door && "${DOOR_SCENE:-}" == vlnverse ]]; then
+        # Bound heterogeneous room memory using the existing rank-wave scheduler.
+        supervisor_args+=(--max-envs-per-rank 8)
     fi
     if [[ -n "${RANK_AFFINITY_MANIFEST:-}" ]]; then
         supervisor_args+=(--affinity-manifest "${RANK_AFFINITY_MANIFEST}")

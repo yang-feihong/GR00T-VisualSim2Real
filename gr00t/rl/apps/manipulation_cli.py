@@ -4,16 +4,15 @@ import argparse
 import json
 from pathlib import Path
 
+from gr00t.rl.apps.bootstrap import SCRIPT_ROOT, LOWLEVEL_ROOT, configure_lowlevel_import_path
+
+configure_lowlevel_import_path()
+
 from legged_gym.utils.helpers import build_common_arg_parser
 from legged_gym.utils.isaaclab_app import add_app_launcher_args
 
-from gr00t.rl.data_collection.auto_open_standard import (
-    DEFAULT_EE_RECORDING_MODE,
-    EE_RECORDING_MODES,
-)
+from gr00t.rl.data_collection.schema import DEFAULT_EE_RECORDING_MODE, EE_RECORDING_MODES
 
-SCRIPT_ROOT = Path(__file__).resolve().parents[1]
-LOWLEVEL_ROOT = SCRIPT_ROOT / "third_party" / "visual_wholebody_lowlevel"
 
 # [x, y, z, roll, pitch, yaw] in the B2Z1 goal-reference frame.  This is the
 # shared physical endpoint for STOW_ARM_AND_CLOSE_GRIPPER and STOW_ARM_AFTER_PUSH.
@@ -297,7 +296,7 @@ def _resolve_runtime_camera_config(
                 if camera['name']=='robot_top_diagnostic':
                     camera['position'][2]=camera_z
     if getattr(args, "task_kind", "door") != "door":
-        from gr00t.rl.data_collection.auto_open_standard import camera_streams_for_mode
+        from gr00t.rl.data_collection.schema import camera_streams_for_mode
 
         names = camera_streams_for_mode(args.collection_camera_mode, task_kind=args.task_kind)
         nominal_config["cameras"] = [

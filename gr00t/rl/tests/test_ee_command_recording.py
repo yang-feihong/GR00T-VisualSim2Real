@@ -9,9 +9,7 @@ from gr00t.rl.data_collection.ee_commands import (
     ACTION_SEMANTICS_VERSION, LEGACY_ACTION_SEMANTICS_VERSION,
     action_audit_reasons, action_semantics_metadata, command_height_invariant_poses,
 )
-from gr00t.rl.data_collection.auto_open_standard import (
-    height_invariant_pose, quaternion_wxyz_to_matrix, dataset_tool_rotation,
-)
+from gr00t.rl.data_collection.schema import height_invariant_pose, quaternion_wxyz_to_matrix, dataset_tool_rotation
 from gr00t.rl.data_collection.auto_open_collector import AutoOpenStandardEpisodeCollector
 
 
@@ -67,7 +65,7 @@ def test_door_records_current_raw_goal_and_keeps_b_independent(joint_mode):
 
 def _new_pick_record():
     from gr00t.rl.tests.test_pick_collection import dataset_record
-    from gr00t.rl.pick.collection import pack_control_frame
+    from gr00t.rl.data_collection.robot_frames import pack_control_frame
 
     record = dataset_record()
     record['ee_recording_mode'] = 'physical'
@@ -112,7 +110,7 @@ def test_old_recording_is_never_relabelled_as_raw_command():
 
 
 def test_changing_only_raw_command_does_not_change_b_or_joint_targets():
-    from gr00t.rl.pick.collection import pack_control_frame
+    from gr00t.rl.data_collection.robot_frames import pack_control_frame
     record = _new_pick_record()
     post = {key: value.clone() for key, value in record['post'].items()}
     original_joint_targets = post['arm_position_target'].clone()
@@ -126,7 +124,7 @@ def test_changing_only_raw_command_does_not_change_b_or_joint_targets():
 
 def test_shard_aggregation_refuses_to_mix_old_and_new_action_meanings(tmp_path):
     import json
-    from gr00t.rl.data_collection.auto_open_standard import SCHEMA_VERSION
+    from gr00t.rl.data_collection.schema import SCHEMA_VERSION
     from gr00t.rl.data_collection.auto_open_writer import aggregate_standard_shards
     for seed, version in [(1, ACTION_SEMANTICS_VERSION), (2, LEGACY_ACTION_SEMANTICS_VERSION)]:
         folder = tmp_path/f'shards/episode-seed{seed}/meta'
@@ -141,9 +139,9 @@ def test_shard_aggregation_refuses_to_mix_old_and_new_action_meanings(tmp_path):
 
 
 def test_equal_a_and_b_are_valid_when_their_sources_match(tmp_path):
-    from gr00t.rl.envs.door.b2z1_reset_geometry import b2z1_gripper_pose_and_jacobian
-    from gr00t.rl.auto_open.motion_math import _euler_xyz_quat
-    from gr00t.rl.pick.collection import pack_control_frame
+    from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
+    from gr00t.rl.robot_control.motion_math import _euler_xyz_quat
+    from gr00t.rl.data_collection.robot_frames import pack_control_frame
     from gr00t.rl.pick.dataset import write_pick_dataset
 
     record = _new_pick_record()

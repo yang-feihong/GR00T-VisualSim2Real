@@ -5,7 +5,7 @@ import os
 import pytest
 import torch
 
-from gr00t.rl.auto_open.acceptance import TensorStabilityWindow
+from gr00t.rl.robot_control.acceptance import TensorStabilityWindow
 from gr00t.rl.pick.task_initialization import payload_pose_stability
 
 
@@ -118,7 +118,7 @@ def test_recorded_pose_stability_is_batch_independent():
     not os.environ.get("PICK_SETTLE_TRACE"), reason="requires recorded physical probe"
 )
 def test_recorded_first_stable_opportunity():
-    from gr00t.rl.auto_open.acceptance import update_robot_stability
+    from gr00t.rl.robot_control.acceptance import update_robot_stability
 
     trace = torch.load(os.environ["PICK_SETTLE_TRACE"], weights_only=True)
     states = {key: value.cuda() for key, value in trace["states"].items()}

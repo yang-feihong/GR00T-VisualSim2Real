@@ -60,7 +60,7 @@ def packed_prefix_allowance(values, nominal, positions, orientations, owner, sam
 
 @lru_cache(maxsize=16)
 def _urdf_physical_limits(device, dtype):
-    from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
+    from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
     from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
 
     return torch.as_tensor(read_arm_joint_limits(ROBOT_URDF, margin_rad=0).copy(),

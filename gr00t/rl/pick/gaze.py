@@ -9,13 +9,10 @@ from pathlib import Path
 import torch
 from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
 
-from gr00t.rl.auto_open.motion_math import _euler_xyz_quat, _quat_multiply
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate, _slerp
-from gr00t.rl.auto_open.pose_planning import solve_pose_grid, solve_pose_targets
-from gr00t.rl.envs.door.b2z1_reset_geometry import (
-    b2z1_gripper_pose_and_jacobian,
-    quaternion_xyzw_to_matrix,
-)
+from gr00t.rl.robot_control.motion_math import _euler_xyz_quat, _quat_multiply
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate, _slerp
+from gr00t.rl.robot_control.pose_planning import solve_pose_grid, solve_pose_targets
+from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian, quaternion_xyzw_to_matrix
 
 
 @dataclass(frozen=True)
@@ -32,7 +29,7 @@ def sample_approach_offsets(seed, device, config=ApproachGazeConfig()):
 
 
 def sample_approach_offsets_batch(seeds, device, config=ApproachGazeConfig()):
-    from gr00t.rl.auto_open.tensor_random import episode_uniform
+    from gr00t.rl.robot_control.tensor_random import episode_uniform
 
     scale = torch.tensor(
         [

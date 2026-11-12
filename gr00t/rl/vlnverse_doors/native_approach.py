@@ -1,6 +1,6 @@
 """Whole-robot geometry gates for a folded native-door approach."""
 import torch
-from gr00t.rl.envs.door.b2z1_reset_geometry import quaternion_xyzw_to_matrix,oriented_boxes_overlap
+from gr00t.rl.robot_control.kinematics import quaternion_xyzw_to_matrix, oriented_boxes_overlap
 
 
 def robot_corners(geometry,joints,root_position,root_quaternion_xyzw):

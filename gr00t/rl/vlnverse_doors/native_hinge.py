@@ -4,7 +4,6 @@ This gate checks an unlocked original leaf against its original frame. Hardware
 stays on the original leaf; handle/latch articulation remains a separate gate.
 Probe limits are disclosed test limits, not recovered original maximum angles.
 """
-import math
 import numpy as np
 from .source_geometry import copy_mesh_geometry,mesh_digest
 from .native_articulation import audit_native_initial_geometry

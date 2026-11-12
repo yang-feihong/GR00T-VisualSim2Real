@@ -5,9 +5,13 @@ from dataclasses import dataclass
 
 import torch
 
-from gr00t.rl.auto_open.acceptance import update_robot_stability
-from gr00t.rl.auto_open.control import update_base_target_arrival
-from gr00t.rl.auto_open.motion_math import _orientation_delta, _quat_rotate_inverse, track_base_pose
+from gr00t.rl.robot_control.acceptance import update_robot_stability
+from gr00t.rl.robot_control.arrival import update_base_target_arrival
+from gr00t.rl.robot_control.motion_math import (
+    _orientation_delta,
+    _quat_rotate_inverse,
+    track_base_pose,
+)
 
 BASE_REVERSAL_JUMP = 0.15
 BASE_REVERSAL_CONFIRM_FRAMES = 3

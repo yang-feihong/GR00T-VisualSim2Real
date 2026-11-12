@@ -43,8 +43,7 @@ def motion_evidence(root,row,output=None):
     if output and (output/'frame_motion_evidence'/scene/(name+'.json')).exists():
         path=output/'frame_motion_evidence'/scene/(name+'.json')
     data=json.loads(path.read_text()) if path.exists() else {}
-    probe=data.get('frame_probe',{});signs=probe.get('signs',{})
-    blocked=[int(sign) for sign,s in signs.items() if s.get('sampled_angles_with_increased_solid_overlap')]
+    probe=data.get('frame_probe',{})
     result=dict(evidence_path=str(path) if path.exists() else None,authored_motion_status=data.get('authored_motion_evidence',{}).get('status','unavailable'),
                 probe_status=probe.get('status','unavailable'),verified=False,sign=None)
     hinges=row.get('passage_hinges',row.get('hinges',[]))

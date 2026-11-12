@@ -1,24 +1,35 @@
-"""Portable scene references for door tasks; source files remain untouched."""
+"""Resolve scene assets by provider; source files remain untouched."""
 import hashlib
 import json
 import os
 from pathlib import Path
 import tempfile
 
+SCENE_PROVIDERS = ("vlnverse", "doorman")
 
-def door_scene_path(usd_path):
+
+def resolve_scene_asset(usd_path, *, provider):
+    """Physics, rendering and planning must read the same resolved scene."""
+    if provider == "vlnverse":
+        return resolved_vlnverse_scene_path(usd_path)
+    if provider == "doorman":
+        return Path(usd_path).resolve()
+    raise ValueError(f"Unsupported scene provider: {provider}")
+
+
+def resolved_vlnverse_scene_path(usd_path):
     """Keep mandatory corrections and repair exact scene-relative stale paths.
 
     Only nonexistent references with an existing, exact scene-relative identity
     are replaced. Valid references, prim paths, offsets and scene opinions stay
-    unchanged. This wrapper is deliberately scoped to the door integration.
+    unchanged. This scene-level wrapper is shared by every VLNVerse task.
     """
     from pxr import Sdf
     from gr00t.rl.simulator.isaacsim.vlnverse_corrections import corrected_scene_path
 
     source = Path(corrected_scene_path(usd_path)).resolve()
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
-    cache = Path(__file__).resolve().parents[3] / 'datasets/auto_open/vlnverse/.cache/portable_scenes'
+    cache = Path(__file__).resolve().parents[4] / 'datasets/auto_open/vlnverse/.cache/portable_scenes'
     directory = cache / hashlib.sha256(str(source).encode()).hexdigest()[:16] / digest
     receipt_path = directory / 'references.json'
     destination = directory / 'portable.usda'

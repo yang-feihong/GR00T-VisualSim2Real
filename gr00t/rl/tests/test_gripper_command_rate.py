@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from gr00t.rl.auto_open.execution import StageExecutionMixin, TensorCommandBuffers
+from gr00t.rl.robot_control.execution import StageExecutionMixin, TensorCommandBuffers
 from gr00t.rl.third_party.visual_wholebody_lowlevel.legged_gym.envs.manip_loco.gripper_control import (
     advance_gripper_actuator_targets,
 )

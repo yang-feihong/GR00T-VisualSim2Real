@@ -64,7 +64,8 @@ def test_unobserved_candidate_diagnostics_export_as_json_null():
 def test_pull_candidates_share_one_inverse_and_rejections_never_install(
     monkeypatch, rejection, phase
 ):
-    from gr00t.rl.auto_open import tensor_planning, pose_planning
+    from gr00t.rl.auto_open import tensor_planning
+    from gr00t.rl.robot_control import pose_planning
     from gr00t.rl.auto_open.panel_motion import PullPanelConfig
     from gr00t.rl.auto_open.pull_station import PullStationConfig
     from gr00t.rl.scripts.doorman_auto_open import Stage
@@ -222,8 +223,9 @@ def test_entry_route_capacity_matches_physical_path_bank_capacity():
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
 def test_pose_path_rejection_reduction_runs_on_cuda(monkeypatch):
-    from gr00t.rl.auto_open import tensor_planning, pose_planning
-    from gr00t.rl.auto_open.motion_targets import PaddedPathBank
+    from gr00t.rl.auto_open import tensor_planning
+    from gr00t.rl.robot_control import pose_planning
+    from gr00t.rl.robot_control.motion_targets import PaddedPathBank
     from gr00t.rl.scripts.doorman_auto_open import Stage
 
     device = "cuda"

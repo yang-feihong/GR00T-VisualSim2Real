@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from gr00t.rl.pick.basket_appearance import apply_appearance, prepare_appearance, texture_path
+from gr00t.rl.robot_control.basket_appearance import apply_appearance, prepare_appearance, texture_path
 
 
 def test_private_rng_and_replay():

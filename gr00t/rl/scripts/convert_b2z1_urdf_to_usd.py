@@ -261,10 +261,8 @@ def main():
             }
         ).app
 
-        import isaaclab.sim as sim_utils
         from isaaclab.sim.converters import UrdfConverter, UrdfConverterCfg
     except ImportError:
-        import omni.isaac.lab.sim as sim_utils
         from omni.isaac.lab.sim.converters import UrdfConverter, UrdfConverterCfg
 
     cfg = UrdfConverterCfg(

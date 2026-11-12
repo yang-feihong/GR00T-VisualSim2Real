@@ -168,22 +168,6 @@ def build_common_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def build_deployment_actor_obs(obs: torch.Tensor, num_proprio, num_priv, history_len) -> torch.Tensor:
-    num_proprio = int(num_proprio)
-    num_priv = int(num_priv)
-    history_len = int(history_len)
-    expected_obs_dim = num_proprio * (history_len + 1) + num_priv
-    if int(obs.shape[1]) != expected_obs_dim:
-        raise ValueError(f"Expected obs dim {expected_obs_dim}, got {int(obs.shape[1])}")
-    return torch.cat(
-        (
-            obs[:, :num_proprio],
-            obs[:, num_proprio + num_priv :],
-        ),
-        dim=1,
-    )
-
-
 def _validate_checkpoint_robot_args(features: dict):
     robot_ablation = str(features.get("robot_ablation") or "none").strip().lower()
     leg_collision_scale = float(features.get("leg_collision_scale", 1.0))

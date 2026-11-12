@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import torch
 
-from gr00t.rl.auto_open.motion_math import _quat_rotate
+from gr00t.rl.robot_control.motion_math import _quat_rotate
 from gr00t.rl.third_party.visual_wholebody_lowlevel.legged_gym.utils.batch_invariant_math import (
     fixed_dot,
     fixed_mean,
@@ -42,8 +42,6 @@ def update_robot_stability(
     max_yaw_error_rad=None,
     min_base_height_m=None,
     min_upright_cos=None,
-    door_speed_rad_s=None,
-    max_door_speed_rad_s=None,
     additional_condition=None,
     profile=RobotStabilityProfile(),
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -78,8 +76,6 @@ def update_robot_stability(
             torch.tensor([0.0, 0.0, 1.0], device=device, dtype=dtype).expand(len(base_states), -1),
         )[:, 2]
         stable &= up >= threshold(min_upright_cos)
-    if door_speed_rad_s is not None:
-        stable &= door_speed_rad_s.abs() < threshold(max_door_speed_rad_s)
     if additional_condition is not None:
         stable &= torch.as_tensor(additional_condition, device=device, dtype=torch.bool)
 
@@ -376,7 +372,7 @@ class StageAcceptanceMixin:
 
     def acceptance_diagnostics_batch(self, stages):
         """Export all final reports through one packed host boundary, without scalar GPU reads."""
-        from gr00t.rl.auto_open.tensor_metadata import to_host
+        from gr00t.rl.robot_control.tensor_metadata import to_host
 
         snapshot = to_host({"entries": self._acceptance, "visits": self.stage_visit})
         stages = tuple(stages)

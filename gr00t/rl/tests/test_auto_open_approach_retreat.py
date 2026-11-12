@@ -3,11 +3,8 @@ import math
 import pytest
 import torch
 
-from gr00t.rl.auto_open.base_trajectory import (
-    BasePoseTrajectory,
-    approach_retreat_waypoints,
-    wrapped_angle,
-)
+from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory, wrapped_angle
+from gr00t.rl.auto_open.base_trajectory import approach_retreat_waypoints
 from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
 from gr00t.rl.scripts.doorman_auto_open import Stage
 

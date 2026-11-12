@@ -1,7 +1,7 @@
 import torch
 
 from gr00t.rl.auto_open.contact_surface import separating_rear_contact
-from gr00t.rl.auto_open.geometry import ROBOT_COLLIDER_SPECS
+from gr00t.rl.robot_control.geometry import ROBOT_COLLIDER_SPECS
 
 
 def test_contact_geometry_includes_backstop_while_grasp_geometry_stays_distal():

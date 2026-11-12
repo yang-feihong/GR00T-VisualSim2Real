@@ -3,7 +3,6 @@
 This is a sampled geometric probe, not a reconstruction of authored joint limits
 or proof that an entire 3D motion path is clear. Unknown results remain unknown.
 """
-import math
 import numpy as np
 
 

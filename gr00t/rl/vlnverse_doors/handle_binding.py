@@ -59,7 +59,6 @@ def infer_handle_binding(clouds,normal_xy,hinge_world):
     mid=(slab_low+slab_high)/2;half=(slab_high-slab_low)/2
     hinge_t=float(np.asarray(hinge_world)@tangent)
     free=max((low[:,1].min(),high[:,1].max()),key=lambda value:abs(value-hinge_t))
-    free_sign=np.sign(free-hinge_t)
     near_free=np.abs(center[:,1]-free)<.55*width
     hardware=near_free&(size[:,1]<.55*width)&(size[:,2]<.35*height)
     outer=np.max(np.maximum(np.abs(low[:,0]-mid),np.abs(high[:,0]-mid))[hardware],initial=half)

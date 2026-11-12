@@ -17,15 +17,15 @@ from gr00t.rl.auto_open.first_pull_entry import plan_first_pull_entry
 from gr00t.rl.auto_open.panel_motion import PullPanelConfig
 from gr00t.rl.auto_open.pull_entry_gpu import PullEntryGPU, quat_rotate
 from gr00t.rl.auto_open.pull_station import pull_station_parameter_grid
-from gr00t.rl.envs.door.b2z1_reset_geometry import b2z1_gripper_pose_and_jacobian
+from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
 from legged_gym.utils.ee_steady_inverse_gpu import batched_steady_ee_inverse_no_gravity, _matrix_to_quaternion_wxyz
 
 
 def load_canonical_records(args):
     """Recover station-entry posture from canonical audits, including failed plans."""
     from collections import defaultdict, deque
-    from gr00t.rl.data_collection.auto_open_standard import B2_JOINT_NAMES
-    from gr00t.rl.auto_open.pull_station import collider_local_corners
+    from gr00t.rl.data_collection.schema import B2_JOINT_NAMES
+    from gr00t.rl.robot_control.collider_shapes import collider_local_corners
     records = []
     for seed in args.seeds:
         metadata = json.loads(next(args.dataset.glob(f'logs/rank*-control/seed_{seed}/metadata.json')).read_text())

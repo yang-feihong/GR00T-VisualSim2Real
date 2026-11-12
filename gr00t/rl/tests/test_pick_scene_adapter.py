@@ -33,7 +33,8 @@ def test_stability_probe_dispatch_writes_traces_with_shared_reset_and_commands(
     from pathlib import Path
 
     from gr00t.rl import task_runtime
-    from gr00t.rl.auto_open import cli, execution
+    from gr00t.rl.apps import manipulation_cli as cli
+    from gr00t.rl.robot_control import execution
     from gr00t.rl.pick import scene_adapter as adapter
 
     episodes = [

@@ -29,7 +29,6 @@ def classify(result):
         return 'joint_limit_or_locked_stage_error'
     if any(name in bad for name in ('handle_reaches_thirty_degrees','latch_released_after_press','retraction_at_least_twenty_mm')):
         return 'handle_or_latch_response_needs_review'
-    metrics=result.get('world_motion_metrics',{})
     if not result['checks'].get('reference_angle_reached',False):
         return 'reference_angle_not_yet_reached'
     return 'limited_motion_needs_actual_contact_evidence'

@@ -1,6 +1,5 @@
 """Root means the finite inner palm, not an infinite axial plane."""
 import pytest,torch
-from types import SimpleNamespace as NS
 from gr00t.rl.pick import root_clearance as root
 from gr00t.rl.pick.scene_geometry import SceneGeometry
 from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
@@ -31,15 +30,8 @@ def test_finite_root_uses_surface_distance_and_catches_true_near_contact(monkeyp
  capped=root.root_surface_clearance(target,pos,q,query_mask=mask)
  torch.testing.assert_close(capped,t([[.0061]]).expand(3,1),atol=1e-7,rtol=0)
  # Common rigid transformation must preserve all clearances.
- from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+ from gr00t.rl.robot_control.planning_geometry import _quat_rotate
  turn=t([2**-.5,0,0,2**-.5]).expand(3,-1);shift=t([10,-20,.3]).expand(3,-1)
  target.origins=shift;target.orientations=turn
  transformed=root.root_surface_clearance(target,shift[:,None],turn[:,None],maximum_distance_m=.1)[:,0]
  torch.testing.assert_close(transformed,gap,atol=3e-6,rtol=0)
-
-def test_root_predicate_preserves_environment_tie_break_when_safe(monkeypatch):
- collision=NS(gripper_pose_clearance=lambda *a,**k:torch.tensor([[.08,.09]]))
- scene=root.RootCheckedScene(object(),object())
- monkeypatch.setattr(root,'root_surface_clearance',lambda *a,**k:torch.tensor([[.005,.007]]))
- result=root.RootCheckedCollision(collision).gripper_pose_clearance(scene,torch.zeros(1,2,3),torch.zeros(1,2,4),torch.zeros(1,2))
- torch.testing.assert_close(result,torch.tensor([[.005,.09]]))

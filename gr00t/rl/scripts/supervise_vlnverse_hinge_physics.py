@@ -1,7 +1,6 @@
 """Isolated physics workers prevent one unstable source door poisoning later batches."""
 import argparse
 import json
-import os
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor,as_completed

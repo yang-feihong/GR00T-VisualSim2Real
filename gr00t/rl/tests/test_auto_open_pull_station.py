@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from gr00t.rl.auto_open.control import APPROACH_ARRIVAL
-from gr00t.rl.auto_open.base_trajectory import BasePoseTrajectory
+from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
 from gr00t.rl.auto_open.pull_station import (
     PullStationConfig,
     base_projection_clearances,
@@ -310,7 +310,7 @@ def test_collision_bounds_use_physical_cube_size_and_nested_mesh_transform():
     pytest.importorskip("pxr")
     import numpy as np
     from pxr import Gf, Usd, UsdGeom
-    from gr00t.rl.auto_open.pull_station import collider_local_corners
+    from gr00t.rl.robot_control.collider_shapes import collider_local_corners
 
     stage = Usd.Stage.CreateInMemory()
     cube = UsdGeom.Cube.Define(stage, "/Cube")

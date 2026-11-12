@@ -72,7 +72,6 @@ def read_source_dimensions(stage,record):
         half_side=(frame_high[1]-frame_low[1]-nominal_w)/2
         head=frame_high[2]-center[2]-nominal_h
         if half_side<=0 or head<=0:raise ValueError('source_frame_has_no_room_for_leaf_with_design_gaps')
-        free_sign=1. if record['hinge_side']=='left' else -1.
         return dict(dimension_policy=POLICY,source_frame_prim=str(frame[0].GetPath()),
             source_frame_dimensions_m=(frame_high-frame_low).tolist(),
             source_frame_bounds_door_axes_m=[frame_low.tolist(),frame_high.tolist()],

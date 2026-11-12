@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import torch
 
-from gr00t.rl.auto_open.motion_targets import PaddedPathBank
+from gr00t.rl.robot_control.motion_targets import PaddedPathBank
 from gr00t.rl.tests.auto_open_pregrasp_reference import pregrasp_reachability_samples
 from gr00t.rl.auto_open.tensor_stage_planning import (
     GPUStagePlanningMixin,

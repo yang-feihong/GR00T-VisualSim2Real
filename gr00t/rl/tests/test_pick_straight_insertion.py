@@ -2,7 +2,7 @@ from types import SimpleNamespace as NS
 import pytest
 import torch
 from gr00t.rl.pick import straight_insertion as line
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
 @pytest.fixture(params=['cpu','cuda'])
 def device(request):
@@ -13,8 +13,6 @@ def simple_geometry(monkeypatch,device):
     fixed=torch.tensor([[.1,0,-.01],[.09,0,-.01]],device=device)
     moving=torch.tensor([[.06,0,.03],[.05,0,.03]],device=device)
     monkeypatch.setattr(line,'finger_surfaces',lambda *a:(fixed,moving))
-    root=torch.tensor([[[.03,-.1,-.1],[.03,.1,-.1],[.03,0,.1]]],device=device)
-    monkeypatch.setattr(line,'root_surface_triangles',lambda *a:root)
     def distance(target,pos,q,maximum_distance_m,query_mask=None):
         axis=_quat_rotate(q,pos.new_tensor([1,0,0]))
         return (.23-(pos*axis).sum(-1)-.03).clamp_max(maximum_distance_m)
@@ -67,9 +65,9 @@ def test_wall_changes_start_only_and_accepts_intersecting_ideal_line(monkeypatch
     s['object_state'][:,:3]=0
     monkeypatch.setattr(line,'gripper_pocket_geometry',lambda *a:{'front_x':.1})
     monkeypatch.setattr(line,'gripper_contact_profiles',lambda *a:None)
-    def placement(st,local,center,*a):
+    def placement(local,center,*a):
         placed=center.clone();placed[...,2]=0
-        return placed,None,None,None,None
+        return placed
     monkeypatch.setattr(line,'balanced_placement',placement)
     fixed=p.new_tensor([[.06,0,-.05],[.10,0,-.03]])
     moving=p.new_tensor([[.06,0,.03],[.10,0,.05]])
@@ -111,7 +109,7 @@ def test_persistent_blockage_completes_but_moving_rows_keep_tracking(device):
 def test_fsm_contact_and_joint_errors_do_not_reject_blocked_insertion(monkeypatch):
     from gr00t.rl.pick.tensor_fsm import TensorPickFSM
     from gr00t.rl.tests.test_pick_tensor_fsm import batch
-    from gr00t.rl.auto_open.execution import TensorCommandBuffers
+    from gr00t.rl.robot_control.execution import TensorCommandBuffers
     env,controllers,s=batch(monkeypatch,count=2)
     fsm=TensorPickFSM(env,controllers);fsm.stage.fill_(int(fsm.Stage.AXIAL_INSERT));fsm.axial_phase.fill_(2)
     fsm.closing_hulls=torch.zeros(2,8,3);fsm.closing_hull_mask=torch.ones(2,8,dtype=torch.bool)
@@ -197,7 +195,7 @@ def test_actual_drift_cannot_redefine_the_chosen_straight_reference(monkeypatch)
 def test_pregrasp_does_not_accumulate_insertion_feedback(monkeypatch):
     from gr00t.rl.pick.tensor_fsm import TensorPickFSM
     from gr00t.rl.tests.test_pick_tensor_fsm import batch
-    from gr00t.rl.auto_open.execution import TensorCommandBuffers
+    from gr00t.rl.robot_control.execution import TensorCommandBuffers
     env, controllers, state = batch(monkeypatch, count=2)
     fsm = TensorPickFSM(env, controllers)
     fsm.stage.fill_(int(fsm.Stage.MOVE_TO_GRASP))

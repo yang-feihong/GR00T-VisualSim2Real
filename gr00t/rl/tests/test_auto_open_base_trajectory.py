@@ -7,14 +7,10 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from gr00t.rl.auto_open.base_trajectory import (
-    BasePoseTrajectory,
-    frame_traversal_waypoints,
-    wrapped_angle,
-    panel_station_waypoints,
-)
+from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory, wrapped_angle
+from gr00t.rl.auto_open.base_trajectory import frame_traversal_waypoints, panel_station_waypoints
 from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
-from gr00t.rl.auto_open.motion_math import track_base_pose
+from gr00t.rl.robot_control.motion_math import track_base_pose
 
 
 DEVICES = [

@@ -6,15 +6,7 @@ import numpy as np
 import pytest
 import torch
 
-from gr00t.rl.data_collection.auto_open_standard import (
-    DEFAULT_EE_RECORDING_MODE,
-    dataset_tool_pose_from_gripper_pose,
-    dataset_tool_quaternion_from_gripper_quaternion,
-    dataset_tool_rotation,
-    ee_recording_metadata,
-    read_ee_recording_mode,
-    validate_ee_recording_mode,
-)
+from gr00t.rl.data_collection.schema import DEFAULT_EE_RECORDING_MODE, dataset_tool_pose_from_gripper_pose, dataset_tool_quaternion_from_gripper_quaternion, dataset_tool_rotation, ee_recording_metadata, read_ee_recording_mode, validate_ee_recording_mode
 from gr00t.rl.data_collection.auto_open_writer import (
     AutoOpenDatasetWriter,
     AutoOpenEpisodeData,
@@ -37,7 +29,7 @@ def test_physical_is_default_but_unmarked_historical_data_is_legacy():
 
 @pytest.mark.parametrize("mode", ["legacy", "physical"])
 def test_rotation_matrix_and_quaternion_agree(mode):
-    from gr00t.rl.data_collection.auto_open_standard import quaternion_wxyz_to_matrix
+    from gr00t.rl.data_collection.schema import quaternion_wxyz_to_matrix
 
     q = np.asarray([.8, .1, -.2, .4])
     q /= np.linalg.norm(q)

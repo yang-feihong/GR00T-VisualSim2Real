@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 import torch
 
-from gr00t.rl.auto_open.tensor_metadata import to_host
-from gr00t.rl.auto_open.tensor_random import episode_uniform
+from gr00t.rl.robot_control.tensor_metadata import to_host
+from gr00t.rl.robot_control.tensor_random import episode_uniform
 from gr00t.rl.pick.tensor_rows import pack_scalars, pad_device_rows
 
 ROOT = Path(__file__).parents[1]
@@ -284,7 +284,7 @@ def test_metadata_tree_transfers_once_per_dtype_not_per_row(monkeypatch):
 def test_batched_acceptance_export_preserves_all_fields_without_scalar_device_reads(monkeypatch):
     from enum import IntEnum
 
-    from gr00t.rl.auto_open.acceptance import StageAcceptanceMixin
+    from gr00t.rl.robot_control.acceptance import StageAcceptanceMixin
 
     stages = IntEnum("Stages", {"FIRST": 1, "UNVISITED": 2})
     fsm = StageAcceptanceMixin()

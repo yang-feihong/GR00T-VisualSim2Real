@@ -322,6 +322,8 @@ class SubstepContactAudit:
 
     @classmethod
     def create(cls, env, **kwargs):
+        if getattr(env, 'vlnverse_doorways', None):
+            kwargs.setdefault('max_contact_data_per_env', 4096)
         instance = cls(env, **kwargs)
         instance._env_scene = env.scene
         return instance

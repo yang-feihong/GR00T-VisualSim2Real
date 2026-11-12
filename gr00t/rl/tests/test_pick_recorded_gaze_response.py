@@ -24,7 +24,7 @@ def walking_band_inverse(
     geometry=None,
     settled=None,
 ):
-    from gr00t.rl.auto_open.pose_planning import solve_pose_grid
+    from gr00t.rl.robot_control.pose_planning import solve_pose_grid
 
     shape = p.shape[:-1]
     body = roots[None].expand(3, *roots.shape).clone()
@@ -72,8 +72,8 @@ def walking_band_inverse(
 
 @pytest.mark.skipif(not os.environ.get("PICK_RECORDED_GAZE_ROOT"), reason="Recorded probe required")
 def test_recorded_walking_gaze_height_band_counterfactual(monkeypatch, tmp_path):
-    from gr00t.rl.auto_open.base_trajectory import BasePoseTrajectory
-    from gr00t.rl.auto_open.planning_geometry import _quat_multiply
+    from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
+    from gr00t.rl.robot_control.planning_geometry import _quat_multiply
     from gr00t.rl.pick import gaze
 
     source = Path(os.environ["PICK_RECORDED_GAZE_ROOT"])
@@ -146,7 +146,7 @@ def test_recorded_walking_gaze_height_band_counterfactual(monkeypatch, tmp_path)
                 offsets[:, 1:],
                 lengths=base.length,
             )
-            from gr00t.rl.auto_open.pose_planning import solve_pose_grid
+            from gr00t.rl.robot_control.pose_planning import solve_pose_grid
 
             _, _, templates, _, shoulder, rolls = gaze.natural_gaze_candidates(
                 roots,

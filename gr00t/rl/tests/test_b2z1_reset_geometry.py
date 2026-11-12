@@ -6,13 +6,8 @@ import numpy as np
 import pinocchio as pin
 import torch
 
-from gr00t.rl.envs.door.b2z1_reset_geometry import (
-    b2z1_gripper_collision_obb,
-    b2z1_gripper_pose_and_jacobian,
-    initial_gripper_door_collision,
-    oriented_boxes_overlap,
-    solve_b2z1_arm_ik,
-)
+from gr00t.rl.robot_control.kinematics import b2z1_gripper_collision_obb, b2z1_gripper_pose_and_jacobian, oriented_boxes_overlap, solve_b2z1_arm_ik
+from gr00t.rl.envs.door.b2z1_reset_geometry import initial_gripper_door_collision
 
 
 class B2Z1ResetGeometryTest(unittest.TestCase):

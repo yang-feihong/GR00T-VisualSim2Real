@@ -114,7 +114,7 @@ def test_cleanup_preserves_all_consumed_fsm_tensors_and_commands(monkeypatch, in
     actual = signature(tensor_task(current, state))
     reference = ROOT / "datasets/pick/.cache/init_speed_gaze_tmp/gr00t/rl/pick/controller.py"
     if reference.exists():
-        from gr00t.rl.auto_open.acceptance import (
+        from gr00t.rl.robot_control.acceptance import (
             StageAcceptanceMixin,
             TensorContactWindow,
             TensorJointStabilityWindow,

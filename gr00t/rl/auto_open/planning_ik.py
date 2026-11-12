@@ -5,7 +5,7 @@ from collections import OrderedDict
 
 import torch
 
-from gr00t.rl.envs.door.b2z1_reset_geometry import solve_b2z1_arm_ik as _solve_ik
+from gr00t.rl.robot_control.kinematics import solve_b2z1_arm_ik as _solve_ik
 
 _CACHE = OrderedDict()
 _LOCK = threading.Lock()

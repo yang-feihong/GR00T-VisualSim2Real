@@ -3,8 +3,8 @@
 import torch
 from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
 
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
-from gr00t.rl.envs.door.b2z1_reset_geometry import b2z1_gripper_pose_and_jacobian
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
 from gr00t.rl.pick.basket import BasketGeometry
 from gr00t.rl.pick.batched_geometry import BatchedCompositeGeometry, BatchedSceneGeometry
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M, path_clearance_with_escape
@@ -148,7 +148,7 @@ class TransferRuntime:
             == 0
         )
         self.joint_paths = ref.new_zeros(fsm.num_envs, fsm.arm_path.capacity, 6)
-        from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
+        from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
         from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
 
         self.physical_limits = ref.new_tensor(
@@ -256,7 +256,7 @@ def plan_preset_batch(state, goal, limits, collision, geometry, dt, *, points, m
     pending = torch.where(~valid)[0]
     if not len(pending):
         return commands, path, valid, report
-    from gr00t.rl.auto_open.pose_planning import solve_pose_grid
+    from gr00t.rl.robot_control.pose_planning import solve_pose_grid
 
     local = {key: value[pending] for key, value in state.items()}
     start = local["arm_joint_positions"]
@@ -352,7 +352,6 @@ def plan_preset_batch(state, goal, limits, collision, geometry, dt, *, points, m
         return _adjusted_preset_fallback(state, goal, limits, collision, geometry, dt, result,
                                          **options)
     return result
-
 
 
 def _adjusted_preset_fallback(state, goal, limits, collision, geometry, dt, initial, *,
@@ -550,7 +549,7 @@ def _plan_preset_candidates(
     active = torch.ones_like(gap, dtype=torch.bool)
     clear = path_clearance_with_escape(gap, p, active, orientations=q)
     physical_limits = limits if physical_limits is None else physical_limits
-    from gr00t.rl.auto_open.path_acceptance import PHYSICAL_JOINT_TOLERANCE_RAD
+    from gr00t.rl.robot_control.path_acceptance import PHYSICAL_JOINT_TOLERANCE_RAD
 
     # Preserve measured joints. The numerical stop tolerance is shared with
     # predecessor terminal acceptance; an inherited excess cannot grow.

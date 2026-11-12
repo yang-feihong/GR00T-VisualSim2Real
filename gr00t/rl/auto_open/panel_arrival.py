@@ -2,11 +2,11 @@
 
 import torch
 
-from gr00t.rl.auto_open.pose_planning import PLANNING_POSITION_TOLERANCE_M
+from gr00t.rl.robot_control.pose_planning import PLANNING_POSITION_TOLERANCE_M
 
 
 def panel_standing_height_preference(coordinator, fsm, state, rows, bank):
-    from gr00t.rl.auto_open.pose_planning import solve_pose_targets
+    from gr00t.rl.robot_control.pose_planning import solve_pose_targets
 
     roots = state["root_states"][rows].double()
     rewards = getattr(getattr(fsm.env, "cfg", None), "rewards", None)
@@ -42,7 +42,7 @@ def panel_standing_height_preference(coordinator, fsm, state, rows, bank):
 
 
 def panel_arrival_path(start, start_q, end, end_q, normal, jaw_local, *, capacity=400):
-    from gr00t.rl.auto_open.planning_geometry import _slerp
+    from gr00t.rl.robot_control.planning_geometry import _slerp
 
     # Rotate and translate laterally only where every tool attitude fits.
     radius = torch.linalg.vector_norm(jaw_local, dim=-1).amax(-1) + 0.03
@@ -108,7 +108,7 @@ def validate_panel_arrivals(
     from gr00t.rl.auto_open.first_pull_wall import FirstPullArmWallGPU, retime_first_pull_paths
     from gr00t.rl.auto_open.panel_push_forecast import select_panel_arc
     from gr00t.rl.auto_open.pull_entry_gpu import _matrix_quat
-    from gr00t.rl.envs.door.b2z1_reset_geometry import b2z1_gripper_pose_and_jacobian
+    from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
 
     if not hasattr(coordinator, "_panel_arrival_envelope"):
         coordinator._panel_arrival_envelope = FirstPullArmWallGPU(device=fsm.device)
@@ -245,7 +245,7 @@ def validate_panel_arrivals(
             wall_front[owner],
             panel_plane=True,
         )
-        from gr00t.rl.auto_open.path_acceptance import packed_prefix_allowance
+        from gr00t.rl.robot_control.path_acceptance import packed_prefix_allowance
 
         position_error = result.position_error.norm(dim=-1)
         orientation_error = result.orientation_error.norm(dim=-1)

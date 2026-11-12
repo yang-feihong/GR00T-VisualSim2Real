@@ -102,10 +102,10 @@ def main():
                 episode = prepared[seed]
                 if isinstance(episode, NoValidInitialScene):
                     raise episode
-            from gr00t.rl.auto_open.robot_appearance import prepare_arm_appearance
+            from gr00t.rl.robot_control.appearance import prepare_arm_appearance
 
             prepare_arm_appearance(episode, enabled=args.arm_color == "on", replay=args.replay)
-            from gr00t.rl.pick.basket_appearance import prepare_appearance
+            from gr00t.rl.robot_control.basket_appearance import prepare_appearance
 
             prepare_appearance(
                 episode, enabled=args.basket_appearance == "on", replay=args.replay

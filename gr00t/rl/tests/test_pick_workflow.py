@@ -10,9 +10,9 @@ import numpy as np
 import pytest
 import torch
 
-from gr00t.rl.auto_open.acceptance import TensorContactWindow, TensorJointStabilityWindow
-from gr00t.rl.auto_open.execution import StageExecutionMixin, TensorCommandBuffers
-from gr00t.rl.auto_open.motion_math import _euler_xyz_quat
+from gr00t.rl.robot_control.acceptance import TensorContactWindow, TensorJointStabilityWindow
+from gr00t.rl.robot_control.execution import StageExecutionMixin, TensorCommandBuffers
+from gr00t.rl.robot_control.motion_math import _euler_xyz_quat
 from gr00t.rl.pick import asset_grasp_sampling, controller, planning
 from gr00t.rl.pick.controller import PickController, PickStage
 
@@ -55,10 +55,7 @@ def test_pick_uses_shared_directional_contact_speed_limits():
 
 
 def test_natural_gaze_optical_centers_follow_q2_q3_fk_not_vertical_translation():
-    from gr00t.rl.envs.door.b2z1_reset_geometry import (
-        b2z1_gripper_pose_and_jacobian,
-        quaternion_xyzw_to_matrix,
-    )
+    from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian, quaternion_xyzw_to_matrix
     from gr00t.rl.pick.gaze import camera_pose, natural_gaze_candidates
 
     roots = torch.zeros(1, 101, 13)
@@ -88,7 +85,7 @@ def test_natural_gaze_optical_centers_follow_q2_q3_fk_not_vertical_translation()
 
 
 def test_live_gaze_uses_measured_camera_center_without_moving_planned_center():
-    from gr00t.rl.envs.door.b2z1_reset_geometry import quaternion_xyzw_to_matrix
+    from gr00t.rl.robot_control.kinematics import quaternion_xyzw_to_matrix
     from gr00t.rl.pick.gaze import camera_pose, gaze_from_actual_camera
 
     roots = torch.zeros(1, 2, 13)
@@ -126,7 +123,7 @@ def test_approach_offsets_are_seeded_bounded_and_do_not_consume_global_rng():
 
 @pytest.mark.parametrize("roll", [-math.pi, -math.pi / 2, 0.15, math.pi / 2, math.pi])
 def test_camera_roll_is_about_actual_optical_axis_and_preserves_camera_center(roll):
-    from gr00t.rl.envs.door.b2z1_reset_geometry import quaternion_xyzw_to_matrix
+    from gr00t.rl.robot_control.kinematics import quaternion_xyzw_to_matrix
     from gr00t.rl.pick.gaze import camera_pose, perturb_camera_aim
 
     positions = torch.tensor([[[0.5, 0.1, 0.8], [0.5, 0.1, 0.8]]])
@@ -156,7 +153,7 @@ def test_camera_roll_is_about_actual_optical_axis_and_preserves_camera_center(ro
 
 @pytest.mark.parametrize("device", ["cpu", "cuda:0"])
 def test_approach_gaze_is_q3_rotation_fk_with_real_camera_mount(device):
-    from gr00t.rl.envs.door.b2z1_reset_geometry import b2z1_gripper_pose_and_jacobian
+    from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
     from gr00t.rl.pick.gaze import camera_pose, q3_gaze_path
 
     if device.startswith("cuda") and not torch.cuda.is_available():
@@ -194,7 +191,7 @@ def test_approach_gaze_is_q3_rotation_fk_with_real_camera_mount(device):
 def test_auxiliary_ground_hiding_preserves_physics_and_scene_floor():
     from pxr import Usd, UsdGeom, UsdPhysics
 
-    from gr00t.rl.pick.cameras import hide_auxiliary_ground_mesh
+    from gr00t.rl.simulator.isaacsim.scene_rendering import hide_auxiliary_ground_mesh
 
     stage = Usd.Stage.CreateInMemory()
     visual = UsdGeom.Mesh.Define(stage, "/World/ground/terrain/Environment/Geometry")
@@ -212,7 +209,7 @@ def test_auxiliary_ground_hiding_preserves_physics_and_scene_floor():
 @pytest.mark.parametrize("task_kind", ["pick_external", "pick_basket"])
 @pytest.mark.parametrize("yaw", [0.0, 1.5707963267948966])
 def test_pick_diagnostic_views_look_at_their_subjects(task_kind, yaw):
-    from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
     from gr00t.rl.pick.cameras import DIAGNOSTIC_VIEWS, diagnostic_pose, diagnostic_view_label
 
     root = torch.tensor(
@@ -316,7 +313,7 @@ def cpu_contact_profiles(monkeypatch):
 
 
 def test_held_gripper_collision_uses_only_current_aperture(monkeypatch):
-    from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
     from gr00t.rl.pick.collision import ArmCollisionSamples
 
     collision = ArmCollisionSamples.__new__(ArmCollisionSamples)
@@ -351,7 +348,7 @@ def test_held_gripper_collision_uses_only_current_aperture(monkeypatch):
 
 
 def fake_controller(monkeypatch, **options):
-    from gr00t.rl.auto_open import pose_planning
+    from gr00t.rl.robot_control import pose_planning
     from gr00t.rl.pick import gaze
 
     monkeypatch.setattr(gaze, "solve_pose_targets", lambda p, q, **kwargs: inverse_result(p, q))
@@ -765,8 +762,8 @@ def test_closing_refinement_does_not_skip_an_earlier_finite_jaw_collision():
 
 
 def test_natural_grasp_bank_is_equivariant_under_world_yaw():
-    from gr00t.rl.auto_open.motion_math import _quat_multiply
-    from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+    from gr00t.rl.robot_control.motion_math import _quat_multiply
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
     target = torch.tensor([[0.8, 0.2, 0.03]])
     origin = torch.tensor([[0.22, 0, 0.7]])
@@ -828,7 +825,7 @@ def test_arm_clearance_matches_point_cloud_and_has_bounded_batch_memory():
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU geometry query")
 def test_fused_rigid_clearance_matches_expanded_point_queries():
-    from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
     from gr00t.rl.pick.scene_geometry import SceneGeometry
 
     points = np.array([[-2, -2, 0], [2, -2, 0], [2, 2, 0], [-2, 2, 0]], dtype=np.float32)

@@ -2,7 +2,7 @@
 
 import numpy as np
 
-EPISODES_PER_SCENE = 20
+from gr00t.rl.simulator.isaacsim.scene_selection import EPISODES_PER_SCENE
 
 
 def select_pick_scene(records, seed):
@@ -13,14 +13,6 @@ def select_pick_scene(records, seed):
     cycle, index = divmod(scene_seed, len(records))
     random = np.random.default_rng(np.random.SeedSequence([cycle, 0x5049434B]))
     return records[int(random.permutation(len(records))[index])]
-
-
-def scene_selection_metadata(seed, *, fixed=False):
-    return {
-        "policy": "fixed" if fixed else "seed_group",
-        "scene_seed": int(seed) // EPISODES_PER_SCENE,
-        "episodes_per_scene": EPISODES_PER_SCENE,
-    }
 
 
 class PreparationSceneCache:
@@ -57,20 +49,3 @@ class AdmissionSceneCache:
 
     def get(self, record, cache_root):
         return self.geometries[str(record.usd_path)]
-
-
-def disable_embedded_physics_scenes(stage, scene_roots):
-    """Inspect each unique USD hierarchy once, then author only the necessary overrides."""
-    from pxr import Usd, UsdPhysics
-
-    relative_paths = {}
-    for root_path, asset_path in scene_roots:
-        root = stage.GetPrimAtPath(root_path)
-        if asset_path not in relative_paths:
-            relative_paths[asset_path] = [
-                prim.GetPath().MakeRelativePath(root.GetPath())
-                for prim in Usd.PrimRange(root)
-                if prim.IsA(UsdPhysics.Scene)
-            ]
-        for relative in relative_paths[asset_path]:
-            stage.GetPrimAtPath(root.GetPath().AppendPath(relative)).SetActive(False)

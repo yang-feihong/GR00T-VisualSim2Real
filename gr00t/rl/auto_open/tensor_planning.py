@@ -13,11 +13,11 @@ from gr00t.rl.auto_open.first_pull_station import (
     station_candidates,
     station_clearances,
 )
-from gr00t.rl.auto_open.motion_math import _yaw_from_wxyz
+from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
 from gr00t.rl.auto_open.panel_motion import PullPanelConfig
-from gr00t.rl.auto_open.pose_planning import PosePlanningMixin, best_feasible, first_feasible
+from gr00t.rl.robot_control.pose_planning import PosePlanningMixin, best_feasible, first_feasible
 from gr00t.rl.auto_open.pull_entry_gpu import PullEntryGPU, quat_rotate
-from gr00t.rl.auto_open.stages import StagePlanningEvents
+from gr00t.rl.robot_control.stages import StagePlanningEvents
 from gr00t.rl.auto_open.tensor_stage_planning import GPUStagePlanningMixin
 
 
@@ -90,7 +90,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
             angle = 2.0 * torch.asin(
                 torch.linalg.vector_norm(result.orientation_error, dim=-1).clamp(0.0, 1.0)
             )
-            from gr00t.rl.auto_open.path_acceptance import packed_prefix_allowance
+            from gr00t.rl.robot_control.path_acceptance import packed_prefix_allowance
 
             accepted_error = error - packed_prefix_allowance(
                 error, prediction_tolerance, desired_positions, desired_orientations, owner, sample)
@@ -482,7 +482,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
                 per_candidate_gap = torch.full(
                     (len(candidate_owner),), torch.inf, device=fsm.device, dtype=gap.dtype
                 )
-                from gr00t.rl.auto_open.path_acceptance import packed_prefix_allowance
+                from gr00t.rl.robot_control.path_acceptance import packed_prefix_allowance
 
                 accepted_gap = gap + packed_prefix_allowance(
                     gap, .01, positions, orientations,
@@ -498,7 +498,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
             angle = 2.0 * torch.asin(
                 torch.linalg.vector_norm(result.orientation_error, dim=-1).clamp(0.0, 1.0)
             )
-            from gr00t.rl.auto_open.path_acceptance import packed_prefix_allowance
+            from gr00t.rl.robot_control.path_acceptance import packed_prefix_allowance
 
             # Only acceptance residuals change; solved commands stay untouched.
             accepted_error = (error - packed_prefix_allowance(

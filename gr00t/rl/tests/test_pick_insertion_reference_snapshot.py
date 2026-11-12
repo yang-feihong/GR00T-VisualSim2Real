@@ -28,11 +28,11 @@ def test_execution_motion_does_not_move_reference_target_or_support(monkeypatch)
     fsm.axial_reference_ready[0]=True
     original=fsm.axial_reference_object.clone()
     s['object_state'][:,:3]+=torch.tensor([.2,.3,-.6]);s['root_states'][:,:3]+=.1
-    old=tensor_planning.plan_axial_insertion;seen={}
+    old=tensor_planning.plan_straight_insertion;seen={}
     def capture(local,*args,**kwargs):
         seen.update(object=local['object_state'].clone(),root=local['root_states'].clone(),target=kwargs['target_geometry'])
         return old(local,*args,**kwargs)
-    monkeypatch.setattr(tensor_planning,'plan_axial_insertion',capture)
+    monkeypatch.setattr(tensor_planning,'plan_straight_insertion',capture)
     planner.plan_axial_insert(fsm,s,fsm.rows)
     torch.testing.assert_close(seen['object'][0],original[0])
     torch.testing.assert_close(seen['object'][1],s['object_state'][1])

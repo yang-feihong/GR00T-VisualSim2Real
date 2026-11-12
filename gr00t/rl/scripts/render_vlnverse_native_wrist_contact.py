@@ -14,7 +14,7 @@ def main():
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     from matplotlib.collections import PolyCollection
-    from gr00t.rl.data_collection.auto_open_standard import B2_JOINT_NAMES,ARM_JOINT_NAMES
+    from gr00t.rl.data_collection.schema import B2_JOINT_NAMES, ARM_JOINT_NAMES
     from gr00t.rl.envs.door.reset_sampling import RobotResetGeometry
     from gr00t.rl.vlnverse_doors.native_approach import robot_corners
     from gr00t.rl.vlnverse_doors.catalog import mesh_triangles

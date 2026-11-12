@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from gr00t.rl.auto_open.motion_targets import PaddedPathBank
+from gr00t.rl.robot_control.motion_targets import PaddedPathBank
 from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
 from gr00t.rl.auto_open.control import release_handle_target_gpu
 

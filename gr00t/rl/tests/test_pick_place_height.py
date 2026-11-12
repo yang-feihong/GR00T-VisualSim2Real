@@ -4,8 +4,8 @@ import pytest
 import torch
 from gr00t.rl.pick.transfer import release_pose, release_ee_height
 from gr00t.rl.pick.grasp_rules import wrist_tilt_bank
-from gr00t.rl.auto_open.motion_math import _quat_multiply
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.motion_math import _quat_multiply
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
 
 @pytest.mark.parametrize('top', [False, True])

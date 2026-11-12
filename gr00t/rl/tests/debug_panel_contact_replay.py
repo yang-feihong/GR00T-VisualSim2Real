@@ -11,14 +11,14 @@ from pxr import Usd
 from scipy.spatial.transform import Rotation
 import torch
 
-from gr00t.rl.auto_open.geometry import ROBOT_COLLIDER_SPECS, _read_collider_points
+from gr00t.rl.robot_control.geometry import ROBOT_COLLIDER_SPECS, _read_collider_points
 from gr00t.rl.auto_open.planning_ik import solve_candidate_ik
 from gr00t.rl.auto_open.tensor_stage_planning import (
     align_vectors,
     _quat_rotate,
     panel_handle_height_mask,
 )
-from gr00t.rl.envs.door.b2z1_reset_geometry import quaternion_xyzw_to_matrix
+from gr00t.rl.robot_control.kinematics import quaternion_xyzw_to_matrix
 from legged_gym.utils.ee_steady_inverse_gpu import batched_steady_ee_inverse_no_gravity
 
 

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from gr00t.rl.auto_open.geometry import _quat_rotate_np
+from gr00t.rl.robot_control.geometry import _quat_rotate_np
 
 
 def _finite(value):

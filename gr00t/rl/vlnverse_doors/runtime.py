@@ -1,10 +1,23 @@
 """Configure exactly one measured door per environment, preserving native yaw."""
 import copy
-import json
 import math
 from pathlib import Path
 
 from gr00t.rl.vlnverse_doors.catalog import SCHEMA
+
+
+def grouped_doorway_records(candidates, seeds):
+    """Reuse a room for 20 episode seeds; all other streams keep episode seeds."""
+    from legged_gym.utils.episode_rng import stream_seed
+    from gr00t.rl.simulator.isaacsim.scene_selection import scene_selection_metadata
+
+    records = []
+    for seed in seeds:
+        selection = scene_selection_metadata(seed)
+        record = copy.deepcopy(candidates[stream_seed(selection['scene_seed'], 'vlnverse_doorway') % len(candidates)])
+        record['scene_selection'] = selection
+        records.append(record)
+    return records
 
 
 def robot_side(record, motion):
@@ -86,7 +99,7 @@ def configure_scene(cfg,args):
         motion=args.door_motion or ('pull' if args.doorman_door_open_io=='out' else 'push')
         candidates=catalog_candidates(data,motion,args.doorway_id,args.door_scene_id)
         if not candidates: raise ValueError('No verified interior doorway matches the requested filters; exterior/entrance and unclassified doors are excluded from tasks')
-        records=[copy.deepcopy(candidates[stream_seed(s,'vlnverse_doorway')%len(candidates)]) for s in seeds]
+        records=grouped_doorway_records(candidates,seeds)
     records=resolve_records(records)
     snapshots=getattr(args,'doorman_source_asset_snapshots',None)
     if snapshots is not None and len(snapshots)!=len(records):

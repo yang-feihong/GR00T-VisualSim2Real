@@ -2,9 +2,9 @@
 
 import torch
 
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.insertion import jaw_gaps
-from gr00t.rl.auto_open.acceptance import BILATERAL_CONTACT_FORCE_N
+from gr00t.rl.robot_control.acceptance import BILATERAL_CONTACT_FORCE_N
 
 
 class BilateralClosingFeedback:

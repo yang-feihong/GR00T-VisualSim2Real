@@ -20,16 +20,9 @@ from gr00t.rl.auto_open.io import (
     door_asset_stage_snapshot,
     standard_simulation_provenance,
 )
-from gr00t.rl.data_collection.auto_open_standard import (
-    B2_JOINT_NAMES,
-    camera_streams_for_mode,
-    transform_collection_images,
-)
-from gr00t.rl.data_collection.auto_open_writer import (
-    AutoOpenDatasetWriter,
-    AutoOpenEpisodeData,
-    StreamingVideoEncoder,
-)
+from gr00t.rl.data_collection.schema import B2_JOINT_NAMES, camera_streams_for_mode, transform_collection_images
+from gr00t.rl.data_collection.auto_open_writer import AutoOpenDatasetWriter, AutoOpenEpisodeData
+from gr00t.rl.data_collection.recording import StreamingVideoEncoder
 
 
 def _column_numpy(column) -> np.ndarray:
@@ -219,7 +212,7 @@ def _write_replayed_episode(
     data = _table_mapping(source_tables["data"])
     audit = _table_mapping(source_tables["audit"])
     provenance = dict(source_episode.get("provenance", {}))
-    from gr00t.rl.data_collection.auto_open_standard import ee_recording_metadata, read_ee_recording_mode
+    from gr00t.rl.data_collection.schema import ee_recording_metadata, read_ee_recording_mode
 
     frame_metadata = ee_recording_metadata(read_ee_recording_mode(provenance))
     provenance.update(frame_metadata)
@@ -492,13 +485,14 @@ def run_trajectory_replay(args):
                 door_position[env_id, latch_index] = float(audit["door_latch_position"][frame])
                 door_velocity[env_id, latch_index] = 0.0
 
-            env.robot.write_root_pose_to_sim(root_pose)
-            env.robot.write_root_velocity_to_sim(root_velocity)
-            env.robot.write_joint_state_to_sim(robot_position, robot_velocity)
+            from gr00t.rl.data_collection.replay import restore_robot_state, refresh_restored_scene
+
+            restore_robot_state(
+                env.robot, robot_position, robot_velocity,
+                root_pose=root_pose, root_velocity=root_velocity,
+            )
             env.door.write_joint_state_to_sim(door_position, door_velocity)
-            env.sim.forward()
-            env.robot.update(float(env.dt))
-            env.door.update(float(env.dt))
+            refresh_restored_scene(env, [env.door])
 
             rendered_by_env = manager.render_images_batch(
                 env_ids=active_env_ids, rig_names=source_names

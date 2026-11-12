@@ -7,7 +7,7 @@ import torch
 import torch.nn.functional as F
 import warp as wp
 
-from gr00t.rl.auto_open.geometry import ROBOT_COLLIDER_SPECS, _read_collider_points
+from gr00t.rl.robot_control.geometry import ROBOT_COLLIDER_SPECS, _read_collider_points
 
 GRIP_STATIC_FRICTION = 1.1
 GRIP_DYNAMIC_FRICTION = 1.0

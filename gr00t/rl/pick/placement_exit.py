@@ -2,9 +2,9 @@
 
 import torch
 
-from gr00t.rl.auto_open.motion_math import _quat_multiply
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate, _slerp
-from gr00t.rl.envs.door.b2z1_reset_geometry import b2z1_gripper_pose_and_jacobian
+from gr00t.rl.robot_control.motion_math import _quat_multiply
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate, _slerp
+from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
 from gr00t.rl.pick.batched_geometry import BatchedCompositeGeometry
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M, path_clearance_with_escape
 from gr00t.rl.pick.planning import retime_grasp_approach_batch
@@ -131,7 +131,7 @@ def check_withdrawal_paths(runtime, coordinator, state, owners, end, orientation
 
 def plan_withdrawal(runtime, coordinator, state, rows):
     """Withdraw after side placement, pooling small wrist turns when needed."""
-    from gr00t.rl.auto_open.pose_planning import solve_pose_grid
+    from gr00t.rl.robot_control.pose_planning import solve_pose_grid
     from gr00t.rl.pick.grasp_rules import wrist_tilt_bank
 
     fsm, model = runtime.fsm, coordinator.controllers[0].collision

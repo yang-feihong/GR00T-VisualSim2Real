@@ -12,8 +12,8 @@ def initial_gripper_targets(episodes, reference):
 
 def basket_payload_reset_tensors(descriptor_rows, roots, origins):
     """Place new payload layouts in each measured basket frame, without moving its robot."""
-    from gr00t.rl.auto_open.motion_math import _quat_multiply
-    from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+    from gr00t.rl.robot_control.motion_math import _quat_multiply
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
     result = []
     for descriptors in descriptor_rows:
@@ -128,7 +128,7 @@ def main():
 
     from legged_gym.utils.isaaclab_app import launch_app
 
-    from gr00t.rl.auto_open.cli import _default_paths, _parser
+    from gr00t.rl.apps.manipulation_cli import _default_paths, _parser
 
     parser = _parser()
     parser.add_argument("--episodes", type=Path, nargs="+", required=True)
@@ -169,7 +169,7 @@ def main():
         from legged_gym.scripts.manip_loco_interface import ManipLoco_Policy, load_policy
         from legged_gym.utils.run_metadata import checkpoint_model_path
 
-        from gr00t.rl.auto_open.execution import TensorCommandBuffers
+        from gr00t.rl.robot_control.execution import TensorCommandBuffers
         from gr00t.rl.task_runtime import BatchedTaskLoop, reset_task_rows
 
         class PickSceneProbe(ManipLoco_Policy):
@@ -204,7 +204,7 @@ def main():
         buffers.arm_joint_mode.fill_(True)
         buffers.arm_joint.copy_(initial["dof_pos"][:, env.arm_joint_ids])
         if args.profile_stability:
-            from gr00t.rl.auto_open.acceptance import TensorStabilityWindow
+            from gr00t.rl.robot_control.acceptance import TensorStabilityWindow
             from gr00t.rl.pick.task_initialization import update_pick_pose_stability
 
             buffers.arm_joint.copy_(
@@ -350,7 +350,7 @@ def main():
                 )
         stability_report = None
         if args.profile_stability:
-            from gr00t.rl.auto_open.tensor_metadata import to_host
+            from gr00t.rl.robot_control.tensor_metadata import to_host
 
             stability_report = {
                 "full_grasp_admission_evaluated": False,

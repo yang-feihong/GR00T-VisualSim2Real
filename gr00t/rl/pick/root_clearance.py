@@ -16,7 +16,7 @@ ROOT_COLLIDER_TOKENS = ('fixed_convex_000', 'fixed_convex_001', 'fixed_convex_01
 def _root_triangles_cpu():
     from pxr import Usd
     from gr00t.rl.utils.b2z1_asset import ROBOT_USD
-    from gr00t.rl.auto_open.geometry import _read_collider_points
+    from gr00t.rl.robot_control.geometry import _read_collider_points
     stage=Usd.Stage.Open(str(ROBOT_USD))
     body=next(p for p in stage.Traverse() if p.GetName()=='link06')
     geometry=_read_collider_points(stage,body,ROOT_COLLIDER_TOKENS)
@@ -135,26 +135,6 @@ def root_surface_clearance(target,positions,orientations,*,maximum_distance_m=.0
     gap=p.new_full((len(p),),maximum_distance_m)
     wp.launch(_surface_gap,dim=(len(p),len(t)),inputs=[wp.from_torch(target.mesh_ids,dtype=wp.uint64),wp.from_torch(target.origins,dtype=wp.vec3),wp.from_torch(target.orientations,dtype=wp.vec4),math.prod(shape[1:]),wp.from_torch(p,dtype=wp.vec3),wp.from_torch(q,dtype=wp.vec4),wp.from_torch(t.reshape(-1,3),dtype=wp.vec3),wp.from_torch(active.flatten().contiguous(),dtype=wp.int32),wp.from_torch(low,dtype=wp.vec3),wp.from_torch(high,dtype=wp.vec3),maximum_distance_m,wp.from_torch(gap)],device=str(p.device),stream=wp.stream_from_torch(torch.cuda.current_stream(p.device)) if p.is_cuda else None)
     return gap.reshape(shape)
-
-class RootCheckedScene:
-    def __init__(self,environment,target):self.environment,self.root_target=environment,target
-    def select(self,rows):
-        targets=self.root_target if isinstance(self.root_target,tuple) else (self.root_target,)
-        return type(self)(self.environment.select(rows),tuple(t.select(rows) for t in targets))
-    def __getattr__(self,key):return getattr(self.environment,key)
-
-class RootCheckedCollision:
-    def __init__(self,collision):self.collision=collision
-    def __getattr__(self,key):return getattr(self.collision,key)
-    def gripper_pose_clearance(self,scene,positions,orientations,aperture,**options):
-        env=self.collision.gripper_pose_clearance(scene.environment,positions,orientations,aperture,**options)
-        targets=scene.root_target if isinstance(scene.root_target,tuple) else (scene.root_target,)
-        for target in targets:
-            root=root_surface_clearance(target,positions,orientations,maximum_distance_m=.0061,query_mask=options.get('query_mask'))
-            # Safety predicate only: preserve the environment's original
-            # full-range tie-break when the palm already has its6mm margin.
-            env=torch.where(root<.006,torch.minimum(env,root),env)
-        return env
 
 
 def object_geometry(vertices,faces,orientations=None):

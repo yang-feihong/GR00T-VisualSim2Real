@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from gr00t.rl.auto_open.pull_entry_gpu import PullEntryGPU
-from gr00t.rl.auto_open.motion_targets import PaddedPathBank
+from gr00t.rl.robot_control.motion_targets import PaddedPathBank
 from gr00t.rl.auto_open.tensor_stage_planning import (
     GPUStagePlanningMixin,
     pregrasp_avoidance_waypoints,

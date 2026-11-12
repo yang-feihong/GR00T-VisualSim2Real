@@ -2,7 +2,7 @@
 
 import math
 
-from gr00t.rl.auto_open.pose_planning import PLANNING_POSITION_TOLERANCE_M
+from gr00t.rl.robot_control.pose_planning import PLANNING_POSITION_TOLERANCE_M
 
 PREGRASP_SAMPLE_POSITION_STEP_M = 0.004
 PREGRASP_SAMPLE_ROTATION_STEP_RAD = math.radians(1.0)

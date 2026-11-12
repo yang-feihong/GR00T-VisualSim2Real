@@ -239,7 +239,7 @@ def validate_pose_path(positions, orientations, lengths, roots, joints, limits,
             # may only shrink, and normal precision resumes after the prefix.
             span = positions.new_tensor(start_residual_fade_m) if not torch.is_tensor(start_residual_fade_m) else start_residual_fade_m.to(positions)
             span = span.expand(count)
-            from gr00t.rl.auto_open.path_acceptance import prefix_weight
+            from gr00t.rl.robot_control.path_acceptance import prefix_weight
             weight = prefix_weight(positions, orientations, span)
             initial_p = result.position_error[:, 0].norm(dim=-1)
             initial_q = result.orientation_error[:, 0].norm(dim=-1)

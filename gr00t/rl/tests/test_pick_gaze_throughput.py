@@ -15,8 +15,8 @@ from gr00t.rl.tests.test_pick_recorded_batch_invariance import _recorded_batch
 
 @pytest.mark.skipif(not os.environ.get("PICK_GAZE_TIMING_ROOT"), reason="Records required")
 def test_recorded_gaze_collision_mask(tmp_path, monkeypatch):
-    from gr00t.rl.auto_open.base_trajectory import BasePoseTrajectory
-    from gr00t.rl.auto_open.motion_math import _quat_multiply
+    from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
+    from gr00t.rl.robot_control.motion_math import _quat_multiply
     from gr00t.rl.pick import gaze
 
     state, destination, _, _, _, geometry, collision, limits = _recorded_batch(

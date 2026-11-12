@@ -2,7 +2,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 from gr00t.rl.pick import transfer
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
 
 def test_external_release_accepts_same_support_regardless_of_landing_offset():

@@ -4,7 +4,7 @@ import math
 import pytest
 import torch
 
-from gr00t.rl.auto_open.motion_targets import PaddedPathBank
+from gr00t.rl.robot_control.motion_targets import PaddedPathBank
 from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
 from gr00t.rl.scripts.doorman_auto_open import Stage
 

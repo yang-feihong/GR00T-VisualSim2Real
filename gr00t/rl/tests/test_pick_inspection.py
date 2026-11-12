@@ -175,7 +175,7 @@ def test_batch_comparison_rejects_prefix_only_and_reports_first_divergence(tmp_p
 def test_terminal_inverse_preview_recovers_a_known_pose_without_simulation():
     from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
 
-    from gr00t.rl.envs.door.b2z1_reset_geometry import b2z1_gripper_pose_and_jacobian
+    from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
 
     record = dataset_record(1)
     arm = torch.tensor([[-1.57, 2.6, -1.5, 0.4, 0, 0]])

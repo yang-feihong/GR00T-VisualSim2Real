@@ -1,6 +1,6 @@
 """Shared grasp-planning clearance for external and basket tasks."""
 
-from gr00t.rl.auto_open.path_acceptance import lower_bound_path
+from gr00t.rl.robot_control.path_acceptance import lower_bound_path
 
 GRASP_CLEARANCE_M = 0.006
 

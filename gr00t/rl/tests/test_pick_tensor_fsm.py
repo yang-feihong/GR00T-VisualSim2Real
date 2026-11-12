@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from gr00t.rl.auto_open.execution import TensorCommandBuffers
+from gr00t.rl.robot_control.execution import TensorCommandBuffers
 from gr00t.rl.pick.controller import PickStage
 from gr00t.rl.pick.tensor_fsm import TensorPickFSM
 from gr00t.rl.pick.tensor_planning import TensorPickPlanningCoordinator
@@ -60,7 +60,7 @@ def mock_insertion_geometry(monkeypatch, planner):
             "grasp_orientation_world_wxyz": q,
         }
 
-    monkeypatch.setattr(tensor_planning, "plan_axial_insertion", plan)
+    monkeypatch.setattr(tensor_planning, "plan_straight_insertion", plan)
     monkeypatch.setattr(
         closing,
         "jaw_gaps",
@@ -459,21 +459,11 @@ def test_debug_stops_at_accepted_pregrasp_without_ever_opening(monkeypatch):
 
 
 def test_each_row_waits_for_its_actual_jaws_to_open_before_insertion(monkeypatch):
-    from gr00t.rl.pick import rule_grasp
     from gr00t.rl.tests.test_pick_grasp_rules import boxes
 
     env, controls, state = batch(monkeypatch)
     for control in controls:
         control.object_support_points = boxes([[0.06] * 3], "cpu")[0]
-    monkeypatch.setattr(
-        rule_grasp,
-        "gripper_pocket_geometry",
-        lambda *a: {
-            "front_x": torch.tensor(0.10),
-            "back_x": torch.tensor(0.0),
-            "fixed_plane_z": torch.tensor(-0.02),
-        },
-    )
     fsm = TensorPickFSM(env, controls)
     planner = TensorPickPlanningCoordinator(controls)
     mock_insertion_geometry(monkeypatch, planner)
@@ -514,7 +504,7 @@ def test_pregrasp_budget_covers_generated_path_before_arrival_timeout(monkeypatc
 
 @pytest.mark.parametrize("dimension", ["position", "yaw"])
 def test_approach_high_threshold_starts_and_low_threshold_finishes_correction(monkeypatch, dimension):
-    from gr00t.rl.auto_open.motion_math import _euler_xyz_quat
+    from gr00t.rl.robot_control.motion_math import _euler_xyz_quat
 
     env, controls, state = batch(monkeypatch, count=1)
     fsm = TensorPickFSM(env, controls)

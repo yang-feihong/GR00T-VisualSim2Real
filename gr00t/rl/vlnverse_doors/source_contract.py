@@ -1,27 +1,5 @@
 """Original asset geometry and kinematics are independent of push/pull tasks."""
-from dataclasses import dataclass
-import math
 import re
-import numpy as np
-
-
-@dataclass(frozen=True)
-class DoorIntrinsic:
-    hinge_position_world_m: tuple
-    hinge_axis_world: tuple
-    opening_world_sign: int
-    source_asset_id: str
-
-    def __post_init__(self):
-        if self.opening_world_sign not in (-1,1):raise ValueError('Source opening direction must be confirmed before task creation')
-        if abs(sum(v*v for v in self.hinge_axis_world)-1)>1e-5:raise ValueError('Hinge axis must be a unit vector')
-
-
-def task_spawn_side(record,motion):
-    """Return robot side only; never mutate the door's intrinsic configuration."""
-    if motion not in ('push','pull'):raise ValueError('Expected push or pull')
-    positive_push=record['door_open_io']=='in'
-    return 'positive_x' if (positive_push if motion=='push' else not positive_push) else 'negative_x'
 
 
 def source_structure(asset):

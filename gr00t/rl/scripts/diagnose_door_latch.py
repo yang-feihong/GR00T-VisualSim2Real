@@ -70,7 +70,7 @@ def _default_paths(args) -> None:
 
 
 def _world_bounds(stage, path: str) -> dict:
-    from pxr import Gf, Usd, UsdGeom
+    from pxr import Usd, UsdGeom
 
     cache = UsdGeom.BBoxCache(
         Usd.TimeCode.Default(),

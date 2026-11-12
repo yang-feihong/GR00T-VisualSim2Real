@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from gr00t.rl.auto_open.execution import TensorCommandBuffers
-from gr00t.rl.auto_open.motion_math import _euler_xyz_quat
+from gr00t.rl.robot_control.execution import TensorCommandBuffers
+from gr00t.rl.robot_control.motion_math import _euler_xyz_quat
 from gr00t.rl.pick.lift import plan_continuous_lift
 from gr00t.rl.pick.stages import PickStage, stage_definitions
 from gr00t.rl.pick.tensor_fsm import TensorPickFSM
@@ -313,7 +313,7 @@ def test_basket_retry_replans_current_pose_without_base_approach(monkeypatch):
             local["ee_pos"][:, None],
             local["ee_orn"][:, None],
             torch.ones(1, dtype=torch.long),
-        ), {"selected": torch.zeros(1)}
+        ), {"selected": torch.zeros(1), "pregrasp_orientation_world_wxyz": local["ee_orn"]}
 
     def forbidden(*a, **kw):
         pytest.fail("Basket retry must not calculate a walking approach")
@@ -379,14 +379,14 @@ def test_external_insertion_refreshes_support_height_after_target_falls(monkeypa
     fsm = TensorPickFSM(env, controls)
     planner = TensorPickPlanningCoordinator(controls)
     mock_insertion_geometry(monkeypatch, planner)
-    original = tensor_planning.plan_axial_insertion
+    original = tensor_planning.plan_straight_insertion
     captured = []
 
     def insertion(local, *args, **kw):
         captured.append(local['support_z'].clone())
         return original(local, *args, **kw)
 
-    monkeypatch.setattr(tensor_planning, 'plan_axial_insertion', insertion)
+    monkeypatch.setattr(tensor_planning, 'plan_straight_insertion', insertion)
     fsm.support_z[:] = .52
     state['object_state'][:, 2] = .02
     state['object_state'][:, 3:7] = torch.tensor([[1., 0., 0., 0.]])

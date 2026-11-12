@@ -13,7 +13,7 @@ from gr00t.rl.data_collection.auto_open_collector import AutoOpenStandardEpisode
 def test_door_audit_preserves_network_trace_and_action_frame_alignment(tmp_path):
     import pyarrow.parquet as pq
 
-    from gr00t.rl.data_collection.auto_open_writer import _write_raw_audit
+    from gr00t.rl.data_collection.recording import _write_raw_audit
 
     collector = AutoOpenStandardEpisodeCollector.__new__(AutoOpenStandardEpisodeCollector)
     collector.audit = defaultdict(list)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+
 from collections import defaultdict
 from pathlib import Path
 import time
@@ -10,18 +11,15 @@ import numpy as np
 import torch
 
 from gr00t.rl.auto_open.control import _through_tail_clearance
-from gr00t.rl.auto_open.acceptance import (
+from gr00t.rl.robot_control.acceptance import (
     MIDDLE_PRESET_POSITION_TOLERANCE_RAD,
     MIDDLE_PRESET_STABLE_FRAMES,
 )
-from gr00t.rl.envs.door.b2z1_reset_geometry import (
-    b2z1_gripper_pose_and_jacobian,
-)
+from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
 
-from .auto_open_standard import (
+from gr00t.rl.data_collection.schema import (
     B2_JOINT_NAMES,
     CONTROL_HZ,
-    TERMINAL_ARM_JOINT_SPEED_RAD_S,
     dataset_tool_quaternion_from_gripper_quaternion,
     dataset_tool_pose_from_gripper_pose,
     DEFAULT_EE_RECORDING_MODE,
@@ -31,12 +29,16 @@ from .auto_open_standard import (
     height_invariant_pose,
     pack_action,
     pack_observation_state,
-    physical_phase_for_autoopen_stage,
     quaternion_wxyz_to_matrix,
     camera_streams_for_mode,
     transform_collection_images,
 )
-from .auto_open_writer import AutoOpenEpisodeData, StreamingVideoEncoder
+from gr00t.rl.data_collection.auto_open_standard import (
+    TERMINAL_ARM_JOINT_SPEED_RAD_S,
+    physical_phase_for_autoopen_stage,
+)
+from gr00t.rl.data_collection.auto_open_writer import AutoOpenEpisodeData
+from gr00t.rl.data_collection.recording import StreamingVideoEncoder
 from .ee_commands import ACTION_SEMANTICS_VERSION
 from .contact_audit import SubstepContactAudit
 from .fisheye_border import FisheyeBorderAugmenter
@@ -57,55 +59,6 @@ def _door_edge_gap_m(hinge_angle, hinge_to_free_edge, panel_half_thickness):
         reach * np.sin(angle) - thickness * (1.0 - np.cos(angle)),
         0.0,
     )
-
-
-def batched_target_height_invariant_poses(
-    root_states, arm_targets, *, ee_recording_mode=DEFAULT_EE_RECORDING_MODE,
-):
-    """Compute the dataset EE targets for a whole environment batch once."""
-    roots = np.asarray(root_states, dtype=np.float64)
-    arms = np.asarray(arm_targets, dtype=np.float64)
-    if roots.ndim != 2 or roots.shape[1] < 7:
-        raise ValueError(f"root_states must have shape (N, >=7), got {roots.shape}")
-    if arms.shape != (roots.shape[0], 6):
-        raise ValueError(
-            f"arm_targets must have shape ({roots.shape[0]}, 6), got {arms.shape}"
-        )
-
-    root_position = torch.from_numpy(roots[:, :3])
-    root_quaternion_xyzw = torch.from_numpy(roots[:, [4, 5, 6, 3]])
-    arm = torch.from_numpy(arms)
-    position, rotation, _ = b2z1_gripper_pose_and_jacobian(
-        root_position, root_quaternion_xyzw, arm
-    )
-    position = position.numpy()
-    rotation = rotation.numpy()
-
-    tool_rotation = dataset_tool_rotation(rotation, ee_recording_mode=ee_recording_mode)
-    quaternion = roots[:, 3:7].copy()
-    quaternion /= np.linalg.norm(quaternion, axis=1, keepdims=True)
-    w, x, y, z = quaternion.T
-    yaw = np.arctan2(
-        2.0 * (w * z + x * y),
-        1.0 - 2.0 * (y * y + z * z),
-    )
-    cosine = np.cos(yaw)
-    sine = np.sin(yaw)
-    world_to_yaw = np.zeros((roots.shape[0], 3, 3), dtype=np.float64)
-    world_to_yaw[:, 0, 0] = cosine
-    world_to_yaw[:, 0, 1] = sine
-    world_to_yaw[:, 1, 0] = -sine
-    world_to_yaw[:, 1, 1] = cosine
-    world_to_yaw[:, 2, 2] = 1.0
-
-    translated = position.copy()
-    translated[:, :2] -= roots[:, :2]
-    local_position = np.einsum("nij,nj->ni", world_to_yaw, translated)
-    local_position -= np.asarray((0.22, 0.0, 0.7), dtype=np.float64)
-    local_rotation = world_to_yaw @ tool_rotation
-    return np.concatenate(
-        (local_rotation[:, :, 0], local_rotation[:, :, 1], local_position), axis=1
-    ).astype(np.float32)
 
 
 class AutoOpenStandardEpisodeCollector:

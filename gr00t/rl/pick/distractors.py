@@ -49,8 +49,8 @@ def sample_nearby_objects_batch(
     episodes, asset_rows, geometry, *, counts=None, proposals=512, fixed_sequence=False
 ):
     """Query all scene-local environments together; only dependent object slots iterate."""
-    from gr00t.rl.auto_open.tensor_metadata import to_host
-    from gr00t.rl.auto_open.tensor_random import episode_uniform
+    from gr00t.rl.robot_control.tensor_metadata import to_host
+    from gr00t.rl.robot_control.tensor_random import episode_uniform
 
     if not episodes or len(episodes) != len(asset_rows) or proposals < 1:
         raise ValueError("Object sampling requires matching nonempty rows and proposals")

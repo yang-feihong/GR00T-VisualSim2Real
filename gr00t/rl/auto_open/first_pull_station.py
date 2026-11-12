@@ -12,7 +12,7 @@ from legged_gym.utils.ee_steady_inverse_gpu import (
 from gr00t.rl.auto_open.first_pull_entry import plan_first_pull_entry
 from gr00t.rl.auto_open.pull_entry_gpu import _matrix_quat
 from gr00t.rl.auto_open.pull_station import robot_motion_envelope
-from gr00t.rl.envs.door.b2z1_reset_geometry import b2z1_gripper_pose_and_jacobian
+from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
 
 
 def station_candidates(hinge, normal, tangent, frame_edge, wall_front, uniform, config):

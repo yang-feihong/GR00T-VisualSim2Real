@@ -2,9 +2,9 @@
 
 import torch
 
-from gr00t.rl.auto_open.motion_math import _quat_multiply
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
-from gr00t.rl.auto_open.pose_planning import PLANNING_POSITION_TOLERANCE_M, solve_pose_grid
+from gr00t.rl.robot_control.motion_math import _quat_multiply
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.pose_planning import PLANNING_POSITION_TOLERANCE_M, solve_pose_grid
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M
 from gr00t.rl.pick.planning import retime_grasp_approach_batch
 from gr00t.rl.pick.pregrasp_path import plan_pregrasp_path
@@ -153,14 +153,13 @@ def plan_release_search(
             carried = CarriedCollision(
                 model, held[owner], runtime.point_mask[owner], aperture[owner]
             )
-            nodes, node_q, _, connected, _ = plan_pregrasp_path(
+            nodes, node_q, _, connected = plan_pregrasp_path(
                 local,
                 end,
                 q,
                 limits,
                 carried,
                 carried_scene,
-                require_reachability=True,
             )
             path, timed = retime_grasp_approach_batch(
                 nodes, node_q, end, float(env.dt), capacity=capacity

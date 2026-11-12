@@ -2,8 +2,8 @@
 
 import torch
 
-from gr00t.rl.auto_open.control import BaseArrivalProfile
-from gr00t.rl.auto_open.tensor_random import episode_uniform
+from gr00t.rl.robot_control.arrival import BaseArrivalProfile
+from gr00t.rl.robot_control.tensor_random import episode_uniform
 
 MIDDLE_PRESET = (-1.57, 1.75, -0.785, -0.93, 0.0, 0.0)
 FRONT_PRESET = (-1.57, 2.6, -1.5, 0.4, 0.0, 0.0)
@@ -33,3 +33,7 @@ def initial_middle_joints(seeds, limits):
     return (limits.new_tensor(MIDDLE_PRESET) + noise * INITIAL_ARM_NOISE_RAD).clamp(
         limits[:, 0], limits[:, 1]
     )
+
+
+# Pick-owned approach acceptance; numerically unchanged by architecture migration.
+APPROACH_ARRIVAL = BaseArrivalProfile(0.02, 0.10, 0.05, 0.15, 25, 0.02, 0.05)

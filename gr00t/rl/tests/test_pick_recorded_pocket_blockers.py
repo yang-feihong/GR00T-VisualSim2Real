@@ -12,9 +12,9 @@ from gr00t.rl.tests.test_pick_recorded_batch_invariance import _recorded_batch
 
 @pytest.mark.skipif(not os.environ.get("PICK_POCKET_BLOCKER_ROOT"), reason="Records required")
 def test_recorded_pocket_blockers(tmp_path):
-    from gr00t.rl.auto_open.first_pull_wall import _asset_envelopes
-    from gr00t.rl.auto_open.planning_geometry import _quat_rotate
-    from gr00t.rl.envs.door.b2z1_reset_geometry import _arm_offset_tensors, _axis_rotation
+    from gr00t.rl.robot_control.asset_envelopes import _asset_envelopes
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+    from gr00t.rl.robot_control.kinematics import _arm_offset_tensors, _axis_rotation
     from gr00t.rl.utils.b2z1_asset import ROBOT_USD
 
     root = Path(os.environ["PICK_POCKET_BLOCKER_ROOT"])

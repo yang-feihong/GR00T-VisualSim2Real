@@ -40,8 +40,37 @@ def check_launch_lease():
     lease = os.environ.get("AUTO_OPEN_LAUNCH_LEASE")
     if lease:
         path = Path(lease)
-        if not path.is_file() or time.time() - path.stat().st_mtime > 10:
-            raise InterruptedError("Collection batch launcher stopped")
+        if not path.is_file():
+            raise InterruptedError(f"Collection batch launcher lease removed: {path}")
+        age = time.time() - path.stat().st_mtime
+        # Large USD loads can delay the host heartbeat under memory/I/O pressure.
+        # Explicit removal and parent-death binding still stop abandoned workers.
+        if age > 120:
+            raise InterruptedError(f"Collection batch launcher heartbeat expired: age={age:.1f}s lease={path}")
+
+
+def wait_for_room_memory(arguments, gpu, count, check_active):
+    """Queue heavy room loads while another workflow occupies the device."""
+    if '--door_scene' not in arguments or arguments[arguments.index('--door_scene') + 1] != 'vlnverse':
+        return count
+    last_report = -float('inf')
+    while True:
+        check_active()
+        free_mib = int(subprocess.check_output([
+            'nvidia-smi', f'--id={gpu}', '--query-gpu=memory.free',
+            '--format=csv,noheader,nounits',
+        ], text=True).strip().splitlines()[0])
+        for limit in (8, 4, 2, 1):
+            admitted = min(count, limit)
+            required_mib = 8192 + 3072 * (admitted - 1)
+            if free_mib >= required_mib:
+                if admitted < count:
+                    print(f'[workflow] gpu={gpu} room wave reduced: {count}->{admitted} environments free={free_mib}MiB', flush=True)
+                return admitted
+        if time.monotonic() - last_report >= 30:
+            print(f'[workflow] gpu={gpu} waiting for room memory: free={free_mib}MiB required={required_mib}MiB', flush=True)
+            last_report = time.monotonic()
+        time.sleep(2)
 
 
 def rank_command(entry, arguments, root, rank, seeds):
@@ -124,6 +153,15 @@ def run_rank_batches(
     def launch(rank):
         gpu = assignments[rank][0]
         rank_seeds = waves[rank][wave_indices[rank]]
+        def check_active():
+            check_launch_lease()
+            if interrupted:
+                raise InterruptedError('Collection batch launcher stopped while waiting for room memory')
+        admitted = wait_for_room_memory(arguments, gpu, len(rank_seeds), check_active)
+        if admitted < len(rank_seeds):
+            index = wave_indices[rank]
+            waves[rank][index:index + 1] = [rank_seeds[:admitted], rank_seeds[admitted:]]
+            rank_seeds = waves[rank][index]
         if max_envs_per_rank is not None:
             output = root / "logs" / f"rank{rank}-control"
             output.mkdir(exist_ok=True)

@@ -6,16 +6,10 @@ import numpy as np
 import pytest
 import torch
 
-from gr00t.rl.auto_open.motion_math import _euler_xyz_quat
-from gr00t.rl.data_collection.auto_open_collector import batched_target_height_invariant_poses
-from gr00t.rl.data_collection.auto_open_standard import (
-    dataset_tool_pose_from_gripper_pose,
-    pack_action,
-    pack_observation_state,
-    quaternion_wxyz_to_matrix,
-    height_invariant_pose,
-)
-from gr00t.rl.pick.collection import pack_control_frame
+from gr00t.rl.robot_control.motion_math import _euler_xyz_quat
+from gr00t.rl.data_collection.robot_targets import batched_target_height_invariant_poses
+from gr00t.rl.data_collection.schema import dataset_tool_pose_from_gripper_pose, pack_action, pack_observation_state, quaternion_wxyz_to_matrix, height_invariant_pose
+from gr00t.rl.data_collection.robot_frames import pack_control_frame
 
 
 @pytest.mark.parametrize(
@@ -211,7 +205,7 @@ def dataset_record(frames=60):
 def test_pick_writer_uses_shared_parquet_contract_without_door_fields(tmp_path):
     import pyarrow.parquet as pq
 
-    from gr00t.rl.data_collection.auto_open_standard import ACTION_NAMES, OBSERVATION_STATE_NAMES
+    from gr00t.rl.data_collection.schema import ACTION_NAMES, OBSERVATION_STATE_NAMES
     from gr00t.rl.pick.dataset import write_pick_dataset
 
     episode = {
@@ -282,7 +276,7 @@ def test_basket_writer_does_not_require_object_above_rim():
 def test_collector_preserves_pre_control_states_and_dispatched_actions(debug):
     from types import SimpleNamespace
 
-    from gr00t.rl.data_collection.auto_open_standard import B2_JOINT_NAMES
+    from gr00t.rl.data_collection.schema import B2_JOINT_NAMES
     from gr00t.rl.pick.collection import PickEpisodeCollector
 
     record = dataset_record(2)
@@ -363,7 +357,7 @@ def test_initialization_rejection_is_an_aggregatable_zero_frame_shard(tmp_path):
 def test_batch_finalization_packs_once_and_shards_do_not_share_storage(monkeypatch):
     from types import SimpleNamespace
 
-    from gr00t.rl.data_collection.auto_open_standard import B2_JOINT_NAMES
+    from gr00t.rl.data_collection.schema import B2_JOINT_NAMES
     from gr00t.rl.pick.collection import PickEpisodeCollector
 
     source = dataset_record(2)

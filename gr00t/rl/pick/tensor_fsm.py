@@ -4,23 +4,21 @@ import math
 
 import torch
 
-from gr00t.rl.auto_open.acceptance import (
+from gr00t.rl.robot_control.acceptance import (
     BILATERAL_CONTACT_FORCE_N,
     BILATERAL_CONTACT_MEMORY_FRAMES,
-    GRASP_CONTACT_FORCE_LIMIT_N,
-    GRASP_JOINT_SPEED_LIMIT_RAD_S,
     StageAcceptanceMixin,
     TensorContactWindow,
     TensorStabilityWindow,
     consecutive_steps,
 )
-from gr00t.rl.auto_open.base_trajectory import BasePoseTrajectory
-from gr00t.rl.auto_open.control import APPROACH_ARRIVAL
-from gr00t.rl.auto_open.execution import StageExecutionMixin
-from gr00t.rl.auto_open.motion_math import _quat_distance
-from gr00t.rl.auto_open.motion_targets import PaddedPathBank
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
-from gr00t.rl.auto_open.stages import TensorStageLifecycle
+from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
+from gr00t.rl.pick.task_config import APPROACH_ARRIVAL
+from gr00t.rl.robot_control.execution import StageExecutionMixin
+from gr00t.rl.robot_control.motion_math import _quat_distance
+from gr00t.rl.robot_control.motion_targets import PaddedPathBank
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.stages import TensorStageLifecycle
 from gr00t.rl.pick.closing import BilateralClosingFeedback
 from gr00t.rl.pick.command_compensation import LowTargetCommandCompensation
 from gr00t.rl.pick.controller import PickStage, pose_window_speed
@@ -114,7 +112,6 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.object_stability = TensorStabilityWindow(
             self.num_envs, self.device, max_position_span_m=0.003, max_orientation_span_rad=0.03
         )
-        self.previous_gripper_position = None
         self.contact_window = TensorContactWindow(
             self.num_envs,
             2,
@@ -378,7 +375,7 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             if stage_enum == self.Stage.CLEAR_FOR_RESET:
                 from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
 
-                from gr00t.rl.envs.door.b2z1_reset_geometry import b2z1_gripper_pose_and_jacobian
+                from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
 
                 joints = self.transfer.reset_joints[rows]
                 self.arm_joint_target(rows, joints, buffers)
@@ -602,13 +599,6 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         opposed = torch.isfinite(signed).all(-1) & (signed[:, 0] * signed[:, 1] < 0)
         contact = recent.all(-1) & opposed
         gripper_position = state["dof_pos"][:, self.env.gripper_joint_ids]
-        # Match door acceptance: control-frame displacement, not substep dof_vel.
-        if self.previous_gripper_position is None:
-            self.previous_gripper_position = gripper_position.clone()
-        gripper_speed = (
-            ((gripper_position - self.previous_gripper_position) / self.env.dt).abs().amax(-1)
-        )
-        self.previous_gripper_position.copy_(gripper_position)
         open_error = (
             (state["dof_pos"][:, self.env.gripper_joint_ids] + self.axial_open_angle[:, None])
             .abs()
@@ -674,7 +664,7 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                 ),
                 "unexpected_scene_contact_n": (force < 20, force, "<", 20),
             }
-            from gr00t.rl.auto_open.path_acceptance import (
+            from gr00t.rl.robot_control.path_acceptance import (
                 PHYSICAL_JOINT_TOLERANCE_RAD, physical_arm_margin,
             )
 

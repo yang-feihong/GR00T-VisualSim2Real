@@ -4,11 +4,9 @@ from pathlib import Path
 import copy
 import numpy as np
 import pytest
-from gr00t.rl.auto_open.robot_appearance import (
-    ARM_BODIES, apply_arm_appearance, configure_door_arm_appearances,
-    prepare_arm_appearance, sample_arm_appearance,
-)
-from gr00t.rl.pick.basket_appearance import prepare_appearance, apply_appearance
+from gr00t.rl.robot_control.appearance import ARM_BODIES, apply_arm_appearance, prepare_arm_appearance, sample_arm_appearance
+from gr00t.rl.auto_open.robot_appearance import configure_door_arm_appearances
+from gr00t.rl.robot_control.basket_appearance import prepare_appearance, apply_appearance
 
 
 def test_independent_seed_streams_and_original_branch():
@@ -56,7 +54,7 @@ def test_door_basket_appearance_sampling_and_replay(monkeypatch):
         prepare_appearance(episode)
         assert saved[seed] == episode['basket_appearance']
     calls = []
-    monkeypatch.setattr('gr00t.rl.pick.basket_appearance.apply_appearance',
+    monkeypatch.setattr('gr00t.rl.robot_control.basket_appearance.apply_appearance',
                         lambda stage, root, descriptor: calls.append((root, descriptor)))
     runner = SimpleNamespace(env=SimpleNamespace(sim=SimpleNamespace(stage=None)))
     apply_door_arm_appearances(args, runner, [10, 20])
@@ -116,7 +114,7 @@ def _basket_original(seed):
 def test_inherited_clone_keeps_original_when_source_is_repainted():
     pytest.importorskip('pxr')
     from pxr import Usd, UsdGeom, UsdShade
-    from gr00t.rl.auto_open.robot_appearance import isolate_arm_material_bindings
+    from gr00t.rl.robot_control.appearance import isolate_arm_material_bindings
     asset = Path(__file__).resolve().parents[1] / 'data/robots/b2z1_lab30/b2z1.usd'
     stage = Usd.Stage.CreateInMemory()
     first = '/World/envs/env_0/Robot'

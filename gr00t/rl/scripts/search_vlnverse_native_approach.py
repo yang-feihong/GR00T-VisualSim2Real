@@ -1,5 +1,5 @@
 """Search collision-checked arm-fold and base-advance hypotheses offline."""
-import argparse,json,math
+import argparse,json
 from pathlib import Path
 
 
@@ -8,13 +8,13 @@ def main():
     import pyarrow.parquet as pq
     import torch
     from pxr import Usd,UsdGeom
-    from gr00t.rl.data_collection.auto_open_standard import B2_JOINT_NAMES,ARM_JOINT_NAMES
+    from gr00t.rl.data_collection.schema import B2_JOINT_NAMES, ARM_JOINT_NAMES
     from gr00t.rl.envs.door.reset_sampling import RobotResetGeometry
     from gr00t.rl.vlnverse_doors.native_approach import route_clear
     from gr00t.rl.vlnverse_doors.room_geometry import RoomGeometry,room_triangles
     from gr00t.rl.vlnverse_doors.catalog import mesh_triangles
     from gr00t.rl.vlnverse_doors.runtime import resolve_records
-    from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
+    from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
     from legged_gym.utils.ee_steady_inverse_gpu import batched_steady_ee_inverse_no_gravity
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--audit',type=Path,required=True);parser.add_argument('--probe',type=Path,required=True)

@@ -18,7 +18,7 @@ from gr00t.rl.auto_open import pull_entry_gpu as gpu
 
 def main():
     from pxr import Usd
-    from gr00t.rl.auto_open.geometry import ROBOT_COLLIDER_SPECS, _read_collider_points
+    from gr00t.rl.robot_control.geometry import ROBOT_COLLIDER_SPECS, _read_collider_points
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=1700)

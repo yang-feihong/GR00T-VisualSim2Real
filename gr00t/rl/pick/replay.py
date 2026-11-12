@@ -1,29 +1,21 @@
 """Restore batched canonical pick states for camera-only official collection."""
 
+from gr00t.rl.data_collection.replay import render_frame_batches
+
 import json
 import shutil
 
 import torch
 
-from gr00t.rl.data_collection.auto_open_standard import (
+from gr00t.rl.data_collection.schema import (
     camera_streams_for_mode,
     ee_recording_metadata,
     read_ee_recording_mode,
     transform_collection_images,
 )
-from gr00t.rl.data_collection.auto_open_writer import StreamingVideoEncoder, _json_dump, file_sha256
+from gr00t.rl.data_collection.recording import StreamingVideoEncoder, _json_dump, file_sha256
 from gr00t.rl.pick.dataset import episode_dataset_root
 from gr00t.rl.pick.official import validate_canonical_source
-
-
-def render_frame_batches(lengths, pool_size):
-    """Keep each camera slot on one episode until that episode ends."""
-    if pool_size < 1:
-        raise ValueError("Replay render batch size must be positive")
-    for start in range(0, len(lengths), pool_size):
-        rows = range(start, min(start + pool_size, len(lengths)))
-        for frame in range(max(lengths[row] for row in rows)):
-            yield frame, [row for row in rows if frame < lengths[row]]
 
 
 def replay_frame_batch(
@@ -61,20 +53,13 @@ def restore_frame(env, pre, index):
     def at(key):
         return pre[key][index] if pre["root_states"].ndim == 3 else pre[key][index : index + 1]
 
-    env.robot.write_root_state_to_sim(at("root_states"))
-    env.robot.write_joint_state_to_sim(at("dof_pos"), at("dof_vel"))
+    from gr00t.rl.data_collection.replay import restore_robot_state, refresh_restored_scene
+
+    restore_robot_state(env.robot, at("dof_pos"), at("dof_vel"), root_state=at("root_states"))
     env.pick_object.write_root_state_to_sim(at("object_state"))
     for slot, obj in enumerate(env.pick_distractors):
         obj.write_root_state_to_sim(at("distractor_states")[:, slot])
-    env.sim.forward()
-    env.robot.update(float(env.dt))
-    env.pick_object.update(float(env.dt))
-    for obj in env.pick_distractors:
-        obj.update(float(env.dt))
-
-
-def state_restore_error(env, pre, index):
-    return state_restore_validation(env, pre, index)["absolute_error"]
+    refresh_restored_scene(env, [env.pick_object, *env.pick_distractors])
 
 
 def state_restore_validation(env, pre, index):
@@ -190,7 +175,7 @@ def render_shared_rank(args, runner, episodes):
             source_dataset = episode_dataset_root(source)
             shard = args.standard_dataset_dir / f"episode-seed{seed}"
             shutil.copytree(source_dataset, shard)
-            from gr00t.rl.data_collection.auto_open_writer import _jsonl_write
+            from gr00t.rl.data_collection.recording import _jsonl_write
             from gr00t.rl.data_collection.timing import TIMING_SEMANTICS
             _jsonl_write(shard / "camera_timing/chunk-000/episode_000000.jsonl", capture_timings[row])
             info = json.loads((shard / "meta/info.json").read_text())

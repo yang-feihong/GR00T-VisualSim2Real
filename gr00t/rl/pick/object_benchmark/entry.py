@@ -39,7 +39,6 @@ def install_protocol():
         return original_environment(*args, **kwargs)
     scene_adapter.create_pick_environment = controlled_environment
     import gr00t.rl.pick.grasp_rules as rules
-    original_mode_rules = rules.mode_rules
 
     def free_space_modes(object_height, top_height):
         top = top_height <= 0.72
@@ -88,7 +87,7 @@ def install_protocol():
             state = self._lab_current_state
             inverse = state['object_state'][rows, 3:7].clone()
             inverse[:, 1:] *= -1
-            from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+            from gr00t.rl.robot_control.planning_geometry import _quat_rotate
             normal = _quat_rotate(inverse, self.target.new_tensor([0, 0, 1]))
             bottom = state['object_state'][rows, 2] + (self.closing_hulls[rows] * normal[:, None]).sum(-1).masked_fill(~self.closing_hull_mask[rows], torch.inf).amin(-1)
             clearance = bottom - self.support_z[rows]
@@ -127,7 +126,7 @@ def install_protocol():
         held = self.mask(self.Stage.LIFT_OBJECT) | self.mask(self.Stage.VERIFY_RETENTION) | self.mask(self.Stage.TRANSFER_PRESET)
         inverse = state['ee_orn'].clone()
         inverse[:, 1:] *= -1
-        from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+        from gr00t.rl.robot_control.planning_geometry import _quat_rotate
         relative = _quat_rotate(inverse, state['object_state'][:, :3] - state['ee_pos'])
         old = self.grasp_object_relative.clone()
         drift = (relative - old).norm(dim=-1)
@@ -215,7 +214,7 @@ def install_protocol():
 
 def main():
     install_protocol()
-    from gr00t.rl.scripts.doorman_auto_open import main as run_pick
+    from gr00t.rl.apps.manipulation import main as run_pick
     run_pick()
 if __name__ == '__main__':
     main()

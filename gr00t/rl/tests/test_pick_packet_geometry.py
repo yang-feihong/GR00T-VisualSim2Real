@@ -4,8 +4,8 @@ import pytest
 import torch
 import trimesh
 
-from gr00t.rl.auto_open.motion_math import _euler_xyz_quat
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.motion_math import _euler_xyz_quat
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
 from gr00t.rl.pick.geometry_views import TranslatedGeometry
 from gr00t.rl.pick.packet_geometry import PacketGeometry

@@ -51,21 +51,6 @@ def may_install_chunk(
     )
 
 
-def should_submit_observation(
-    mode: ChunkSchedulingMode,
-    *,
-    step: int,
-    high_hz: float,
-    low_hz: float,
-    execution_enabled: bool,
-    completed_chunk: bool,
-) -> bool:
-    """Choose between periodic RTC replanning and stop-and-wait chunk scheduling."""
-    if mode is ChunkSchedulingMode.SYNC and execution_enabled:
-        return bool(completed_chunk)
-    return observation_due(step, high_hz, low_hz)
-
-
 def should_submit_camera_observation(
     mode: ChunkSchedulingMode,
     *,

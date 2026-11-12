@@ -939,7 +939,7 @@ class PullEntryGPU:
         owner, sample = torch.where(
             torch.arange(positions.shape[1], device=positions.device)[None] < lengths[:, None]
         )
-        from gr00t.rl.auto_open.path_acceptance import prefix_weight
+        from gr00t.rl.robot_control.path_acceptance import prefix_weight
 
         wall_buffer = .002 * (1 - prefix_weight(positions, quats))
         bad = torch.zeros(positions.shape[0], dtype=torch.int32, device=positions.device)

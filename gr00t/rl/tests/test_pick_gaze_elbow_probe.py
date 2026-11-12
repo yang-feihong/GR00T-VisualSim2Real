@@ -8,7 +8,7 @@ import torch
 def elbow_candidates(roots, initial, target, limits, dt, offsets, roll_step_deg=45):
     from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
 
-    from gr00t.rl.envs.door.b2z1_reset_geometry import quaternion_xyzw_to_matrix
+    from gr00t.rl.robot_control.kinematics import quaternion_xyzw_to_matrix
     from gr00t.rl.pick import gaze
 
     batch, count = roots.shape[:2]

@@ -45,7 +45,7 @@ def test_default_arm_presets_match_requested_joint_angles():
     }
     assert presets["front_preset_q"] == "-1.57,2.6,-1.5,0.4,0,0"
     assert presets["back_preset_q"] == "1.57,1.57,-1.3,1.1,0,0"
-    cli = ast.parse((AUTO_OPEN / "cli.py").read_text())
+    cli = ast.parse((AUTO_OPEN.parent / "apps/manipulation_cli.py").read_text())
     middle = next(
         k.value
         for n in ast.walk(cli)
@@ -292,7 +292,7 @@ def test_tensor_fsm_is_the_only_auto_open_execution_path():
 
 
 def test_one_vectorized_episode_runner_handles_batch_size_one_and_many():
-    orchestrator_source = (SCRIPTS / "doorman_auto_open.py").read_text(encoding="utf-8")
+    orchestrator_source = (AUTO_OPEN.parent / "apps/manipulation.py").read_text(encoding="utf-8")
     runtime_source = (AUTO_OPEN / "runtime.py").read_text(encoding="utf-8")
     orchestrator_tree = ast.parse(orchestrator_source)
     runtime_tree = ast.parse(runtime_source)
@@ -348,7 +348,7 @@ def test_gpu_runtime_has_no_obsolete_backend_selection():
         "--batch_geometry_fallback_backend",
     )
     for path in (
-        AUTO_OPEN / "cli.py",
+        AUTO_OPEN.parent / "apps/manipulation_cli.py",
         SCRIPTS / "run_auto_open.sh",
         SCRIPTS / "run_auto_open_pitch_probe.sh",
     ):

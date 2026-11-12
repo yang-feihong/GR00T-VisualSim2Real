@@ -125,9 +125,9 @@ def main():
                 and (args.stable_hold_termination or not result.get('completed_by_stable_hold',False))
                 and result.get('generated_usd_sha256')==hashlib.sha256(Path(assembly['generated_usd']).read_bytes()).hexdigest())
             if reusable and args.include_source_scene:
-                from gr00t.rl.vlnverse_doors.scene_assets import door_scene_path
+                from gr00t.rl.simulator.isaacsim.scene_assets import resolved_vlnverse_scene_path
                 structure=assembly['source_structure']
-                source=Path(door_scene_path(structure.get('collision_scene_usd',structure['source_usd'])))
+                source=Path(resolved_vlnverse_scene_path(structure.get('collision_scene_usd',structure['source_usd'])))
                 context=result.get('scene_context',{})
                 reusable=(context.get('representation')=='direct_corrected_original_scene_reference'
                     and context.get('path')==str(source)

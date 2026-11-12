@@ -89,7 +89,7 @@ def test_camera_timestamps_are_measured_and_separate_from_replayed_source_time()
 
 def test_contact_intervals_survive_parquet_serialization(tmp_path):
     import pyarrow.parquet as pq
-    from gr00t.rl.data_collection.auto_open_writer import _write_raw_contacts
+    from gr00t.rl.data_collection.recording import _write_raw_contacts
 
     path = tmp_path / "contacts.parquet"
     _write_raw_contacts(path, [{

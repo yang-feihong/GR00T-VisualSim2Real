@@ -5,9 +5,7 @@ from pathlib import Path
 import pytest
 import torch
 
-from gr00t.rl.envs.door.b2z1_reset_geometry import (
-    b2z1_gripper_pose_and_jacobian,
-)
+from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
 from gr00t.rl.third_party.visual_wholebody_lowlevel.legged_gym.utils.ee_steady_inverse_gpu import (
     batched_steady_ee_inverse_no_gravity,
 )

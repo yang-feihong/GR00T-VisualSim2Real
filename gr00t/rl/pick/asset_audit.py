@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from gr00t.rl.auto_open.motion_math import _euler_xyz_quat
+from gr00t.rl.robot_control.motion_math import _euler_xyz_quat
 from gr00t.rl.pick.asset_library import installed_assets, target_shape_eligible, variant_parameters
 from gr00t.rl.pick.grasp_quality import convex_grasp_quality, load_grasp_support
 from gr00t.rl.pick.pocket import gripper_pocket_geometry

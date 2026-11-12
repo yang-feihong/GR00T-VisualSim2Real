@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from gr00t.rl.auto_open.motion_math import _euler_xyz_quat
+from gr00t.rl.robot_control.motion_math import _euler_xyz_quat
 from gr00t.rl.pick.asset_grasp_sampling import asset_orientation_bank, asset_pose_bank
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU candidate generation")

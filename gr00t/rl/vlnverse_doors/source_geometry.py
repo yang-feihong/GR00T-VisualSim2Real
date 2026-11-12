@@ -78,7 +78,7 @@ def mesh_role(path, asset, structure):
 
 def audit_saved_geometry(stage, record):
     """Verify serialized geometry and transforms against extraction evidence."""
-    from pxr import Usd, UsdGeom
+    from pxr import UsdGeom
     actual_paths = {str(p.GetPath()) for p in stage.Traverse() if p.IsA(UsdGeom.Mesh)}
     expected_paths = {row['destination_prim'] for row in record['meshes']}
     if actual_paths != expected_paths:

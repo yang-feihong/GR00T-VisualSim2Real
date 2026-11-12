@@ -4,37 +4,12 @@ import json
 import numpy as np
 import pytest
 
-from gr00t.rl.data_collection.auto_open_standard import (
-    ACTION_NAMES,
-    OBSERVATION_STATE_NAMES,
-    dataset_tool_quaternion_from_gripper_quaternion,
-    derive_stage_boundaries,
-    height_invariant_pose,
-    dataset_tool_pose_from_gripper_pose,
-    pack_action,
-    pack_observation_state,
-    transform_dataset_images,
-    camera_streams_for_mode,
-    transform_collection_images,
-)
-from gr00t.rl.data_collection.auto_open_writer import (
-    AutoOpenEpisodeData,
-    AutoOpenDatasetWriter,
-    StreamingVideoEncoder,
-    _contact_acceptance_summary,
-    _episode_acceptance_metrics,
-    _grasp_hold_targets_valid,
-    _physical_acceptance_reasons,
-    _short_round_trips,
-    aggregate_standard_shards,
-    _verify_video,
-    write_six_camera_mosaics,
-)
-from gr00t.rl.data_collection.auto_open_collector import (
-    _door_edge_gap_m,
-    AutoOpenStandardEpisodeCollector,
-    batched_target_height_invariant_poses,
-)
+from gr00t.rl.data_collection.schema import ACTION_NAMES, OBSERVATION_STATE_NAMES, dataset_tool_quaternion_from_gripper_quaternion, height_invariant_pose, dataset_tool_pose_from_gripper_pose, pack_action, pack_observation_state, transform_dataset_images, camera_streams_for_mode, transform_collection_images
+from gr00t.rl.data_collection.auto_open_standard import derive_stage_boundaries
+from gr00t.rl.data_collection.auto_open_writer import AutoOpenEpisodeData, AutoOpenDatasetWriter, _contact_acceptance_summary, _episode_acceptance_metrics, _grasp_hold_targets_valid, _physical_acceptance_reasons, _short_round_trips, aggregate_standard_shards, write_six_camera_mosaics
+from gr00t.rl.data_collection.recording import StreamingVideoEncoder, _verify_video
+from gr00t.rl.data_collection.auto_open_collector import _door_edge_gap_m, AutoOpenStandardEpisodeCollector
+from gr00t.rl.data_collection.robot_targets import batched_target_height_invariant_poses
 from gr00t.rl.data_collection.contact_audit import (
     ContactPairMaximum,
     aggregate_contact_pair_maxima,

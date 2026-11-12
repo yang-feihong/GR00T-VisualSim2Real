@@ -28,7 +28,7 @@ def module(name, **values):
 for package in ['gr00t', 'gr00t.rl', 'gr00t.rl.pick', 'gr00t.rl.auto_open']:
     module(package, __path__=[])
 module('gr00t.rl.batch_workflow', bind_rank_parent_lifetime=lambda: None)
-module('gr00t.rl.auto_open.runtime_cache', configure_derived_cache=lambda args: None)
+module('gr00t.rl.apps.runtime_cache', configure_derived_cache=lambda args: None)
 
 def collect(args):
     if FAILED:

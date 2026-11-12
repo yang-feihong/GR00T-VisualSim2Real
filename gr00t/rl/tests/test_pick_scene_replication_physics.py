@@ -18,8 +18,8 @@ def test_original_room_static_replication_queries(tmp_path):
     import omni.physx
     from pxr import Gf, Usd, UsdGeom, UsdPhysics
 
-    from gr00t.rl.pick.scene_replication import register_static_room_replication
-    from gr00t.rl.pick.scene_selection import disable_embedded_physics_scenes
+    from gr00t.rl.simulator.isaacsim.scene_replication import register_static_room_replication
+    from gr00t.rl.simulator.isaacsim.scene_physics import disable_embedded_physics_scenes
 
     records = Path(os.environ["PICK_REPLICATION_PROBE"])
     assets = list(

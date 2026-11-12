@@ -4,10 +4,7 @@ import pytest
 import torch
 
 from gr00t.rl.auto_open.planning_ik import _CandidateIKGraph, solve_candidate_ik
-from gr00t.rl.envs.door.b2z1_reset_geometry import (
-    b2z1_gripper_pose_and_jacobian,
-    solve_b2z1_arm_ik,
-)
+from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian, solve_b2z1_arm_ik
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is unavailable")

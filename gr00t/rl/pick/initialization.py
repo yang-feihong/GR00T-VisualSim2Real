@@ -4,7 +4,7 @@ import math
 
 import torch
 
-from gr00t.rl.auto_open.motion_math import (
+from gr00t.rl.robot_control.motion_math import (
     _euler_xyz_quat,
     _quat_multiply,
     _quat_rotate,
@@ -19,7 +19,7 @@ def robot_collision_meshes(env):
     """Load body-local collider triangles once; never read an environment's joint state."""
     from pxr import Usd
 
-    from gr00t.rl.auto_open.geometry import _read_collider_points
+    from gr00t.rl.robot_control.geometry import _read_collider_points
 
     stage = env.sim.stage
     root = stage.GetPrimAtPath("/World/envs/env_0/Robot")

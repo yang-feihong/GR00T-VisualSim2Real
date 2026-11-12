@@ -1,12 +1,11 @@
 """Validate unlocked native hinge motion in batches; never run robot grasping."""
-import argparse
 import json
 import math
 from pathlib import Path
 
 
 def main():
-    from gr00t.rl.auto_open.cli import _parser
+    from gr00t.rl.apps.manipulation_cli import _parser
     from legged_gym.utils.isaaclab_app import launch_app
     parser=_parser()
     parser.add_argument('--root',type=Path,default=Path('datasets/auto_open/vlnverse/batch_hinge_probes'))

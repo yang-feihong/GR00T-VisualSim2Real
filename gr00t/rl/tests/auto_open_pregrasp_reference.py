@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from gr00t.rl.auto_open.geometry import _quat_axis_angle_np, _quat_mul_np, _quat_rotate_np
+from gr00t.rl.robot_control.geometry import _quat_axis_angle_np, _quat_mul_np, _quat_rotate_np
 from gr00t.rl.auto_open.pregrasp_reachability import (
     PRESS_HANDLE_LATCH_RELEASE_M, PREGRASP_SAMPLE_POSITION_STEP_M,
     PREGRASP_SAMPLE_ROTATION_STEP_RAD, PREGRASP_EXACT_POSITION_TOLERANCE_M,

@@ -11,19 +11,9 @@ from gr00t.rl.auto_open.control import (
     _effective_grasp_target,
     _quat_distance,
 )
-from gr00t.rl.auto_open.geometry import (
-    _initialize_gripper_limits,
-    _initialize_panel_push_tcp,
-    _introspect_robot_colliders,
-    _matrix_to_quat_np,
-    _measure_handle_geometry,
-    _measure_panel_geometry,
-    _physical_handle_grasp_position,
-    _quat_conjugate_np,
-    _quat_rotate_np,
-    _quat_rotate_points_np,
-)
-from gr00t.rl.auto_open.utils import as_numpy as _as_np
+from gr00t.rl.auto_open.geometry import _initialize_gripper_limits, _initialize_panel_push_tcp, _introspect_robot_colliders, _matrix_to_quat_np, _measure_handle_geometry, _measure_panel_geometry, _physical_handle_grasp_position
+from gr00t.rl.robot_control.geometry import _quat_conjugate_np, _quat_rotate_np, _quat_rotate_points_np
+from gr00t.rl.robot_control.utils import as_numpy as _as_np
 
 
 def reset_controller(self, state=None, reset_env=True, close_gripper=True):

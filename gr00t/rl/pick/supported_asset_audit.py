@@ -10,9 +10,9 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from gr00t.rl.auto_open.first_pull_wall import _asset_envelopes
-from gr00t.rl.auto_open.geometry import _read_collider_points
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.asset_envelopes import _asset_envelopes
+from gr00t.rl.robot_control.geometry import _read_collider_points
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.asset_library import installed_assets, target_shape_eligible
 from gr00t.rl.pick.assets import ASSET_ROOT
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M

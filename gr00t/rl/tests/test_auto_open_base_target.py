@@ -3,19 +3,17 @@ import inspect
 import numpy as np
 import torch
 
-from gr00t.rl.auto_open import execution
+from gr00t.rl.robot_control import execution
 from gr00t.rl.auto_open.control import (
     ALIGN_PANEL_ARRIVAL,
     APPROACH_ARRIVAL,
     THROUGH_TAIL_RELEASE_DISTANCE,
     THROUGH_TAIL_TARGET_DISTANCE,
 )
-from gr00t.rl.auto_open.control import (
-    update_base_target_arrival as tensor_arrival,
-)
-from gr00t.rl.auto_open.execution import StageExecutionMixin
+from gr00t.rl.robot_control.arrival import update_base_target_arrival as tensor_arrival
+from gr00t.rl.robot_control.execution import StageExecutionMixin
 from gr00t.rl.auto_open.geometry import _resolved_door_prim_path
-from gr00t.rl.auto_open.motion_math import track_base_pose
+from gr00t.rl.robot_control.motion_math import track_base_pose
 from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
 
 

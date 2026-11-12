@@ -10,8 +10,8 @@ import torch
 
 @pytest.mark.skipif(not os.environ.get("PICK_SPAWN_PROBE_EPISODE"), reason="Scene probe requested")
 def test_stationary_spawn_condition_counts_in_recorded_scene(tmp_path):
-    from gr00t.rl.auto_open.planning_geometry import _quat_rotate
-    from gr00t.rl.auto_open.tensor_random import episode_uniform
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+    from gr00t.rl.robot_control.tensor_random import episode_uniform
     from gr00t.rl.pick.randomization import NoSafeRobotSpawn, Occupancy, PickRandomizationConfig
     from gr00t.rl.pick.scene_selection import PreparationSceneCache
     from gr00t.rl.simulator.isaacsim.vlnverse_scene import discover_vlnverse_scenes

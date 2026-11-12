@@ -4,9 +4,9 @@ import copy
 
 import torch
 
-from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
-from gr00t.rl.auto_open.tensor_metadata import to_host
+from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.tensor_metadata import to_host
 from gr00t.rl.pick.asset_library import episode_asset_pool, materialize_variant
 from gr00t.rl.pick.basket import BasketConfig, BasketGeometry
 from gr00t.rl.pick.basket_layout import sample_layouts

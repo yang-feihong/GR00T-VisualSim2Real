@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import torch
 
-from gr00t.rl.auto_open.geometry import _quat_axis_angle_np, _quat_mul_np
+from gr00t.rl.robot_control.geometry import _quat_axis_angle_np, _quat_mul_np
 from gr00t.rl.auto_open.pregrasp_reachability import (
     PREGRASP_SAMPLE_POSITION_STEP_M,
     PREGRASP_SAMPLE_ROTATION_STEP_RAD,
@@ -120,7 +120,7 @@ def test_nonfinite_inverse_result_cannot_qualify_pitch():
 
 def _gpu_pregrasp_case(fail_all=False):
     from gr00t.rl.auto_open.tensor_stage_planning import GPUStagePlanningMixin
-    from gr00t.rl.auto_open.motion_targets import PaddedPathBank
+    from gr00t.rl.robot_control.motion_targets import PaddedPathBank
     from gr00t.rl.auto_open.pull_entry_gpu import PullEntryGPU
 
     coordinator = GPUStagePlanningMixin()

@@ -3,9 +3,11 @@ import pytest
 pxr = pytest.importorskip("pxr")
 from pxr import Gf, Usd, UsdGeom, UsdLux, UsdPhysics
 
+from gr00t.rl.simulator.isaacsim.scene_lighting import scope_scene_lights
+
 from gr00t.rl.scene_layout import DOOR_ENV_SPACING_M, PICK_ENV_SPACING_M
 from gr00t.rl.simulator.isaacsim.vlnverse_corrections import (
-    REMOVED_PRIMS, corrected_scene_path, original_scene_path, scope_scene_lights,
+    REMOVED_PRIMS, corrected_scene_path, original_scene_path,
 )
 from gr00t.rl.third_party.visual_wholebody_lowlevel.legged_gym.utils.episode_rng import (
     canonical_env_origins_for_seeds,

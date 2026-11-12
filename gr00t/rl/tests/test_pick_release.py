@@ -13,7 +13,7 @@ from gr00t.rl.pick.replay import (
     render_shared_rank,
     replay_frame_batch,
     restore_frame,
-    state_restore_error,
+    state_restore_validation,
 )
 from gr00t.rl.pick.tensor_planning import episode_in_world
 
@@ -58,11 +58,11 @@ def test_replay_restores_all_rows_without_physics(count):
         pre = {key: value[:, 0] for key, value in pre.items()}
     restore_frame(env, pre, 0)
     assert env.robot.data.root_state_w.shape == (count, 13)
-    assert state_restore_error(env, pre, 0) == 0
+    assert state_restore_validation(env, pre, 0)["absolute_error"] == 0
     env.robot.data.root_state_w[:, 3:7] *= -1
-    assert state_restore_error(env, pre, 0) == 0
+    assert state_restore_validation(env, pre, 0)["absolute_error"] == 0
     env.pick_distractors[0].data.root_state_w[:, 0] += 0.02
-    assert state_restore_error(env, pre, 0) == pytest.approx(0.02, abs=1e-6)
+    assert state_restore_validation(env, pre, 0)["absolute_error"] == pytest.approx(0.02, abs=1e-6)
     for value in (
         env.robot.data.root_state_w,
         env.robot.data.joint_pos,
@@ -72,7 +72,7 @@ def test_replay_restores_all_rows_without_physics(count):
     ):
         saved = value[0, 0].clone()
         value[0, 0] = float("nan")
-        assert state_restore_error(env, pre, 0) == float("inf")
+        assert state_restore_validation(env, pre, 0)["absolute_error"] == float("inf")
         value[0, 0] = saved
     assert calls.count("forward") == 1
 
@@ -215,7 +215,7 @@ def test_official_rank_replays_unequal_lengths_and_repartitioned_scenes_without_
             "distractor_states": root[:, None].expand(-1, row + 1, -1).clone(),
         }
         torch.save(
-            {"pre": pre, "observation_state": torch.zeros(length, 58)},
+            {"pre": pre, "observation_state": torch.zeros(length, 58), "sim_times": torch.arange(length) * 0.02},
             source / "control_record.pt",
         )
 
@@ -258,6 +258,11 @@ def test_official_rank_replays_unequal_lengths_and_repartitioned_scenes_without_
 
     def render(rows, rig_names):
         renders.append(rows)
+        manager.last_capture_timing = {
+            row: {name: {"render_start_unix_ns": 1, "readback_end_unix_ns": 2,
+                         "render_start_monotonic_ns": 1, "readback_end_monotonic_ns": 2}
+                  for name in layout} for row in rows
+        }
         torch.testing.assert_close(env.robot.data.root_state_w[:, :3], origins)
         torch.testing.assert_close(env.pick_object.data.root_state_w[:, :2], origins[:, :2])
         assert (env.pick_distractors[0].data.root_state_w[1] == -100).all()
@@ -265,6 +270,7 @@ def test_official_rank_replays_unequal_lengths_and_repartitioned_scenes_without_
             row: {name: [np.full((2, 2, 3), row, dtype="uint8")] for name in layout} for row in rows
         }
 
+    manager = SimpleNamespace(render_images_batch=render)
     args = SimpleNamespace(
         replay_source_dataset_dir=sources,
         replay_render_batch_size=8,
@@ -274,7 +280,7 @@ def test_official_rank_replays_unequal_lengths_and_repartitioned_scenes_without_
     )
     render_shared_rank(
         args,
-        SimpleNamespace(env=env, rgb_camera_manager=SimpleNamespace(render_images_batch=render)),
+        SimpleNamespace(env=env, rgb_camera_manager=manager),
         episodes,
     )
     assert renders == [[0, 1], [0], [0]]

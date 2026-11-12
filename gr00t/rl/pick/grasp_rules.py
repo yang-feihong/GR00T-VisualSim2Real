@@ -5,8 +5,8 @@ from pathlib import Path
 
 import torch
 
-from gr00t.rl.auto_open.motion_math import _euler_xyz_quat, _quat_multiply
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.motion_math import _euler_xyz_quat, _quat_multiply
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.grasp_size import GRASP_WIDTH_MAX_M, GRASP_WIDTH_MIN_M
 from gr00t.rl.pick.tensor_rows import pad_device_rows
 
@@ -280,9 +280,3 @@ def grasp_orientation_at(rule, progress):
     yaw_q = torch.stack(((yaw / 2).cos(), yaw * 0, yaw * 0, (yaw / 2).sin()), -1)
     side_q = _quat_multiply(yaw_q, side_q)
     return torch.where((rule["mode"] == 0)[:, None, None], top_q, side_q)
-
-
-def grasp_rotation_travel(rule):
-    top = (rule["target_ee_rpy_rad"] - rule["reference_ee_rpy_rad"]).abs().sum(-1)
-    side = rule["side_pitch_delta_rad"].abs() + rule["side_yaw_delta_rad"].abs()
-    return torch.where(rule["mode"] == 0, top, side)

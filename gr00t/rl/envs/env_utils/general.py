@@ -2,9 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 
-
-
-
 def class_to_dict(obj) -> dict:
     if not hasattr(obj, "__dict__"):
         return obj

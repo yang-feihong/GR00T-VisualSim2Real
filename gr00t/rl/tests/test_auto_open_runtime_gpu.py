@@ -11,24 +11,15 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / "third_party" / "visual_wholebody_lowlevel")
 )
 
-from gr00t.rl.envs.door.b2z1_reset_geometry import b2z1_gripper_pose_and_jacobian
+from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
 from gr00t.rl.third_party.visual_wholebody_lowlevel.legged_gym.utils.batch_invariant_math import (
     fixed_normalize,
 )
-from gr00t.rl.data_collection.auto_open_collector import batched_target_height_invariant_poses
+from gr00t.rl.data_collection.robot_targets import batched_target_height_invariant_poses
+from gr00t.rl.data_collection.progress import _write_stage_progress
 
 
-# Load the pure helpers without importing the simulation/planner entry stack.
-_RUNTIME = Path(__file__).resolve().parents[1] / "auto_open" / "runtime.py"
-_HELPERS = {"_target_height_invariant_poses_gpu", "_write_stage_progress"}
-_tree = ast.parse(_RUNTIME.read_text())
-_module = ast.Module(
-    body=[
-        node for node in _tree.body if isinstance(node, ast.FunctionDef) and node.name in _HELPERS
-    ],
-    type_ignores=[],
-)
-exec(compile(_module, str(_RUNTIME), "exec"), globals())
+from gr00t.rl.data_collection.robot_targets import _target_height_invariant_poses_gpu
 
 
 @pytest.mark.parametrize(

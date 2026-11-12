@@ -5,7 +5,7 @@ import math
 import pytest
 import torch
 
-from gr00t.rl.auto_open.motion_math import _euler_xyz_quat
+from gr00t.rl.robot_control.motion_math import _euler_xyz_quat
 from gr00t.rl.pick.asset_grasp_sampling import asset_balanced_orientations
 from gr00t.rl.pick.planning import grasp_aperture_angle
 

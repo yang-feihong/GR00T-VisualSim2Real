@@ -170,11 +170,12 @@ def _write_scene_cache(cache, points, faces, labels, support_ids=None):
             temporary.unlink(missing_ok=True)
 
 
-def read_scene_triangles(usd_path: Path, cache_root: Path, *, return_labels=False, return_support_ids=False):
+def read_scene_triangles(usd_path: Path, cache_root: Path, *, return_labels=False,
+                         return_support_ids=False, scene_provider="vlnverse"):
     """Publish complete caches once across ranks; runtime queries stay on GPU."""
-    from gr00t.rl.simulator.isaacsim.vlnverse_corrections import corrected_scene_path
+    from gr00t.rl.simulator.isaacsim.scene_assets import resolve_scene_asset
 
-    usd_path = corrected_scene_path(usd_path)
+    usd_path = resolve_scene_asset(usd_path, provider=scene_provider)
     identity = f"{usd_path}:{usd_path.stat().st_mtime_ns}:collision-v4-labels"
     if return_support_ids:
         identity += ":support-instances-v1"

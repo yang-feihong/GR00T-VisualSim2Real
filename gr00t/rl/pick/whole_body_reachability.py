@@ -7,8 +7,8 @@ All hypotheses use the shared inverse, joint limits and unchanged pose tolerance
 
 import torch
 
-from gr00t.rl.auto_open.motion_math import _quat_multiply
-from gr00t.rl.auto_open.pose_planning import validate_pose_path
+from gr00t.rl.robot_control.motion_math import _quat_multiply
+from gr00t.rl.robot_control.pose_planning import validate_pose_path
 
 
 def descent_root_paths(positions, roots, ground_z, *, rising=False):

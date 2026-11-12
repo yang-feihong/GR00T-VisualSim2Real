@@ -81,11 +81,10 @@ def test_endpoints_are_pruned_before_bounded_routes(monkeypatch, path_free, clea
     )
 
     def route(state, end, q, limits, collision, scene, **kw):
-        assert kw["require_reachability"]
         calls.append(end.clone())
         p = torch.stack((state["ee_pos"], end), 1)
         qs = torch.stack((state["ee_orn"], q), 1)
-        return p, qs, torch.full((len(end),), 2), torch.full((len(end),), path_free), None
+        return p, qs, torch.full((len(end),), 2), torch.full((len(end),), path_free)
 
     monkeypatch.setattr(search, "plan_pregrasp_path", route)
     monkeypatch.setattr(

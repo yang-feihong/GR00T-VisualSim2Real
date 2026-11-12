@@ -2,11 +2,11 @@
 
 import torch
 
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
-from gr00t.rl.auto_open.pose_planning import validate_pose_path
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.pose_planning import validate_pose_path
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M
 from gr00t.rl.pick.lift import plan_continuous_lift
-from gr00t.rl.auto_open.motion_math import _quat_multiply
+from gr00t.rl.robot_control.motion_math import _quat_multiply
 from gr00t.rl.pick.whole_body_reachability import validate_pick_pose_path
 
 

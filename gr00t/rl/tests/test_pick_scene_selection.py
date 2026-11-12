@@ -3,13 +3,14 @@
 from types import SimpleNamespace
 
 import numpy as np
+from gr00t.rl.simulator.isaacsim.scene_selection import scene_selection_metadata
+
 import pytest
 from pxr import Gf, Usd, UsdGeom
 
 from gr00t.rl.pick.scene_selection import (
     AdmissionSceneCache,
     PreparationSceneCache,
-    scene_selection_metadata,
     select_pick_scene,
 )
 
@@ -178,7 +179,7 @@ def test_proposal_inputs_are_cached_per_scene_and_config(monkeypatch):
 def test_embedded_physics_scan_is_once_per_unique_asset_not_per_environment(monkeypatch):
     from pxr import UsdPhysics
 
-    from gr00t.rl.pick.scene_selection import disable_embedded_physics_scenes
+    from gr00t.rl.simulator.isaacsim.scene_physics import disable_embedded_physics_scenes
 
     stage = Usd.Stage.CreateInMemory()
     roots = []

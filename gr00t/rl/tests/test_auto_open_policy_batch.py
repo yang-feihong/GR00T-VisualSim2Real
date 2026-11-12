@@ -30,13 +30,18 @@ def test_step_trace_preserves_raw_network_values_before_simulation_mutates_buffe
     runner.args = SimpleNamespace(debug_trace=debug)
     runner.timestamp = 1
     runner.obs = torch.arange(10, dtype=torch.float32).reshape(2, 5)
-    expected = runner.obs.clone()
+    expected = runner.obs.clone() + 0.25
     runner._policy_actions = lambda obs: obs[:, :3]
     runner.rgb_camera_manager = None
     runner._read_rgb_frames = lambda: {}
     runner.get_control_state = lambda: {}
 
+    def refresh(observations):
+        observations.add_(0.25)
+        return observations
+
     def simulate(actions):
+        assert torch.equal(actions, expected[:, :3])
         if debug:
             runner.env.debug_physics_substeps.extend(
                 [tuple(torch.full((2, 19), float(j + i)) for j in range(4)) for i in range(4)]
@@ -45,7 +50,7 @@ def test_step_trace_preserves_raw_network_values_before_simulation_mutates_buffe
         actions.fill_(99)
         return (torch.zeros_like(expected),)
 
-    runner.env = SimpleNamespace(step=simulate)
+    runner.env = SimpleNamespace(step=simulate, refresh_policy_command_observation=refresh)
     result = runner.step_once()
     if debug:
         assert torch.equal(result["state"]["lowlevel_policy_observation"], expected)
@@ -139,7 +144,7 @@ def test_seeded_non_door_neural_inference_is_independent_of_batch_size_and_order
 def test_deployed_history_policy_has_identical_seeded_single_and_mixed_outputs():
     from legged_gym.utils.helpers import load_policy_from_checkpoint
 
-    from gr00t.rl.auto_open.cli import _default_paths
+    from gr00t.rl.apps.manipulation_cli import _default_paths
 
     args = SimpleNamespace(
         ckpt_path=None,

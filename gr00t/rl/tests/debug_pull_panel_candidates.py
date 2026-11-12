@@ -13,12 +13,12 @@ import pyarrow.parquet as pq
 from scipy.spatial.transform import Rotation
 import torch
 
-from gr00t.rl.auto_open.geometry import _read_collider_points
+from gr00t.rl.robot_control.geometry import _read_collider_points
 from gr00t.rl.auto_open.tensor_planning import TensorPlanningCoordinator
 from gr00t.rl.auto_open.tensor_stage_planning import align_vectors, _quat_rotate
 from gr00t.rl.auto_open import panel_push_forecast as forecast_module
 from gr00t.rl.scripts.probe_auto_open_arm_wall import Robot, points_at
-from gr00t.rl.envs.door.b2z1_reset_geometry import b2z1_gripper_pose_and_jacobian
+from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
 
 
 def main():
@@ -57,7 +57,7 @@ def main():
     args = parser.parse_args()
     if args.joint_first is not None:
         import inspect
-        import gr00t.rl.envs.door.b2z1_reset_geometry as arm_geometry
+        import gr00t.rl.robot_control.kinematics as arm_geometry
 
         original_fk = arm_geometry.b2z1_gripper_pose_and_jacobian
 
@@ -399,7 +399,7 @@ def main():
         coordinator._inverse_pose_bank = inverse
         envelope.clearance = clearance
     if args.arrival:
-        from gr00t.rl.auto_open.motion_targets import PaddedPathBank
+        from gr00t.rl.robot_control.motion_targets import PaddedPathBank
 
         fsm.panel_arrival_path = PaddedPathBank(n, 384, args.device)
         state.update(

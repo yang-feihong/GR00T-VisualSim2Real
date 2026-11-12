@@ -2,7 +2,7 @@
 
 import torch
 
-from gr00t.rl.auto_open.motion_math import _quat_multiply
+from gr00t.rl.robot_control.motion_math import _quat_multiply
 
 
 def _quat_rotate(quaternion, vector):

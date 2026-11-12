@@ -52,7 +52,7 @@ def test_first_substep_comparison_does_not_excuse_an_earlier_control_difference(
 
 
 def test_initialization_video_is_a_passive_throttled_observer(monkeypatch, tmp_path):
-    from gr00t.rl.data_collection import auto_open_writer
+    from gr00t.rl.data_collection import recording
 
     encoders, render_calls = [], []
 
@@ -75,7 +75,7 @@ def test_initialization_video_is_a_passive_throttled_observer(monkeypatch, tmp_p
             for row in rows
         }
 
-    monkeypatch.setattr(auto_open_writer, "StreamingVideoEncoder", Encoder)
+    monkeypatch.setattr(recording, "StreamingVideoEncoder", Encoder)
     state = {
         "root_states": torch.zeros(2, 13),
         "object_state": torch.zeros(2, 13),

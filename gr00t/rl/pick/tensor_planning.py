@@ -5,17 +5,17 @@ import copy
 import torch
 from torch.nn.utils.rnn import pad_sequence
 
-from gr00t.rl.auto_open.control import APPROACH_ARRIVAL
-from gr00t.rl.auto_open.motion_math import _quat_multiply
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
-from gr00t.rl.auto_open.stages import StagePlanningEvents
+from gr00t.rl.pick.task_config import APPROACH_ARRIVAL
+from gr00t.rl.robot_control.motion_math import _quat_multiply
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.stages import StagePlanningEvents
 from gr00t.rl.pick.approach_station import approach_station
 from gr00t.rl.pick.basket_geometry import BasketGeometryBatch
 from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
 from gr00t.rl.pick.gaze import plan_approach_gaze_batch
 from gr00t.rl.pick.grasp_rules import placement_profile
-from gr00t.rl.pick.planning import retime_grasp_approach_batch
-from gr00t.rl.pick.rule_grasp import plan_axial_insertion, plan_rule_grasp
+from gr00t.rl.pick.rule_grasp import plan_rule_grasp
+from gr00t.rl.pick.straight_insertion import plan_straight_insertion
 from gr00t.rl.pick.stages import PickStage
 from gr00t.rl.pick.whole_body_reachability import validate_pick_pose_path
 
@@ -86,7 +86,7 @@ class _AssetRow:
 
 def episode_in_world(episode, origin):
     result = copy.deepcopy(episode)
-    from gr00t.rl.auto_open.tensor_metadata import to_host
+    from gr00t.rl.robot_control.tensor_metadata import to_host
 
     offset = to_host(origin) if torch.is_tensor(origin) else origin
     for descriptor in (
@@ -162,22 +162,15 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             return accepted
         env = fsm.env
         feedback_options = {}
-        if (
-            fsm.basket is None and label in ("axial_alignment", "axial_extension")
-        ) or label == "place":
+        if label == "place":
             feedback_options["feedback_ground_z"] = fsm.command_compensation.ground_z[selected]
-            if label == "place":
-                endpoint = (lengths[live] - 1).clamp_min(0).long()
-                owner = torch.arange(len(selected), device=selected.device)
-                feedback_options["descent_target_z"] = positions[live][owner, endpoint, 2]
-            elif hasattr(fsm, "axial_goal"):
-                feedback_options["descent_target_z"] = fsm.axial_goal[selected, 2]
+            endpoint = (lengths[live] - 1).clamp_min(0).long()
+            owner = torch.arange(len(selected), device=selected.device)
+            feedback_options["descent_target_z"] = positions[live][owner, endpoint, 2]
         if label in (
             "lift",
             "pregrasp",
             "drop_recovery",
-            "axial_alignment",
-            "axial_extension",
             "place",
             "place_withdrawal",
         ):
@@ -476,7 +469,6 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             float(fsm.env.dt),
             capacity=fsm.arm_path.capacity,
             force_top_down=fsm.basket is not None,
-            require_reachability=True,
             pregrasp_standoff_m=0.04 if fsm.basket is not None else 0.08,
             **({"transit_geometry": transit_geometry} if transit_geometry is not None else {}),
         )
@@ -565,7 +557,7 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         from gr00t.rl.pick.scene_object_geometry import bind_rigid_frames
         insertion_target = target_geometry.select(rows)
         bind_rigid_frames(insertion_target,local['object_state'][:,:3],local['object_state'][:,3:7])
-        path, diagnostics = plan_axial_insertion(
+        path, diagnostics = plan_straight_insertion(
             local,hulls[rows],hull_mask[rows],float(fsm.env.dt),capacity=fsm.arm_path.capacity,
             collision=self.controllers[0].collision,target_geometry=insertion_target,
         )
@@ -847,7 +839,7 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
 
     def finish_diagnostics(self):
         """Serialize current approach, pregrasp, insertion, lift and retry diagnostics."""
-        from gr00t.rl.auto_open.tensor_metadata import to_host
+        from gr00t.rl.robot_control.tensor_metadata import to_host
 
         host_records = to_host(self.carry_diagnostics)
         for (_, name, _, diagnostics), (rows, _, accepted, host) in zip(

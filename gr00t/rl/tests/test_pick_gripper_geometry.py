@@ -5,8 +5,8 @@ import math
 import pytest
 import torch
 
-from gr00t.rl.auto_open.first_pull_wall import _asset_envelopes
-from gr00t.rl.envs.door.b2z1_reset_geometry import _axis_rotation
+from gr00t.rl.robot_control.asset_envelopes import _asset_envelopes
+from gr00t.rl.robot_control.kinematics import _axis_rotation
 from gr00t.rl.pick.pocket import _moving_vertices, jaw_distal_limits
 from gr00t.rl.utils.b2z1_asset import ROBOT_USD
 

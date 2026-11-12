@@ -1,12 +1,11 @@
 """A fixed insertion line, followed by Cartesian feedback; no feasibility gate."""
-import math
 from types import SimpleNamespace
 import torch
-from gr00t.rl.auto_open.motion_math import _quat_distance
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.motion_math import _quat_distance
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.insertion import balanced_placement, tool_cloud, nominal_insertion_direction
 from gr00t.rl.pick.pocket import gripper_pocket_geometry, gripper_contact_profiles
-from gr00t.rl.pick.root_clearance import root_surface_clearance, root_surface_triangles
+from gr00t.rl.pick.root_clearance import root_surface_clearance
 from gr00t.rl.pick.planning import retime_grasp_approach_batch
 
 ROOT_DISTANCE_M = .006
@@ -14,8 +13,8 @@ TIP_SUPPORT_DISTANCE_M = .006
 
 
 def finger_surfaces(collision, reference):
-    from gr00t.rl.pick.basket_edge_entry import edge_fixed_surfaces
-    fixed, _ = edge_fixed_surfaces(collision, reference)
+    from gr00t.rl.pick.jaw_geometry import fixed_jaw_surface
+    fixed = fixed_jaw_surface(collision, reference)
     _, moving = collision._gripper_local_surfaces(reference)
     return fixed, moving
 
@@ -24,7 +23,6 @@ def insertion_start(state, points, mask, q, standoff, collision, *, basket=None)
     """Choose lateral placement ONCE, before approaching the line's start."""
     local_state = dict(state, ee_orn=q)
     # This is solely a geometric centering seed, never a minimum-entry rule.
-    local_state.pop('basket_edge_active', None)
     local, _ = tool_cloud(local_state, points, mask)
     lo = local.masked_fill(~mask[..., None], torch.inf).amin(1)
     hi = local.masked_fill(~mask[..., None], -torch.inf).amax(1)
@@ -32,9 +30,7 @@ def insertion_start(state, points, mask, q, standoff, collision, *, basket=None)
     center = points.new_zeros(len(points), 1, 1, 3)
     center[:, 0, 0, 0] = pocket['front_x'] - (hi[:, 0]-lo[:, 0])/2
     center[:, 0, 0, 1] = -(lo[:, 1]+hi[:, 1])/2
-    local_state['open_angle'] = points.new_full((len(points),), torch.pi/3)
-    placed, _, _, _, _ = balanced_placement(
-        local_state, local, center, pocket, gripper_contact_profiles(str(points.device)))
+    placed = balanced_placement(local, center, gripper_contact_profiles(str(points.device)))
     capture = state['object_state'][:, :3] - _quat_rotate(q, placed[:, 0, 0])
     axis = nominal_insertion_direction(q)
     # Same axial standoff as pregrasp; only its transverse placement changes.

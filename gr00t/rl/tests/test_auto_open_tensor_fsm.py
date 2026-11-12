@@ -5,10 +5,10 @@ import numpy as np
 import pytest
 import torch
 
-from gr00t.rl.auto_open.motion_targets import PaddedPathBank
-from gr00t.rl.auto_open.execution import TensorCommandBuffers
+from gr00t.rl.robot_control.motion_targets import PaddedPathBank
+from gr00t.rl.robot_control.execution import TensorCommandBuffers
 from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
-from gr00t.rl.auto_open.motion_math import (
+from gr00t.rl.robot_control.motion_math import (
     _axis_angle_quat,
     _quat_distance,
     _quat_multiply,
@@ -16,7 +16,7 @@ from gr00t.rl.auto_open.motion_math import (
     _slew_quaternion,
     track_base_pose,
 )
-from gr00t.rl.auto_open.acceptance import update_robot_stability
+from gr00t.rl.robot_control.acceptance import update_robot_stability
 
 
 def test_opposed_grasp_allows_contacts_near_handle_end():
@@ -354,9 +354,7 @@ def test_robot_stability_requires_every_configured_condition_consecutively():
         max_yaw_error_rad=0.05,
         min_base_height_m=0.4,
         min_upright_cos=math.cos(math.radians(10.0)),
-        door_speed_rad_s=torch.tensor([0.01, 0.01]),
-        max_door_speed_rad_s=0.02,
-        additional_condition=torch.tensor([True, True]),
+        additional_condition=(torch.tensor([True, True]) & (torch.tensor([0.01, 0.01]).abs() < 0.02)),
     )
 
     assert stable.tolist() == [True, False]
@@ -631,7 +629,7 @@ def test_push_retract_slews_orientation_instead_of_jumping_to_endpoint():
 
 
 def test_terminal_hold_dispatches_exact_zero_after_reversal_filter():
-    from gr00t.rl.auto_open.base_trajectory import BasePoseTrajectory
+    from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
 
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.pull_door = False

@@ -14,7 +14,7 @@ from scipy.spatial.transform import Rotation
 from scipy.spatial.transform import Slerp
 import torch
 
-from gr00t.rl.auto_open.pull_station import collider_local_corners
+from gr00t.rl.robot_control.collider_shapes import collider_local_corners
 from legged_gym.utils.ee_steady_inverse_gpu import batched_steady_ee_inverse_no_gravity
 
 

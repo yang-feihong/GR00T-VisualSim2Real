@@ -14,21 +14,21 @@ import math
 import torch
 
 from gr00t.rl.auto_open.geometry import _quat_rotate_points_torch
-from gr00t.rl.auto_open.motion_math import (
+from gr00t.rl.robot_control.motion_math import (
     _axis_angle_quat,
     _euler_xyz_quat,
     _quat_conjugate,
     _quat_multiply,
     _yaw_quat,
 )
-from gr00t.rl.auto_open.planning_geometry import (
+from gr00t.rl.robot_control.planning_geometry import (
     _nlerp,
     _normalize,
     _quat_rotate,
     _slerp,
     align_vectors,
 )
-from gr00t.rl.auto_open.pose_planning import PLANNING_POSITION_TOLERANCE_M, first_feasible, pose_bank_errors
+from gr00t.rl.robot_control.pose_planning import PLANNING_POSITION_TOLERANCE_M, first_feasible, pose_bank_errors
 from gr00t.rl.auto_open.pregrasp_reachability import (
     PRESS_HANDLE_LATCH_RELEASE_M, PRESS_HANDLE_TARGET_ANGLE_RAD,
 )
@@ -432,7 +432,7 @@ class GPUStagePlanningMixin:
                 )
             )
         cache["grasp_position_noise"] = tensor([row["grasp"][0] for row in noise_rows])
-        from gr00t.rl.auto_open.tensor_random import episode_uniform
+        from gr00t.rl.robot_control.tensor_random import episode_uniform
 
         pitch_seeds = tensor(
             [c.target_noise._seed & 0x7FFFFFFFFFFFFFFF for c in self.controllers], torch.int64
@@ -502,7 +502,7 @@ class GPUStagePlanningMixin:
             fsm, state, rows, positions, orientations, lengths
         )
         if inverse_tolerance_m is not None:
-            from gr00t.rl.auto_open.path_acceptance import packed_prefix_allowance
+            from gr00t.rl.robot_control.path_acceptance import packed_prefix_allowance
 
             p_error = result.position_error.norm(dim=-1)
             q_error = result.orientation_error.norm(dim=-1)
@@ -790,7 +790,7 @@ class GPUStagePlanningMixin:
 
     def _stage_candidate_ik(self, fsm, state, rows, positions, orientations):
         from gr00t.rl.auto_open.planning_ik import solve_candidate_ik
-        from gr00t.rl.envs.door.b2z1_reset_geometry import quaternion_xyzw_to_matrix
+        from gr00t.rl.robot_control.kinematics import quaternion_xyzw_to_matrix
 
         cache = self.gpu_stage_constants
         if not len(rows):
@@ -1114,7 +1114,7 @@ class GPUStagePlanningMixin:
 
     def _sample_gpu_retract(self, fsm, state, rows):
         from gr00t.rl.auto_open.planning_ik import solve_candidate_ik
-        from gr00t.rl.envs.door.b2z1_reset_geometry import quaternion_xyzw_to_matrix
+        from gr00t.rl.robot_control.kinematics import quaternion_xyzw_to_matrix
 
         cache = self.gpu_stage_constants
         entries = cache["retract_entries"][rows].clone()

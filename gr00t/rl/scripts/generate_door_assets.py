@@ -159,6 +159,7 @@ def main():
             _write_custom_data=write_custom_data_to_prim,
             _update_joint_transform=_update_joint_transform,
             _build_frame=build_frame,
+            _sample_hinge_resistance=sample_hinge_resistance,
         )
 
         output_path = os.path.abspath(os.path.join(args.output_dir, f"door_{i:04d}.usd"))
@@ -191,6 +192,7 @@ def _build_door(
     _write_custom_data,
     _update_joint_transform,
     _build_frame,
+    _sample_hinge_resistance,
 ):
     """Build a single door on the given stage.
 
@@ -455,7 +457,7 @@ def _build_door(
     hinge_joint.GetLowerLimitAttr().Set(0.0)
     hinge_joint.GetUpperLimitAttr().Set(150)
     resistance_band, hinge_joint_friction, hinge_drive_damping, hinge_drive_max_force = (
-        sample_hinge_resistance(cfg)
+        _sample_hinge_resistance(cfg)
     )
     physx_hinge_joint = PhysxSchema.PhysxJointAPI.Apply(hinge_joint.GetPrim())
     physx_hinge_joint.CreateJointFrictionAttr().Set(hinge_joint_friction)

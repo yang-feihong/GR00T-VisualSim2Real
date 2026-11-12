@@ -11,7 +11,7 @@ from gr00t.rl.auto_open.pull_station import PullStationConfig
 from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM, PullTensorHistory
 from gr00t.rl.auto_open.tensor_planning import TensorPlanningCoordinator
 from gr00t.rl.scripts.doorman_auto_open import Stage
-from gr00t.rl.auto_open.base_trajectory import BasePoseTrajectory
+from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
 
 
 def test_initial_station_has_backward_waypoint_before_lateral_target():

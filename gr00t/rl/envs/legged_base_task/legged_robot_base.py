@@ -32,10 +32,6 @@ from gr00t.rl.utils.torch_utils import to_torch
 # from isaacgym import gymtorch, gymapi, gymutil
 
 
-
-
-
-
 class LeggedRobotBase(BaseTask):
     # pyright: ignore[reportUninitializedInstanceVariable]
 

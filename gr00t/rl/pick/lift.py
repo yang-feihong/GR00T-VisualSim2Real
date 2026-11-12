@@ -75,7 +75,7 @@ def vertical_command_path(
     intended = torch.where(exceeded[:, None, None], physical[:, None], intended)
     q = orientation[:, None].expand(-1, capacity, -1)
     if end_orientation is not None:
-        from gr00t.rl.auto_open.planning_geometry import _slerp
+        from gr00t.rl.robot_control.planning_geometry import _slerp
         progress = ((intended[..., 2] - physical[:, 2:3] - .04) / rotation_span[:, None]).clamp(0, 1)
         rotation = progress.pow(3) * (10 + progress * (-15 + 6 * progress))
         q = _slerp(q, end_orientation[:, None].expand_as(q), rotation)

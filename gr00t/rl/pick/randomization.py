@@ -10,7 +10,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.grasp_rules import asset_rule_support, mode_rules, placement_profile
 from gr00t.rl.pick.scene_geometry import SURFACE_NAMES, read_support_regions
 from gr00t.rl.pick.support_features import (
@@ -89,7 +89,7 @@ def _proposal_inputs(record, geometry, config):
 
 def sample_candidates_batch(record, assets, geometry, seeds, config=PickRandomizationConfig()):
     """One proposal and geometry batch per scene; no per-environment device dispatch."""
-    from gr00t.rl.auto_open.tensor_random import episode_uniform
+    from gr00t.rl.robot_control.tensor_random import episode_uniform
 
     if len(assets) != len(seeds) or not seeds:
         raise ValueError("A candidate batch requires one asset for each seed")
@@ -355,8 +355,8 @@ def _evaluate_candidates(
 
 def select_and_serialize_batch(candidates, record, assets, seeds, supports, config):
     """GPU support/point selection; transfer only final descriptors and diagnostics."""
-    from gr00t.rl.auto_open.tensor_metadata import to_host
-    from gr00t.rl.auto_open.tensor_random import episode_uniform
+    from gr00t.rl.robot_control.tensor_metadata import to_host
+    from gr00t.rl.robot_control.tensor_random import episode_uniform
 
     valid = torch.stack([row["checks"]["valid"] for row in candidates])
     kinds = torch.stack([row["support_type"] for row in candidates])

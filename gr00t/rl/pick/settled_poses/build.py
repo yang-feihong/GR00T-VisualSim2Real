@@ -82,7 +82,6 @@ def publish(plan_path):
                 writer.writerow({'source_asset':name,'physical_settled_class_count':len(entry['classes']),'class_id':group['class_id'],'up_native':json.dumps(group['up_native']),'rotation':json.dumps(group['rotation']),'observed_trials':group['observed_trials'],'source_fingerprint':entry['source_fingerprint'],'catalog_id':entry['catalog_id']})
 
 
-
 def run(plan_path, gpus):
     """One standalone GPU batch per card; serialize jobs, never simulate envs in Python loops."""
     import subprocess

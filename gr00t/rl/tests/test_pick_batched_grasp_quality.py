@@ -127,7 +127,7 @@ def test_sparse_height_matches_preserve_full_contact_results_and_report_cost():
         centers = convex_grasp_quality(q, obj, hull, centers_only=True)
         # Same world-z test as measured station search, with a representative
         # floor object and measured command height, not a relaxed threshold.
-        from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+        from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
         adjusted = centers["center_local"].clone()
         adjusted[..., 2] -= 0.0005

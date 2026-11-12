@@ -708,7 +708,7 @@ def spawn_door(
         keyhole_geom.GetHeightAttr().Set(0.07)
 
     # add articulation
-    articulation_root_api = UsdPhysics.ArticulationRootAPI.Apply(
+    UsdPhysics.ArticulationRootAPI.Apply(
         stage.GetPrimAtPath(root_prim_path)
     )
     stage.GetPrimAtPath(root_prim_path).CreateAttribute(
@@ -1311,7 +1311,6 @@ def spawn_door(
     }
 
     # encode some metadata
-    metadata_key = "customData"
     metadata_value = {
         "doorWidth": door_width,
         "doorHeight": door_height,
@@ -1477,37 +1476,6 @@ def preload_door_materials(
         door_panel_material_prim_paths,
         handle_material_prim_paths,
     )
-
-
-def get_deterministic_door_config(cfg: DoorSpawnerCfg, metadata: dict) -> DoorSpawnerCfg:
-    cfg.rand_door_width = metadata["doorWidth"]
-    cfg.rand_door_height = metadata["doorHeight"]
-    cfg.rand_door_handle_height = metadata["doorHandleHeight"]
-    cfg.rand_door_handle_width = metadata["doorHandleWidth"]
-    cfg.rand_door_weight = metadata["doorWeight"]
-    cfg.rand_door_handle_type = metadata["doorHandleType"]
-    cfg.rand_door_open_lr = metadata["doorOpenLR"]
-    cfg.rand_door_open_io = metadata["doorOpenIO"]
-    cfg.rand_total_wall_height = metadata["totalWallHeight"]
-    cfg.rand_axle_length = metadata["axleLength"]
-    cfg.rand_handle_length = metadata["handleLength"]
-    cfg.rand_hook_length = metadata["hookLength"]
-    cfg.rand_handle_radius = metadata["handleRadius"]
-    cfg.rand_spawn_hook = metadata["spawnHook"]
-    cfg.rand_hinge_joint_friction = metadata.get("hingeJointFriction", 0.0)
-    cfg.rand_hinge_drive_max_force = metadata["hingeDriveMaxForce"]
-    cfg.rand_hinge_drive_damping = metadata.get("hingeDriveDamping", 50.0)
-    cfg.rand_hinge_drive_stiffness = 0.0
-    cfg.rand_handle_drive_max_force = metadata["handleDriveMaxForce"]
-
-    if cfg.add_walls:
-        cfg.rand_front = metadata["front"]
-        cfg.rand_rear = metadata["rear"]
-        cfg.rand_left_front = metadata["leftFront"]
-        cfg.rand_right_front = metadata["rightFront"]
-        cfg.rand_left_rear = metadata["leftRear"]
-        cfg.rand_right_rear = metadata["rightRear"]
-    return cfg
 
 
 def build_frame(

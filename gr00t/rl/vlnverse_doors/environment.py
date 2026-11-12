@@ -1,10 +1,8 @@
 """Doorman locomotion in unrotated VLNVerse rooms with connected-side resets."""
-import math
-import numpy as np
 import torch
 import isaaclab.sim as sim_utils
 from legged_gym.envs.manip_loco.manip_loco import ManipLocoIsaacLab
-from pxr import Usd,UsdGeom,UsdPhysics
+from pxr import Usd,UsdPhysics
 
 from gr00t.rl.vlnverse_doors.catalog import CollisionGrid
 from gr00t.rl.vlnverse_doors.runtime import robot_side
@@ -36,11 +34,15 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
         self.vlnverse_doorways=self.cfg.vlnverse_doorways
         self.vlnverse_robot_sides=[robot_side(r,self.cfg.vlnverse_door_motion) for r in self.vlnverse_doorways]
         self.vlnverse_grids=[CollisionGrid.load(r.get('body_only_collision_grid',r['collision_grid'])) for r in self.vlnverse_doorways]
-        from gr00t.rl.simulator.isaacsim.vlnverse_corrections import scope_scene_lights
-        from gr00t.rl.vlnverse_doors.scene_assets import door_scene_path
-        scenes=sim_utils.MultiUsdFileCfg(usd_path=[str(door_scene_path(r.get('collision_scene_usd',r['source_usd'])))
-            for r in self.vlnverse_doorways],random_choice=False)
-        scenes.func('/World/envs/env_.*/VlnverseScene',scenes)
+        from gr00t.rl.simulator.isaacsim.scene_assembly import SceneAssembly
+
+        self.scene_assembly = SceneAssembly(
+            [(f'/World/envs/env_{i}/VlnverseScene',
+              r.get('collision_scene_usd', r['source_usd']))
+             for i, r in enumerate(self.vlnverse_doorways)],
+            provider='vlnverse',
+        )
+        self.scene_assembly.spawn(sim_utils)
         stage=sim_utils.get_current_stage()
         for row,r in enumerate(self.vlnverse_doorways):
             prefix=f'/World/envs/env_{row}/VlnverseScene'
@@ -48,15 +50,13 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
             if not stage.GetPrimAtPath(target): raise RuntimeError('Missing original door assembly: '+target)
             stage.GetPrimAtPath(target).SetActive(False)
             for p in Usd.PrimRange(stage.GetPrimAtPath(prefix)):
-                if p.IsA(UsdPhysics.Scene): p.SetActive(False)
-                elif p.HasAPI(UsdPhysics.RigidBodyAPI): UsdPhysics.RigidBodyAPI(p).CreateRigidBodyEnabledAttr(False)
-        scope_scene_lights(stage,[(f'/World/envs/env_{i}/VlnverseScene',r['source_usd']) for i,r in enumerate(self.vlnverse_doorways)])
+                if p.HasAPI(UsdPhysics.RigidBodyAPI): UsdPhysics.RigidBodyAPI(p).CreateRigidBodyEnabledAttr(False)
 
     def _setup_scene(self):
         # IsaacLab's clone-from-env0 can replace per-environment native door
         # subtrees (including applied physics schemas), and scene references.
         # Preserve complete USD specs instead of reconstructing attributes only.
-        from gr00t.rl.vlnverse_doors.room_geometry import clone_preserving_asset_specs
+        from gr00t.rl.simulator.isaacsim.scene_physics import clone_preserving_asset_specs
         native_clone=self.scene.clone_environments
         def clone_preserving_room_assets(*args,**kwargs):
             paths=[]
@@ -70,6 +70,10 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
             super()._setup_scene()
         finally:
             self.scene.clone_environments=native_clone
+        self.scene_assembly.finalize_rendering(
+            sim_utils.get_current_stage(), self.cfg.terrain.prim_path,
+            explicit_renderables=bool(self._rgb_camera_rigs),
+        )
         from gr00t.rl.vlnverse_doors.scene_queries import RoomClearance
         self.vlnverse_clearance=RoomClearance(self.vlnverse_doorways,self.scene.env_origins,self.device)
 

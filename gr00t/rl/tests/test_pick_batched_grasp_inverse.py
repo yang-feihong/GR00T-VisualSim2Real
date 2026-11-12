@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from gr00t.rl.auto_open.motion_math import _euler_xyz_quat
+from gr00t.rl.robot_control.motion_math import _euler_xyz_quat
 from gr00t.rl.third_party.visual_wholebody_lowlevel.legged_gym.utils.ee_steady_inverse_gpu import (
     BatchedSteadyEeInverseResult,
 )

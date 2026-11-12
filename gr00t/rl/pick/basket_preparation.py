@@ -4,9 +4,9 @@ from pathlib import Path
 
 import torch
 
-from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
-from gr00t.rl.auto_open.tensor_metadata import to_host
+from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.tensor_metadata import to_host
 from gr00t.rl.pick.asset_library import episode_asset_pool, materialize_variant, target_asset_eligible
 from gr00t.rl.pick.object_admission import POLICY_ID
 from gr00t.rl.pick.basket import BASKET_GRASP_CLEARANCE_M, BasketConfig, BasketGeometry
@@ -14,7 +14,8 @@ from gr00t.rl.pick.basket_layout import sample_layouts
 from gr00t.rl.pick.distractors import target_semantics
 from gr00t.rl.pick.prepare import NoValidInitialScene
 from gr00t.rl.pick.randomization import NoSafeRobotSpawn, Occupancy, PickRandomizationConfig
-from gr00t.rl.pick.scene_selection import scene_selection_metadata, select_pick_scene
+from gr00t.rl.simulator.isaacsim.scene_selection import scene_selection_metadata
+from gr00t.rl.pick.scene_selection import select_pick_scene
 from gr00t.rl.pick.support_surfaces import support_rays, upward_support
 from gr00t.rl.simulator.isaacsim.vlnverse_scene import discover_vlnverse_scenes
 from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
@@ -95,7 +96,7 @@ def prepare_basket_batch(
     device = basket.boxes.device
     preset = basket.boxes.new_tensor([1.57, 1.57, -1.3, 1.1, 0, 0])
     limits = basket.boxes.new_tensor(read_arm_joint_limits(ROBOT_URDF).copy())
-    from gr00t.rl.auto_open.tensor_random import episode_uniform
+    from gr00t.rl.robot_control.tensor_random import episode_uniform
 
     for record, group in groups.values():
         geometry = scene_cache.get(record, cache_root)

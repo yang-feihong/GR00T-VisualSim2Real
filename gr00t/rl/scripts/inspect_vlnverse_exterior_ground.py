@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 def main():
-    from gr00t.rl.auto_open.cli import _parser
+    from gr00t.rl.apps.manipulation_cli import _parser
     from legged_gym.utils.isaaclab_app import launch_app
     args=_parser().parse_args()
     args.enable_cameras=True
@@ -16,7 +16,7 @@ def main():
         import isaaclab.sim as sim_utils
         from isaaclab.sensors import Camera,CameraCfg
         from isaaclab.terrains import TerrainImporter,TerrainImporterCfg
-        from gr00t.rl.simulator.isaacsim.vlnverse_corrections import scope_scene_lights
+        from gr00t.rl.simulator.isaacsim.scene_lighting import scope_scene_lights
         import omni.physx
 
         output=Path('datasets/auto_open/vlnverse/exterior_ground_inspection');output.mkdir(exist_ok=True)
@@ -30,7 +30,8 @@ def main():
         scope_scene_lights(sim.stage,[(scene,source)])
         # Same default terrain, material, size, and scene light links as the
         # actual VlnverseDoorEnvironment. No exterior light or floor is added.
-        terrain=TerrainImporter(TerrainImporterCfg(prim_path='/World/ground',terrain_type='plane',
+        # Retain the importer while the inspection uses its scene resources.
+        _terrain=TerrainImporter(TerrainImporterCfg(prim_path='/World/ground',terrain_type='plane',
             collision_group=-1,num_envs=1,env_spacing=40.,
             physics_material=sim_utils.RigidBodyMaterialCfg(static_friction=1.,dynamic_friction=1.,restitution=0.)))
         camera=Camera(CameraCfg(prim_path='/World/InspectionCamera',height=480,width=640,data_types=['rgb'],

@@ -13,7 +13,7 @@ from gr00t.rl.auto_open.tensor_stage_planning import (
 )
 from legged_gym.utils.ee_steady_inverse_gpu import _orientation_error
 from legged_gym.utils.constrained_ik import batched_constrained_dls_delta
-from gr00t.rl.envs.door.b2z1_reset_geometry import b2z1_gripper_pose_and_jacobian
+from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
 
 
 def audit_terminal(dataset, record, limits, device, *, use_replayed_endpoint=False):

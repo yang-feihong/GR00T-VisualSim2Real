@@ -116,10 +116,7 @@ def test_effective_offset_mask_not_principal_point_or_black_detection():
 
 def test_collector_dual_and_six_share_augmentation_and_preserve_diagnostics():
     from gr00t.rl.data_collection.auto_open_collector import AutoOpenStandardEpisodeCollector
-    from gr00t.rl.data_collection.auto_open_standard import (
-        camera_streams_for_mode,
-        transform_collection_images,
-    )
+    from gr00t.rl.data_collection.schema import camera_streams_for_mode, transform_collection_images
 
     spec = {
         **SPEC,
@@ -223,10 +220,7 @@ def test_camera_batch_never_reconfigures_a_shared_slot_before_reading_images(poo
 @pytest.mark.parametrize("mode", ["dual", "six"])
 def test_capture_before_rotation_and_finish_persists_actual_parameters(mode):
     from gr00t.rl.data_collection.auto_open_collector import AutoOpenStandardEpisodeCollector
-    from gr00t.rl.data_collection.auto_open_standard import (
-        camera_streams_for_mode,
-        transform_collection_images,
-    )
+    from gr00t.rl.data_collection.schema import camera_streams_for_mode, transform_collection_images
 
     spec = {
         **SPEC,

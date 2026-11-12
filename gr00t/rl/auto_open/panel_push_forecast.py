@@ -36,9 +36,9 @@ def panel_candidate_bank(
     height_upper_offset_m=0.20,
 ):
     """Sample the panel/workspace intersection, without seed-dependent point lists."""
-    from gr00t.rl.auto_open.motion_math import _quat_multiply, _yaw_quat
+    from gr00t.rl.robot_control.motion_math import _quat_multiply, _yaw_quat
     from gr00t.rl.auto_open.panel_motion import panel_fingertip_reference
-    from gr00t.rl.auto_open.planning_geometry import _quat_rotate, align_vectors
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate, align_vectors
 
     desired, orientation = desired.double(), orientation.double()
     normal, tangent, jaw_local = normal.double(), tangent.double(), jaw_local.double()

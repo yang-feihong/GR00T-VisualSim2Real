@@ -18,7 +18,7 @@ from gr00t.rl.auto_open.tensor_fsm import (
     TensorDoorFSM,
     PullTensorHistory,
 )
-from gr00t.rl.auto_open.motion_targets import PaddedPathBank
+from gr00t.rl.robot_control.motion_targets import PaddedPathBank
 from gr00t.rl.scripts.doorman_auto_open import Stage
 
 
@@ -211,7 +211,8 @@ def test_pull_position_arc_holds_world_orientation_and_stops_at_workspace_bounda
 
 @pytest.mark.parametrize("truncate", [False, True])
 def test_complete_pose_sequences_use_one_inverse_batch_and_report_bad_env(monkeypatch, truncate):
-    from gr00t.rl.auto_open import tensor_planning, pose_planning
+    from gr00t.rl.auto_open import tensor_planning
+    from gr00t.rl.robot_control import pose_planning
 
     calls = []
 
@@ -415,7 +416,7 @@ def test_retract_completion_selects_follow_station_or_direct_through():
     fsm.pull_panel_side = torch.ones(2)
     fsm.pending_station_distance = torch.zeros(2)
     fsm.pending_yaw_error = torch.zeros(2)
-    from gr00t.rl.auto_open.base_trajectory import BasePoseTrajectory
+    from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
 
     fsm.pull_base_trajectory = BasePoseTrajectory(2, "cpu")
     fsm.pull_follow_holding = torch.zeros(2, dtype=torch.bool)
@@ -506,7 +507,7 @@ def test_open_door_hands_off_without_stationary_window_or_alignment():
 @pytest.mark.parametrize("rolling", [False, True])
 def test_through_entry_motion_ready_matches_handoff(rolling):
     fsm = _station_fsm([Stage.FOLLOW_WALL_TO_PANEL])
-    from gr00t.rl.auto_open.base_trajectory import BasePoseTrajectory
+    from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
 
     fsm.through_trajectory = BasePoseTrajectory(1, "cpu")
     fsm.through_path_previous_index = torch.zeros(1, dtype=torch.int64)

@@ -2,8 +2,8 @@
 import pytest
 import torch
 from gr00t.rl.pick.grasp_rules import placement_profile,grasp_orientation
-from gr00t.rl.auto_open.motion_math import _euler_xyz_quat
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.motion_math import _euler_xyz_quat
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.tests.test_pick_grasp_rules import boxes
 DEVICES=['cpu']+(['cuda'] if torch.cuda.is_available() else [])
 

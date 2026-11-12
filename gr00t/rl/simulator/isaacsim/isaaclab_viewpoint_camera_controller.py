@@ -21,7 +21,7 @@ import omni.kit.app
 import omni.timeline
 
 if TYPE_CHECKING:
-    from isaaclab.envs import DirectRLEnv, ManagerBasedEnv, ViewerCfg
+    from isaaclab.envs import ViewerCfg
 
 
 class ViewportCameraController:

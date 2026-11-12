@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 import torch
 
-from gr00t.rl.auto_open.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
 
 def inspect_control_record(run, *, mosaic_times_s=()):
@@ -175,9 +175,9 @@ def inspect_trunk_transform(run):
     """Reconstruct the deployed transform from recorded pre-step trunk poses."""
     from legged_gym.utils.trunk_control_filter import TrunkControlFilter
 
-    from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
-    from gr00t.rl.data_collection.auto_open_standard import CONTROL_DT
-    from gr00t.rl.envs.door.b2z1_reset_geometry import b2z1_gripper_pose_and_jacobian
+    from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
+    from gr00t.rl.data_collection.schema import CONTROL_DT
+    from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
     from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
 
     record = torch.load(run / "control_record.pt", map_location="cpu", weights_only=False)
@@ -234,8 +234,8 @@ def inspect_trunk_transform(run):
 
 def terminal_inverse_preview(record, *, body_offsets=(0, -0.025, -0.05, -0.075, -0.1), seeds=512):
     """Math-only multi-start inverse; body hypotheses are not policy guarantees."""
-    from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
-    from gr00t.rl.auto_open.pose_planning import solve_pose_grid
+    from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
+    from gr00t.rl.robot_control.pose_planning import solve_pose_grid
     from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
 
     device = "cuda" if torch.cuda.is_available() else "cpu"

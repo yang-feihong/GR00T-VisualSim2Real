@@ -7,17 +7,19 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from gr00t.rl.auto_open import execution, pose_planning, tensor_fsm
-from gr00t.rl.auto_open.acceptance import (
+from gr00t.rl.robot_control import execution, pose_planning
+from gr00t.rl.auto_open import tensor_fsm
+from gr00t.rl.robot_control.acceptance import (
     RobotStabilityProfile,
     TensorStabilityWindow,
     consecutive_steps,
     update_robot_stability,
 )
-from gr00t.rl.auto_open.execution import StageExecutionMixin
-from gr00t.rl.auto_open.motion_math import track_base_pose
-from gr00t.rl.auto_open.motion_targets import PaddedPathBank
-from gr00t.rl.auto_open.stage_interfaces import ArmMode, BaseMode, stage_interfaces
+from gr00t.rl.robot_control.execution import StageExecutionMixin
+from gr00t.rl.robot_control.motion_math import track_base_pose
+from gr00t.rl.robot_control.motion_targets import PaddedPathBank
+from gr00t.rl.robot_control.stage_interfaces import ArmMode, BaseMode
+from gr00t.rl.auto_open.stage_interfaces import stage_interfaces
 from gr00t.rl.scripts.doorman_auto_open import Stage
 
 

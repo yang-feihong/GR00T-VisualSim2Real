@@ -1,5 +1,8 @@
 """Vectorized Isaac Sim execution runtime for the AutoOpen stage controller."""
 
+from gr00t.rl.data_collection.robot_targets import _target_height_invariant_poses_gpu
+from gr00t.rl.data_collection.progress import _write_stage_progress
+
 import contextlib
 import json
 import math
@@ -13,12 +16,10 @@ import torch
 from legged_gym.scripts.manip_loco_interface import ManipLoco_Policy
 from gr00t.rl.scene_layout import DOOR_ENV_SPACING_M
 
-from gr00t.rl.auto_open.arm_model import read_arm_joint_limits
-from gr00t.rl.auto_open.cli import LOWLEVEL_ROOT
-from gr00t.rl.auto_open.control import (
-    approach_targets_gpu,
-)
-from gr00t.rl.auto_open.execution import TensorCommandBuffers
+from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
+from gr00t.rl.apps.manipulation_cli import LOWLEVEL_ROOT
+from gr00t.rl.auto_open.control import approach_targets_gpu
+from gr00t.rl.robot_control.execution import TensorCommandBuffers
 from gr00t.rl.auto_open.geometry import (
     _batched_geometry_metrics_gpu,
     _batched_panel_finger_clearance_gpu,
@@ -30,26 +31,17 @@ from gr00t.rl.auto_open.io import (
     door_asset_stage_snapshot as _door_asset_stage_snapshot,
     usd_json_value,
 )
-from gr00t.rl.auto_open.io import (
-    save_rgb_mosaic_video as _save_rgb_mosaic_video,
-)
-from gr00t.rl.auto_open.io import (
-    save_rgb_video as _save_rgb_video,
-)
-from gr00t.rl.auto_open.io import (
-    standard_simulation_provenance as _standard_simulation_provenance,
-)
+from gr00t.rl.auto_open.io import save_rgb_mosaic_video as _save_rgb_mosaic_video
+from gr00t.rl.auto_open.io import save_rgb_video as _save_rgb_video
+from gr00t.rl.auto_open.io import standard_simulation_provenance as _standard_simulation_provenance
 from gr00t.rl.auto_open.lifecycle import reset_controller
 from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
 from gr00t.rl.auto_open.tensor_planning import TensorPlanningCoordinator
-from gr00t.rl.auto_open.utils import as_numpy as _as_np
-from gr00t.rl.envs.door.b2z1_reset_geometry import (
-    b2z1_gripper_pose_and_jacobian,
-)
+from gr00t.rl.robot_control.utils import as_numpy as _as_np
+from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
 from gr00t.rl.task_runtime import BatchedTaskLoop
 from gr00t.rl.third_party.visual_wholebody_lowlevel.legged_gym.utils.batch_invariant_math import (
     fixed_norm,
-    fixed_normalize,
 )
 
 
@@ -82,54 +74,6 @@ def _control_state_to_host(state, num_envs):
         else:
             hosted[key] = value
     return hosted
-
-
-def _target_height_invariant_poses_gpu(root_states, arm_targets, *, ee_recording_mode="physical"):
-    """Dataset poses with GPU FK and frame transforms before serialization."""
-    from gr00t.rl.data_collection.auto_open_standard import dataset_tool_rotation
-
-    roots = root_states.to(dtype=torch.float64)
-    position, rotation, _ = b2z1_gripper_pose_and_jacobian(
-        roots[:, :3], roots[:, [4, 5, 6, 3]], arm_targets.to(dtype=torch.float64)
-    )
-    w, x, y, z = fixed_normalize(roots[:, 3:7], eps=1.0e-12).unbind(-1)
-    yaw = torch.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
-    cosine, sine = torch.cos(yaw), torch.sin(yaw)
-    world_to_yaw = roots.new_zeros((roots.shape[0], 3, 3))
-    world_to_yaw[:, 0, 0] = cosine
-    world_to_yaw[:, 0, 1] = sine
-    world_to_yaw[:, 1, 0] = -sine
-    world_to_yaw[:, 1, 1] = cosine
-    world_to_yaw[:, 2, 2] = 1.0
-    translated = position.clone()
-    translated[:, :2] -= roots[:, :2]
-    local_position = (world_to_yaw @ translated.unsqueeze(-1)).squeeze(-1)
-    local_position -= roots.new_tensor((0.22, 0.0, 0.7))
-    local_rotation = world_to_yaw @ dataset_tool_rotation(rotation, ee_recording_mode=ee_recording_mode)
-    return torch.cat((local_rotation[:, :, 0], local_rotation[:, :, 1], local_position), dim=1).to(
-        dtype=torch.float32
-    )
-
-
-def _write_stage_progress(output_dir, stage_enum, fsm, episode_step, elapsed_s):
-    stages = fsm.stage.detach().cpu().numpy()
-    stage_steps = fsm.stage_steps.detach().cpu().numpy()
-    lines = [f"episode_step={episode_step} elapsed_s={elapsed_s:.1f}"]
-    for value in sorted(set(int(item) for item in stages)):
-        mask = stages == value
-        name = stage_enum(value).name
-        steps = stage_steps[mask]
-        limit = int(fsm.stage_limits[value].item())
-        budget = "terminal" if limit <= 0 else str(limit)
-        lines.append(
-            f"stage={name} count={int(mask.sum())} "
-            f"stage_steps={int(steps.min())}-{int(steps.max())}/{budget}"
-        )
-    path = output_dir / "progress.txt"
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    temporary.replace(path)
-    return fsm.stage.detach().clone()
 
 
 def _write_batched_episode_result(

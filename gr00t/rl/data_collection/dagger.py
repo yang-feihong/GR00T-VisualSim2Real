@@ -78,12 +78,7 @@ def rotation6d(value):
 
 def physical_state(env, state, row):
     """Build named v2 physical state; dataset base_pose/twist order differs."""
-    from .auto_open_standard import (
-        B2_JOINT_NAMES,
-        height_invariant_pose,
-        quaternion_wxyz_to_matrix,
-        root_rpy,
-    )
+    from gr00t.rl.data_collection.schema import B2_JOINT_NAMES, height_invariant_pose, quaternion_wxyz_to_matrix, root_rpy
 
     def cpu(value):
         return value.detach().cpu().numpy()
@@ -147,7 +142,7 @@ def apply_target(env, fsm, state, buffers, row, target, catalog=None):
     elif mode == "target":
         pose = finite_vector(target["ee_pose"], 9)
         root = state["root_states"][row].detach().cpu().numpy()
-        from .auto_open_standard import root_rpy
+        from gr00t.rl.data_collection.schema import root_rpy
 
         yaw = root_rpy(root[3:7])[2]
         c, s = math.cos(yaw), math.sin(yaw)
@@ -344,7 +339,7 @@ class DaggerSession:
     def capture_images(self, step):
         import cv2
 
-        from .auto_open_standard import transform_dataset_images
+        from gr00t.rl.data_collection.schema import transform_dataset_images
 
         rendered = self.runner.rgb_camera_manager.render_images_batch(
             list(range(len(self.seeds))), rig_names=["base_0_rgb", "left_wrist_0_rgb"]

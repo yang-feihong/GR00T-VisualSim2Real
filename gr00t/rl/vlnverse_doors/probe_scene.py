@@ -26,9 +26,9 @@ def install_source_scene(stage, door_path, record, hinge_world, environment_orig
     environment origin without rewriting a source mesh or collision property.
     """
     from pxr import Gf, Usd, UsdGeom, UsdPhysics
-    from gr00t.rl.vlnverse_doors.scene_assets import door_scene_path
+    from gr00t.rl.simulator.isaacsim.scene_assets import resolved_vlnverse_scene_path
 
-    source = str(door_scene_path(record['source_structure'].get('collision_scene_usd',record['source_structure']['source_usd'])))
+    source = str(resolved_vlnverse_scene_path(record['source_structure'].get('collision_scene_usd',record['source_structure']['source_usd'])))
     original = Usd.Stage.Open(source)
     default = str(original.GetDefaultPrim().GetPath())
     if default != '/Root' or not record['source_prim'].startswith(default + '/'):

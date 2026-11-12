@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 def main():
-    from gr00t.rl.auto_open.cli import _parser
+    from gr00t.rl.apps.manipulation_cli import _parser
     from legged_gym.utils.isaaclab_app import launch_app
     parser=_parser();parser.add_argument('--root',type=Path,default=Path('datasets/auto_open/vlnverse/batch_handle_bindings'))
     parser.add_argument('--offset',type=int,default=0);parser.add_argument('--limit',type=int,default=8)
@@ -166,7 +166,8 @@ def main():
                         entry['max_impulse']=max(entry['max_impulse'],float(np.linalg.norm(point.impulse)))
                         if np.linalg.norm(point.impulse)>0 and len(entry['nonzero_events'])<8:entry['nonzero_events'].append(dict(phase=observation_phase['value'],impulse=list(point.impulse),position=list(point.position),normal=list(point.normal),separation=float(point.separation)))
                         if len(entry['example_positions'])<3:entry['example_positions'].append(list(point.position))
-            subscription=omni.physx.get_physx_simulation_interface().subscribe_contact_report_events(on_contact)
+            # Keep the subscription alive for the entire diagnostic run.
+            _contact_subscription=omni.physx.get_physx_simulation_interface().subscribe_contact_report_events(on_contact)
         import omni.physx
         def observe_physics_step(dt):
             if len(reset_step_observations)>=90:return
@@ -178,7 +179,8 @@ def main():
                 else:item['articulation_initialized']=False
             except Exception as error:item['observation_error']=str(error)
             reset_step_observations.append(item)
-        reset_subscription=omni.physx.get_physx_interface().subscribe_physics_step_events(observe_physics_step)
+        # The retained handle owns the callback lifetime; it is not dead state.
+        _reset_subscription=omni.physx.get_physx_interface().subscribe_physics_step_events(observe_physics_step)
         from isaacsim.core.simulation_manager import SimulationManager
         import omni.physics.tensors
         first_step_records=[]
