@@ -14,6 +14,12 @@ class _GroupedArticulationData:
         owner = self._owner
         values = [getattr(asset.data, name) for asset in owner.assets]
         first = values[0]
+        if name == "default_root_state" and owner._initial_root_states is not None:
+            if owner._default_root_state is None:
+                owner._default_root_state = first.new_tensor(owner._initial_root_states)
+                if owner._default_root_state.shape != (owner.num_instances, 13):
+                    raise ValueError("Each articulation requires one 13-value initial root state")
+            return owner._default_root_state
         if not torch.is_tensor(first):
             return first
         if first.ndim == 0 or first.shape[0] != len(owner.group_env_ids[0]):
@@ -27,12 +33,16 @@ class _GroupedArticulationData:
 class GroupedArticulation:
     """Present homogeneous articulation groups as one global env-indexed asset."""
 
-    def __init__(self, assets, expected_group_env_ids, num_instances):
+    def __init__(self, assets, expected_group_env_ids, num_instances, *, initial_root_states=None):
         if not assets:
             raise ValueError("GroupedArticulation requires at least one asset")
         self.assets = list(assets)
         self._expected_group_env_ids = [tuple(map(int, ids)) for ids in expected_group_env_ids]
         self.num_instances = int(num_instances)
+        if initial_root_states is not None and len(initial_root_states) != self.num_instances:
+            raise ValueError("Initial root state count must match articulation instances")
+        self._initial_root_states = initial_root_states
+        self._default_root_state = None
         self.data = _GroupedArticulationData(self)
         self._group_env_ids = None
         self._root_physx_view = None
@@ -113,6 +123,14 @@ class GroupedArticulation:
 
     def find_bodies(self, *args, **kwargs):
         return self.assets[0].find_bodies(*args, **kwargs)
+
+    def body_names_for_env(self, env_id):
+        """Keep per-group body names aligned with that row's body-state tensor."""
+        env_id = int(env_id)
+        for asset, env_ids in zip(self.assets, self.group_env_ids, strict=True):
+            if bool((env_ids == env_id).any()):
+                return list(asset.body_names)
+        raise KeyError(f"No grouped door articulation for environment {env_id}")
 
     def prim_path_for_env(self, env_id):
         env_id = int(env_id)

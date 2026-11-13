@@ -357,9 +357,9 @@ class LeggedRobotIsaacLab(DirectRLEnv):
 
     def _setup_scene(self):
         self._configure_canonical_doorman_env_origins()
-        self._setup_imported_scene()
+        self._prepare_task_scene()
 
-        generated_door_snapshots = {}
+        generated_door_paths = {}
         reset_obstacle_records = [None] * self.scene.cfg.num_envs
 
         self.robot = Articulation(self.cfg.robot)
@@ -367,7 +367,6 @@ class LeggedRobotIsaacLab(DirectRLEnv):
 
         if self.cfg.enable_doorman_scene:
             if self.cfg.doorman_door_groups:
-                from gr00t.rl.auto_open.io import door_asset_stage_snapshot
                 from legged_gym.envs.manip_loco.grouped_articulation import (
                     GroupedArticulation,
                 )
@@ -396,6 +395,8 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                             if value is not None and hasattr(asset_cfg, attribute):
                                 setattr(asset_cfg, attribute, value)
                         door_path = f"/World/envs/env_{env_id}/door_{side}"
+                        if int(env_id) in generated_door_paths:
+                            raise RuntimeError("Each episode must spawn exactly one selected door")
                         asset_cfg.func(door_path, asset_cfg)
                         # Environment cloning happens after all per-seed doors
                         # are authored. Preserve each generated subtree before
@@ -411,18 +412,13 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                                            omit_floors=True),
                             float(door_prim.GetCustomData()["doorWidth"]),
                         )
-                        generated_door_snapshots[int(env_id)] = (
-                            door_path,
-                            door_asset_stage_snapshot(
-                                generated_stage,
-                                generated_stage.GetPrimAtPath(door_path),
-                            ),
-                        )
+                        generated_door_paths[int(env_id)] = door_path
                     door_cfg.spawn = None
                     grouped_assets.append(Articulation(door_cfg))
                     grouped_env_ids.append(env_ids)
                 self.door = GroupedArticulation(
-                    grouped_assets, grouped_env_ids, self.num_envs
+                    grouped_assets, grouped_env_ids, self.num_envs,
+                    initial_root_states=self.cfg.doorman_initial_root_states,
                 )
             else:
                 if self.cfg.doorman_door is None:
@@ -498,19 +494,25 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         if self.cfg.enable_doorman_scene:
             self._terrain.env_origins.copy_(self._canonical_doorman_env_origins)
         self._init_terrain_height_samples()
-        self.scene.clone_environments(copy_from_source=self.copy_environment_source)
+        def clone_episode_environments():
+            return self.scene.clone_environments(copy_from_source=self.copy_environment_source)
+
+        if self.cfg.doorman_door_groups:
+            from gr00t.rl.simulator.isaacsim.scene_physics import clone_preserving_asset_specs
+
+            if set(generated_door_paths) != set(range(self.num_envs)):
+                raise RuntimeError("Every episode must have exactly one selected door")
+            grouped_stage = sim_utils.get_current_stage()
+            paths = tuple(generated_door_paths.values())
+            clone_preserving_asset_specs(
+                grouped_stage, paths,
+                clone_episode_environments,
+                isolate_paths=paths,
+            )
+        else:
+            clone_episode_environments()
         if self.cfg.doorman_door_groups:
             grouped_stage = sim_utils.get_current_stage()
-            from gr00t.rl.isaac_utils.playground.env_rand.door import (
-                _restore_source_asset_snapshot,
-            )
-
-            for env_id, (door_path, snapshot) in generated_door_snapshots.items():
-                _restore_source_asset_snapshot(
-                    grouped_stage,
-                    door_path,
-                    snapshot,
-                )
             expected_side_by_env = {}
             for door_cfg, env_ids in self.cfg.doorman_door_groups:
                 side = door_cfg.prim_path.rsplit("/door_", 1)[1]
@@ -526,9 +528,17 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                             # the inherited door again; an inactive override
                             # masks it in this environment.
                             grouped_stage.OverridePrim(path).SetActive(False)
+            for env_id, expected_side in expected_side_by_env.items():
+                selected = []
+                for side in ("left", "right"):
+                    path = f"/World/envs/env_{env_id}/door_{side}"
+                    prim = grouped_stage.GetPrimAtPath(path)
+                    if prim.IsValid() and prim.IsActive():
+                        selected.append(path)
+                expected = f"/World/envs/env_{env_id}/door_{expected_side}"
+                if selected != [expected]:
+                    raise RuntimeError(f"Expected only selected door {expected}; got {selected}")
         global_prim_paths = [self.cfg.terrain.prim_path]
-        if self.cfg.scene_usd_path:
-            global_prim_paths.append(self.cfg.scene_prim_path)
         self.scene.filter_collisions(global_prim_paths=global_prim_paths)
         self.sim.set_camera_view((4.0, 0.0, 2.0), (0.0, 0.0, 0.5))
 
@@ -558,26 +568,9 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         place_environment_origins(self.scene, origins)
         self._canonical_doorman_env_origins = origins
 
-    def _setup_imported_scene(self):
-        scene_usd_path = str(self.cfg.scene_usd_path or "").strip()
-        if not scene_usd_path:
-            return
-        scene_position = list(self.cfg.scene_position or [])
-        if len(scene_position) != 3:
-            raise ValueError(
-                "cfg.scene_position must contain exactly three values when cfg.scene_usd_path is set."
-            )
-        scene_prim_path = str(self.cfg.scene_prim_path or "").strip()
-        if not scene_prim_path:
-            raise ValueError("cfg.scene_prim_path must be set when cfg.scene_usd_path is set.")
-
-        scene_cfg = sim_utils.UsdFileCfg(usd_path=scene_usd_path)
-        scene_cfg.func(
-            scene_prim_path,
-            scene_cfg,
-            translation=tuple(float(value) for value in scene_position),
-        )
-        print(f"[scene] imported USD scene: {scene_usd_path} at {scene_position}")
+    def _prepare_task_scene(self):
+        """Task metadata only; room import belongs to SceneAssembly."""
+        pass
 
     @staticmethod
     def _euler_xyz_to_quat_tuple(roll: float, pitch: float, yaw: float):
@@ -3216,46 +3209,16 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                 reset_seeds = env_ids.to(torch.int64) + int(getattr(self.cfg, "seed", 0) or 0)
             else:
                 reset_seeds = torch.as_tensor(explicit_seeds, device=self.device, dtype=torch.int64)[env_ids]
-            arm_delta = float(self.cfg.doorman_arm_joint_init_delta_rad)
-            limit_margin = float(self.cfg.doorman_arm_joint_limit_margin_rad)
-            if arm_delta < 0.0 or limit_margin < 0.0:
-                raise ValueError(
-                    "DoorMan arm reset delta and joint-limit margin must be non-negative"
-                )
+            from gr00t.rl.robot_control.initialization import sample_initial_joint_positions
             if self.arm_joint_ids.numel() > 0:
-                configured_center = list(self.cfg.doorman_arm_joint_init_center)
-                if configured_center:
-                    if len(configured_center) != self.arm_joint_ids.numel():
-                        raise ValueError(
-                            "DoorMan arm reset center must contain one value per arm joint: "
-                            f"expected {self.arm_joint_ids.numel()}, got {len(configured_center)}"
-                        )
-                    arm_defaults = torch.tensor(
-                        configured_center,
-                        dtype=joint_pos.dtype,
-                        device=self.device,
-                    ).unsqueeze(0).expand(len(env_ids), -1)
-                else:
-                    arm_defaults = self.default_dof_pos[env_ids][:, self.arm_joint_ids]
-                arm_limits = self.dof_pos_limits[self.arm_joint_ids]
-                safe_lower = arm_limits[:, 0].unsqueeze(0) + limit_margin
-                safe_upper = arm_limits[:, 1].unsqueeze(0) - limit_margin
-                if torch.any(arm_defaults < safe_lower) or torch.any(arm_defaults > safe_upper):
-                    raise ValueError(
-                        "DoorMan arm reset center is outside the URDF joint limits "
-                        "after applying the configured safety margin"
-                    )
-                if arm_delta == 0.0:
-                    joint_pos[:, self.arm_joint_ids] = arm_defaults
-                else:
-                    lower = torch.maximum(arm_defaults - arm_delta, safe_lower)
-                    upper = torch.minimum(arm_defaults + arm_delta, safe_upper)
-                    if torch.any(lower >= upper):
-                        raise RuntimeError(
-                            "DoorMan arm reset range is empty after applying joint limits"
-                        )
-                    arm_uniform = reset_uniform(reset_seeds, self.arm_joint_ids.numel(), 65537)
-                    joint_pos[:, self.arm_joint_ids] = lower + (upper - lower) * arm_uniform
+                joint_pos[:, self.arm_joint_ids] = sample_initial_joint_positions(
+                    self.default_dof_pos[env_ids][:, self.arm_joint_ids],
+                    self.dof_pos_limits[self.arm_joint_ids],
+                    delta=float(self.cfg.doorman_arm_joint_init_delta_rad),
+                    margin=float(self.cfg.doorman_arm_joint_limit_margin_rad),
+                    uniform=reset_uniform(reset_seeds, self.arm_joint_ids.numel(), 65537),
+                    center=list(self.cfg.doorman_arm_joint_init_center),
+                )
         if self.cfg.enable_doorman_scene and self.cfg.doorman_gripper_joint_init is not None:
             joint_pos[:, self.gripper_joint_ids] = float(self.cfg.doorman_gripper_joint_init)
         self.robot.write_joint_state_to_sim(joint_pos, joint_vel, env_ids=env_ids)

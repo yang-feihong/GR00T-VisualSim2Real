@@ -25,24 +25,29 @@ ALIGN_PANEL_ARRIVAL = BaseArrivalProfile(0.02, 0.10, 0.05, 0.15, 25, 0.02, 0.05)
 # Distance used by traversal progress/stall diagnostics, not arrival tolerance.
 BASE_STATION_TOLERANCE_M = 0.12
 
+def approach_targets_gpu(state, nominal_xy, normal_xy, seeds, bounds, *, hinge_xy=None, attempt=0,
+                         heading_delta=None):
+    """Sample base goals, compensating heading along the door normal.
 
-def approach_targets_gpu(state, nominal_xy, normal_xy, seeds, bounds):
-    """Sample approach poses, rotating the base about the predicted EE position.
-
-    The arm stays in its initial posture. Translation noise moves the predicted
-    EE; heading noise preserves that position by compensating base translation.
-    All inputs and calculations remain on the state device.
+    With a hinge, lateral bounds apply to actual base translation; compensation
+    cannot enlarge them. All calculations remain on the state device.
     """
     from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
     from gr00t.rl.robot_control.tensor_random import episode_uniform
 
     nominal_yaw = torch.atan2(-normal_xy[:, 1], -normal_xy[:, 0])
-    uniform = episode_uniform(seeds, 0x41505052, 1, lanes=3)[:, 0]
+    uniform = episode_uniform(seeds, 0x41505052 + attempt*104729, 1, lanes=3)[:, 0]
     delta = (2.0 * uniform - 1.0) * bounds
+    if heading_delta is not None:
+        delta[:,2] = heading_delta
     # The door normal points toward the robot: only enlarge the approach distance.
     delta[:, 0] = uniform[:, 0] * bounds[:, 0]
     normal_xy = torch.nn.functional.normalize(normal_xy, dim=-1)
     tangent = torch.stack((-normal_xy[:, 1], normal_xy[:, 0]), dim=-1)
+    if hinge_xy is not None:
+        hinge_sign = torch.where(((hinge_xy-nominal_xy)*tangent).sum(-1) >= 0, 1., -1.)
+        # Uniform over [-opposite_bound, +20cm] in the hinge-directed frame.
+        delta[:, 1] = hinge_sign * (-bounds[:, 1] + uniform[:, 1]*(bounds[:, 1]+.20))
     translation = delta[:, :1] * normal_xy + delta[:, 1:2] * tangent
     yaw = nominal_yaw + delta[:, 2]
     roots = state["root_states"]
@@ -56,11 +61,15 @@ def approach_targets_gpu(state, nominal_xy, normal_xy, seeds, bounds):
     nominal_offset = rotate(offset, nominal_yaw - _yaw_from_wxyz(roots[:, 3:7]))
     rotated_offset = rotate(nominal_offset, delta[:, 2])
     compensation = nominal_offset - rotated_offset
+    if hinge_xy is not None:
+        # The requested 20cm/3cm limits constrain the actual base position.
+        # Yaw compensation must not silently add another lateral displacement.
+        compensation -= (compensation*tangent).sum(-1)[:,None]*tangent
     xy = nominal_xy + translation + compensation
     return xy, yaw, nominal_yaw, {
         "semantic_delta": delta,
         "world_position_delta_m": translation + compensation,
-        "pivot_world_xy_m": nominal_xy + translation + nominal_offset,
+        "pivot_world_xy_m": xy + rotated_offset,
     }
 
 

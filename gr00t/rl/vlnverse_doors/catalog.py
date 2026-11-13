@@ -83,9 +83,23 @@ class CollisionGrid:
             chunk = t[offset:offset + 32768]
             p, c = clip_height(chunk, np.full(len(chunk), 3), lower_z, True)
             p, c = clip_height(p, c, upper_z, False)
-            for polygon, count in zip(self.pixels(p[:, :, :2]), c):
-                if count >= 3:
-                    cv2.fillConvexPoly(canvas, polygon[:count], 1)
+            pixels = self.pixels(p[:, :, :2])
+            valid = c >= 3
+            # A convex integer polygon confined to a 2x2 pixel block fills
+            # exactly its vertex pixels: every edge has length <=1 per axis,
+            # leaving no additional interior lattice point. Batch these dense
+            # CAD projections instead of issuing millions of OpenCV calls.
+            vertices = np.arange(pixels.shape[1])[None] < c[:, None]
+            bounded = np.where(vertices[:, :, None], pixels, pixels[:, :1])
+            small = ((bounded.max(1) - bounded.min(1)) <= 1).all(-1) & valid
+            points = pixels[small][vertices[small]]
+            inside = ((points >= 0).all(-1) & (points[:, 0] < canvas.shape[1])
+                      & (points[:, 1] < canvas.shape[0]))
+            points = points[inside]
+            canvas[points[:, 1], points[:, 0]] = 1
+            remaining = valid & ~small
+            for polygon, count in zip(pixels[remaining], c[remaining]):
+                cv2.fillConvexPoly(canvas, polygon[:count], 1)
 
     def blocked(self, polygon, occupied=None):
         import cv2

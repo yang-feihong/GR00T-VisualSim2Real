@@ -41,7 +41,7 @@ def make_scene(tmp_path, name):
     return source
 
 
-@pytest.mark.parametrize("name", ["kujiale_0100", "kujiale_0198", "kujiale_0024"])
+@pytest.mark.parametrize("name", ["kujiale_0100", "kujiale_0024"])
 def test_overlay_preserves_source_and_removes_bad_bounds(tmp_path, name):
     source = make_scene(tmp_path, name)
     original = source.read_bytes()
@@ -88,6 +88,28 @@ def test_scene_light_and_shadow_links_exclude_neighbor_environment(tmp_path):
             assert query.IsPathIncluded(f"/World/envs/env_{i}/Robot")
             assert query.IsPathIncluded(root + "/Meshes/normal")
             assert not query.IsPathIncluded(f"/World/envs/env_{1-i}/Robot")
+
+
+@pytest.mark.parametrize('name', ['kujiale_0100', 'kujiale_0024'])
+def test_provider_corrections_follow_derived_collision_layers(tmp_path, name):
+    source = make_scene(tmp_path, name)
+    layer = pxr.Sdf.Layer.CreateAnonymous('derived_collision.usda')
+    layer.subLayerPaths = [str(source)]
+    layer.defaultPrim = 'Root'
+    stage = Usd.Stage.Open(layer)
+    UsdPhysics.CollisionAPI(stage.GetPrimAtPath('/Root/Meshes/normal')).CreateCollisionEnabledAttr(False)
+    derived = tmp_path / 'derived_collision.usda'
+    layer.Export(str(derived))
+    resolved = corrected_scene_path(derived)
+    assert resolved != derived
+    assert original_scene_path(resolved) == source.resolve()
+    actual = Usd.Stage.Open(str(resolved))
+    assert UsdPhysics.CollisionAPI(actual.GetPrimAtPath('/Root/Meshes/normal')).GetCollisionEnabledAttr().Get() is False
+    for path in REMOVED_PRIMS.get(name, ()):
+        assert not actual.GetPrimAtPath(path).IsActive()
+    if name == 'kujiale_0024':
+        light = actual.GetPrimAtPath('/Root/Rendering/Lights/RectLight')
+        assert light.GetAttribute('extent').Get()[1][0] == 1.
 
 
 def test_explicit_light_links_preserve_geometry_and_instance_membership(tmp_path):

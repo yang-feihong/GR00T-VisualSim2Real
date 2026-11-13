@@ -1,0 +1,53 @@
+"""Shared BVHs retain the exact per-door surface union and support exclusions."""
+from pathlib import Path
+import numpy as np
+import torch
+from pxr import Usd, UsdGeom, UsdPhysics
+from gr00t.rl.vlnverse_doors.room_geometry import grouped_room_geometries, room_triangles, RoomGeometry
+
+
+def _mesh(stage, path, x, *, enabled=True):
+    mesh=UsdGeom.Mesh.Define(stage,path)
+    mesh.CreatePointsAttr([(x,-.5,.1),(x,.5,.1),(x,.5,1.5),(x,-.5,1.5)])
+    mesh.CreateFaceVertexCountsAttr([3,3]);mesh.CreateFaceVertexIndicesAttr([0,1,2,0,2,3])
+    UsdPhysics.CollisionAPI.Apply(mesh.GetPrim()).CreateCollisionEnabledAttr(enabled)
+
+
+def test_common_bvh_preserves_each_omitted_door_and_changed_wall(tmp_path):
+    source=tmp_path/'start_result_navigation.usd'
+    stage=Usd.Stage.CreateNew(str(source));root=UsdGeom.Xform.Define(stage,'/Root')
+    stage.SetDefaultPrim(root.GetPrim())
+    for path,x in [('wall',0.),('D1',1.),('D2',2.)]:_mesh(stage,'/Root/'+path,x)
+    _mesh(stage,'/Root/disabled',3.,enabled=False)
+    stage.GetRootLayer().Save()
+    override=tmp_path/'changed.usda'
+    variant=Usd.Stage.CreateNew(str(override));variant.GetRootLayer().subLayerPaths=[str(source)]
+    _mesh(variant,'/Root/D1',1.2)
+    variant.GetRootLayer().Save()
+    records=[dict(scene_id='same',source_usd=str(source),source_prim='/Root/D1',center=[0.,0.,0.]),
+             dict(scene_id='same',source_usd=str(source),collision_scene_usd=str(override),source_prim='/Root/D2',center=[0.,0.,0.])]
+    groups=grouped_room_geometries(records,'cpu')
+    assert len(groups)==2
+    assert groups[0][0].components[0] is groups[1][0].components[0]
+    signs=torch.tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)]).float()
+    centers=torch.tensor([[x,0.,.8] for x in (0.,1.,1.2,2.,3.,5.)])
+    boxes=centers[:,None]+.04*signs
+    expected=[[False,True,True,False,True,True],[False,True,False,True,True,True]]
+    for (shared,owners),record,values in zip(groups,records,expected):
+        baseline=RoomGeometry(room_triangles(record,cache=False),'cpu')
+        torch.testing.assert_close(shared.clear(boxes,margin=0.),baseline.clear(boxes,margin=0.))
+        assert shared.clear(boxes,margin=0.).tolist()==values
+    # Query sharing must not change either source layer or its active door.
+    assert Usd.Stage.Open(str(source)).GetPrimAtPath('/Root/D1').IsActive()
+
+
+def test_indexed_triangle_query_matches_expanded_vertices():
+    points=np.array([[0.,-.5,0.],[0.,.5,0.],[0.,.5,2.],[0.,-.5,2.]],dtype=np.float32)
+    indices=np.array([[0,1,2],[0,2,3]],dtype=np.int32)
+    expanded=RoomGeometry(points[indices],'cpu');indexed=RoomGeometry(points,'cpu',indices=indices)
+    rng=np.random.default_rng(3)
+    centers=torch.tensor(rng.uniform(-1.,1.,(200,3)),dtype=torch.float32)
+    signs=torch.tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)]).float()
+    boxes=centers[:,None]+.06*signs
+    torch.testing.assert_close(indexed.clear(boxes),expanded.clear(boxes))
+    assert indexed.points.numel()<expanded.points.numel()

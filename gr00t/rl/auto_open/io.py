@@ -1,6 +1,5 @@
 """AutoOpen provenance snapshots and RGB artifact writers."""
 
-import hashlib
 import json
 import subprocess
 import sys
@@ -8,6 +7,14 @@ from pathlib import Path
 
 import numpy as np
 import torch
+
+from gr00t.rl.simulator.isaacsim.asset_provenance import (
+    asset_stage_snapshot,
+    usd_json_value as usd_json_value,
+)
+
+# Historical door provenance API; the implementation is task-independent.
+door_asset_stage_snapshot = asset_stage_snapshot
 
 SCRIPT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -172,61 +179,6 @@ def standard_simulation_provenance(args, runner, base_seed):
             else "RTX headless, two DATA_STANARD.md RGB sensors at 50 Hz"
         ),
     }
-
-
-def usd_json_value(value):
-    """Convert authored USD values to stable JSON without changing the stage."""
-    if value is None or isinstance(value, (bool, int, float, str)):
-        return value
-    if isinstance(value, dict):
-        return {str(key): usd_json_value(item) for key, item in value.items()}
-    if hasattr(value, "path"):
-        return str(value.path)
-    if hasattr(value, "GetReal") and hasattr(value, "GetImaginary"):
-        imaginary = value.GetImaginary()
-        return {
-            "real": float(value.GetReal()),
-            "imaginary": [float(component) for component in imaginary],
-        }
-    try:
-        return [usd_json_value(item) for item in value]
-    except TypeError:
-        return str(value)
-
-
-def door_asset_stage_snapshot(stage, door_prim):
-    """Describe and hash the actual generated door subtree for one episode."""
-    from pxr import Usd
-
-    prims = []
-    for prim in Usd.PrimRange(door_prim, Usd.TraverseInstanceProxies()):
-        attributes = {}
-        for attribute in prim.GetAttributes():
-            if attribute.HasAuthoredValueOpinion():
-                attributes[attribute.GetName()] = usd_json_value(attribute.Get())
-        relationships = {}
-        for relationship in prim.GetRelationships():
-            targets = relationship.GetTargets()
-            if targets:
-                relationships[relationship.GetName()] = [str(path) for path in targets]
-        prims.append(
-            {
-                "path": str(prim.GetPath()),
-                "type": prim.GetTypeName(),
-                "attributes": attributes,
-                "relationships": relationships,
-                "custom_data": usd_json_value(prim.GetCustomData()),
-            }
-        )
-    payload = {
-        "stage_prim_path": str(door_prim.GetPath()),
-        "prims": prims,
-    }
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
-        "utf-8"
-    )
-    payload["sha256"] = hashlib.sha256(encoded).hexdigest()
-    return payload
 
 
 def rgb_array(frame):

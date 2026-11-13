@@ -34,70 +34,13 @@ VLNVerse 作为静态背景场景加载。机器人、相机、目标及干扰�
 
 可通过 `VLNVERSE_SCENES_DIR` 和 `VLNVERSE_MOUNT_POINT` 覆盖两端路径。挂载源被写入容器 label；路径变化或旧容器缺少该挂载时，`run.sh` 会要求重建对应容器配置，不复制 292 GB 资产。
 
-## 配置入口
+## 运行入口
 
-任意继承 `config/base.yaml` 和 `env/base_task.yaml` 的 Isaac Sim 任务，只需增加：
+抓取和开门统一从 `gr00t/rl/scripts/run_auto_open.sh` 启动，由任务参数选择流程，场景装配统一交给 `SceneAssembly.initialize`。抓取的运行参数见[采集工作流](vlnverse_pick_workflow_zh.md)，开门参数见[开门实验](vlnverse_push_pull_400_experiment_zh.md)。
 
-```text
-static_scene=vlnverse
-```
+旧通用训练模拟器的 VLNVerse 配置分支及其专属场景选择、出生点采样已删除；它不属于当前抓取或开门的运行链路。`vlnverse_scene.py` 只保留仍被抓取使用的资产发现和占据图净空工具，不再加载仿真场景。
 
-例如：
-
-```bash
-python -u gr00t/rl/scripts/debug_b2z1_fixed_command.py \
-  +exp=b2z1_flat_lowlevel \
-  static_scene=vlnverse \
-  seed=1700 \
-  num_envs=2 \
-  headless=True \
-  +num_debug_steps=100 \
-  '+velocity_command=[0.0,0.0,0.0]'
-```
-
-默认是按 seed 随机分配场景。完整配置位于：
-
-```text
-gr00t/rl/config/static_scene/vlnverse.yaml
-```
-
-固定单个场景：
-
-```text
-static_scene.selection.mode=fixed
-static_scene.selection.fixed_scene_id=kujiale_0005
-```
-
-限制白名单：
-
-```text
-'static_scene.selection.scene_ids=[kujiale_0005,kujiale_0006]'
-```
-
-按排序循环分配：
-
-```text
-static_scene.selection.mode=cycle
-```
-
-## 随机化语义
-
-场景分配在 SimulationApp 创建时完成：
-
-- 同一个 `seed + env_id` 始终选择同一场景；
-- random 模式按无放回乱序循环，先覆盖更多不同场景；
-- 不同场景需要 `replicate_physics=false`，运行时会自动设置；
-- 最大户型约为 22.6 x 20.2 m，运行时会把 env 间距至少提升到 30 m。
-
-机器人初态在每次 reset 时从该 env 对应 occupancy 的安全候选中选择：
-
-- 白色像素表示自由空间；
-- 默认保守要求采样点四周 0.55 m 的方形足迹范围均为自由空间；
-- 像素坐标根据 `occupancy.json` 的 `scale/lower/upper` 转为场景局部米制坐标；
-- x、y 和 yaw 均随机化，z 继续使用机器人任务自身的标准初始高度；
-- 候选在启动时一次性计算，reset 热路径只做 GPU 张量索引。
-
-运行时通过 `simulator.static_scene_metadata` 暴露每个 env 的 scene ID、USD 路径、seed 和出生净空参数，通过 `simulator.static_scene_last_spawn_poses` 暴露最近一次 `(x,y,yaw)` 初态，用于数据来源追溯。
+VLNVerse 每相邻20个episode seed共享场景选择，目标物体或门仍按独立episode seed选择。每卡一个持久仿真进程，内部环境并行；场景亲和分配及场景几何复用由共享层维护。Doorman不套用VLNVerse的场景分组策略。
 
 ## 抓取任务集成
 

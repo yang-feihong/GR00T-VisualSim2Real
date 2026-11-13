@@ -18,7 +18,7 @@ from gr00t.rl.scene_layout import DOOR_ENV_SPACING_M
 
 from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
 from gr00t.rl.apps.manipulation_cli import LOWLEVEL_ROOT
-from gr00t.rl.auto_open.control import approach_targets_gpu
+from gr00t.rl.auto_open.approach_planning import plan_approach
 from gr00t.rl.robot_control.execution import TensorCommandBuffers
 from gr00t.rl.auto_open.geometry import (
     _batched_geometry_metrics_gpu,
@@ -269,6 +269,15 @@ def _run_tensor_fsm_loop(
         terminal_stage=Stage[args.terminal_stage],
         pull_door=(args.door_motion == "pull" if getattr(args,"door_motion",None) else args.doorman_door_open_io == "out"),
     )
+    root = device_state["root_states"]
+    initial_control_roots = root.detach().clone()
+    from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
+    start = torch.cat((root[:, :2], _yaw_from_wxyz(root[:, 3:7])[:, None]), -1)
+    valid_rows = torch.where(approach_command_targets[3])[0]
+    fsm.approach_trajectory.install(valid_rows, start[valid_rows],
+                                    approach_command_targets[2][valid_rows], fsm.dt)
+    fsm.approach_trajectory_initialized[:] = True
+    fsm.fail(torch.where(~approach_command_targets[3])[0], 56)
     buffers = TensorCommandBuffers.from_env(env)
     planner = TensorPlanningCoordinator(controllers, Stage)
     timing = {
@@ -296,6 +305,7 @@ def _run_tensor_fsm_loop(
     max_hinge_speeds = torch.zeros(num_envs, dtype=torch.float32, device=env.device)
     first_actions = batch_loop.first_actions
     loop_started = time.monotonic()
+    decision_timing = []
     last_progress_stages = _write_stage_progress(args.output_dir, Stage, fsm, 0, 0.0)
     debug_acceptance_rows = [[] for _ in range(num_envs)]
     debug_event_rows = [[] for _ in range(num_envs)]
@@ -460,6 +470,15 @@ def _run_tensor_fsm_loop(
 
     def report_tick(step, debug_stage_before, events):
         nonlocal last_progress_stages
+        if step in (0, 20, 40):
+            now = time.time()
+            launched = os.environ.get('AUTO_OPEN_ENTRY_STARTED_NS')
+            decision_timing.append(dict(step=int(step), unix_s=now,
+                launch_to_step_s=(now-int(launched)/1e9) if launched else None,
+                loop_elapsed_s=time.monotonic()-loop_started))
+            (Path(args.output_dir)/'decision_startup_timing.json').write_text(
+                json.dumps(dict(environments=num_envs, samples=decision_timing), indent=2)+'\n')
+            print('[doorman][decision-startup] '+json.dumps(decision_timing[-1]), flush=True)
         if args.debug_trace:
             frame_rows = fsm.acceptance_frame_rows(step)
             for env_id, rows_for_env in enumerate(frame_rows):
@@ -513,11 +532,7 @@ def _run_tensor_fsm_loop(
         report=report_tick,
         dagger_args=args,
     ):
-        if args.pitch_probe_output:
-            planned = fsm.arm_align_path.length > 0
-            failed = fsm.stage == int(Stage.FAILURE)
-            if bool(torch.all(planned | failed).item()):
-                break
+        pass
 
     planner.finalize_diagnostics()
     # Output-only materialization; samples never return to CPU for planning.
@@ -529,11 +544,11 @@ def _run_tensor_fsm_loop(
     passage_requested_host = fsm.passage_requested_offset.detach().cpu().tolist()
     through_forward_host = fsm.through_forward_delta.detach().cpu().tolist()
     if hasattr(env,'vlnverse_doorways'):
-        effective_xy=approach_command_targets[0]
+        effective_xy=fsm.station_xy
         fields={
-            'approach_requested_scene_xy_m':effective_xy-env.scene.env_origins[:,:2],
+            'approach_requested_scene_xy_m':approach_command_targets[0]-env.scene.env_origins[:,:2],
             'approach_effective_scene_xy_m':effective_xy-env.scene.env_origins[:,:2],
-            'approach_yaw_scene_rad':approach_command_targets[1],
+            'approach_yaw_scene_rad':fsm.station_yaw,
             'through_requested_depth_m':fsm.room_original_traversal_depth,
             'through_effective_depth_m':fsm.room_traversal_depth,
             'through_goal_scene_xy_m':fsm.through_command_xy-env.scene.env_origins[:,:2],
@@ -572,34 +587,19 @@ def _run_tensor_fsm_loop(
                 "yaw_delta_rad": float(delta[2]),
                 "world_position_delta_m": approach_noise_host["world_position_delta_m"][env_id],
                 "pivot_world_xy_m": approach_noise_host["pivot_world_xy_m"][env_id],
+                "planning_valid": bool(approach_noise_host["planning_valid"][env_id]),
+                "sampling_attempts": int(approach_noise_host["sampling_attempts"][env_id]),
+                "route_variant": int(approach_noise_host["route_variant"][env_id]),
+                "endpoint_rejections": int(approach_noise_host["endpoint_rejections"][env_id]),
+                "hinge_side_sampling_limit_m": .20,
+                "initial_pose_clear": bool(approach_noise_host["initial_pose_clear"][env_id]),
+                "last_requested_pose": approach_noise_host["requested_pose"][env_id],
+                "actual_base_normal_standoff_m": float(approach_noise_host['actual_base_normal_standoff_m'][env_id]),
+                "arm_posture_policy": "hold_initial",
             }
 
-    if args.pitch_probe_output:
-        planned = (fsm.arm_align_path.length > 0).detach().cpu().tolist()
-        failed = (fsm.stage == int(Stage.FAILURE)).detach().cpu().tolist()
-        probe = {
-            "seeds": [
-                {
-                    "seed": int(seed),
-                    "status": "selected"
-                    if planned[index]
-                    else "failed"
-                    if failed[index]
-                    else "timeout",
-                    "pitch_deg": float(controllers[index].pregrasp_pitch_deg)
-                    if planned[index]
-                    else None,
-                    "candidates": getattr(controllers[index], "pregrasp_pitch_diagnostics", None),
-                }
-                for index, seed in enumerate(episode_seeds)
-            ]
-        }
-        output = Path(args.pitch_probe_output)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(json.dumps(probe, indent=2) + "\n", encoding="utf-8")
-        print(f"[doorman][pitch-probe] output={output}", flush=True)
-
     final_state = _control_state_to_host(device_state, num_envs)
+    initial_control_roots_host = initial_control_roots.cpu().numpy()
     state_rows = _slice_all_control_states(final_state, num_envs)
     stages = fsm.stage.detach().cpu().numpy()
     stage_steps = fsm.stage_steps.detach().cpu().numpy()
@@ -630,6 +630,7 @@ def _run_tensor_fsm_loop(
         51: "pull_panel_arc_no_progress",
         52: "pull_panel_door_overspeed",
         55: "pull_initial_station_no_clearance_and_full_insertion_feasible_candidate",
+        56: "approach_no_predicted_collision_free_pose_and_route_after_50_samples",
     }
 
     def failure_reason(code, origin):
@@ -672,6 +673,14 @@ def _run_tensor_fsm_loop(
             controller.failure_reason = failure_reason(code, origin)
             controller.failure_stage = Stage(origin).name if origin else Stage.FAILURE.name
         root = final_state["root_states"][env_id]
+        root_frame = int(batch_loop.physics_steps)
+        root_source = 'batch_end_unrecorded'
+        if standard_collectors:
+            root,root_frame,root_source = standard_collectors[env_id].recorded_root_state(
+                initial_control_roots_host[env_id])
+        elif int(step_counts_np[env_id]) == 0:
+            root = initial_control_roots_host[env_id]
+            root_frame,root_source = 0,'initial_before_control'
         if fsm.pull_door and int(fsm.stage_visit[env_id, int(Stage.MOVE_TO_GAP_STATION)].item()):
             controller.last_acceptance_diagnostics["pull_clear_sweep_plan"] = {
                 "target_xy_world_m": fsm.pull_initial_station_xy[env_id].detach().cpu().tolist(),
@@ -727,6 +736,8 @@ def _run_tensor_fsm_loop(
                 "base_arrival_max_settle_steps": int(arrival_max_settle_np[env_id]),
                 "base_arrival_distance_m": float(arrival_distance_np[env_id]),
                 "base_arrival_yaw_error_rad": float(arrival_yaw_np[env_id]),
+                "base_arrival_state_frame_index": root_frame,
+                "base_arrival_state_source": root_source,
                 "base_arrival_linear_speed_m_s": float(np.linalg.norm(root[7:10])),
                 "base_arrival_angular_speed_rad_s": float(np.linalg.norm(root[10:13])),
                 "base_arrival_planar_speed_m_s": float(np.linalg.norm(root[7:9])),
@@ -807,6 +818,10 @@ def _run_tensor_fsm_loop(
                 }.items()
             }
         )
+    if args.terminal_stage == "APPROACH_HANDLE" and hasattr(fsm, "approach_completion_roots"):
+        from gr00t.rl.auto_open.approach_planning import write_completion_geometry
+        write_completion_geometry(env, fsm, episode_seeds, args.output_dir,
+                                  approach_command_targets[2])
     summary = {
         "batch_seed": base_seed,
         "episode_seeds": [int(seed) for seed in episode_seeds],
@@ -1052,6 +1067,7 @@ def _run_batched(args, *, controller_cls, stage_enum):
 
         contact_audit = SubstepContactAudit.create(env)
         contact_audit.attach()
+        snapshot_attributes = {}
         for env_id, episode_seed in enumerate(episode_seeds):
             shard_dir = Path(args.standard_dataset_dir) / f"episode-seed{episode_seed}"
             standard_collectors.append(
@@ -1072,8 +1088,12 @@ def _run_batched(args, *, controller_cls, stage_enum):
             door_prim = env.sim.stage.GetPrimAtPath(_resolved_door_prim_path(env, env_id))
             standard_door_randomizations.append(usd_json_value(dict(door_prim.GetMetadata("customData") or {})))
             standard_door_asset_snapshots.append(
-                _door_asset_stage_snapshot(env.sim.stage, door_prim)
+                _door_asset_stage_snapshot(env.sim.stage, door_prim,
+                                           attribute_cache=snapshot_attributes)
             )
+            if (env_id+1) % 20 == 0:
+                print(f"[doorman][asset-snapshot] environments={env_id+1} "
+                      f"unique_arrays={len(snapshot_attributes)}", flush=True)
     print(
         "[doorman][batch-init] door_joint_position="
         f"{_as_np(full_state['door_joint_position']).round(5).tolist()} "
@@ -1094,10 +1114,36 @@ def _run_batched(args, *, controller_cls, stage_enum):
             for c in controllers
         ], dtype=station_xy.dtype, device=env.device,
     )
-    approach_xy, approach_yaw, _, approach_noise_record = approach_targets_gpu(
-        device_state, station_xy, geometry_cache["door_normal"][:, :2],
-        approach_seeds, approach_bounds,
+    hinge_xy = torch.as_tensor(np.stack([c.hinge_world[:2] for c in controllers]),
+                               device=env.device, dtype=station_xy.dtype)
+    panel_surface_xy=torch.as_tensor(np.stack([
+        (c.panel_center_world+c.panel_half_thickness*c.door_normal)[:2]
+        for c in controllers]),device=env.device,dtype=station_xy.dtype)
+    approach_goal, approach_routes, approach_valid, approach_noise_record = plan_approach(
+        env, device_state, station_xy, geometry_cache["door_normal"][:, :2],
+        hinge_xy, approach_seeds, approach_bounds,
+        standoff=approach_clearance['approach_distance_m'],
     )
+    approach_xy, approach_yaw = approach_goal[:, :2], approach_goal[:, 2]
+    prediction = env.approach_collision_prediction
+    np.savez_compressed(args.output_dir/"approach_planning_geometry.npz",
+        local_corners=prediction.corners.cpu().numpy(),
+        root_states=device_state["root_states"].cpu().numpy(),
+        origins=env.scene.env_origins.cpu().numpy(),
+        requested_pose=approach_noise_record["requested_pose"].cpu().numpy(),
+        initial_pose_clear=approach_noise_record["initial_pose_clear"].cpu().numpy(),
+        planning_valid=approach_valid.cpu().numpy(),
+        initial_joints=device_state['dof_pos'].cpu().numpy(),
+        robot_joint_names=np.asarray(env.dof_names),
+        nominal_approach_xy=station_xy.cpu().numpy(),
+        approach_normal_xy=geometry_cache['door_normal'][:,:2].cpu().numpy(),
+        hinge_xy=hinge_xy.cpu().numpy(),
+        panel_surface_xy=panel_surface_xy.cpu().numpy(),
+        **{'planner_'+key:value.detach().cpu().numpy() for key,value in approach_noise_record.items()},
+        door_centers=env._door_reset_obstacles[0].cpu().numpy(),
+        door_axes=env._door_reset_obstacles[1].cpu().numpy(),
+        door_half=env._door_reset_obstacles[2].cpu().numpy(),
+        seeds=np.asarray(episode_seeds))
     if controller_stdout is not None:
         controller_stdout.close()
     return _run_tensor_fsm_loop(
@@ -1107,7 +1153,7 @@ def _run_batched(args, *, controller_cls, stage_enum):
         controllers=controllers,
         geometry_cache=geometry_cache,
         device_state=device_state,
-        approach_command_targets=(approach_xy, approach_yaw),
+        approach_command_targets=(approach_xy, approach_yaw, approach_routes, approach_valid),
         approach_noise_record=approach_noise_record,
         initial_root_states=initial_root_states,
         initial_dof_positions=initial_dof_positions,

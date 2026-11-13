@@ -121,9 +121,6 @@ def build_common_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--teleop_mode", action="store_true")
     parser.add_argument("--teleop_input_regularization", action="store_true")
     parser.add_argument("--action_delay_mode", type=str, default=None)
-    parser.add_argument("--scene_usd_path", type=str, default=None)
-    parser.add_argument("--scene_prim_path", type=str, default=None)
-    parser.add_argument("--scene_position", type=float, nargs=3, default=None)
     parser.add_argument("--enable_doorman_scene", action="store_true")
     parser.add_argument("--doorman_door_open_lr", type=str, choices=["left", "right"], default=None)
     parser.add_argument("--doorman_door_open_io", type=str, choices=["in", "out"], default="in")
@@ -279,19 +276,7 @@ def _apply_cli_basic_env_args(cfg, args):
 
 
 def _apply_cli_scene_args(cfg, args):
-    if args.enable_doorman_scene and args.scene_usd_path:
-        raise ValueError("--enable_doorman_scene and --scene_usd_path cannot be used together")
-    if args.scene_usd_path is not None:
-        cfg.scene_usd_path = args.scene_usd_path
-    if args.scene_prim_path is not None:
-        cfg.scene_prim_path = args.scene_prim_path
-    if args.scene_position is not None:
-        cfg.scene_position = [float(value) for value in args.scene_position]
     if args.enable_doorman_scene:
-        from legged_gym.envs.manip_loco.training_doorman_scene import (
-            build_grouped_training_doorman_door_cfgs,
-        )
-
         cfg.enable_doorman_scene = True
         cfg.scene.replicate_physics = False
         # Keep GPU contact-island ordering independent of the vector batch.
@@ -311,17 +296,6 @@ def _apply_cli_scene_args(cfg, args):
         cfg.doorman_gripper_joint_init = args.doorman_gripper_joint_init
         cfg.doorman_randomize_door_init_state = bool(args.doorman_randomize_door_init_state)
         cfg.doorman_door = None
-        cfg.doorman_door_groups = build_grouped_training_doorman_door_cfgs(
-            int(args.num_envs),
-            int(args.seed if args.seed is not None else 0),
-            physics_only=bool(getattr(args, "disable_rgb_cameras", False)),
-            door_open_lr=args.doorman_door_open_lr,
-            door_open_io=args.doorman_door_open_io,
-            episode_seeds=getattr(args, "episode_seeds", None),
-            source_asset_snapshots=getattr(
-                args, "doorman_source_asset_snapshots", None
-            ),
-        )
         cfg.doorman_episode_seeds = (
             None
             if getattr(args, "episode_seeds", None) is None
@@ -330,6 +304,22 @@ def _apply_cli_scene_args(cfg, args):
         if getattr(args, "door_scene", "doorman") == "vlnverse":
             from gr00t.rl.vlnverse_doors.runtime import configure_scene
             configure_scene(cfg, args)
+        else:
+            from legged_gym.envs.manip_loco.training_doorman_scene import (
+                build_grouped_training_doorman_door_cfgs,
+            )
+
+            cfg.doorman_door_groups = build_grouped_training_doorman_door_cfgs(
+                int(args.num_envs),
+                int(args.seed if args.seed is not None else 0),
+                physics_only=bool(getattr(args, "disable_rgb_cameras", False)),
+                door_open_lr=args.doorman_door_open_lr,
+                door_open_io=args.doorman_door_open_io,
+                episode_seeds=getattr(args, "episode_seeds", None),
+                source_asset_snapshots=getattr(
+                    args, "doorman_source_asset_snapshots", None
+                ),
+            )
         print("[doorman] using the high-level training DoorSpawner configuration")
 
 

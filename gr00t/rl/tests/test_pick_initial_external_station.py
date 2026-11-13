@@ -69,8 +69,11 @@ def test_external_install_ignores_old_stations_and_catalog_and_interpolates_pose
         c.measured_reach = SimpleNamespace(compatible=True, orientation=None, depth=0)
     # A world-coordinate scene translation must not change placement height.
     controls[1].episode.update(support_z=10.3, batch_scene_origin_m=[0, 0, 10])
+    state["root_states"][1, 2] += 10.0
     del controls[3].deferred_initial_station
     state["object_state"][:, :2] = torch.tensor([2.0, 1.0])
+    from gr00t.rl.tests.test_pose_collision import bind_approach_collision_fixture
+    bind_approach_collision_fixture(env, controls, state)
     fsm = TensorPickFSM(env, controls)
     untouched = fsm.base_path.poses[3].clone()
     planner = TensorPickPlanningCoordinator(controls)

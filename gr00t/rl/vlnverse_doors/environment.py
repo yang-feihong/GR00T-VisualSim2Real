@@ -2,7 +2,6 @@
 import torch
 import isaaclab.sim as sim_utils
 from legged_gym.envs.manip_loco.manip_loco import ManipLocoIsaacLab
-from pxr import Usd,UsdPhysics
 
 from gr00t.rl.vlnverse_doors.catalog import CollisionGrid
 from gr00t.rl.vlnverse_doors.runtime import robot_side
@@ -30,10 +29,18 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
             effort[:,hinge]=state['hinge_effort_nm']
             asset.set_joint_effort_target(effort)
 
-    def _setup_imported_scene(self):
+    def _prepare_task_scene(self):
         self.vlnverse_doorways=self.cfg.vlnverse_doorways
         self.vlnverse_robot_sides=[robot_side(r,self.cfg.vlnverse_door_motion) for r in self.vlnverse_doorways]
-        self.vlnverse_grids=[CollisionGrid.load(r.get('body_only_collision_grid',r['collision_grid'])) for r in self.vlnverse_doorways]
+        grids = {}
+        self.vlnverse_grids = []
+        for record in self.vlnverse_doorways:
+            path = record.get('body_only_collision_grid', record['collision_grid'])
+            if path not in grids:
+                grids[path] = CollisionGrid.load(path)
+            self.vlnverse_grids.append(grids[path])
+
+    def _install_room_scene(self):
         from gr00t.rl.simulator.isaacsim.scene_assembly import SceneAssembly
 
         self.scene_assembly = SceneAssembly(
@@ -42,61 +49,41 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
              for i, r in enumerate(self.vlnverse_doorways)],
             provider='vlnverse',
         )
-        self.scene_assembly.spawn(sim_utils)
-        stage=sim_utils.get_current_stage()
-        for row,r in enumerate(self.vlnverse_doorways):
-            prefix=f'/World/envs/env_{row}/VlnverseScene'
-            target=prefix+r['source_prim'].removeprefix('/Root')
-            if not stage.GetPrimAtPath(target): raise RuntimeError('Missing original door assembly: '+target)
-            stage.GetPrimAtPath(target).SetActive(False)
-            for p in Usd.PrimRange(stage.GetPrimAtPath(prefix)):
-                if p.HasAPI(UsdPhysics.RigidBodyAPI): UsdPhysics.RigidBodyAPI(p).CreateRigidBodyEnabledAttr(False)
-
-    def _setup_scene(self):
-        # IsaacLab's clone-from-env0 can replace per-environment native door
-        # subtrees (including applied physics schemas), and scene references.
-        # Preserve complete USD specs instead of reconstructing attributes only.
-        from gr00t.rl.simulator.isaacsim.scene_physics import clone_preserving_asset_specs
-        native_clone=self.scene.clone_environments
-        def clone_preserving_room_assets(*args,**kwargs):
-            paths=[]
-            for row,record in enumerate(self.cfg.vlnverse_doorways):
-                prefix=f'/World/envs/env_{row}'
-                paths.extend((prefix+'/VlnverseScene',prefix+f"/door_{record['hinge_side']}"))
-            return clone_preserving_asset_specs(sim_utils.get_current_stage(),paths,
-                                               lambda:native_clone(*args,**kwargs))
-        self.scene.clone_environments=clone_preserving_room_assets
-        try:
-            super()._setup_scene()
-        finally:
-            self.scene.clone_environments=native_clone
-        self.scene_assembly.finalize_rendering(
-            sim_utils.get_current_stage(), self.cfg.terrain.prim_path,
+        self.scene_assembly.initialize(
+            sim_utils, self.scene, self.cfg.terrain.prim_path,
+            replaced_prims=[(record['source_prim'].removeprefix('/Root'),)
+                            for record in self.vlnverse_doorways],
             explicit_renderables=bool(self._rgb_camera_rigs),
         )
+
+    def _setup_scene(self):
+        # Rooms never participate in robot/task-asset cloning in either task.
+        super()._setup_scene()
+        self._install_room_scene()
         from gr00t.rl.vlnverse_doors.scene_queries import RoomClearance
         self.vlnverse_clearance=RoomClearance(self.vlnverse_doorways,self.scene.env_origins,self.device)
+
+    def close(self):
+        assembly = getattr(self, "scene_assembly", None)
+        if assembly is not None:
+            assembly.close()
+        super().close()
 
     # Native CAD uses its intrinsic joints and ordinary scene contacts. The old
     # generated-handle AABB sweep must not rewrite limits or reject native doors.
 
     def _sample_room_door_reset(self,env_ids,seeds,joint_positions,geometry):
-        from .reset_sampling import sample_room_reset
+        from .reset_sampling import sample_grouped_room_resets
 
         room_by_row={row:scene for scene,owners in self.vlnverse_clearance._room_geometries()
                      for row in owners}
-        poses=[]
-        for j,row in enumerate(env_ids.detach().cpu().tolist()):
-            record=self.vlnverse_doorways[row]
-            side=1. if self.vlnverse_robot_sides[row]=='positive_x' else -1.
-            pose=sample_room_reset(
-                seeds[j:j+1],joint_positions[j:j+1],geometry,
-                tuple(value[row:row+1] for value in self._door_reset_obstacles),
-                self._door_reset_widths[row:row+1],side,
-                self.cfg.doorman_front_camera_offset_xy,
-                float(self.cfg.doorman_robot_init_height),
-                center=record['center'],door_yaw=record['yaw_rad'],
-                grid=self.vlnverse_grids[row],room=room_by_row[row],
-            )
-            poses.append(pose[0])
-        return torch.stack(poses)
+        rows = env_ids.detach().cpu().tolist()
+        return sample_grouped_room_resets(
+            seeds, joint_positions, geometry,
+            tuple(value[env_ids] for value in self._door_reset_obstacles),
+            self._door_reset_widths[env_ids],
+            [1. if self.vlnverse_robot_sides[row] == 'positive_x' else -1. for row in rows],
+            self.cfg.doorman_front_camera_offset_xy, float(self.cfg.doorman_robot_init_height),
+            [self.vlnverse_doorways[row] for row in rows],
+            [self.vlnverse_grids[row] for row in rows], [room_by_row[row] for row in rows],
+        )

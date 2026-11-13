@@ -73,12 +73,25 @@ def build_candidate_grid(record):
     """Build a scene-obstacle grid; never generate robot positions or routes."""
     from .catalog import CollisionGrid
     from .room_geometry import room_triangles
-    triangles=room_triangles(record)
+    # Offline grid generation consumes each door/scene variant once. Keep the
+    # reusable triangle cache for live queries, not this one-shot compilation.
+    triangles=room_triangles(record,cache=False)
     xy=triangles[:,:,:2].reshape(-1,2)
     bounds=record.get('collision_grid_bounds_xy_m')
     lower,upper=xy.min(0)-.5,xy.max(0)+.5
-    if bounds is not None and np.prod(np.ceil((upper-lower)/record['resolution_m'])+1)>16000000:
-        lower,upper=bounds
+    if np.prod(np.ceil((upper-lower)/record['resolution_m'])+1)>16000000:
+        if bounds is None:
+            from gr00t.rl.simulator.isaacsim.scene_assets import vlnverse_map_bounds
+            arch_low,arch_high=vlnverse_map_bounds(record['source_usd'])
+            corners=np.asarray(record['panel_corners_xy'])
+            lower=np.minimum(arch_low-1.,corners.min(0)-1.)
+            upper=np.maximum(arch_high+1.,corners.max(0)+1.)
+            bounds=[lower.tolist(),upper.tolist()]
+            record['collision_grid_bounds_xy_m']=bounds
+        else:
+            lower,upper=bounds
+        if np.prod(np.ceil((np.asarray(upper)-lower)/record['resolution_m'])+1)>16000000:
+            raise ValueError('Architectural collision grid still exceeds safe cell limit')
     grid=CollisionGrid(lower,upper,record['resolution_m'])
     floor=float(record['center'][2])
     grid.paint(triangles,lower_z=floor+.015,upper_z=floor+1.60)

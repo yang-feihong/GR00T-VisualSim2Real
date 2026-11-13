@@ -35,8 +35,10 @@ class StaticRoomReplication:
 def register_static_room_replication(stage, scene_roots):
     from pxr import Usd, UsdPhysics
 
+    from .scene_partition import partition_static_scene_roots
+    units = partition_static_scene_roots(stage, scene_roots)
     by_asset = {}
-    for path, asset in scene_roots:
+    for path, asset in units:
         by_asset.setdefault(asset, []).append(path)
     groups = []
     for paths in by_asset.values():
@@ -51,4 +53,8 @@ def register_static_room_replication(stage, scene_roots):
         ):
             continue
         groups.append((paths[0], tuple(paths[1:])))
-    return StaticRoomReplication(stage, groups) if groups else None
+    result = StaticRoomReplication(stage, groups) if groups else None
+    if result is not None and hasattr(result, '__dict__'):
+        result.total_units = len(units)
+        result.parsed_source_units = len(units) - sum(len(targets) for _, targets in groups)
+    return result

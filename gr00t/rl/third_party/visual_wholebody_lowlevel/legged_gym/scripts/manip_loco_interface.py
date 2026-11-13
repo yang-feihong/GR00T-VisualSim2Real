@@ -14,7 +14,7 @@ for p in [str(LOW_LEVEL_ROOT)]:
         sys.path.remove(p)
     sys.path.insert(0, p)
 
-from legged_gym.utils.helpers import build_common_arg_parser, build_env_cfg, format_env_vec, format_float_sequence, load_policy_from_checkpoint
+from legged_gym.utils.helpers import build_common_arg_parser, format_env_vec, format_float_sequence, load_policy_from_checkpoint
 from legged_gym.utils.isaaclab_app import add_app_launcher_args, launch_app
 from legged_gym.utils.run_metadata import checkpoint_model_path
 from legged_gym.utils.episode_rng import (
@@ -56,20 +56,9 @@ class ManipLoco_Policy:
         pass
 
     def init_env(self):
-        from legged_gym.envs.manip_loco.manip_loco import ManipLocoIsaacLab
+        from gr00t.rl.auto_open.environment import create_door_environment
 
-        self.env_cfg = build_env_cfg(self.args, for_play=True)
-        self.configure_env_cfg(self.env_cfg)
-        # Isaac Lab reads the seed from the environment config.
-        if getattr(self.args, "seed", None) is not None and hasattr(self.env_cfg, "seed"):
-            self.env_cfg.seed = int(self.args.seed)
-        if bool(self.env_cfg.env.teleop_mode):
-            self.env_cfg.episode_length_s = 10000.0
-        env_class = ManipLocoIsaacLab
-        if getattr(self.args, "door_scene", "doorman") == "vlnverse":
-            from gr00t.rl.vlnverse_doors.environment import VlnverseDoorEnvironment
-            env_class = VlnverseDoorEnvironment
-        self.env = env_class(self.env_cfg)
+        self.env, self.env_cfg = create_door_environment(self.args, self.configure_env_cfg)
         self.env.reset()
         self.obs = self.env.get_observations()
 

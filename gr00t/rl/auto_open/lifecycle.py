@@ -14,6 +14,7 @@ from gr00t.rl.auto_open.control import (
 from gr00t.rl.auto_open.geometry import _initialize_gripper_limits, _initialize_panel_push_tcp, _introspect_robot_colliders, _matrix_to_quat_np, _measure_handle_geometry, _measure_panel_geometry, _physical_handle_grasp_position
 from gr00t.rl.robot_control.geometry import _quat_conjugate_np, _quat_rotate_np, _quat_rotate_points_np
 from gr00t.rl.robot_control.utils import as_numpy as _as_np
+from gr00t.rl.envs.door.reset_sampling import MIN_DOOR_RESET_SIDE_DISTANCE_M
 
 
 def reset_controller(self, state=None, reset_env=True, close_gripper=True):
@@ -102,10 +103,10 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
     normal = self.door_normal[:2]
     # Fail early if reset/configuration put the robot on the wrong side.
     side_error = float(np.dot(base[:3] - door_root[:3], self.door_normal))
-    if side_error < 0.25:
+    if side_error < MIN_DOOR_RESET_SIDE_DISTANCE_M:
         raise RuntimeError(
-            f"robot is not on requested {self.robot_side} side: "
-            f"signed_normal_distance={side_error:.3f}m"
+            f"robot reset requires at least {MIN_DOOR_RESET_SIDE_DISTANCE_M:.3f}m "
+            f"on requested {self.robot_side} side: signed_normal_distance={side_error:.3f}m"
         )
     self.handle_pos = handle_state[:3]
     self.handle_collider_center_local, handle_radius, self.handle_collider_path = (

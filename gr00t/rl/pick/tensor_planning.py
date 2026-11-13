@@ -9,7 +9,7 @@ from gr00t.rl.pick.task_config import APPROACH_ARRIVAL
 from gr00t.rl.robot_control.motion_math import _quat_multiply
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.robot_control.stages import StagePlanningEvents
-from gr00t.rl.pick.approach_station import approach_station
+from gr00t.rl.pick.approach_collision import plan_pick_approach
 from gr00t.rl.pick.basket_geometry import BasketGeometryBatch
 from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
 from gr00t.rl.pick.gaze import plan_approach_gaze_batch
@@ -228,7 +228,7 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         configured = [
             (row, controller)
             for row, controller in enumerate(self.controllers)
-            if hasattr(controller, "approach_root_path")
+            if hasattr(controller, "approach_root_path") and not bool(fsm.stage[row] == int(fsm.Stage.FAILURE))
         ]
         if not configured:
             return
@@ -315,24 +315,21 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         seeds = torch.tensor(
             [c.episode["seed"] for _, c in configured], device=fsm.device, dtype=torch.long
         )
-        destination, diagnostics = approach_station(
-            initial_xy,
-            fsm.approach_target[rows, :2],
-            height,
-            seeds,
+        initial_yaw = roots.new_tensor([c.episode["base_yaw"] for _, c in configured])
+        start_pose = torch.cat((roots[:, :2], initial_yaw[:, None]), -1)
+        geometry = self._external_scene_geometry(state)
+        factory = getattr(self, "external_geometry", None)
+        if factory is not None:
+            geometry, _ = factory.with_target(state)
+        destination, routes, valid, diagnostics = plan_pick_approach(
+            fsm.env, state, geometry, fsm.command_compensation.ground_z, rows,
+            start_pose, initial_xy, fsm.approach_target[rows, :2], height, seeds,
             self.controllers[0].collision.base_outline_points,
         )
-        # Endpoint selection no longer supplies or constrains the later grasp direction.
-        self.carry_diagnostics.append(
-            (rows, "approach_station", torch.ones_like(seeds, dtype=torch.bool), diagnostics)
-        )
-        initial_yaw = roots.new_tensor([c.episode["base_yaw"] for _, c in configured])
-        fsm.base_path.install(
-            rows,
-            torch.cat((roots[:, :2], initial_yaw[:, None]), -1),
-            destination[:, None],
-            float(fsm.env.dt),
-        )
+        self.carry_diagnostics.append((rows, "approach_station", valid, diagnostics))
+        fsm.fail(rows[~valid], 23)
+        # Failed rows get a stationary reference and remain failed; never execute a fallback.
+        fsm.base_path.install(rows, start_pose, routes, float(fsm.env.dt))
         # One batch-wide allocation bound, not a per-environment planning decision.
         count = int(fsm.base_path.length[rows].max())
         planned = fsm.base_path.poses[rows, :count]
@@ -758,22 +755,28 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         support = profile["object_top_above_ground_m"] - profile["object_height_m"]
         fsm.support_z[rows] = support + fsm.command_compensation.ground_z[rows]
         seeds = torch.tensor([c.episode["seed"] for c in self.controllers], device=fsm.device)[rows]
-        destination, diagnostics = approach_station(
-            roots[:, :2],
-            state["object_state"][rows, :2],
-            support,
-            seeds,
-            self.controllers[0].collision.base_outline_points,
-            allow_retreat=True,
-        )
         w, x, y, z = roots[:, 3:7].unbind(-1)
         yaw = torch.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
-        fsm.base_path.install(
-            rows,
-            torch.cat((roots[:, :2], yaw[:, None]), -1),
-            destination[:, None],
-            float(fsm.env.dt),
+        start_pose = torch.cat((roots[:, :2], yaw[:, None]), -1)
+        geometry = self._external_scene_geometry(state)
+        factory = getattr(self, "external_geometry", None)
+        if factory is not None:
+            geometry, _ = factory.with_target(state)
+        destination, routes, route_valid, diagnostics = plan_pick_approach(
+            fsm.env, state, geometry, fsm.command_compensation.ground_z, rows,
+            start_pose, roots[:, :2], state["object_state"][rows, :2], support, seeds,
+            self.controllers[0].collision.base_outline_points,
         )
+        self.carry_diagnostics.append((rows.clone(), "retry_approach_route", route_valid, diagnostics))
+        fsm.fail(rows[~route_valid], 23)
+        # Remove failures before later entry handlers, which may transition stages.
+        roots, yaw, destination, routes = (value[route_valid] for value in (roots, yaw, destination, routes))
+        rows = rows[route_valid]
+        profile = {key: value[route_valid] for key, value in profile.items()}
+        diagnostics = {key: value[route_valid] for key, value in diagnostics.items()}
+        if not len(rows):
+            return
+        fsm.base_path.install(rows, start_pose[route_valid], routes, float(fsm.env.dt))
         fsm.hold_xy[rows], fsm.hold_yaw[rows] = destination[:, :2], destination[:, 2]
         fsm.approach_entry_pending[rows] = True
         fsm.begin_approach_arrival(state, rows)
@@ -850,7 +853,9 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
                     key: value[offset] if torch.is_tensor(diagnostics[key]) else value
                     for key, value in host.items()
                 }
-                if not accepted[offset]:
+                if not accepted[offset] and name in ("approach_station", "retry_approach_route"):
+                    report["failure"] = "approach_no_predicted_collision_free_pose_and_route_after_50_samples"
+                elif not accepted[offset]:
                     report["failure"] = (
                         "precomputed_arm_trajectory_unreachable"
                         if name.startswith("trajectory_reachability.") or name != "approach_gaze"

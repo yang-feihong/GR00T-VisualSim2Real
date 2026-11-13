@@ -437,7 +437,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         points, indices = robot_collider_cache(controllers[0])
         self.base_motion_points = torch.as_tensor(points, device=device)
         self.base_motion_body_indices = torch.as_tensor(indices, device=device)
-        if self.pull_door and self.terminal_stage != stage_enum.STOW_ARM_AND_CLOSE_GRIPPER:
+        if self.pull_door and self.terminal_stage not in (stage_enum.APPROACH_HANDLE, stage_enum.STOW_ARM_AND_CLOSE_GRIPPER):
             self.pull_station_config = PullStationConfig()
             self.pull_base_points = torch.tensor(
                 base_collider_points(controllers[0]), dtype=torch.float32, device=device
@@ -662,9 +662,9 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
     ) -> torch.Tensor:
         """Return absolute control-rate joint speed for acceptance checks."""
         if hasattr(self, "control_joint_velocity"):
-            return self.control_joint_velocity[rows, joint_ids].abs()
+            return self.control_joint_velocity[rows][:, joint_ids].abs()
         # Focused unit fixtures may bypass __init__; keep observation passive.
-        return torch.zeros_like(state["dof_pos"][rows, joint_ids])
+        return torch.zeros_like(state["dof_pos"][rows][:, joint_ids])
 
     def command_approach_handle(
         self, state: dict[str, torch.Tensor], buffers: TensorCommandBuffers
@@ -674,6 +674,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             return
         rows = torch.where(mask)[0]
         entering = rows[~self.approach_trajectory_initialized[rows]]
+        arm_command = self.initial_arm_joint_target[rows]
         if len(entering):
             root = state["root_states"][entering]
             start = torch.cat((root[:, :2], _yaw_from_wxyz(root[:, 3:7])[:, None]), -1)
@@ -691,7 +692,8 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         complete = torch.ones(len(rows), dtype=torch.bool, device=self.device)
         following = self.approach_trajectory.length[rows] > 0
         if torch.any(following):
-            pose, feedforward, finished = self.approach_trajectory.sample(rows[following])
+            pose, feedforward, finished = self.approach_trajectory.sample(
+                rows[following])
             reference_xy[following] = pose[:, :2]
             reference_yaw[following] = pose[:, 2]
             velocity[following] = feedforward
@@ -712,7 +714,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
 
         self.arm_joint_target(
             rows,
-            self.initial_arm_joint_target[rows],
+            arm_command,
             buffers,
             idle_position=self.default_ee_goal_local[rows],
             idle_orientation=self.initial_ee_orientation[rows],
@@ -758,7 +760,18 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             },
         )
         self.stage_steps[rows] += 1
-        return rows[physical & self.base_arrival_confirmed[rows] & self.base_stability_confirmed[rows]]
+        completed = rows[physical & self.base_arrival_confirmed[rows] & self.base_stability_confirmed[rows]]
+        if getattr(self, "terminal_stage", None) == self.Stage.APPROACH_HANDLE:
+            if not hasattr(self, "approach_completion_roots"):
+                self.approach_completion_roots = torch.zeros_like(state["root_states"])
+                self.approach_completion_joints = torch.zeros_like(state["dof_pos"])
+                self.approach_completion_door_bodies = torch.zeros_like(state["door_body_state_w"])
+            self.approach_completion_door_bodies[completed] = state["door_body_state_w"][completed]
+            self.approach_completion_roots[completed] = state["root_states"][completed]
+            self.approach_completion_joints[completed] = state["dof_pos"][completed]
+            self.transition(completed, self.Stage.SUCCESS)
+            return completed[:0]
+        return completed
 
     def command_pregrasp_and_open_gripper(
         self, state: dict[str, torch.Tensor], buffers: TensorCommandBuffers
@@ -3151,6 +3164,9 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         rows = torch.where(
             self.mask(self.Stage.PASS_THROUGH_DOORWAY) | self.mask(self.Stage.SUCCESS)
         )[0]
+        if getattr(self, "terminal_stage", self.Stage.PASS_THROUGH_DOORWAY) != self.Stage.PASS_THROUGH_DOORWAY:
+            # A prefix SUCCESS must hold, never start the doorway traversal.
+            rows = rows[self.stage[rows] != int(self.Stage.SUCCESS)]
         if not len(rows):
             return
         through = self.stage[rows] == int(self.Stage.PASS_THROUGH_DOORWAY)
@@ -3316,7 +3332,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.through_no_progress_steps[rows] = no_progress
         arm_ids = self.env.arm_joint_ids.to(device=self.device, dtype=torch.int64)
         arm_position = state["dof_pos"][rows[:, None], arm_ids[None, :]]
-        arm_velocity = self.control_joint_speed(state, rows[:, None], arm_ids[None, :])
+        arm_velocity = self.control_joint_speed(state, rows, arm_ids)
         middle_error = (arm_position - self.middle_arm_joint_target[rows]).abs().amax(dim=-1)
         arm_speed = arm_velocity.abs().amax(dim=-1)
         gripper_id = int(self.env.gripper_joint_ids[0].item())
@@ -3437,6 +3453,12 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
     def apply_timeouts(self) -> torch.Tensor:
         active = (self.stage != int(self.Stage.SUCCESS)) & (self.stage != int(self.Stage.FAILURE))
         limits = self.stage_limits[self.stage]
+        if hasattr(self, "approach_trajectory"):
+            # Let the checked reference finish, then allow five seconds to settle.
+            approach = self.stage == int(self.Stage.APPROACH_HANDLE)
+            limits = torch.where(approach,
+                                 torch.maximum(limits, self.approach_trajectory.length + 250),
+                                 limits)
         timed_out = active & (limits > 0) & (self.stage_steps > limits)
         timed_out_rows = torch.where(timed_out)[0]
         if len(timed_out_rows):

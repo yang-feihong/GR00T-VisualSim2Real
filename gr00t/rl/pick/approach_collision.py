@@ -1,0 +1,56 @@
+"""Pick scene adapters and station sampling over the shared robot route planner."""
+
+import torch
+
+from gr00t.rl.pick.approach_station import approach_station
+from gr00t.rl.robot_control.pose_collision import RobotPoseCollision, sample_pose_routes
+from gr00t.rl.robot_control.scene_collision import CompositeSceneCollision, MeshSceneCollision
+from gr00t.rl.robot_control.triangle_collision import TriangleCollision
+
+
+def scene_collision(geometry, ground_z):
+    # A base-mounted basket moves with the robot, rather than staying at its
+    # current world pose as an environmental obstacle. Gaze checks own self-clearance.
+    geometry = getattr(geometry, "nonrobot_geometry", geometry)
+    if hasattr(geometry, "components"):
+        return CompositeSceneCollision(
+            [scene_collision(part, ground_z) for part in geometry.components]
+        )
+    meshes = []
+    for mesh in geometry.geometries:
+        cached = getattr(mesh, "_pose_collision", None)
+        if cached is None:
+            if hasattr(mesh, "mesh"):
+                cached = TriangleCollision.__new__(TriangleCollision)
+                cached.mesh, cached.device = mesh.mesh, mesh.device
+            else:
+                triangles = mesh.points[mesh.faces.long().reshape(-1, 3)]
+                cached = TriangleCollision(triangles, mesh.device)
+            mesh._pose_collision = cached
+        meshes.append(cached)
+    return MeshSceneCollision(
+        meshes, geometry.scene_indices, geometry.origins, geometry.orientations, ground_z
+    )
+
+
+def plan_pick_approach(
+    env, state, geometry, ground_z, rows, start, initial_xy, target_xy, height, seeds, base_points
+):
+    checker = RobotPoseCollision.from_env(
+        env, state, scene_collision(geometry, ground_z), ground_z=ground_z
+    )
+
+    def sample(pending, attempt):
+        destination, diagnostics = approach_station(
+            initial_xy[pending],
+            target_xy[pending],
+            height[pending],
+            seeds[pending],
+            base_points,
+            attempt=attempt,
+        )
+        return destination, {
+            key: value for key, value in diagnostics.items() if torch.is_tensor(value)
+        }
+
+    return sample_pose_routes(checker, rows, start, sample, max_attempts=50)

@@ -196,9 +196,6 @@ class LeggedRobotIsaacLabCfg(DirectRLEnvCfg):
     compute_rewards: bool = True
     profile_env_step: bool = False
     check_terminations: bool = True
-    scene_usd_path: str = ""
-    scene_prim_path: str = "/World/ImportedScene"
-    scene_position: list = field(default_factory=list)
     enable_doorman_scene: bool = False
     doorman_randomize_robot_init: bool = True
     doorman_robot_side: str = "positive_x"
@@ -213,6 +210,7 @@ class LeggedRobotIsaacLabCfg(DirectRLEnvCfg):
     doorman_randomize_door_init_state: bool = False
     doorman_door: ArticulationCfg | None = None
     doorman_door_groups: list | None = None
+    doorman_initial_root_states: list | None = None
     rgb_camera_specs: list = field(default_factory=list)
     rgb_camera_draw_in_viewer: bool = False
     rgb_camera_backend: str = "auto"

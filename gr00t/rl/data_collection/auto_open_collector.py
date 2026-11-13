@@ -113,6 +113,9 @@ class AutoOpenStandardEpisodeCollector:
         self.events = {}
         self.timing = defaultdict(float)
         self._pending = None
+        self.last_root_state = None
+        self.last_root_state_frame_index = None
+        self.last_root_state_source = None
         self._previous_stage = None
         self._previous_arm_position = None
         self._middle_preset_interval = False
@@ -265,6 +268,13 @@ class AutoOpenStandardEpisodeCollector:
         pending = self._pending
         phase_start = time.perf_counter()
         post_state = result["state"]
+        command_terminal = pending['stage_name'] in ('SUCCESS','FAILURE')
+        self.last_root_state = (
+            pending['snapshot']['root'] if command_terminal
+            else _numpy(post_state['root_states'])[0]
+        ).copy()
+        self.last_root_state_frame_index = int(pending['frame_index']) + int(not command_terminal)
+        self.last_root_state_source = 'pre_physics_terminal' if command_terminal else 'post_physics'
         arm_target = _numpy(post_state["arm_position_target"])[0].astype(np.float32)
         arm_raw_target = _numpy(post_state["arm_raw_position_target"])[0].astype(
             np.float32
@@ -362,6 +372,16 @@ class AutoOpenStandardEpisodeCollector:
         self.timing["contact_finalize_s"] += time.perf_counter() - phase_start
         self._pending = None
 
+    def recorded_root_state(self, initial_full_root):
+        """Return the last observed control boundary, including zero-step rows."""
+        if self.last_root_state is not None:
+            return (self.last_root_state, self.last_root_state_frame_index,
+                    self.last_root_state_source)
+        initial_full_root = np.asarray(initial_full_root)
+        if initial_full_root.shape != (13,):
+            raise ValueError('Initial diagnostic root must include pose and velocities (13 values)')
+        return initial_full_root.copy(),0,'initial_before_control'
+
     def _append_debug_post_state_audit(self, state, state_frame_index):
         """Record the exact t[k+1] state used by FSM acceptance after action k."""
         for key in (
@@ -444,8 +464,8 @@ class AutoOpenStandardEpisodeCollector:
         return AutoOpenEpisodeData(
             episode_index=self.episode_index,
             seed=self.seed,
-            observation_state=np.asarray(self.states, dtype=np.float32),
-            action=np.asarray(self.actions, dtype=np.float32),
+            observation_state=np.asarray(self.states, dtype=np.float32).reshape(-1, 58),
+            action=np.asarray(self.actions, dtype=np.float32).reshape(-1, 25),
             images={name: tuple(frames) for name, frames in self.images.items()},
             raw_audit={name: np.asarray(values) for name, values in self.audit.items()},
             staged_videos={

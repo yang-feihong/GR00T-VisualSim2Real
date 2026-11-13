@@ -4,7 +4,9 @@ import numpy as np
 import torch
 
 from gr00t.rl.robot_control.kinematics import _axis_rotation
-from gr00t.rl.envs.door.reset_sampling import sample_door_resets
+from gr00t.rl.envs.door.reset_sampling import sample_door_resets, NoCollisionFreeDoorReset
+from gr00t.rl.robot_control.grid_segment_query import GridSegmentQuery
+from gr00t.rl.robot_control.pose_collision import pose_collision_margin, ROUTE_SAMPLING_RESOLUTION_M
 
 
 def scene_pose_transform(center, door_yaw):
@@ -57,6 +59,13 @@ def sample_room_reset(seeds, joints, geometry, obstacles, widths, side, offset_x
     half disk and visibility checks belong to Doorman. Room rejection permits
     additional rounds of the same proposal stream without weakening any check.
     """
+    queries = getattr(grid, '_segment_queries', None)
+    if queries is None:
+        queries = grid._segment_queries = {}
+    key = str(joints.device)
+    if key not in queries:
+        queries[key] = GridSegmentQuery(grid.occupied, grid.lower, grid.resolution, joints.device)
+    segment_query = queries[key]
     local_center, local_axes = geometry.local_boxes(joints)
     signs = joints.new_tensor([[x, y, z] for x in (-1, 1)
                                for y in (-1, 1) for z in (-1, 1)])
@@ -70,11 +79,9 @@ def sample_room_reset(seeds, joints, geometry, obstacles, widths, side, offset_x
         rotation = _axis_rotation(yaw, 2, roots.dtype)
         world = torch.einsum('rij,rbkj->rbki', rotation, corners[owners])
         world += roots[:, None, None]
-        clear = room.clear(world, margin=0.).all(-1)
-        connected = torch.tensor([
-            door_line_free(grid, point, center[:2])
-            for point in roots[:, :2].detach().cpu().numpy()
-        ], device=roots.device, dtype=torch.bool)
+        clear = room.clear(world, margin=pose_collision_margin(
+            world, sampling_margin=ROUTE_SAMPLING_RESOLUTION_M/2)).all(-1)
+        connected = segment_query.clear(roots[:, :2], center[:2])
         accepted = clear & connected
         rejection_counts['tested_after_original_checks'] += len(roots)
         rejection_counts['room_collision_free'] += int(clear.sum().item())
@@ -87,11 +94,37 @@ def sample_room_reset(seeds, joints, geometry, obstacles, widths, side, offset_x
             seeds, joints, geometry, obstacles, widths, side, offset_xy, height,
             pose_transform=scene_pose_transform(center, door_yaw),
             extra_acceptance=accept,
-            max_candidates=8192,
+            max_candidates=65536,
         )
     except RuntimeError as error:
         if 'No collision-free door reset after' not in str(error):
             raise
         # Diagnostics only: retain the original proposal order, predicates,
         # predicates and error. No fallback or alternative proposal.
-        raise RuntimeError(f'{error}; reset_seeds={seeds.detach().cpu().tolist()}; room_filter_counts={rejection_counts}') from error
+        message = f'{error}; reset_seeds={seeds.detach().cpu().tolist()}; room_filter_counts={rejection_counts}'
+        if isinstance(error, NoCollisionFreeDoorReset):
+            error.args = (message,)
+            raise
+        raise RuntimeError(message) from error
+
+
+def sample_grouped_room_resets(seeds, joints, geometry, obstacles, widths, sides,
+                               offset_xy, height, records, grids, rooms):
+    """Batch the existing sampler across identical room/door coordinate frames."""
+    groups = {}
+    for row, record in enumerate(records):
+        key = (id(rooms[row]), id(grids[row]), tuple(record['center']),
+               record['yaw_rad'], sides[row])
+        groups.setdefault(key, []).append(row)
+    result = torch.empty((len(seeds), 4), device=seeds.device)
+    for owners in groups.values():
+        rows = torch.tensor(owners, device=seeds.device, dtype=torch.long)
+        first = owners[0]
+        record = records[first]
+        result[rows] = sample_room_reset(
+            seeds[rows], joints[rows], geometry, tuple(value[rows] for value in obstacles),
+            widths[rows], sides[first], offset_xy, height,
+            center=record['center'], door_yaw=record['yaw_rad'],
+            grid=grids[first], room=rooms[first],
+        )
+    return result

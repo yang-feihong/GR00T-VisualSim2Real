@@ -1,18 +1,14 @@
 """Group only static-scene selection; episode randomization keeps its own seed."""
 
-import numpy as np
-
-from gr00t.rl.simulator.isaacsim.scene_selection import EPISODES_PER_SCENE
+from gr00t.rl.simulator.isaacsim.vlnverse_selection import select_scene_key
 
 
 def select_pick_scene(records, seed):
     records = sorted(records, key=lambda record: record.scene_id)
     if not records:
         raise ValueError("Cannot select a pick scene from an empty catalog")
-    scene_seed = int(seed) // EPISODES_PER_SCENE
-    cycle, index = divmod(scene_seed, len(records))
-    random = np.random.default_rng(np.random.SeedSequence([cycle, 0x5049434B]))
-    return records[int(random.permutation(len(records))[index])]
+    selected = select_scene_key([record.scene_id for record in records], seed)
+    return next(record for record in records if record.scene_id == selected)
 
 
 class PreparationSceneCache:

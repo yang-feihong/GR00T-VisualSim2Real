@@ -54,9 +54,6 @@ class PickEnvironment(ManipLocoIsaacLab):
         )
         place_environment_origins(self.scene, origins)
 
-    def _setup_imported_scene(self):
-        pass
-
     def _update_rgb_camera_world_poses(self, rig, env_id=0):
         from gr00t.rl.pick.cameras import DIAGNOSTIC_VIEWS, diagnostic_pose
 
@@ -75,7 +72,6 @@ class PickEnvironment(ManipLocoIsaacLab):
         self._set_rgb_camera_world_poses_from_arrays(rig, positions, orientations)
 
     def __init__(self, cfg, episode):
-        self._static_room_replication = None
         self.pick_episode = episode
         if not isinstance(episode, list) or not episode:
             raise ValueError("Pick scenes require a nonempty list of environment descriptors")
@@ -93,7 +89,6 @@ class PickEnvironment(ManipLocoIsaacLab):
 
     def _setup_scene(self):
         super()._setup_scene()
-        stage = sim_utils.get_current_stage()
         from gr00t.rl.simulator.isaacsim.scene_assembly import SceneAssembly
 
         episode = self.pick_episode
@@ -105,16 +100,15 @@ class PickEnvironment(ManipLocoIsaacLab):
              for row, item in enumerate(episode)],
             provider=providers.pop(),
         )
-        self.scene_assembly.spawn(sim_utils)
-        from gr00t.rl.simulator.isaacsim.scene_replication import register_static_room_replication
-
-        self._static_room_replication = register_static_room_replication(
-            stage,
-            [
-                (f"/World/envs/env_{row}/VlnverseScene", item["scene_usd_path"])
-                for row, item in enumerate(episode)
-            ],
+        self.scene_assembly.initialize(
+            sim_utils, self.scene, self.cfg.terrain.prim_path,
+            install_task_assets=self._install_task_assets,
+            explicit_renderables=bool(self._rgb_camera_rigs),
         )
+
+    def _install_task_assets(self):
+        stage = sim_utils.get_current_stage()
+        episode = self.pick_episode
         self.pick_object = _spawn_object(episode, "PickObject")
         self.scene.rigid_objects["pick_object"] = self.pick_object
         self.pick_distractors = []
@@ -153,7 +147,6 @@ class PickEnvironment(ManipLocoIsaacLab):
                 UsdShade.MaterialBindingAPI.Apply(body).Bind(
                     material, UsdShade.Tokens.strongerThanDescendants, "physics"
                 )
-        self.scene.filter_collisions(global_prim_paths=[self.cfg.terrain.prim_path])
         self.pick_contact_sensors = []
         for name in ("link06", "gripperMover"):
             sensor = ContactSensor(
@@ -210,18 +203,10 @@ class PickEnvironment(ManipLocoIsaacLab):
                 if appearance is not None:
                     apply_appearance(stage, f"/World/envs/env_{row}/Robot", appearance)
 
-        # Resolve geometry membership after target/distractor meshes exist.
-        # Physics-only collection keeps the original ancestor-based links.
-        self.scene_assembly.finalize_rendering(
-            stage, self.cfg.terrain.prim_path,
-            explicit_renderables=bool(self._rgb_camera_rigs),
-        )
-
     def close(self):
-        replication = getattr(self, "_static_room_replication", None)
-        if replication is not None:
-            replication.close()
-            self._static_room_replication = None
+        assembly = getattr(self, "scene_assembly", None)
+        if assembly is not None:
+            assembly.close()
         super().close()
 
     def _reset_idx(self, env_ids):

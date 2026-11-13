@@ -6,7 +6,7 @@ from gr00t.rl.robot_control.tensor_random import episode_uniform
 
 
 def approach_station(
-    initial_xy, object_xy, support_height, seeds, base_points, *, allow_retreat=False
+    initial_xy, object_xy, support_height, seeds, base_points, *, attempt=0
 ):
     """Measure the front gap along the approach line using the deployed body outline."""
     delta = object_xy - initial_xy
@@ -17,7 +17,7 @@ def approach_station(
     blend = ((support_height - 0.20) / 0.20).clamp(0, 1)
     minimum = 0.20 + 0.20 * blend
     maximum = 0.30 + 0.20 * blend
-    random = episode_uniform(seeds, 0x41505053, 1, lanes=2)[:, 0]
+    random = episode_uniform(seeds, 0x41505053 + attempt*104729, 1, lanes=2)[:, 0]
     gap = minimum + random[:, 0] * (maximum - minimum)
     yaw_offset = (random[:, 1] * 2 - 1) * (torch.pi / 12)
     yaw = heading + yaw_offset

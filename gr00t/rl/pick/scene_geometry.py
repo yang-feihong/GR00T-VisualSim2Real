@@ -176,7 +176,10 @@ def read_scene_triangles(usd_path: Path, cache_root: Path, *, return_labels=Fals
     from gr00t.rl.simulator.isaacsim.scene_assets import resolve_scene_asset
 
     usd_path = resolve_scene_asset(usd_path, provider=scene_provider)
-    identity = f"{usd_path}:{usd_path.stat().st_mtime_ns}:collision-v4-labels"
+    if os.environ.get('AUTO_OPEN_DERIVED_CACHE_ROOT'):
+        from gr00t.rl.apps.runtime_cache import derived_cache_directory
+        cache_root = derived_cache_directory('scene_geometry')
+    identity = f"{usd_path}:{usd_path.stat().st_mtime_ns}:collision-v5-enabled-indexed-labels"
     if return_support_ids:
         identity += ":support-instances-v1"
     cache = cache_root / (hashlib.sha256(identity.encode()).hexdigest()[:20] + ".npz")
@@ -211,38 +214,19 @@ def support_instance_path(prim):
 
 
 def _flatten_scene_triangles(usd_path, *, return_support_ids=False):
-    from pxr import Usd, UsdGeom, UsdPhysics
+    from pxr import Usd, UsdGeom
+    from gr00t.rl.simulator.isaacsim.collision_mesh import enabled_collision_meshes, indexed_world_mesh
 
     stage = Usd.Stage.Open(str(usd_path))
     transforms = UsdGeom.XformCache()
     vertices, triangles, labels, support_ids = [], [], [], []
     instances = {}
     offset = 0
-    for prim in Usd.PrimRange(stage.GetPseudoRoot(), Usd.TraverseInstanceProxies()):
-        if not prim.IsA(UsdGeom.Mesh):
-            continue
-        collider = prim
-        while collider and not collider.HasAPI(UsdPhysics.CollisionAPI):
-            collider = collider.GetParent()
-        if not collider:
-            continue
-        mesh = UsdGeom.Mesh(prim)
-        points = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64)
-        if not len(points):
-            continue
-        matrix = np.asarray(transforms.GetLocalToWorldTransform(prim))
-        points = points @ matrix[:3, :3] + matrix[3, :3]
-        counts = np.asarray(mesh.GetFaceVertexCountsAttr().Get(), dtype=np.int64)
-        indices = np.asarray(mesh.GetFaceVertexIndicesAttr().Get(), dtype=np.int32)
-        starts = np.cumsum(counts) - counts
-        faces = []
-        for size in np.unique(counts):
-            selected = starts[counts == size]
-            for corner in range(1, int(size) - 1):
-                faces.append(indices[selected[:, None] + np.array([0, corner, corner + 1])])
-        if faces:
+    for prim in enabled_collision_meshes(stage):
+        points, faces = indexed_world_mesh(prim, transforms)
+        if len(faces):
             vertices.append(points.astype(np.float32))
-            part_faces = np.concatenate(faces) + offset
+            part_faces = faces + offset
             triangles.append(part_faces)
             labels.append(np.full(len(part_faces), surface_type(prim.GetPath()), dtype=np.int8))
             instance = support_instance_path(prim)
@@ -284,6 +268,7 @@ def static_scene_geometry(
     if ground_plane_z_m is not None:
         points = torch.as_tensor(points, device=device, dtype=torch.float32)
         faces = torch.as_tensor(faces, device=device, dtype=torch.int32).reshape(-1, 3)
+        native_face_count = len(faces)
         bounds = torch.stack((points[:, :2].amin(0) - 1.0, points[:, :2].amax(0) + 1.0))
         # The simulator always installs /World/ground at z=0, even when a
         # room's original floor is lower. Keep every original collider intact.
@@ -311,6 +296,10 @@ def static_scene_geometry(
         geometry = PacketGeometry(points, faces, device, packet_size=64, labels=labels)
     else:
         raise ValueError(f"Unknown static scene geometry backend: {backend}")
+    if ground_plane_z_m is not None:
+        native = torch.arange(len(geometry.faces) // 3, device=device) < native_face_count
+        order = getattr(geometry, "face_order", None)
+        geometry.native_face_mask = native if order is None else native[order]
     if support_ids is not None:
         order = getattr(geometry, "face_order", None)
         geometry.support_ids = support_ids if order is None else support_ids[order]

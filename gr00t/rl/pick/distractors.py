@@ -6,7 +6,7 @@ import torch
 
 from gr00t.rl.pick.scene_geometry import SURFACE_NAMES
 from gr00t.rl.pick.support_features import flat_support_probe_mask, flat_support_probe_origins
-from gr00t.rl.pick.support_surfaces import support_rays, upward_support
+from gr00t.rl.pick.support_surfaces import native_support_rays as support_rays, upward_support
 
 
 def object_category(asset):
@@ -123,6 +123,9 @@ def sample_nearby_objects_batch(
     )
     valid &= upward_support(normals) & (surface[..., 2] >= -0.02)
     valid &= surface[..., 2] <= 1.05
+    occupancy = getattr(geometry, "pick_sampling_occupancy", None)
+    if occupancy is not None:
+        valid &= occupancy.contains(support_probes[..., :2]).all(-1)
     positions = surface.clone()
     positions[..., 2] += sizes[..., 2] / 2 + 0.003
     bounding_radius = sizes.norm(dim=-1) / 2

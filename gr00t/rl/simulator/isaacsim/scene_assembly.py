@@ -1,5 +1,10 @@
 """Imported-scene lifecycle, composed independently of robot task controllers."""
 
+import os
+import resource
+import time
+from pathlib import Path
+
 from .scene_assets import SCENE_PROVIDERS, resolve_scene_asset
 from .scene_physics import disable_embedded_physics_scenes
 
@@ -20,23 +25,139 @@ class SceneAssembly:
             raise ValueError("Scene assembly requires nonempty, unique scene roots")
         self.spawned = False
         self.disabled_physics_scenes = 0
+        self._static_room_replication = None
+        self._resolved_assets = ()
+        self.initialization_trace = []
 
-    def spawn(self, sim_utils):
+    def initialize(self, sim_utils, scene, terrain_prim_path, *,
+                   replaced_prims=None, install_task_assets=None,
+                   explicit_renderables=False):
+        """The task-independent room lifecycle used by all manipulation tasks.
+
+        Replacement paths are relative to each room root. They are also the
+        physics reuse key, so tasks cannot forget to distinguish room variants.
+        The optional callback installs task objects before collision filtering
+        and final light membership are resolved.
+        """
+        if self.spawned:
+            raise RuntimeError("Scene assembly was already spawned")
+        replacements = (((),) * len(self.roots) if replaced_prims is None else
+                        tuple(tuple(paths) for paths in replaced_prims))
+        if len(replacements) != len(self.roots):
+            raise ValueError("Room replacements must match environment count")
+        for paths in replacements:
+            if any(not path.startswith("/") or ".." in path.split("/") for path in paths):
+                raise ValueError("Replacement paths must be relative to the room root")
+        started = time.perf_counter()
+        def record(phase):
+            resident_pages = int(Path("/proc/self/statm").read_text().split()[1])
+            self.initialization_trace.append({
+                "phase": phase,
+                "elapsed_s": time.perf_counter() - started,
+                "rss_bytes": resident_pages * os.sysconf("SC_PAGE_SIZE"),
+                "peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024,
+            })
+        record("begin")
+        try:
+            self._spawn(sim_utils)
+            record("scene_assets")
+            stage = sim_utils.get_current_stage()
+            for (root, _), paths in zip(self.roots, replacements, strict=True):
+                for relative in paths:
+                    prim = stage.GetPrimAtPath(root + relative)
+                    if not prim:
+                        raise RuntimeError("Missing replaced scene asset: " + root + relative)
+                    prim.SetActive(False)
+            record("source_replacements")
+            if install_task_assets is not None:
+                install_task_assets()
+            record("task_assets")
+            scene.filter_collisions(global_prim_paths=[terrain_prim_path])
+            record("collision_filter")
+            self._enable_static_replication(stage, variants=replacements)
+            record("physics_reuse")
+            self._finalize_rendering(stage, terrain_prim_path,
+                                    explicit_renderables=explicit_renderables)
+            record("scene_rendering")
+            groups = [] if self._static_room_replication is None else self._static_room_replication.groups
+            copies = sum(len(targets) for _, targets in groups)
+            self.initialization_summary = {
+                "provider": self.provider,
+                "rooms": len(self.roots),
+                "unique_room_assets": len(set(self._resolved_assets)),
+                "source_replacements": sum(map(len, replacements)),
+                "physics_sources": getattr(self._static_room_replication, "parsed_source_units", len(self.roots) - copies),
+                "physics_partition_units": getattr(self._static_room_replication, "total_units", len(self.roots)),
+                "physics_unit_type": "static_subtree",
+                "physics_copies": copies,
+                "reused_source_groups": len(groups),
+            }
+        except BaseException:
+            self.close()
+            raise
+
+    def _spawn(self, sim_utils):
         if self.spawned:
             raise RuntimeError("Scene assembly was already spawned")
         paths = [str(resolve_scene_asset(asset, provider=self.provider)) for _, asset in self.roots]
-        # Keep the SDK's batched spawner and its scene/seed order.
-        parents = [root.rsplit("/", 1)[0] for root, _ in self.roots]
-        names = {root.rsplit("/", 1)[1] for root, _ in self.roots}
-        if len(names) != 1 or parents != [f"/World/envs/env_{i}" for i in range(len(parents))]:
-            raise ValueError("Scene roots must share a name in consecutive environment rows")
-        config = sim_utils.MultiUsdFileCfg(usd_path=paths, random_choice=False)
-        config.func(f"/World/envs/env_.*/{next(iter(names))}", config)
+        # Spawn each distinct asset at its first real environment path. The SDK
+        # MultiUsdFileCfg builds one temporary room per row, then deletes that
+        # entire template subtree; Fabric processes that deletion synchronously.
+        # Copy only authored reference specs, as the SDK does, without templates.
+        from pxr import Sdf
+
         stage = sim_utils.get_current_stage()
+        sources, copies = {}, []
+        for (root, _), asset in zip(self.roots, paths):
+            if asset not in sources:
+                config = sim_utils.UsdFileCfg(usd_path=asset)
+                config.func(root, config)
+                sources[asset] = root
+            else:
+                copies.append((sources[asset], root))
+        layer = stage.GetRootLayer()
+        with Sdf.ChangeBlock():
+            for source, target in copies:
+                Sdf.CreatePrimInLayer(layer, Sdf.Path(target).GetParentPath())
+                if not Sdf.CopySpec(layer, source, layer, target):
+                    raise RuntimeError("Could not copy scene asset reference: " + target)
         self.disabled_physics_scenes = disable_embedded_physics_scenes(stage, self.roots)
+        self._resolved_assets = tuple(paths)
         self.spawned = True
 
-    def finalize_rendering(self, stage, terrain_prim_path, *, explicit_renderables=False):
+    def _enable_static_replication(self, stage, *, variants=None):
+        """Share unchanged VLNVerse subtrees, retaining every local variant.
+
+        Variant keys identify replacements and scene overlays. Changed subtrees
+        stay separate; task mechanisms outside room roots are never replicated.
+        """
+        if not self.spawned:
+            raise RuntimeError("Spawn scenes before registering static replication")
+        if self.provider != "vlnverse":
+            return None
+        if self._static_room_replication is not None:
+            raise RuntimeError("Static room replication was already registered")
+        from .scene_replication import register_static_room_replication
+
+        variants = (None,) * len(self.roots) if variants is None else tuple(variants)
+        if len(variants) != len(self.roots):
+            raise ValueError("Room physics variants must match environment count")
+        roots = [(root, (asset, variant)) for (root, _), asset, variant in
+                 zip(self.roots, self._resolved_assets, variants, strict=True)]
+        self._static_room_replication = register_static_room_replication(stage, roots)
+        groups = [] if self._static_room_replication is None else self._static_room_replication.groups
+        copies = sum(len(targets) for _, targets in groups)
+        sources = getattr(self._static_room_replication, "parsed_source_units", len(roots) - copies)
+        print(f"[scene][physics-reuse] source_subtrees={sources} "
+              f"replicated_subtrees={copies} rooms={len(roots)}", flush=True)
+        return self._static_room_replication
+
+    def close(self):
+        if self._static_room_replication is not None:
+            self._static_room_replication.close()
+            self._static_room_replication = None
+
+    def _finalize_rendering(self, stage, terrain_prim_path, *, explicit_renderables=False):
         if not self.spawned:
             raise RuntimeError("Spawn scenes before finalizing their rendering")
         if self.provider == "vlnverse":

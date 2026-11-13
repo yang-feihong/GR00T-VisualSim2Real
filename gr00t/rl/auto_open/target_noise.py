@@ -143,6 +143,8 @@ class EpisodeTargetNoise:
 
     def metadata(self):
         def serializable(value):
+            if value is None or isinstance(value, (str, bool)):
+                return value
             if isinstance(value, np.ndarray):
                 return value.astype(float).tolist()
             return float(value)

@@ -7,14 +7,19 @@ from gr00t.rl.vlnverse_doors.catalog import SCHEMA
 
 
 def grouped_doorway_records(candidates, seeds):
-    """Reuse a room for 20 episode seeds; all other streams keep episode seeds."""
+    """Choose the grouped scene first, then its target door per episode seed."""
     from legged_gym.utils.episode_rng import stream_seed
-    from gr00t.rl.simulator.isaacsim.scene_selection import scene_selection_metadata
+    from gr00t.rl.simulator.isaacsim.vlnverse_selection import scene_selection_metadata, select_scene_key
 
+    by_scene = {}
+    for record in sorted(candidates, key=lambda item: (item['scene_id'], item['id'])):
+        by_scene.setdefault(record['scene_id'], []).append(record)
     records = []
     for seed in seeds:
         selection = scene_selection_metadata(seed)
-        record = copy.deepcopy(candidates[stream_seed(selection['scene_seed'], 'vlnverse_doorway') % len(candidates)])
+        scene_id = select_scene_key(by_scene, seed)
+        members = by_scene[scene_id]
+        record = copy.deepcopy(members[stream_seed(seed, 'vlnverse_doorway') % len(members)])
         record['scene_selection'] = selection
         records.append(record)
     return records
@@ -33,8 +38,13 @@ def catalog_candidates(data,motion,doorway_id=None,scene_id=None):
     are not task candidates. A global fallback plane is not an interior floor.
     Historical replay uses its recorded assets rather than this task selector.
     """
+    preferred = None
+    if data.get('selection_contract') == 'user_final_1187_v1' and doorway_id is None:
+        from .final_selection import preferred_approach_ids
+        preferred = preferred_approach_ids(data)
     return [record for record in data['doorways']
-            if record.get('task_environment',{}).get('classification')=='interior'
+            if (preferred is None or record['asset_id'] in preferred)
+            and record.get('task_environment',{}).get('classification')=='interior'
             and (doorway_id is None or record['id']==doorway_id)
             and (scene_id is None or record['scene_id']==scene_id)
             and (doorway_id is not None or scene_id is not None
@@ -57,6 +67,7 @@ def resolve_records(records):
     import os
     repository=Path(__file__).resolve().parents[3]
     source_root=Path(os.environ.get('VLNVERSE_SCENES_ROOT','/datasets/vlnverse_scenes'))
+    source_hashes = {}
     for record in records:
         if not record.get('native_candidate_result'):
             raise ValueError('VLNVerse runtime requires an adapted native candidate: '+record.get('id','<unknown>'))
@@ -69,8 +80,11 @@ def resolve_records(records):
             raise FileNotFoundError(f'VLNVerse source scene missing: {source}; set VLNVERSE_SCENES_ROOT')
         import hashlib
         expected=record.get('source_root_sha256')
-        if expected and hashlib.sha256(source.read_bytes()).hexdigest()!=expected:
-            raise ValueError('Source USD changed; remeasure doorway catalog: '+str(source))
+        if expected:
+            if source not in source_hashes:
+                source_hashes[source] = hashlib.sha256(source.read_bytes()).hexdigest()
+            if source_hashes[source] != expected:
+                raise ValueError('Source USD changed; remeasure doorway catalog: '+str(source))
         record['source_usd']=str(source)
         grid=Path(record['collision_grid'])
         if not grid.is_absolute():
@@ -107,7 +121,11 @@ def configure_scene(cfg,args):
     if recorded is None and snapshots is None:
         from gr00t.rl.vlnverse_doors.dimensions import enrich_records
         enrich_records(records)
-    groups=[]
+        if bool(cfg.doorman_randomize_robot_init):
+            from .initialization import prepare_initialized_records
+            records = prepare_initialized_records(records, candidates, seeds, cfg, motion)
+    groups_by_side={}
+    initial_root_states=[]
     for row,(seed,r) in enumerate(zip(seeds,records)):
         yaw=r['yaw_rad']; q=(math.cos(yaw/2),0.,0.,math.sin(yaw/2))
         door=build_training_doorman_door_cfg(1,r['hinge_side'],physics_only=bool(args.disable_rgb_cameras),door_open_io=r['door_open_io'])
@@ -130,9 +148,21 @@ def configure_scene(cfg,args):
             asset.source_asset_snapshot=copy.deepcopy(snapshots[row])
         door.spawn.assets_cfg=[asset]
         door.init_state.pos=tuple(r['center']); door.init_state.rot=q
-        door.prim_path=f"/World/envs/env_{row}/door_{r['hinge_side']}"
-        groups.append((door,[row]))
-    cfg.doorman_door_groups=groups
+        side=r['hinge_side']
+        if side not in groups_by_side:
+            groups_by_side[side]=(door,[])
+        else:
+            groups_by_side[side][0].spawn.assets_cfg.append(asset)
+        groups_by_side[side][1].append(row)
+        initial_root_states.append(tuple(door.init_state.pos)+tuple(door.init_state.rot)+
+                                   tuple(door.init_state.lin_vel)+tuple(door.init_state.ang_vel))
+    # Match the existing Doorman batching contract: exclude inherited inactive
+    # opposite-side doors from SDK template discovery and PhysX view creation.
+    for side, (door, env_ids) in groups_by_side.items():
+        env_pattern="|".join(map(str,env_ids))
+        door.prim_path=f"/World/envs/env_({env_pattern})/door_{side}"
+    cfg.doorman_door_groups=list(groups_by_side.values())
+    cfg.doorman_initial_root_states=initial_root_states
     cfg.vlnverse_doorways=records
     cfg.vlnverse_episode_seeds=seeds
     cfg.vlnverse_approach_yaw_bound_rad=float(getattr(getattr(args,'target_noise_config',None),'approach_yaw_rad',math.radians(10)))

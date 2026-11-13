@@ -206,18 +206,13 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--max_steps", type=int, default=3000)
     parser.add_argument(
-        "--pitch_probe_output",
-        type=str,
-        default=None,
-        help="Debug-only JSON output; stop after MOVE_TO_PREGRASP pitch selection.",
-    )
-    parser.add_argument(
         "--terminal_stage",
         choices=(
             "SUCCESS",
             "MOVE_TO_GRASP",
             "GRASP_OBJECT",
             "PASS_THROUGH_DOORWAY",
+            "APPROACH_HANDLE",
             "STOW_ARM_AND_CLOSE_GRIPPER",
             "MOVE_TO_GAP_STATION",
             "INSERT_INTO_DOOR_GAP",

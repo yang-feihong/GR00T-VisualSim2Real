@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 from dataclasses import dataclass
 
@@ -12,7 +11,7 @@ from PIL import Image
 
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.grasp_rules import asset_rule_support, mode_rules, placement_profile
-from gr00t.rl.pick.scene_geometry import SURFACE_NAMES, read_support_regions
+from gr00t.rl.pick.scene_geometry import SURFACE_NAMES
 from gr00t.rl.pick.support_features import (
     MIN_FLAT_SUPPORT_WIDTH_M,
     asset_support_features,
@@ -20,8 +19,8 @@ from gr00t.rl.pick.support_features import (
     flat_support_probe_origins,
     supported_contact_margin,
 )
-from gr00t.rl.pick.support_surfaces import support_rays, upward_support
-from gr00t.rl.simulator.isaacsim.vlnverse_scene import _clearance_mask
+from gr00t.rl.pick.support_surfaces import native_support_rays, support_geometry, support_rays, upward_support
+from gr00t.rl.simulator.isaacsim.vlnverse_scene import _clearance_mask, read_occupancy_metadata
 
 
 @dataclass(frozen=True)
@@ -45,11 +44,18 @@ class NoSafeRobotSpawn(ValueError):
 
 class Occupancy:
     def __init__(self, record, device, config):
-        metadata = json.loads(record.occupancy_metadata_path.read_text())
+        metadata = read_occupancy_metadata(record.occupancy_metadata_path)
         self.scale = float(metadata["scale"])
         self.upper_x = float(metadata["upper"][0])
         self.lower_y = float(metadata["lower"][1])
         free = np.asarray(Image.open(record.occupancy_path).convert("L")) == 255
+        self.shape = free.shape
+        row, col = np.where(free)
+        self.floor_positions = torch.as_tensor(
+            np.stack((self.upper_x - (col + 0.5) * self.scale,
+                      self.lower_y + (row + 0.5) * self.scale), -1),
+            device=device, dtype=torch.float32,
+        )
         self.spawn = torch.as_tensor(
             _clearance_mask(free, math.ceil(config.spawn_clearance_m / self.scale)), device=device
         )
@@ -67,11 +73,18 @@ class Occupancy:
             (self.upper_x - (col + 0.5) * self.scale, self.lower_y + (row + 0.5) * self.scale), -1
         )
 
+    def contains(self, xy):
+        """Map bounds only: furniture need not occupy navigable white pixels."""
+        col = torch.floor((self.upper_x - xy[..., 0]) / self.scale).long()
+        row = torch.floor((xy[..., 1] - self.lower_y) / self.scale).long()
+        return (torch.isfinite(xy).all(-1) & (row >= 0) & (col >= 0)
+                & (row < self.shape[0]) & (col < self.shape[1]))
+
     def free(self, xy, *, station=False):
         mask = self.station if station else self.spawn
         col = torch.floor((self.upper_x - xy[..., 0]) / self.scale).long()
         row = torch.floor((xy[..., 1] - self.lower_y) / self.scale).long()
-        valid = (row >= 0) & (col >= 0) & (row < mask.shape[0]) & (col < mask.shape[1])
+        valid = self.contains(xy)
         return valid & mask[row.clamp(0, mask.shape[0] - 1), col.clamp(0, mask.shape[1] - 1)]
 
 
@@ -80,11 +93,99 @@ def _proposal_inputs(record, geometry, config):
         geometry.pick_proposal_inputs = {}
     key = (str(record.usd_path), config)
     if key not in geometry.pick_proposal_inputs:
+        occupancy = Occupancy(record, geometry.device, config)
+        edges = _furniture_edges(geometry, config)
         geometry.pick_proposal_inputs[key] = (
-            Occupancy(record, geometry.device, config),
-            torch.as_tensor(read_support_regions(record.usd_path), device=geometry.device),
+            occupancy, _prefer_approachable_edges(occupancy, geometry, edges, config),
         )
-    return geometry.pick_proposal_inputs[key]
+    occupancy, edges = geometry.pick_proposal_inputs[key]
+    geometry.pick_sampling_occupancy = occupancy
+    return occupancy, edges
+
+
+def _prefer_approachable_edges(occupancy, geometry, boundary, config):
+    """Bias proposals using cached scene checks, retaining every support edge."""
+    edges, inward, cdf = boundary
+    if not len(edges):
+        return boundary
+    center = edges.mean(1)
+    inset = config.support_min_width_m / 2 * inward.abs().sum(-1) + 0.003
+    center[:, :2] += inward * inset[:, None]
+    offsets = torch.linspace(-math.pi / 3, math.pi / 3, 7, device=geometry.device)
+    angle = torch.atan2(inward[:, 1], inward[:, 0])[:, None] + offsets[None]
+    angle = angle[:, :, None].expand(-1, -1, 5).reshape(len(edges), -1)
+    forward = torch.stack((angle.cos(), angle.sin()), -1)
+    distance = torch.linspace(1.5, 3.2, 5, device=geometry.device).repeat(7)
+    start = center[:, None, :2] - distance[None, :, None] * forward
+    station = center[:, None, :2] - 0.69 * forward
+    fraction = torch.linspace(0, 1, 40, device=geometry.device)
+    corridor = start[:, :, None] + fraction[None, None, :, None] * (station - start)[:, :, None]
+    possible = occupancy.free(start) & occupancy.free(corridor, station=True).all(-1)
+    camera = torch.cat((
+        start + 0.46 * forward, start.new_full((*start.shape[:-1], 1), 0.546),
+    ), -1)
+    target = center[:, None].expand(-1, angle.shape[1], -1).clone()
+    target[..., 2] += config.support_min_width_m / 2
+    possible &= geometry.visible(camera, target)
+    preferred = possible.any(-1)
+    if not preferred.any():
+        return boundary
+    lengths = torch.diff(cdf, prepend=cdf.new_zeros(1))
+    broad_mass = lengths / cdf[-1]
+    preferred_mass = lengths * preferred
+    preferred_mass /= preferred_mass.sum()
+    # Half the probability stays on all original edges. Approximate scene
+    # checks change sampling density, never become an admission condition.
+    return edges, inward, ((broad_mass + preferred_mass) / 2).cumsum(0)
+
+
+def _furniture_edges(geometry, config):
+    """Cache supported boundary segments from native scene surfaces."""
+    if not hasattr(geometry, "pick_furniture_edges"):
+        geometry.pick_furniture_edges = {}
+    if config not in geometry.pick_furniture_edges:
+        native = support_geometry(geometry, native_only=hasattr(geometry, "native_face_mask"))
+        faces = native.faces.reshape(-1, 3).long()
+        z = native.points[faces, 2]
+        faces = faces[(z.amin(-1) >= 0.12) & (z.amax(-1) <= config.support_height_max_m)]
+        edges = torch.cat((faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]))
+        ordered = edges.sort(-1).values
+        keys = ordered[:, 0] * len(native.points) + ordered[:, 1]
+        _, inverse, counts = torch.unique(keys, return_inverse=True, return_counts=True)
+        edges = native.points[edges[counts[inverse] == 1]]
+        delta = edges[:, 1, :2] - edges[:, 0, :2]
+        lengths = delta.norm(dim=-1)
+        edges, delta, lengths = edges[lengths > 1e-6], delta[lengths > 1e-6], lengths[lengths > 1e-6]
+        # Filter local boundary segments, never reject a long edge by one midpoint.
+        pieces = torch.ceil(lengths / config.support_min_width_m).long().clamp_min(1)
+        owner = torch.repeat_interleave(torch.arange(len(edges), device=geometry.device), pieces)
+        local = torch.arange(len(owner), device=geometry.device) - torch.repeat_interleave(pieces.cumsum(0)-pieces, pieces)
+        fraction = local.to(lengths.dtype) / pieces[owner]
+        step = (edges[owner, 1] - edges[owner, 0]) / pieces[owner, None]
+        start = edges[owner, 0] + fraction[:, None] * (edges[owner, 1] - edges[owner, 0])
+        edges = torch.stack((start, start + step), 1)
+        delta = edges[:, 1, :2] - edges[:, 0, :2]
+        lengths = delta.norm(dim=-1)
+        inward = torch.stack((-delta[:, 1], delta[:, 0]), -1) / lengths[:, None]
+        if len(edges):
+            anchor = edges.mean(1)
+            inset = config.support_min_width_m / 2 * inward.abs().sum(-1) + 0.003
+            anchor[:, :2] += inward * inset[:, None]
+            origins = anchor.clone()
+            origins[:, 2] = 1.35
+            probes = flat_support_probe_origins(origins, config.support_min_width_m)
+            edge_probe = origins.clone()
+            edge_probe[:, :2] -= inward * config.edge_setback_max_m
+            queries = torch.cat((origins[:, None], probes, edge_probe[:, None]), 1)
+            ends = queries.clone()
+            ends[..., 2] = -0.2
+            hits, normals, _ = native_support_rays(geometry, queries, ends)
+            keep = upward_support(normals[:, 0]) & ((hits[:, 0, 2] - anchor[:, 2]).abs() < config.support_flatness_m)
+            keep &= flat_support_probe_mask(hits[:, 1:-1], normals[:, 1:-1], hits[:, 0, 2], flatness_m=config.support_flatness_m)
+            keep &= hits[:, -1, 2] < hits[:, 0, 2] - 0.15
+            edges, inward, lengths = edges[keep], inward[keep], lengths[keep]
+        geometry.pick_furniture_edges[config] = edges, inward, lengths.cumsum(0)
+    return geometry.pick_furniture_edges[config]
 
 
 def sample_candidates_batch(record, assets, geometry, seeds, config=PickRandomizationConfig()):
@@ -107,36 +208,33 @@ def sample_candidates_batch(record, assets, geometry, seeds, config=PickRandomiz
         identity,
         sizes.new_zeros(len(assets)),
     )
-    station = occupancy.station_positions[
-        (random[..., 8] * len(occupancy.station_positions)).long()
-    ]
+    # Sample each object independently, then derive the robot approach station.
+    target_xy = occupancy.floor_positions[
+        (random[..., 8] * len(occupancy.floor_positions)).long()
+    ].clone()
+    target_xy += (random[..., 5:7] - 0.5) * occupancy.scale
     heading = random[..., 0] * (2 * math.pi)
     forward = torch.stack((heading.cos(), heading.sin()), -1)
     radius = 0.60 + random[..., 1] * 0.18
-    target_xy = station + radius[..., None] * forward
-    if len(regions):
+    edges, inward, cumulative = regions
+    if len(edges):
         number = config.candidates // 2
-        chosen = regions[(random[:, :number, 9] * len(regions)).long()]
-        side = (random[:, :number, 10] * 4).long()
-        inward = random.new_tensor([[1, 0], [-1, 0], [0, 1], [0, -1]])[side]
+        chosen = torch.searchsorted(cumulative, (random[:, :number, 9] * cumulative[-1]).contiguous())
+        edge, direction = edges[chosen], inward[chosen]
         yaw = random[:, :number, 4] * (2 * math.pi)
-        direction = torch.stack(
-            (
-                yaw.cos() * inward[..., 0] + yaw.sin() * inward[..., 1],
-                -yaw.sin() * inward[..., 0] + yaw.cos() * inward[..., 1],
-            ),
-            -1,
-        )
-        closest = (contacts[:, None, :, :2] * direction[:, :, None]).sum(-1).amin(-1)
-        margin = (-closest + 0.003 + 0.02 * random[:, :number, 6]).clamp_min(0.003)
-        span = (chosen[..., 2:] - chosen[..., :2] - 2 * margin[..., None]).clamp_min(0)
-        xy = chosen[..., :2] + margin[..., None] + span * random[:, :number, 5:7]
-        xy[..., 0] = torch.where(side == 0, chosen[..., 0] + margin, xy[..., 0])
-        xy[..., 0] = torch.where(side == 1, chosen[..., 2] - margin, xy[..., 0])
-        xy[..., 1] = torch.where(side == 2, chosen[..., 1] + margin, xy[..., 1])
-        xy[..., 1] = torch.where(side == 3, chosen[..., 3] - margin, xy[..., 1])
-        target_xy[:, :number] = xy
-        station[:, :number] = xy - radius[:, :number, None] * forward[:, :number]
+        local_direction = torch.stack((
+            yaw.cos() * direction[..., 0] + yaw.sin() * direction[..., 1],
+            -yaw.sin() * direction[..., 0] + yaw.cos() * direction[..., 1],
+        ), -1)
+        closest = (contacts[:, None, :, :2] * local_direction[:, :, None]).sum(-1).amin(-1)
+        probe_margin = config.support_min_width_m / 2 * direction.abs().sum(-1) + 0.003
+        margin = torch.maximum(-closest + 0.003 + 0.02 * random[:, :number, 6], probe_margin)
+        fraction = random[:, :number, 5:6]
+        target_xy[:, :number] = (edge[..., 0, :2] * (1-fraction) + edge[..., 1, :2] * fraction
+                              + margin[..., None] * direction)
+        heading[:, :number] = torch.atan2(direction[..., 1], direction[..., 0]) + (random[:, :number, 0] - 0.5) * math.radians(120)
+        forward = torch.stack((heading.cos(), heading.sin()), -1)
+    station = target_xy - radius[..., None] * forward
     proposals = (
         random[..., :8].flatten(0, 1),
         station.flatten(0, 1),
@@ -190,7 +288,7 @@ def _evaluate_candidates(
     down_from = torch.cat((target_xy, torch.full((count, 1), 1.35, device=device)), -1)
     down_to = down_from.clone()
     down_to[:, 2] = -0.2
-    surface, normal, _ = support_rays(geometry, down_from, down_to)
+    surface, normal, _ = native_support_rays(geometry, down_from, down_to)
     support_z = surface[:, 2]
     support_type = geometry.last_hit_types.clone()
     support_type = torch.where((support_type == 5) & (support_z < 0.12), 0, support_type)
@@ -213,7 +311,7 @@ def _evaluate_candidates(
     support_probes = torch.cat((corners, width_probes), 1)
     ends = support_probes.clone()
     ends[..., 2] = -0.2
-    probe_hits, probe_normals, _ = support_rays(geometry, support_probes, ends)
+    probe_hits, probe_normals, _ = native_support_rays(geometry, support_probes, ends)
     corner_hits, corner_normals = probe_hits[:, :contact_count], probe_normals[:, :contact_count]
     wide_support = flat_support_probe_mask(
         probe_hits[:, contact_count:], probe_normals[:, contact_count:], support_z,
@@ -237,6 +335,8 @@ def _evaluate_candidates(
         & supported
         & wide_support
     )
+    in_map = occupancy.contains(support_probes[..., :2]).all(-1)
+    support &= in_map
     edge_probe = down_from.clone()
     edge_probe[:, :2] -= forward * config.edge_setback_max_m
     edge_end = edge_probe.clone()
@@ -318,6 +418,7 @@ def _evaluate_candidates(
         "furniture_support": support & (support_z >= 0.12),
         "accessible_furniture_edge": support & near_edge & (support_z >= 0.12),
         "flat_supported": support,
+        "object_within_map": in_map,
         "flat_support_width_at_least_5cm": wide_support,
         "near_accessible_edge_or_floor": near_edge,
         "gripper_overhead_volume_clear": overhead_clear,

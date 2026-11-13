@@ -1,4 +1,4 @@
-"""Small, reproducible USD overlays; downloaded VLNVerse assets stay intact."""
+"""Shared scene policies; permanent remote-geometry repairs live in source USD."""
 
 import hashlib
 import os
@@ -14,10 +14,33 @@ REMOVED_PRIMS = {
         "/Root/Meshes/other/kitchenware_0000",
         "/Root/Meshes/other/kitchenware_0001",
     ),
-    "kujiale_0198": (
-        "/Root/Meshes/other/cabinet_0014/Meshes/cabinet_0014/group_0000/mesh_0030/SM_Cabinet_0571",
-    ),
 }
+
+
+def _canonical_scene_source(path, seen=None):
+    """Follow collision overlays back to their scene, without task assumptions."""
+    path = Path(path).resolve()
+    if path.name == 'start_result_navigation.usd':
+        return path
+    seen = set() if seen is None else seen
+    if path in seen:
+        return None
+    seen.add(path)
+    from pxr import Sdf
+    layer = Sdf.Layer.FindOrOpen(str(path))
+    if layer is None:
+        return None
+    declared = layer.customLayerData.get('source_scene_path')
+    if declared:
+        found = _canonical_scene_source(declared, seen)
+        if found is not None:
+            return found
+    for sublayer in layer.subLayerPaths:
+        asset = Sdf.ComputeAssetPathRelativeToLayer(layer, sublayer)
+        found = _canonical_scene_source(asset, seen)
+        if found is not None:
+            return found
+    return None
 
 
 def original_scene_path(usd_path):
@@ -31,14 +54,19 @@ def original_scene_path(usd_path):
 
 def corrected_scene_path(usd_path):
     source = Path(usd_path).resolve()
-    scene = source.parent.name
-    if source.name != "start_result_navigation.usd" or scene not in (*REMOVED_PRIMS, "kujiale_0024"):
+    if source.name == 'start_result_navigation.autocollect_v1.usda':
+        return source
+    canonical = _canonical_scene_source(source)
+    if canonical is None:
+        return source
+    scene = canonical.parent.name
+    if scene not in (*REMOVED_PRIMS, "kujiale_0024"):
         return source
     identity = hashlib.sha256(str(source).encode()).hexdigest()[:16]
-    directory = (Path(__file__).resolve().parents[4] / "datasets/pick/.cache/scene_overlays"
-                 / identity / scene)
+    from gr00t.rl.apps.runtime_cache import derived_cache_directory
+    directory = derived_cache_directory('scene_overlays') / identity / scene
     destination = directory / "start_result_navigation.autocollect_v1.usda"
-    if destination.is_file() and destination.stat().st_mtime_ns >= source.stat().st_mtime_ns:
+    if destination.is_file() and destination.stat().st_mtime_ns >= max(source.stat().st_mtime_ns, canonical.stat().st_mtime_ns):
         return destination
     from pxr import Sdf, Usd, UsdLux
 
@@ -46,7 +74,7 @@ def corrected_scene_path(usd_path):
     layer.subLayerPaths = [str(source)]
     source_layer = Sdf.Layer.FindOrOpen(str(source))
     layer.defaultPrim = source_layer.defaultPrim
-    layer.customLayerData = {"source_scene_path": str(source)}
+    layer.customLayerData = {"source_scene_path": str(canonical), "input_scene_layer": str(source)}
     for key in ("upAxis", "metersPerUnit", "kilogramsPerUnit", "timeCodesPerSecond"):
         if source_layer.pseudoRoot.HasInfo(key):
             layer.pseudoRoot.SetInfo(key, source_layer.pseudoRoot.GetInfo(key))

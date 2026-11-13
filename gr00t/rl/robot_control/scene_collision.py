@@ -1,0 +1,149 @@
+"""Shared passive obstacle adapters for rigid scene meshes and authored OBBs."""
+
+import torch
+
+
+def authored_subtree_collision(stage, roots, origins, *, predicate=None):
+    """Snapshot authored initial obstacles, preserving holes in mesh colliders.
+
+    Intended for pre-motion planning. Meshes use their indexed CAD surfaces;
+    analytic shapes retain conservative bounds. Runtime contact remains separate.
+    """
+    import hashlib
+    import numpy as np
+    from pxr import UsdGeom
+    from gr00t.rl.simulator.isaacsim.collision_mesh import enabled_collision_meshes, indexed_world_mesh
+    from gr00t.rl.robot_control.robot_collision_model import collider_boxes
+    from gr00t.rl.robot_control.triangle_collision import TriangleCollision
+
+    transforms = UsdGeom.XformCache()
+    geometries, indices, lookup, primitives = [], [], {}, []
+    offsets = origins.detach().cpu().numpy()
+    for row, root in enumerate(roots):
+        points, faces, offset = [], [], 0
+        for prim in enabled_collision_meshes(stage, root=root):
+            if predicate is not None and not predicate(prim):
+                continue
+            vertices, triangles = indexed_world_mesh(prim, transforms)
+            if not len(triangles):
+                continue
+            points.append((vertices - offsets[row]).astype(np.float32))
+            faces.append(triangles + offset)
+            offset += len(vertices)
+        if points:
+            vertices, triangles = np.concatenate(points), np.concatenate(faces)
+            key = hashlib.sha256(vertices.tobytes() + triangles.tobytes()).digest()
+            if key not in lookup:
+                lookup[key] = len(geometries)
+                geometries.append(TriangleCollision(vertices, origins.device, indices=triangles))
+            indices.append(lookup[key])
+        else:
+            indices.append(-1)
+        primitives.append(collider_boxes(stage, root, relative_to=stage.GetPseudoRoot(),
+                          predicate=lambda prim: (prim.IsA(UsdGeom.Gprim) and not prim.IsA(UsdGeom.Mesh)
+                              and (predicate is None or predicate(prim)))))
+    parts = []
+    if geometries:
+        parts.append(MeshSceneCollision(geometries, torch.tensor(indices, device=origins.device), origins))
+    count = max(map(len, primitives), default=0)
+    if count:
+        centers = origins.new_zeros((len(roots), count, 3))
+        axes = torch.eye(3, device=origins.device).expand(len(roots), count, 3, 3).clone()
+        half = torch.zeros_like(centers)
+        for row, boxes in enumerate(primitives):
+            if boxes:
+                centers[row, :len(boxes)] = origins.new_tensor(np.stack([b[1] for b in boxes]))
+                axes[row, :len(boxes)] = origins.new_tensor(np.stack([b[2] for b in boxes]))
+                half[row, :len(boxes)] = origins.new_tensor(np.stack([b[3] for b in boxes]))
+        parts.append(BoxSceneCollision(centers, axes, half))
+    return CompositeSceneCollision(parts)
+
+from gr00t.rl.robot_control.kinematics import oriented_boxes_overlap
+from gr00t.rl.robot_control.motion_math import _quat_rotate_inverse
+
+
+class MeshSceneCollision:
+    """Reuse immutable BVHs with per-scene rigid transforms and support heights."""
+
+    def __init__(self, geometries, scene_indices, origins, orientations=None, ground_z=None):
+        self.geometries = geometries
+        self.scene_indices = scene_indices
+        self.origins = origins
+        self.orientations = orientations
+        self.ground_z = ground_z
+
+    def clear(self, rows, corners, margin):
+        result = torch.ones(corners.shape[:-2], device=corners.device, dtype=torch.bool)
+        for index, geometry in enumerate(self.geometries):
+            selected = torch.where(self.scene_indices[rows] == index)[0]
+            if not len(selected):
+                continue
+            owner = rows[selected]
+            local = corners[selected] - self.origins[owner, None, None]
+            if self.orientations is not None:
+                q = self.orientations[owner, None, None].expand(*local.shape[:-1], 4)
+                local = _quat_rotate_inverse(q.reshape(-1, 4), local.reshape(-1, 3)).reshape_as(
+                    local
+                )
+            floor = None
+            if self.ground_z is not None:
+                # Floor support is a scene convention: only horizontal faces at
+                # the admitted ground height are ignored, never table surfaces.
+                floor = (self.ground_z[owner] - self.origins[owner, 2])[:, None].expand(
+                    local.shape[:2]
+                )
+            result[selected] = geometry.clear(local, margin=margin, ground_z=floor)
+        return result
+
+
+class BoxSceneCollision:
+    def __init__(self, centers, axes, half):
+        self.centers, self.axes, self.half = centers, axes, half
+
+    def clear(self, rows, corners, margin):
+        center = corners.mean(-2)
+        vectors = torch.stack(
+            (
+                corners[:, :, 4] - corners[:, :, 0],
+                corners[:, :, 2] - corners[:, :, 0],
+                corners[:, :, 1] - corners[:, :, 0],
+            ),
+            -1,
+        )
+        lengths = vectors.norm(dim=-2).clamp_min(1e-8)
+        axes = vectors / lengths[..., None, :]
+        half = lengths / 2 + (axes.abs() * margin[None, None, :, None]).sum(-2)
+        extent = (axes.abs() @ half[..., None]).squeeze(-1)
+        obstacle_extent = (self.axes[rows].abs() @ self.half[rows, ..., None]).squeeze(-1)
+        overlap = (
+            (center[:, :, None] - self.centers[rows, None]).abs()
+            <= extent[:, :, None] + obstacle_extent[:, None]
+        ).all(-1)
+        overlap &= (self.half[rows].amin(-1) > 0)[:, None]
+        result = torch.ones(center.shape[:2], device=center.device, dtype=torch.bool)
+        a, b, c = torch.where(overlap)
+        for begin in range(0, len(a), 8192):
+            aa, bb, cc = a[begin : begin + 8192], b[begin : begin + 8192], c[begin : begin + 8192]
+            hit = oriented_boxes_overlap(
+                center[aa, bb],
+                axes[aa, bb],
+                half[aa, bb],
+                self.centers[rows[aa], cc],
+                self.axes[rows[aa], cc],
+                self.half[rows[aa], cc],
+            )
+            result[aa[hit], bb[hit]] = False
+        return result
+
+
+class CompositeSceneCollision:
+    def __init__(self, components):
+        self.components = tuple(components)
+        if not self.components:
+            raise ValueError("Collision prediction requires scene obstacles")
+
+    def clear(self, rows, corners, margin):
+        result = torch.ones(corners.shape[:-2], device=corners.device, dtype=torch.bool)
+        for component in self.components:
+            result &= component.clear(rows, corners, margin)
+        return result

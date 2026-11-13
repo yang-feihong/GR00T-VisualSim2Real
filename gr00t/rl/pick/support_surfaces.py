@@ -35,6 +35,17 @@ def support_rays(geometry, origins, targets):
     return query(origins, targets)
 
 
+def native_support_rays(geometry, origins, targets):
+    """Placement support must come from the room, never an auxiliary plane."""
+    if not hasattr(geometry, "native_face_mask"):
+        return support_rays(geometry, origins, targets)
+    native = support_geometry(geometry, native_only=True)
+    result = native.rays(origins, targets)
+    geometry.last_hit_types = native.last_hit_types
+    geometry.last_hit_support_ids = native.last_hit_support_ids
+    return result
+
+
 def composite_support_rays(geometry, origins, targets):
     first, *others = geometry.components
     hit, normal, distance = support_rays(first, origins, targets)
@@ -51,9 +62,10 @@ def composite_support_rays(geometry, origins, targets):
     return hit, normal, distance
 
 
-def support_geometry(geometry):
+def support_geometry(geometry, *, native_only=False):
     """Cache one support-only BVH per immutable mesh; preserve face labels/IDs."""
-    cached = getattr(geometry, "_support_surface_geometry", None)
+    cache_name = "_native_support_geometry" if native_only else "_support_surface_geometry"
+    cached = getattr(geometry, cache_name, None)
     if cached is not None:
         return cached
     from gr00t.rl.pick.scene_geometry import SceneGeometry
@@ -69,6 +81,8 @@ def support_geometry(geometry):
     lengths = normals.norm(dim=-1)
     keep = torch.isfinite(normals).all(-1) & (lengths > 0)
     keep &= normals[:, 2] > MIN_SUPPORT_NORMAL_Z * lengths
+    if native_only:
+        keep &= geometry.native_face_mask
     selected = faces[keep]
     labels = None if geometry.labels is None else geometry.labels[keep]
     ids = geometry.support_ids[keep]
@@ -79,5 +93,5 @@ def support_geometry(geometry):
         ids = faces.new_full((1,), -1)
     cached = SceneGeometry(geometry.points, selected, device=geometry.device, labels=labels)
     cached.support_ids = ids
-    geometry._support_surface_geometry = cached
+    setattr(geometry, cache_name, cached)
     return cached

@@ -13,10 +13,7 @@ import os
 import signal
 from enum import IntEnum
 
-if __name__ == "__main__" and os.environ.get("AUTO_OPEN_FIXED_ENTRY") not in {
-    "run_auto_open.sh",
-    "run_auto_open_pitch_probe.sh",
-}:
+if __name__ == "__main__" and os.environ.get("AUTO_OPEN_FIXED_ENTRY") != "run_auto_open.sh":
     raise SystemExit(
         "Direct AutoOpen invocation is disabled. Use a maintained entry in gr00t/rl/scripts/."
     )
@@ -81,7 +78,7 @@ STAGE_SPECS = {
         "track the door-relative base station; hold the initial arm pose",
         "base pose and measured velocity remain inside the approach window",
         1000,
-        (Stage.MOVE_TO_PREGRASP,),
+        (Stage.MOVE_TO_PREGRASP, Stage.SUCCESS),
     ),
     Stage.MOVE_TO_PREGRASP: StageSpec(
         "hold the base station; follow the planned pregrasp EE path",

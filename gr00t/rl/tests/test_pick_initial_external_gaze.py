@@ -87,6 +87,8 @@ def test_shared_initial_gaze_matches_single_scene_planner_and_no_retiming(monkey
     state["root_states"][:, 0] = -1.0
     for controller in controllers:
         controller.episode["base_xy"] = [-1.0, 0.0]
+    from gr00t.rl.tests.test_pose_collision import bind_approach_collision_fixture
+    bind_approach_collision_fixture(env, controllers, state)
     fsm = TensorPickFSM(env, controllers)
     planner = TensorPickPlanningCoordinator(controllers)
     planner.install_initial_external_stations(fsm, state)

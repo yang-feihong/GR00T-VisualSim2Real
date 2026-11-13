@@ -121,6 +121,9 @@ def test_restore_completion_can_be_the_terminal_stage():
             torch.zeros(len(rows)),
         )
     )
+    # This fixture isolates the terminal branch; physical limits are tested separately.
+    fsm._terminal_physical_conditions = lambda state, rows: (torch.ones(len(rows), dtype=torch.bool), {})
+    fsm.record_acceptance = lambda *args, **kwargs: None
     state = {
         "gripper_position": torch.zeros((1, 1)),
         "ee_pos": torch.zeros((1, 3)),

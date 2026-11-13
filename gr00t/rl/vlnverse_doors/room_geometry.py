@@ -8,57 +8,10 @@ from pathlib import Path
 
 import numpy as np
 import torch
-import warp as wp
+from gr00t.rl.robot_control.triangle_collision import TriangleCollision as RoomGeometry
 
 
-@wp.func
-def separated(axis: wp.vec3, a: wp.vec3, b: wp.vec3, c: wp.vec3, half: wp.vec3):
-    radius = wp.dot(wp.abs(axis), half)
-    pa, pb, pc = wp.dot(axis, a), wp.dot(axis, b), wp.dot(axis, c)
-    return wp.min(pa, wp.min(pb, pc)) > radius or wp.max(pa, wp.max(pb, pc)) < -radius
-
-
-@wp.func
-def triangle_box(a: wp.vec3, b: wp.vec3, c: wp.vec3, half: wp.vec3):
-    ex, ey, ez = wp.vec3(1.0, 0.0, 0.0), wp.vec3(0.0, 1.0, 0.0), wp.vec3(0.0, 0.0, 1.0)
-    if separated(ex, a, b, c, half) or separated(ey, a, b, c, half) or separated(ez, a, b, c, half):
-        return False
-    if separated(wp.cross(b-a, c-a), a, b, c, half):
-        return False
-    for edge_id in range(3):
-        edge = b-a
-        if edge_id == 1:
-            edge = c-b
-        elif edge_id == 2:
-            edge = a-c
-        if separated(wp.cross(edge, ex), a, b, c, half) or separated(wp.cross(edge, ey), a, b, c, half) or separated(wp.cross(edge, ez), a, b, c, half):
-            return False
-    return True
-
-
-@wp.kernel
-def boxes_clear(mesh: wp.uint64, centers: wp.array(dtype=wp.vec3),
-                axes: wp.array2d(dtype=wp.vec3), halves: wp.array(dtype=wp.vec3),
-                result: wp.array(dtype=wp.int32)):
-    i = wp.tid()
-    center, half = centers[i], halves[i]
-    x, y, z = axes[i, 0], axes[i, 1], axes[i, 2]
-    radius = wp.abs(x)*half[0]+wp.abs(y)*half[1]+wp.abs(z)*half[2]
-    query = wp.mesh_query_aabb(mesh, center-radius, center+radius)
-    face = int(0)
-    while wp.mesh_query_aabb_next(query, face):
-        av = wp.mesh_eval_position(mesh, face, 1.0, 0.0)-center
-        bv = wp.mesh_eval_position(mesh, face, 0.0, 1.0)-center
-        cv = wp.mesh_eval_position(mesh, face, 0.0, 0.0)-center
-        a = wp.vec3(wp.dot(av,x),wp.dot(av,y),wp.dot(av,z))
-        b = wp.vec3(wp.dot(bv,x),wp.dot(bv,y),wp.dot(bv,z))
-        c = wp.vec3(wp.dot(cv,x),wp.dot(cv,y),wp.dot(cv,z))
-        if triangle_box(a,b,c,half):
-            result[i] = 0
-            break
-
-
-def room_triangles(record):
+def room_triangles(record, *, cache=True):
     """Cache only enabled static colliders, using original scene coordinates."""
     from pxr import Usd, UsdGeom, UsdPhysics
     from gr00t.rl.vlnverse_doors.catalog import mesh_triangles
@@ -67,8 +20,9 @@ def room_triangles(record):
 
     source = resolved_vlnverse_scene_path(record.get('collision_scene_usd',record['source_usd']))
     identity = f"{source}:{source.stat().st_mtime_ns}:{record['source_prim']}:enabled-room-v4-ground-support"
-    path = Path(record['collision_grid']).parent / ('room_'+hashlib.sha256(identity.encode()).hexdigest()[:20]+'.npz')
-    if path.is_file():
+    from gr00t.rl.apps.runtime_cache import derived_cache_directory
+    path = derived_cache_directory('room_triangles') / ('room_'+hashlib.sha256(identity.encode()).hexdigest()[:20]+'.npz')
+    if cache and path.is_file():
         with np.load(path) as values:
             return values['triangles']
     stage = Usd.Stage.Open(str(source))
@@ -100,6 +54,8 @@ def room_triangles(record):
     if not triangles:
         raise ValueError('No enabled room collision meshes')
     values = np.concatenate(triangles).astype(np.float32)
+    if not cache:
+        return values
     import os, tempfile
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent,suffix='.npz',delete=False) as temporary:
@@ -107,38 +63,6 @@ def room_triangles(record):
         np.savez_compressed(temporary,triangles=values)
     os.replace(temporary_path,path)
     return values
-
-
-class RoomGeometry:
-    def __init__(self, triangles, device):
-        wp.init()
-        self.device = torch.device(device)
-        self.points = torch.as_tensor(triangles.reshape(-1,3),device=device,dtype=torch.float32).contiguous()
-        self.indices = torch.arange(len(self.points),device=device,dtype=torch.int32)
-        self.mesh = wp.Mesh(points=wp.from_torch(self.points,dtype=wp.vec3),indices=wp.from_torch(self.indices,dtype=wp.int32))
-
-    def clear(self, corners, margin=.02):
-        """Exact triangle/OBB SAT for eight corners ordered x, y, z."""
-        shape=corners.shape[:-2]
-        corners=corners.reshape(-1,8,3).float()
-        center=corners.mean(-2).contiguous()
-        vectors=torch.stack([corners[:,4]-corners[:,0],corners[:,2]-corners[:,0],corners[:,1]-corners[:,0]],1)
-        lengths=vectors.norm(dim=-1).clamp_min(1e-8)
-        axes=(vectors/lengths[...,None]).contiguous()
-        padding=torch.as_tensor(margin,device=self.device,dtype=lengths.dtype)
-        if tuple(padding.shape)==tuple(shape)+(3,):
-            # World-axis padding keeps horizontal gait sway independent from
-            # vertical floor clearance, even for a pitched limb collider.
-            padding=(axes.abs()*padding.reshape(-1,1,3)).sum(-1)
-        elif padding.ndim:
-            padding=padding.reshape(-1,1)
-        half=(lengths*.5+padding).contiguous()
-        result=torch.ones(len(center),device=self.device,dtype=torch.int32)
-        kwargs={}
-        if self.device.type=='cuda':
-            kwargs['stream']=wp.stream_from_torch(torch.cuda.current_stream(self.device))
-        wp.launch(boxes_clear,dim=len(center),inputs=[self.mesh.id,wp.from_torch(center,dtype=wp.vec3),wp.from_torch(axes,dtype=wp.vec3),wp.from_torch(half,dtype=wp.vec3),wp.from_torch(result)],device=str(self.device),**kwargs)
-        return result.bool().reshape(shape)
 
 
 def randomized_handle_sweep_limit(record,device='cpu'):
@@ -166,3 +90,140 @@ def randomized_handle_sweep_limit(record,device='cpu'):
     swept=np.einsum('aij,kj->aki',rotation,corners-hinge)+hinge
     clear=geometry.clear(torch.as_tensor(swept,device=device,dtype=torch.float32),margin=.005)
     return int(clear.to(torch.int32).cumprod(0).sum())-1
+
+
+class SharedRoomGeometry:
+    """An exact union of immutable common surfaces and variant-only surfaces."""
+    def __init__(self, components):
+        self.components = tuple(components)
+
+    def clear(self, corners, margin=.02, ground_z=None):
+        result = torch.ones(corners.shape[:-2], device=corners.device, dtype=torch.bool)
+        for component in self.components:
+            result &= component.clear(corners, margin=margin, ground_z=ground_z)
+        return result
+
+
+def _ground_filtered_faces(points, faces, ceiling):
+    """Same horizontal support-face exclusion as room_triangles, in bounded chunks."""
+    removed = np.zeros(len(faces), dtype=bool)
+    if len(points) and points[:, 2].min() <= ceiling:
+        for start in range(0, len(faces), 32768):
+            part = points[faces[start:start+32768]]
+            normal = np.cross(part[:, 1]-part[:, 0], part[:, 2]-part[:, 0])
+            horizontal = np.abs(normal[:, 2]) >= .99*np.linalg.norm(normal, axis=-1)
+            ground = ((part[:, :, 2] >= -.005) & (part[:, :, 2] <= ceiling)).all(-1)
+            removed[start:start+len(part)] = horizontal & ground
+    digest = hashlib.sha256(np.flatnonzero(removed).astype(np.int32).tobytes()).hexdigest()
+    return faces[~removed], digest
+
+
+def _indexed_geometry(keys, parts, device):
+    """Upload one indexed BVH; no full triangle-coordinate expansion."""
+    if not keys:
+        return None
+    points, faces, offset = [], [], 0
+    for key in sorted(keys):
+        vertices, indices = parts[key]
+        points.append(vertices)
+        faces.append(indices + offset)
+        offset += len(vertices)
+    return RoomGeometry(np.concatenate(points), device, indices=np.concatenate(faces))
+
+
+def grouped_room_geometries(records, device):
+    """Build common BVHs once per scene and exact local deltas per door variant.
+
+    All enabled static meshes remain in their original world coordinates. A
+    source door is omitted only for its own variant; other doors remain present.
+    Grouping never replaces a variant's cleared wall/frame with original CAD.
+    """
+    from pxr import Usd, UsdGeom
+    from gr00t.rl.simulator.isaacsim.scene_assets import resolved_vlnverse_scene_path
+    from gr00t.rl.simulator.isaacsim.collision_mesh import (
+        enabled_collision_meshes, indexed_world_mesh, mesh_surface_identity,
+    )
+
+    scenes = {}
+    for row, record in enumerate(records):
+        scenes.setdefault(record['scene_id'], []).append((row, record))
+    groups = []
+    for scene_rows in scenes.values():
+        variants = {}
+        for row, record in scene_rows:
+            key = (record.get('collision_scene_usd', record['source_usd']),
+                   record['source_prim'], max(.005, record['center'][2]+.002))
+            variants.setdefault(key, [record, []])[1].append(row)
+        raw, filtered, parts, memberships = {}, {}, {}, []
+        for record, owners in variants.values():
+            source = resolved_vlnverse_scene_path(record.get('collision_scene_usd', record['source_usd']))
+            stage = Usd.Stage.Open(str(source))
+            stage.SetEditTarget(stage.GetSessionLayer())
+            original = stage.GetPrimAtPath(record['source_prim'])
+            if not original:
+                raise ValueError('Missing source door: ' + record['source_prim'])
+            original.SetActive(False)
+            transforms = UsdGeom.XformCache()
+            keys = set()
+            ceiling = max(.005, record['center'][2]+.002)
+            for prim in enabled_collision_meshes(stage, omit_ground_paths=True):
+                identity = mesh_surface_identity(prim, transforms)
+                if identity not in raw:
+                    raw[identity] = indexed_world_mesh(prim, transforms)
+                points, faces = raw[identity]
+                if not len(faces):
+                    continue
+                filter_key = (identity, ceiling)
+                if filter_key not in filtered:
+                    indices, digest = _ground_filtered_faces(points, faces, ceiling)
+                    key = (identity, digest)
+                    filtered[filter_key] = key if len(indices) else None
+                    if len(indices) and key not in parts:
+                        parts[key] = (points.astype(np.float32), indices)
+                key = filtered[filter_key]
+                if key is not None:
+                    keys.add(key)
+            if not keys:
+                raise ValueError('No enabled room collision meshes')
+            memberships.append((keys, owners))
+            del stage, transforms
+        common = set.intersection(*(keys for keys, _ in memberships))
+        base = _indexed_geometry(common, parts, device)
+        for keys, owners in memberships:
+            delta = _indexed_geometry(keys-common, parts, device)
+            components = [component for component in (base, delta) if component is not None]
+            groups.append((SharedRoomGeometry(components), owners))
+        # Drop source arrays before moving to the next scene; only shared GPU
+        # BVHs survive. Batch lifetime belongs to the environment, not a global.
+        del raw, filtered, parts
+    return groups
+
+
+_prepared_rooms = {}
+
+
+def room_variant_key(record):
+    return (record.get('collision_scene_usd', record['source_usd']),
+            record['source_prim'], max(.005, record['center'][2]+.002))
+
+
+def retain_prepared_rooms(records, groups, device):
+    """Transfer preparation BVHs to the environment once, within this process."""
+    _prepared_rooms[str(torch.device(device))] = {
+        room_variant_key(records[row]): geometry
+        for geometry, owners in groups for row in owners
+    }
+
+
+def take_prepared_rooms(records, device):
+    prepared = _prepared_rooms.pop(str(torch.device(device)), None)
+    if prepared is None:
+        return None
+    groups = {}
+    for row, record in enumerate(records):
+        key = room_variant_key(record)
+        if key not in prepared:
+            raise ValueError('Prepared room geometry does not match the selected episode')
+        geometry = prepared[key]
+        groups.setdefault(id(geometry), [geometry, []])[1].append(row)
+    return list(groups.values())

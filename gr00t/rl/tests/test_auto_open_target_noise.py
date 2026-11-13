@@ -1,4 +1,5 @@
 import math
+import json
 from dataclasses import asdict
 
 import numpy as np
@@ -8,6 +9,21 @@ from gr00t.rl.auto_open.target_noise import (
     EpisodeTargetNoise,
     SemanticTargetNoiseConfig,
 )
+
+
+def test_metadata_preserves_approach_posture_policy():
+    noise = EpisodeTargetNoise(seed=1700)
+    noise._samples["base:approach"] = {
+        "arm_posture_policy": "hold_initial",
+        "initial_pose_clear": True,
+        "position": np.array([0.1, 0.2]),
+        "optional": None,
+    }
+    sample = json.loads(json.dumps(noise.metadata()))["samples"]["base:approach"]
+    assert sample["arm_posture_policy"] == "hold_initial"
+    assert sample["initial_pose_clear"] is True
+    assert sample["position"] == [0.1, 0.2]
+    assert sample["optional"] is None
 
 
 def test_explicit_zero_semantic_noise_is_exact_and_draw_free():

@@ -73,7 +73,6 @@ def create_pick_environment(args, episodes):
     cfg.check_terminations = False
     cfg.seed = int(episodes[0]["seed"])
     cfg.doorman_episode_seeds = tuple(int(item["seed"]) for item in episodes)
-    cfg.scene_usd_path = ""
     cfg.env.teleop_ee_goal_z_limit = [-0.75, 0.6]
     cfg.robot.spawn.rigid_props.solver_position_iteration_count = 16
     cfg.robot.spawn.rigid_props.solver_velocity_iteration_count = 2

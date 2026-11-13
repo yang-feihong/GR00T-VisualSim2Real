@@ -313,3 +313,27 @@ def test_blocked_crossing_reports_failure_only_when_crossing_stage_begins():
                         fail=lambda rows,code:calls.append(('failure',rows.tolist(),code)))
     TensorDoorFSM.begin_pass_through_doorway(fsm,torch.tensor([0]))
     assert calls==[('stage',[0],17),('failure',[0],33)]
+
+
+def test_repeated_room_grids_build_one_distance_field_and_keep_env_offsets(tmp_path, monkeypatch):
+    import gr00t.rl.vlnverse_doors.scene_queries as queries
+    path=tmp_path/'shared.npz'
+    grid=CollisionGrid([-2,-2],[2,2],.02)
+    grid.occupied[90:110,90:110]=1
+    grid.save(path)
+    calls=[]
+    transform=queries.distance_transform_edt
+    def counted(values):
+        calls.append(values.shape)
+        return transform(values)
+    monkeypatch.setattr(queries,'distance_transform_edt',counted)
+    origins=torch.tensor([[0.,0.,0.],[40.,0.,0.],[80.,0.,0.]])
+    query=RoomClearance([{'collision_grid':str(path)} for _ in range(3)],origins,'cpu')
+    assert len(calls)==1
+    assert query.distance.shape[0]==1
+    assert query.grids[0] is query.grids[2]
+    points=origins[:,:2,None].transpose(1,2)+torch.tensor([[[0.,0.],[1.,1.]]])
+    distances=query.clearance(torch.arange(3),points)
+    assert torch.equal(distances[0],distances[1])
+    assert torch.equal(distances[1],distances[2])
+    assert (distances[:,0]==0).all() and (distances[:,1]>.5).all()

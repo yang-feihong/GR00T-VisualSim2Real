@@ -49,6 +49,7 @@ FAILURES = {
     20: "arm_trajectory_exceeds_storage_capacity",
     21: "no_reachable_collision_free_preset_transfer",
     22: "no_reachable_collision_free_release_pose",
+    23: "approach_no_predicted_collision_free_pose_and_route_after_50_samples",
 }
 
 

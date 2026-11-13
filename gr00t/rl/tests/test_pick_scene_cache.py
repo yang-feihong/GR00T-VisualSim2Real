@@ -192,3 +192,21 @@ def test_support_instance_cache_groups_table_parts_and_distinguishes_tables(tmp_
     cached = scene_geometry.read_scene_triangles(source, tmp_path / "cache", return_support_ids=True)
     for left, right in zip(arrays, cached):
         np.testing.assert_array_equal(left, right)
+
+
+def test_managed_batch_owns_geometry_cache_and_excludes_disabled_meshes(tmp_path, monkeypatch):
+    batch = tmp_path/'batch'
+    monkeypatch.setenv('AUTO_OPEN_DERIVED_CACHE_ROOT', str(batch))
+    source = tmp_path/'room.usda'
+    stage = Usd.Stage.CreateNew(str(source))
+    for name,enabled in [('enabled',True),('disabled',False)]:
+        mesh = UsdGeom.Mesh.Define(stage, '/World/'+name)
+        mesh.CreatePointsAttr([(0,0,0),(1,0,0),(0,1,0)])
+        mesh.CreateFaceVertexCountsAttr([3]);mesh.CreateFaceVertexIndicesAttr([0,1,2])
+        UsdPhysics.CollisionAPI.Apply(mesh.GetPrim()).CreateCollisionEnabledAttr(enabled)
+    stage.GetRootLayer().Save()
+    legacy = tmp_path/'legacy-cache'
+    points,faces = scene_geometry.read_scene_triangles(source, legacy)
+    assert points.shape == (3,3) and faces.shape == (1,3)
+    assert not legacy.exists()
+    assert len(list((batch/'scene_geometry').glob('*.npz'))) == 1

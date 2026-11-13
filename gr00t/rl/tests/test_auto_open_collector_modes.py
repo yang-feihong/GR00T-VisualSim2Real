@@ -82,3 +82,40 @@ def test_middle_preset_reset_completion_is_latched_across_velocity_noise():
         True,
         False,
     )
+
+
+def test_last_recorded_root_keeps_each_terminal_time_and_does_not_alias_later_state():
+    from collections import defaultdict
+    for stage,expected_frame,expected_x in [('APPROACH_HANDLE',8,2.),('FAILURE',7,1.),('SUCCESS',7,1.)]:
+        collector=_collector()
+        pre=np.zeros(13,dtype=np.float32);pre[0]=1.;pre[3]=1.
+        post=pre.copy();post[0]=2.;post[7]=.031
+        collector._pending=dict(snapshot={'root':pre},high=np.zeros(10),stage_name=stage,
+            frame_index=7,sim_time_ns=140000000)
+        collector._mode_flags=lambda *args,**kwargs:(True,False)
+        collector._record_events=lambda *args:None
+        collector.actions=[];collector.contacts=[];collector.audit=defaultdict(list)
+        collector.timing=defaultdict(float);collector.debug_diagnostics=False
+        state=dict(root_states=post[None],arm_position_target=np.zeros((1,6)),
+            arm_raw_position_target=np.zeros((1,6)),base_command=np.zeros((1,3)),
+            gripper_command=np.zeros((1,1)),gripper_actuator_target=np.zeros((1,1)),
+            ee_goal_cart_world=np.zeros((1,3)),ee_goal_orn_quat_world=np.array([[1.,0.,0.,0.]]))
+        collector.complete_after_step({'state':state},contacts=[],
+            target_height_invariant_pose=np.zeros(9),command_height_invariant_pose=np.zeros(9))
+        pre[:]=-10.;post[:]=-20.
+        assert collector.last_root_state[0]==expected_x
+        assert collector.last_root_state_frame_index==expected_frame
+        assert collector.last_root_state_source==('post_physics' if stage=='APPROACH_HANDLE' else 'pre_physics_terminal')
+
+
+def test_zero_step_root_diagnostics_keep_full_initial_velocities():
+    import pytest
+    collector=_collector()
+    collector.last_root_state=None
+    initial=np.arange(13,dtype=np.float32)
+    root,frame,source=collector.recorded_root_state(initial)
+    initial[:]=-1.
+    assert root.shape==(13,) and np.array_equal(root[7:13],np.arange(7,13))
+    assert frame==0 and source=='initial_before_control'
+    with pytest.raises(ValueError,match='13 values'):
+        collector.recorded_root_state(np.zeros(7))

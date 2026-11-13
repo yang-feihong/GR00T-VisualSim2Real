@@ -138,3 +138,14 @@ def test_obstacle_bounds_include_capsule_hemispheres():
     UsdPhysics.CollisionAPI.Apply(capsule.GetPrim())
     parts = collider_boxes(stage, root)
     np.testing.assert_allclose(parts[0][3], [.1, .3, .1])
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_reset_rejects_correct_side_positions_below_controller_minimum(side):
+    from gr00t.rl.envs.door.reset_sampling import MIN_DOOR_RESET_SIDE_DISTANCE_M
+    # Zero camera offset isolates the root-side clearance from visibility.
+    uniform = torch.tensor([[[.214/3, .5, .5 if side < 0 else 0.],
+                             [.26/3, .5, .5 if side < 0 else 0.]]])
+    roots, _, valid = camera_candidates(uniform, torch.tensor([1.]), side, (0.,0.), .545)
+    assert (side*roots[0,0,0]) < MIN_DOOR_RESET_SIDE_DISTANCE_M
+    assert valid.tolist() == [[False, True]]

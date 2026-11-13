@@ -14,7 +14,7 @@ from gr00t.rl.pick.basket_layout import sample_layouts
 from gr00t.rl.pick.distractors import target_semantics
 from gr00t.rl.pick.prepare import NoValidInitialScene
 from gr00t.rl.pick.randomization import NoSafeRobotSpawn, Occupancy, PickRandomizationConfig
-from gr00t.rl.simulator.isaacsim.scene_selection import scene_selection_metadata
+from gr00t.rl.simulator.isaacsim.vlnverse_selection import scene_selection_metadata
 from gr00t.rl.pick.scene_selection import select_pick_scene
 from gr00t.rl.pick.support_surfaces import support_rays, upward_support
 from gr00t.rl.simulator.isaacsim.vlnverse_scene import discover_vlnverse_scenes

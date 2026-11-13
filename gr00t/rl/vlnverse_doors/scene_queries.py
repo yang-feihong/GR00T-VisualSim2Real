@@ -8,35 +8,48 @@ from gr00t.rl.vlnverse_doors.catalog import CollisionGrid
 class RoomClearance:
     def __init__(self,records,env_origins,device):
         self.records=records
+        from .room_geometry import take_prepared_rooms
+        prepared = take_prepared_rooms(records, device)
+        if prepared is not None:
+            self._geometry_groups = prepared
         from pathlib import Path
         from gr00t.rl.vlnverse_doors.room_geometry import room_triangles
-        grids=[]
-        shared={}
+        # A scene/door grid is immutable across episodes. Read it and compute
+        # its distance transform once, in parallel across distinct grid files.
+        from concurrent.futures import ThreadPoolExecutor
+        jobs={}
+        keys=[]
         for record in records:
             source=Path(record['collision_grid'])
-            if record.get('low_obstacles_included') or 'source_usd' not in record:
-                grid=CollisionGrid.load(source)
-            else:
-                destination=source.with_name(source.stem+'_ground015_v1.npz')
-                key=str(destination)
-                if key in shared:
-                    grid=shared[key]
-                elif destination.is_file():
-                    grid=CollisionGrid.load(destination)
-                else:
-                    grid=CollisionGrid.load(source)
-                    grid.paint(room_triangles(record),lower_z=.015,upper_z=.08)
-                    grid.save(destination)
-                shared[key]=grid
+            derived=not record.get('low_obstacles_included') and 'source_usd' in record
+            destination=source.with_name(source.stem+'_ground015_v1.npz') if derived else source
+            key=str(destination.resolve())
+            jobs.setdefault(key,(source,destination,record,derived))
+            keys.append(key)
+            if derived:
                 record['body_only_collision_grid']=str(source)
                 record['collision_grid']=str(destination)
                 record['low_obstacles_included']=True
-            grids.append(grid)
+
+        def prepare(job):
+            source,destination,record,derived=job
+            if not derived or destination.is_file():
+                grid=CollisionGrid.load(destination)
+            else:
+                grid=CollisionGrid.load(source)
+                grid.paint(room_triangles(record),lower_z=.015,upper_z=.08)
+                grid.save(destination)
+            return grid,distance_transform_edt(1-grid.occupied)*grid.resolution
+
+        with ThreadPoolExecutor(max_workers=min(8,len(jobs))) as pool:
+            prepared=dict(zip(jobs,pool.map(prepare,jobs.values()),strict=True))
+        indices={key:index for index,key in enumerate(jobs)}
+        grids=[prepared[key][0] for key in keys]
         self.grids=grids
-        shape=np.max([g.occupied.shape for g in grids],axis=0)
-        distances=np.zeros((len(grids),*shape),np.float32)
-        for row,g in enumerate(grids):
-            distance=distance_transform_edt(1-g.occupied)*g.resolution
+        self.grid_indices=torch.tensor([indices[key] for key in keys],device=device)
+        shape=np.max([grid.occupied.shape for grid,_ in prepared.values()],axis=0)
+        distances=np.zeros((len(prepared),*shape),np.float32)
+        for row,(_,distance) in enumerate(prepared.values()):
             distances[row,:distance.shape[0],:distance.shape[1]]=distance
         self.distance=torch.tensor(distances,device=device)
         self.lower=torch.tensor(np.stack([g.lower for g in grids]),device=device,dtype=torch.float32)
@@ -55,7 +68,7 @@ class RoomClearance:
         valid=((pixels>=0)&(pixels<sizes)).all(-1)
         x=pixels[...,0].clamp(0,self.distance.shape[2]-1)
         y=pixels[...,1].clamp(0,self.distance.shape[1]-1)
-        owner=rows.reshape(len(rows),*extra).expand_as(x)
+        owner=self.grid_indices[rows].reshape(len(rows),*extra).expand_as(x)
         return torch.where(valid,self.distance[owner,y,x],0.)
 
     def fit_traversal(self,fsm):
@@ -110,12 +123,6 @@ class RoomClearance:
 
     def _room_geometries(self):
         if not hasattr(self, '_geometry_groups'):
-            from gr00t.rl.vlnverse_doors.room_geometry import RoomGeometry, room_triangles
-            groups={}
-            for row,record in enumerate(self.records):
-                key=(record['source_usd'],record['source_prim'])
-                if key not in groups:
-                    groups[key]=[RoomGeometry(room_triangles(record),self.origins.device),[]]
-                groups[key][1].append(row)
-            self._geometry_groups=list(groups.values())
+            from gr00t.rl.vlnverse_doors.room_geometry import grouped_room_geometries
+            self._geometry_groups = grouped_room_geometries(self.records, self.origins.device)
         return self._geometry_groups

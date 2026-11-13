@@ -23,9 +23,13 @@ def test_scene_assembly_precedes_task_objects_and_final_rendering():
     source = ast.unparse(setup)
     assert "SceneAssembly" in source
     assert "MultiUsdFileCfg" not in source
-    assert source.index("self.scene_assembly.spawn(sim_utils)") < source.index(
-        "_spawn_object(episode, 'PickObject')"
-    ) < source.index("self.scene_assembly.finalize_rendering(")
+    assert "self.scene_assembly.initialize(" in source
+    assert "install_task_assets=self._install_task_assets" in source
+    assert "finalize_rendering" not in source
+    assets = next(node for node in cls.body
+                  if isinstance(node, ast.FunctionDef) and node.name == "_install_task_assets")
+    assert "_spawn_object(episode, 'PickObject')" in ast.unparse(assets)
+
 
 
 def test_direct_room_references_match_template_copies_including_physics_and_transforms():

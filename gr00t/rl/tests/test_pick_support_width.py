@@ -32,6 +32,8 @@ class ClearOccupancy:
     def free(self, positions, **kwargs):
         return torch.ones(positions.shape[:-1], dtype=torch.bool)
 
+    contains = free
+
 
 @pytest.mark.parametrize('width,accepted', [(0.01367, False), (0.049, False), (0.05, True), (0.08, True)])
 def test_target_sampling_excludes_narrow_support_before_selection(width, accepted):

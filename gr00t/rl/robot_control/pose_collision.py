@@ -1,0 +1,340 @@
+"""Passive full-robot SE(2) collision prediction and bounded route search.
+
+No actor writes or physics steps. Scene adapters supply ``clear(rows, corners,
+margin)``; robot FK is evaluated once at the supplied joint snapshot. This is a
+geometric prediction, not a replacement for runtime contact monitoring.
+"""
+
+import torch
+
+from gr00t.rl.robot_control.base_trajectory import wrapped_angle
+from gr00t.rl.robot_control.motion_math import _quat_rotate, _yaw_from_wxyz
+from gr00t.rl.robot_control.robot_collision_model import RobotCollisionModel
+
+ROUTE_SAMPLING_RESOLUTION_M = 0.01
+
+
+def pose_collision_margin(reference, *, sampling_margin=0.0):
+    """World-axis padding shared by spawn prediction and route prediction."""
+    return reference.new_tensor([0.005 + sampling_margin, 0.005 + sampling_margin, 0.005])
+
+
+class RobotPoseCollision:
+    def __init__(self, model, roots, joints, obstacles, *, ground_z=None):
+        self.obstacles = obstacles
+        self.height = roots[:, 2].clone()
+        self.ground_z = ground_z
+        center, axes = model.local_boxes(joints)
+        signs = center.new_tensor([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)])
+        corners = center[:, :, None] + torch.einsum(
+            "nbij,bkj->nbki", axes, signs[None] * model.half[:, None]
+        )
+        # Keep measured roll/pitch; vary only world yaw and XY during prediction.
+        q = roots[:, 3:7]
+        yaw = _yaw_from_wxyz(q)
+        world = _quat_rotate(
+            q[:, None, None].expand(*corners.shape[:-1], 4).reshape(-1, 4), corners.reshape(-1, 3)
+        ).reshape_as(corners)
+        self.corners = rotate_z(world, -yaw[:, None, None])
+        self.nonfoot = model.nonfoot
+        self.radius = self.corners[..., :2].norm(dim=-1).amax((1, 2))
+
+    @classmethod
+    def from_env(cls, env, state, obstacles, *, ground_z=None):
+        model = getattr(env, "_shared_robot_collision_model", None)
+        if model is None:
+            model = getattr(env, "_door_robot_reset_geometry", None)
+        if model is None:
+            model = RobotCollisionModel(list(env.dof_names), env.device)
+        env._shared_robot_collision_model = model
+        return cls(model, state["root_states"], state["dof_pos"], obstacles, ground_z=ground_z)
+
+    def clear(self, rows, poses, *, sampling_margin=0.0):
+        """One boolean per pose; rows map poses to their source scene/snapshot."""
+        rows, poses = rows.reshape(-1), poses.reshape(-1, 3)
+        result = torch.ones(len(rows), device=poses.device, dtype=torch.bool)
+        for begin in range(0, len(rows), 512):
+            end = begin + 512
+            owner, pose = rows[begin:end], poses[begin:end]
+            corners = rotate_z(self.corners[owner], pose[:, None, None, 2])
+            shift = torch.cat((pose[:, :2], self.height[owner, None]), -1)
+            corners = corners + shift[:, None, None]
+            # Geometric clearance; runtime gait/contact monitoring stays separate.
+            margin = pose_collision_margin(corners, sampling_margin=sampling_margin)
+            clear = self.obstacles.clear(owner, corners, margin=margin).all(-1)
+            if self.ground_z is not None:
+                lower = corners[..., 2].amin(-1)
+                clear &= ~((lower < self.ground_z[owner, None] - 0.005) & self.nonfoot).any(-1)
+            result[begin:end] = clear & torch.isfinite(pose).all(-1)
+        return result
+
+
+def rotate_z(points, yaw):
+    x, y, z = points.unbind(-1)
+    c, s = yaw.cos(), yaw.sin()
+    return torch.stack((c * x - s * y, s * x + c * y, z), -1)
+
+
+def route_is_clear(checker, rows, start, waypoints, *, resolution=ROUTE_SAMPLING_RESOLUTION_M):
+    """Check every segment including turn sweeps; inflate by half sample spacing.
+
+    XY travel + robot radius * yaw travel bounds every collider point's motion.
+    The same shortest-yaw linear interpolation is used by BasePoseTrajectory.
+    """
+    vertices = torch.cat((start[:, None], waypoints), 1)
+    valid = torch.isfinite(vertices).all(-1).all(-1)
+    for segment in range(waypoints.shape[1]):
+        active = torch.where(valid)[0]
+        if not len(active):
+            break
+        delta = vertices[active, segment + 1] - vertices[active, segment]
+        delta[:, 2] = wrapped_angle(delta[:, 2])
+        travel = delta[:, :2].norm(dim=-1) + checker.radius[rows[active]] * delta[:, 2].abs()
+        if segment:
+            # The preceding segment already checked this vertex. Held goal
+            # padding adds no motion and must not repeat the same BVH query.
+            moving = travel>0
+            active,delta,travel = active[moving],delta[moving],travel[moving]
+            if not len(active):
+                continue
+        steps = torch.ceil(travel / resolution).long().clamp_min(1)
+        count = int(steps.max()) + 1
+        for begin in range(0, count, 64):
+            live = torch.where(valid[active])[0]
+            if not len(live):
+                break
+            indices = torch.arange(begin, min(begin + 64, count), device=start.device)
+            fraction = (indices[None] / steps[live, None]).clamp_max(1)
+            poses = vertices[active[live], segment, None] + fraction[..., None] * delta[live, None]
+            owners = rows[active[live], None].expand(poses.shape[:2])
+            clear = checker.clear(
+                owners.flatten(), poses.reshape(-1, 3), sampling_margin=resolution / 2
+            ).reshape(poses.shape[:2])
+            valid[active[live]] &= clear.all(-1)
+        if not bool(valid.any()):
+            break
+    return valid
+
+
+def plan_pose_routes(checker, rows, start, goal):
+    """Try direct, turn/translate orderings, and lateral detours in both directions.
+
+    Four waypoints per route keep execution allocation fixed. This finite local
+    search deliberately reports failure if no checked route is found.
+    """
+    chosen = goal[:, None].expand(-1, 4, -1).clone()
+    found = torch.zeros(len(rows), device=start.device, dtype=torch.bool)
+    route_index = torch.full((len(rows),), -1, device=start.device, dtype=torch.long)
+    endpoint_clear = checker.clear(rows, goal)
+    # Every route contains the initial pose with this same sampling padding.
+    # A blocked start cannot be rescued by another turn or target sample.
+    start_clear = checker.clear(rows, start, sampling_margin=ROUTE_SAMPLING_RESOLUTION_M/2)
+    delta = goal[:, :2] - start[:, :2]
+    heading = torch.atan2(delta[:, 1], delta[:, 0])
+    tangent = torch.stack((-heading.sin(), heading.cos()), -1)
+    for variant in range(9):
+        active = torch.where(endpoint_clear & start_clear & ~found)[0]
+        if not len(active):
+            break
+        a, b = start[active], goal[active]
+        route = b[:, None].expand(-1, 4, -1).clone()
+        if variant == 1:  # translate first, then turn
+            route[:, 0, 2] = a[:, 2]
+        elif variant == 2:  # turn first, then translate
+            route[:, 0, :2] = a[:, :2]
+        elif variant >= 3:
+            # First two alternatives follow each axis at fixed initial heading.
+            if variant < 5:
+                corner = a[:, :2].clone()
+                axis = variant - 3
+                corner[:, axis] = b[:, axis]
+                route[:, 0, :2] = corner
+                route[:, 0, 2] = a[:, 2]
+                route[:, 1, 2] = a[:, 2]
+            else:
+                offset = ((variant - 5) // 2 + 1) * 0.4 * (1 if variant % 2 else -1)
+                shift = tangent[active] * offset
+                route[:, 0] = a
+                route[:, 0, :2] += shift
+                route[:, 1, :2] += shift
+                route[:, 1, 2] = a[:, 2]
+                route[:, 2, 2] = a[:, 2]
+        valid = route_is_clear(checker, rows[active], a, route)
+        accepted = active[valid]
+        chosen[accepted] = route[valid]
+        route_index[accepted] = variant
+        found[accepted] = True
+    return chosen, found, {"route_variant": route_index, "endpoint_clear": endpoint_clear}
+
+
+def search_pose_routes(checker, rows, start, goal, *, max_nodes=256, capacity=64,
+                       goal_candidates=None, goal_candidate_mask=None):
+    """Batched bidirectional SE(2) search with fully checked connecting edges.
+
+    Samples are relative to each start/goal box. Every admitted edge uses the
+    same full-robot sweep as the local planner, including its clearance margin.
+    """
+    count = len(rows)
+    routes = goal[:, None].expand(-1, capacity, -1).clone()
+    found = torch.zeros(count, dtype=torch.bool, device=start.device)
+    feasible = checker.clear(rows, start, sampling_margin=ROUTE_SAMPLING_RESOLUTION_M/2)
+    pool = goal[:,None] if goal_candidates is None else goal_candidates.to(start)
+    if not 0<pool.shape[1]<max_nodes:
+        raise ValueError('Goal forest must leave space for search expansion')
+    mask = (torch.ones(pool.shape[:2],device=start.device,dtype=torch.bool)
+            if goal_candidate_mask is None else goal_candidate_mask.clone())
+    owner,column = torch.where(mask)
+    mask[owner,column] &= checker.clear(rows[owner],pool[owner,column],
+        sampling_margin=ROUTE_SAMPLING_RESOLUTION_M/2)
+    goal_counts = mask.sum(-1)
+    feasible &= goal_counts>0
+    order = (~mask).long().argsort(dim=-1,stable=True)
+    pool = pool.gather(1,order[...,None].expand(-1,-1,3))
+    roots = torch.stack((start, goal), 1)
+    nodes = roots[:, :, None].expand(-1, -1, max_nodes, -1).clone()
+    parents = torch.full((count, 2, max_nodes), -1, dtype=torch.long, device=start.device)
+    sizes = torch.ones((count, 2), dtype=torch.long, device=start.device)
+    nodes[:,1,:pool.shape[1]] = pool
+    sizes[:,1] = goal_counts
+    connections = torch.full_like(sizes, -1)
+    # A long robot may need to leave the direct corridor before it can turn.
+    padding = (2*checker.radius[rows]).clamp_min(.8)[:, None]
+    live = torch.arange(pool.shape[1],device=start.device)[None]<goal_counts[:,None]
+    lower = torch.minimum(start[:,:2],pool[...,:2].masked_fill(~live[...,None],float('inf')).amin(1))-padding
+    upper = torch.maximum(start[:,:2],pool[...,:2].masked_fill(~live[...,None],-float('inf')).amax(1))+padding
+    columns = torch.arange(max_nodes, device=start.device)
+    increments = start.new_tensor([.754877666, .569840291, .438579021])
+    for iteration in range(1, 2*max_nodes):
+        side = iteration % 2
+        other = 1-side
+        active = torch.where(feasible & ~found & (sizes[:, side] < max_nodes))[0]
+        if not len(active):
+            if not bool((feasible & ~found).any()):
+                break
+            continue
+        u = torch.frac(increments * iteration)
+        target = (pool[active,(iteration//5)%goal_counts[active].clamp_min(1)].clone()
+                  if other==1 else start[active].clone())
+        if iteration % 5:
+            target[:, :2] = lower[active] + u[:2] * (upper[active]-lower[active])
+            target[:, 2] = wrapped_angle(start[active, 2] + (2*u[2]-1)*torch.pi)
+        delta = target[:, None] - nodes[active, side]
+        delta[..., 2] = wrapped_angle(delta[..., 2])
+        distance = delta[..., :2].square().sum(-1) + .3*delta[..., 2].square()
+        distance = distance.masked_fill(columns[None] >= sizes[active, side, None], float('inf'))
+        nearest = distance.argmin(-1)
+        origin = nodes[active, side, nearest]
+        direction = target-origin
+        direction[:, 2] = wrapped_angle(direction[:, 2])
+        scale = torch.minimum(.3/direction[:, :2].norm(dim=-1).clamp_min(1e-8),
+                              .35/direction[:, 2].abs().clamp_min(1e-8)).clamp_max(1)
+        proposal = origin + scale[:, None]*direction
+        proposal[:, 2] = wrapped_angle(proposal[:, 2])
+        accepted = route_is_clear(checker, rows[active], origin, proposal[:, None])
+        accepted &= direction.abs().amax(-1) > 1e-6
+        owners = active[accepted]
+        if not len(owners):
+            continue
+        last = sizes[owners, side].clone()
+        nodes[owners, side, last] = proposal[accepted]
+        parents[owners, side, last] = nearest[accepted]
+        sizes[owners, side] += 1
+        gap = nodes[owners, other] - nodes[owners, side, last, None]
+        gap[..., 2] = wrapped_angle(gap[..., 2])
+        metric = gap[..., :2].square().sum(-1) + .3*gap[..., 2].square()
+        metric = metric.masked_fill(columns[None] >= sizes[owners, other, None], float('inf'))
+        opposite = metric.argmin(-1)
+        linked = route_is_clear(checker, rows[owners], nodes[owners, side, last],
+                                nodes[owners, other, opposite, None])
+        done = owners[linked]
+        connections[done, side] = last[linked]
+        connections[done, other] = opposite[linked]
+        found[done] = True
+    # Backtrack metadata after the parallel geometry work, never resimulate poses.
+    paths, links, ends = nodes.detach().cpu(), parents.detach().cpu(), connections.cpu().tolist()
+    for row, (first, second) in enumerate(ends):
+        if first < 0:
+            continue
+        prefix, suffix = [], []
+        while first > 0 and len(prefix) < capacity:
+            prefix.append(paths[row, 0, first])
+            first = int(links[row, 0, first])
+        while second >= 0 and len(suffix) < capacity:
+            suffix.append(paths[row, 1, second])
+            second = int(links[row, 1, second])
+        path = list(reversed(prefix)) + suffix
+        if first != 0 or second != -1 or len(path) > capacity:
+            found[row] = False
+            continue
+        # The forest can end at any sampled goal, including its held padding.
+        routes[row] = path[-1].to(start.device)
+        routes[row, :len(path)] = torch.stack(path).to(start.device)
+    return routes, found
+
+
+def sample_pose_routes(checker, rows, start, sampler, *, max_attempts=50):
+    """Resample goals only for pending rows, retaining the first valid full route."""
+    goals = start.clone()
+    routes = start[:, None].expand(-1, 64, -1).clone()
+    found = torch.zeros(len(rows), device=start.device, dtype=torch.bool)
+    attempts = torch.zeros(len(rows), device=start.device, dtype=torch.long)
+    variants = torch.full_like(attempts, -1)
+    endpoint_rejections = torch.zeros_like(attempts)
+    selected_metadata = {}
+    search_goals = start[:,None].expand(-1,max_attempts,-1).clone()
+    search_candidates = torch.zeros((len(rows),max_attempts),device=start.device,dtype=torch.bool)
+    search_metadata = {}
+    for attempt in range(max_attempts):
+        pending = torch.where(~found)[0]
+        if not len(pending):
+            break
+        goal, metadata = sampler(pending, attempt)
+        # CAD dimensions can originate as float64; check and store the same
+        # representable pose as the robot state and command trajectory.
+        goal = goal.to(start)
+        metadata = {**metadata, "requested_pose": goal}
+        route, valid, detail = plan_pose_routes(checker, rows[pending], start[pending], goal)
+        attempts[pending] += 1
+        endpoint_rejections[pending] += (~detail["endpoint_clear"]).long()
+        accepted = pending[valid]
+        goals[accepted] = goal[valid]
+        routes[accepted] = goal[valid, None]
+        routes[accepted, :4] = route[valid]
+        variants[accepted] = detail["route_variant"][valid]
+        found[accepted] = True
+        search_goals[pending,attempt] = goal
+        search_candidates[pending,attempt] = detail['endpoint_clear']
+        for name, value in metadata.items():
+            if name not in selected_metadata:
+                selected_metadata[name] = value.new_zeros((len(rows), *value.shape[1:]))
+            selected_metadata[name][pending] = value
+            if name not in search_metadata:
+                search_metadata[name] = value.new_zeros((len(rows),max_attempts,*value.shape[1:]))
+            search_metadata[name][pending,attempt] = value
+    pending = torch.where(~found & search_candidates.any(-1))[0]
+    if len(pending):
+        first = search_candidates[pending].long().argmax(-1)
+        route, valid = search_pose_routes(checker, rows[pending], start[pending],search_goals[pending,first],
+            goal_candidates=search_goals[pending],goal_candidate_mask=search_candidates[pending])
+        accepted = pending[valid]
+        routes[accepted], goals[accepted] = route[valid],route[valid,-1]
+        found[accepted] = True
+        variants[accepted] = 9
+        difference = search_goals[accepted]-goals[accepted,None]
+        difference[...,2] = wrapped_angle(difference[...,2])
+        choice = difference.square().sum(-1).masked_fill(~search_candidates[accepted],float('inf')).argmin(-1)
+        for name, value in search_metadata.items():
+            selected_metadata[name][accepted] = value[accepted,choice]
+    return (
+        goals,
+        routes,
+        found,
+        {
+            **selected_metadata,
+            "planning_valid": found,
+            "sampling_attempts": attempts,
+            "route_variant": variants,
+            "endpoint_rejections": endpoint_rejections,
+            "initial_pose_clear": checker.clear(rows, start),
+        },
+    )

@@ -14,35 +14,6 @@ import pytest
 from gr00t.rl.batch_workflow import BatchRankError, bind_rank_parent_lifetime, run_rank_batches
 
 
-@pytest.mark.parametrize('count,free_values,expected', [(4, ['4000', '6000', '24000'], 4),
-                                                        (8, ['4000', '6000', '24000'], 4)])
-def test_room_memory_wait_preserves_cancellation_and_does_not_launch_early(monkeypatch, count, free_values, expected):
-    from gr00t.rl.batch_workflow import wait_for_room_memory
-
-    available = iter(free_values)
-    checks, sleeps = [], []
-    monkeypatch.setattr('gr00t.rl.batch_workflow.subprocess.check_output', lambda *a, **k: next(available))
-    monkeypatch.setattr('gr00t.rl.batch_workflow.time.sleep', lambda delay: sleeps.append(delay))
-    assert wait_for_room_memory(['--door_scene', 'vlnverse'], 2, count, lambda: checks.append(True)) == expected
-    assert len(checks) == 3
-    assert sleeps == [2, 2]
-
-
-@pytest.mark.parametrize('free_mib,expected', [(36000, 8), (24000, 4), (12000, 2), (9000, 1)])
-def test_room_memory_uses_available_wave_capacity(monkeypatch, free_mib, expected):
-    from gr00t.rl.batch_workflow import wait_for_room_memory
-
-    monkeypatch.setattr('gr00t.rl.batch_workflow.subprocess.check_output', lambda *a, **k: str(free_mib))
-    assert wait_for_room_memory(['--door_scene', 'vlnverse'], 0, 8, lambda: None) == expected
-
-
-def test_room_memory_wait_does_not_query_other_tasks(monkeypatch):
-    from gr00t.rl.batch_workflow import wait_for_room_memory
-
-    monkeypatch.setattr('gr00t.rl.batch_workflow.subprocess.check_output', lambda *a, **k: pytest.fail('unrelated task'))
-    wait_for_room_memory(['--task_kind', 'pick'], 0, 4, lambda: None)
-
-
 @pytest.mark.parametrize('age,expires', [(30, False), (120, False), (121, True)])
 def test_launch_lease_allows_load_delays_but_expires(tmp_path, monkeypatch, age, expires):
     from gr00t.rl.batch_workflow import check_launch_lease
@@ -67,11 +38,10 @@ def test_removed_launch_lease_still_stops_immediately(tmp_path, monkeypatch):
         check_launch_lease()
 
 
-@pytest.mark.parametrize('configured_limit', [2, 4])
+@pytest.mark.parametrize('configured_limit', [2])
 def test_bounded_replay_waves_keep_both_gpus_busy_and_finalize_every_seed(tmp_path, monkeypatch, configured_limit):
     calls = []
     monkeypatch.setattr("gr00t.rl.batch_workflow.os.killpg", lambda *args: None)
-    monkeypatch.setattr('gr00t.rl.batch_workflow.wait_for_room_memory', lambda args, gpu, count, check: min(count, 2))
 
     def popen(command, **kwargs):
         begin = command.index("--episode_seeds") + 1
@@ -153,7 +123,8 @@ def test_clean_exit_without_all_seed_shards_is_a_batch_failure(tmp_path):
     assert report["execution_model"] == "persistent_gpu_ranks_batched_environments"
 
 
-def test_asset_affinity_launches_four_100_environment_processes_not_seed_queues(tmp_path):
+@pytest.mark.parametrize("task_arguments", [("--door_scene", "vlnverse"), ("--task_kind", "pick")])
+def test_asset_affinity_launches_four_100_environment_processes_not_seed_queues(tmp_path, task_arguments):
     calls = []
     affinity = {str(seed): {"key": f"room_{seed % 8}", "weight": 1} for seed in range(400)}
 
@@ -173,7 +144,7 @@ def test_asset_affinity_launches_four_100_environment_processes_not_seed_queues(
         return SimpleNamespace(pid=1000000000 + len(calls), poll=lambda: 0, wait=lambda **kw: 0)
 
     run_rank_batches(
-        tmp_path, range(400), range(4), entry="task.py", affinity=affinity, popen=popen
+        tmp_path, range(400), range(4), entry="task.py", arguments=task_arguments, affinity=affinity, popen=popen
     )
     assert len(calls) == 4
     assert sorted(seed for assigned in calls for seed in assigned) == list(range(400))

@@ -7,7 +7,7 @@ import torch
 
 from gr00t.rl.envs.door.reset_sampling import camera_candidates, reset_uniform, sample_door_resets
 from gr00t.rl.vlnverse_doors.catalog import CollisionGrid
-from gr00t.rl.vlnverse_doors.reset_sampling import sample_room_reset, scene_pose_transform
+from gr00t.rl.vlnverse_doors.reset_sampling import sample_room_reset, sample_grouped_room_resets, scene_pose_transform
 
 
 class Geometry:
@@ -24,6 +24,40 @@ class Geometry:
 class EmptyRoom:
     def clear(self, corners, margin):
         return torch.ones(corners.shape[:-2], dtype=torch.bool)
+
+
+def test_grouped_reset_preserves_each_seed_pose_and_batches_room_queries():
+    class CountingRoom(EmptyRoom):
+        def __init__(self):
+            self.calls = 0
+
+        def clear(self, corners, margin):
+            self.calls += 1
+            return super().clear(corners, margin)
+
+    seeds = torch.tensor([1700, 200001, 1715, 1701, 1716])
+    joints = torch.zeros(5, 1)
+    widths = torch.tensor([.8, 1., 1.2, .9, 1.1])
+    records = [dict(center=[0., 0., 0.], yaw_rad=.47),
+               dict(center=[1., -.5, .009], yaw_rad=-math.pi / 2)]
+    first, second = CountingRoom(), CountingRoom()
+    grids = [CollisionGrid([-5, -5], [5, 5], .02), CollisionGrid([-5, -5], [5, 5], .02)]
+    owners = [0, 1, 0, 1, 0]
+    sides = [1., -1., 1., -1., 1.]
+    rooms = [first, second]
+    expected = torch.cat([
+        sample_room_reset(seeds[i:i+1], joints[i:i+1], Geometry(), (), widths[i:i+1],
+                          sides[i], (.46, 0.), .545,
+                          center=records[owner]['center'], door_yaw=records[owner]['yaw_rad'],
+                          grid=grids[owner], room=rooms[owner])
+        for i, owner in enumerate(owners)
+    ])
+    first.calls = second.calls = 0
+    actual = sample_grouped_room_resets(
+        seeds, joints, Geometry(), (), widths, sides, (.46, 0.), .545,
+        [records[o] for o in owners], [grids[o] for o in owners], [rooms[o] for o in owners])
+    torch.testing.assert_close(actual, expected, atol=0., rtol=0.)
+    assert first.calls == second.calls == 1
 
 
 def arguments(side):
@@ -96,7 +130,7 @@ def test_exhausted_room_rejection_raises_instead_of_accepting_static_fallback():
         def clear(self, corners, margin):
             return torch.zeros(corners.shape[:-2], dtype=torch.bool)
 
-    with pytest.raises(RuntimeError, match='8192 candidates'):
+    with pytest.raises(RuntimeError, match='65536 candidates'):
         sample_room_reset(*arguments(1.), center=[0., 0., 0.], door_yaw=0.,
                           grid=CollisionGrid([-4, -4], [4, 4], .02), room=BlockedRoom())
 

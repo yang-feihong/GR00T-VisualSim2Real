@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 
 import numpy as np
-from gr00t.rl.simulator.isaacsim.scene_selection import scene_selection_metadata
+from gr00t.rl.simulator.isaacsim.vlnverse_selection import scene_selection_metadata
 
 import pytest
 from pxr import Gf, Usd, UsdGeom
@@ -141,9 +141,13 @@ def test_proposal_inputs_are_cached_per_scene_and_config(monkeypatch):
         def __init__(self, record, device, config):
             calls.append("occupancy")
             self.station_positions = torch.zeros(1, 2)
+            self.floor_positions = self.station_positions
+            self.scale = 0.05
 
         def free(self, xy, **kwargs):
             return torch.ones(xy.shape[:-1], dtype=torch.bool)
+
+        contains = free
 
     class Geometry:
         device = torch.device("cpu")
@@ -159,12 +163,12 @@ def test_proposal_inputs_are_cached_per_scene_and_config(monkeypatch):
         def visible(self, start, end):
             return torch.ones(start.shape[:-1], dtype=torch.bool)
 
-    def regions(path):
+    def regions(geometry, config):
         calls.append("regions")
-        return np.zeros((0, 4), dtype=np.float32)
+        return torch.empty(0, 2, 3), torch.empty(0, 2), torch.empty(0)
 
     monkeypatch.setattr(randomization, "Occupancy", Occupancy)
-    monkeypatch.setattr(randomization, "read_support_regions", regions)
+    monkeypatch.setattr(randomization, "_furniture_edges", regions)
     record, geometry = SimpleNamespace(usd_path="room.usd"), Geometry()
     config = randomization.PickRandomizationConfig(candidates=16)
     asset = {"size_m": [0.04, 0.04, 0.04]}

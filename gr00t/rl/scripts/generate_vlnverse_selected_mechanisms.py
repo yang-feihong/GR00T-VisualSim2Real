@@ -177,14 +177,76 @@ def generate_one(item):
 def main():
     from dataclasses import asdict
     from gr00t.rl.vlnverse_doors.native_latch import NativeLatchCfg
+    from gr00t.rl.vlnverse_doors.asset_bank import ASSET_ROOT
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--root',type=Path,default=Path('datasets/auto_open/vlnverse'))
-    p.add_argument('--atlas',type=Path,default=Path('datasets/auto_open/vlnverse/annotated_atlas_20261109_v8'))
-    p.add_argument('--output',type=Path,default=Path('datasets/auto_open/vlnverse/mechanism_candidates_1232_20261109'))
+    p.add_argument('--recover-selection',type=Path,help='Rebuild the exact accepted roster from current source CAD; does not publish runtime assets.')
+    p.add_argument('--configure-recovered-assets',action='store_true',help='Restore SDF256 and metre-scale mesh coordinates on recovered assets; does not publish.')
+    p.add_argument('--clear-recovered-assets',action='store_true',help='Restore and verify the accepted initial collider exclusion envelope; does not publish.')
+    p.add_argument('--restore-vertical-clearance',action='store_true',help='Reconstruct recorded floor/ceiling revisions from source surfaces; does not publish.')
+    p.add_argument('--prepare-runtime-catalog',action='store_true',help='Audit reconstructed geometry against the accepted ledger and write an unpublished catalog.')
+    p.add_argument('--restore-frame-widths',action='store_true',help='Restore the recorded affine frame enlargement from accepted frame bounds; does not publish.')
+    p.add_argument('--publish-recovered-assets',action='store_true',help='Build every runtime collision grid and publish only the fully audited accepted bank.')
+    p.add_argument('--source-scenes-root',type=Path,default=Path(os.environ.get('VLNVERSE_SCENES_ROOT','/datasets/vlnverse_scenes')))
+    p.add_argument('--root',type=Path,default=ASSET_ROOT)
+    p.add_argument('--atlas',type=Path,default=ASSET_ROOT/'atlas')
+    p.add_argument('--output',type=Path,default=ASSET_ROOT/'mechanisms')
     p.add_argument('--correct-handle-mount',action=argparse.BooleanOptionalAction,default=True)
     p.add_argument('--workers',type=int,default=4);p.add_argument('--limit',type=int)
     p.add_argument('--task-manifest',type=Path,help='Offline accepted asset IDs after task exclusions; does not change runtime sampling.')
-    a=p.parse_args();a.output.mkdir(parents=True,exist_ok=True)
+    a=p.parse_args()
+    if sum((a.publish_recovered_assets,a.restore_frame_widths,a.prepare_runtime_catalog,a.restore_vertical_clearance,a.clear_recovered_assets,a.configure_recovered_assets))>1:
+        p.error('Select only one recovery phase')
+    if a.publish_recovered_assets:
+        from gr00t.rl.vlnverse_doors.asset_publication import build_and_publish
+        if not a.recover_selection:
+            p.error('--publish-recovered-assets requires --recover-selection')
+        build_and_publish(a.output.parent,workers=a.workers)
+        return
+    if a.restore_frame_widths:
+        from gr00t.rl.vlnverse_doors.frame_recovery import restore_bank
+        if not a.recover_selection:
+            p.error('--restore-frame-widths requires --recover-selection')
+        results=restore_bank(a.recover_selection,a.output.parent,workers=a.workers)
+        if any(row['status']=='frame_error' for row in results):
+            raise SystemExit('Some assets require frame review; see frame_restoration_audit.json')
+        return
+    if a.prepare_runtime_catalog:
+        from gr00t.rl.vlnverse_doors.asset_publication import prepare_catalog
+        if not a.recover_selection:
+            p.error('--prepare-runtime-catalog requires --recover-selection')
+        prepare_catalog(a.recover_selection,a.output.parent,workers=a.workers)
+        return
+    if a.restore_vertical_clearance:
+        from gr00t.rl.vlnverse_doors.vertical_recovery import restore_bank
+        if not a.recover_selection:
+            p.error('--restore-vertical-clearance requires --recover-selection')
+        results=restore_bank(a.recover_selection,a.output.parent/'configured',a.output.parent/'vertical',workers=a.workers)
+        if any(row['status']!='vertical_restored' for row in results):
+            raise SystemExit('Some assets require vertical review; see vertical_progress.json')
+        return
+    if a.clear_recovered_assets:
+        from gr00t.rl.vlnverse_doors.initial_clearance import clear_bank
+        if not a.recover_selection or a.configure_recovered_assets:
+            p.error('--clear-recovered-assets requires --recover-selection and excludes --configure-recovered-assets')
+        results=clear_bank(a.recover_selection,a.output.parent/'configured',a.output.parent/'cleared',workers=a.workers)
+        if any(row['status']!='clearance_verified' for row in results):
+            raise SystemExit('Some assets require clearance review; see clearance_progress.json')
+        return
+    if a.configure_recovered_assets:
+        from gr00t.rl.vlnverse_doors.asset_recovery import configure_recovered
+        if not a.recover_selection:
+            p.error('--configure-recovered-assets requires --recover-selection')
+        results=configure_recovered(a.recover_selection,a.output,a.output.parent/'configured',workers=a.workers)
+        if any(row['status']!='configuration_restored' for row in results):
+            raise SystemExit('Some assets require configuration review; see configuration_progress.json')
+        return
+    if a.recover_selection:
+        from gr00t.rl.vlnverse_doors.asset_recovery import rebuild
+        results=rebuild(a.recover_selection,a.output,a.source_scenes_root,workers=a.workers,limit=a.limit)
+        if any(row['status']!='articulation_candidate_generated' for row in results):
+            raise SystemExit('Some assets require recovery review; see recovery_progress.json')
+        return
+    a.output.mkdir(parents=True,exist_ok=True)
     csv_path=a.atlas/'doors.csv';all_rows=list(csv.DictReader(csv_path.open()))
     selected=[r for r in all_rows if r['single_leaf_scope']=='single_leaf' and r['indoor_connection'] in {'interior_enclosure','interior_metadata','interior_geometry_inferred'} and r['opening'].startswith('推断')]
     assert len(selected)==1232

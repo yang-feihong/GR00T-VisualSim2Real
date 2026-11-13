@@ -4,7 +4,6 @@ defaults:
   - _self_
   - base/hydra
   - base/structure
-  - static_scene: none
   - callbacks/model_save
   - callbacks/autoresume
   - callbacks/wandb

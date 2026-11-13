@@ -87,9 +87,13 @@ def proposal_fixture(monkeypatch, device):
     class Occupancy:
         def __init__(self, record, device, config):
             self.station_positions = torch.zeros(1, 2, device=device)
+            self.floor_positions = self.station_positions
+            self.scale = 0.05
 
         def free(self, xy, **kwargs):
             return torch.ones(xy.shape[:-1], device=xy.device, dtype=torch.bool)
+
+        contains = free
 
     class Geometry(Surfaces):
         def __init__(self):
@@ -117,7 +121,9 @@ def proposal_fixture(monkeypatch, device):
     )
     monkeypatch.setattr(randomization, "Occupancy", Occupancy)
     monkeypatch.setattr(
-        randomization, "read_support_regions", lambda path: np.zeros((0, 4), np.float32)
+        randomization, "_furniture_edges", lambda geometry, config: (
+            torch.empty(0, 2, 3, device=device), torch.empty(0, 2, device=device),
+            torch.empty(0, device=device))
     )
     return SimpleNamespace(scene_id="room", usd_path="room.usd"), Geometry()
 

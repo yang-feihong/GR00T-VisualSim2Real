@@ -16,6 +16,7 @@ from gr00t.rl.data_collection.recording import (
 )
 
 from gr00t.rl.simulator.isaacsim.scene_semantics import is_walkable_ground_path
+from gr00t.rl.simulator.isaacsim.asset_provenance import reference_asset_snapshots
 
 import hashlib
 import json
@@ -1308,7 +1309,10 @@ class AutoOpenDatasetWriter:
                 "total_episodes": len(self.accepted) + len(self.quarantined),
                 "accepted_episodes": len(self.accepted),
                 "quarantined_episodes": len(self.quarantined),
-                "quarantine": self.quarantined,
+                "quarantine": [reference_asset_snapshots(
+                    row, path="meta/simulation_provenance.json",
+                    pointer_prefix=f"/episodes/{row['episode_index']}")
+                    for row in self.quarantined],
                 "exceptions": [],
                 "episodes": self._episode_reports,
             },
@@ -1448,7 +1452,11 @@ def aggregate_standard_shards(
             }
         )
         episode_rows.extend(episodes)
-        quarantine.extend(report.get("quarantine", []))
+        quarantine.extend(reference_asset_snapshots(
+            row, path=f"shards/{name}/meta/acceptance_report.json",
+            pointer_prefix=f"/quarantine/{index}/provenance",
+            reference_prefix=f"shards/{name}")
+            for index, row in enumerate(report.get("quarantine", [])))
         exceptions.extend(report.get("exceptions", []))
         exceptions.extend(episodes[0].get("exceptions", []))
 

@@ -19,7 +19,7 @@ from gr00t.rl.pick.randomization import (
     sample_candidates_batch,
     select_and_serialize_batch,
 )
-from gr00t.rl.simulator.isaacsim.scene_selection import scene_selection_metadata
+from gr00t.rl.simulator.isaacsim.vlnverse_selection import scene_selection_metadata
 from gr00t.rl.pick.scene_selection import select_pick_scene
 from gr00t.rl.simulator.isaacsim.vlnverse_scene import discover_vlnverse_scenes
 

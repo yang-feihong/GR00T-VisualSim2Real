@@ -800,3 +800,21 @@ def test_camera_calibration_covers_renderer_config_and_saved_pixel_transform(tmp
     assert writer.camera_calibration["calibration_id_source"] == (
         "sha256_of_effective_renderer_config_and_dataset_pixel_transforms"
     )
+
+
+def test_zero_frame_planning_failure_is_exported_without_fabricated_actions(tmp_path):
+    episode = AutoOpenEpisodeData(
+        episode_index=0, seed=42,
+        observation_state=np.zeros((0, 58), dtype=np.float32),
+        action=np.zeros((0, 25), dtype=np.float32), images={}, raw_audit={},
+        acceptance_reasons=('autoopen_failure:APPROACH_HANDLE:no_collision_free_route',),
+        provenance={'images_enabled': False},
+    )
+    writer = AutoOpenDatasetWriter(tmp_path, camera_calibration={'audit_only': True},
+                                   simulation_provenance={})
+    writer.write_episode(episode)
+    writer.finalize()
+    saved = json.loads((tmp_path/'meta'/'acceptance_report.json').read_text())
+    assert not saved['episodes'][0]['accepted']
+    assert saved['episodes'][0]['frames'] == 0
+    assert not list(tmp_path.glob('data/**/*.parquet'))

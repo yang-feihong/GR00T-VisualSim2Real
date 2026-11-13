@@ -3,7 +3,9 @@ import hashlib
 import json
 from pathlib import Path
 
-FINAL_CATALOG_PATH = Path(__file__).resolve().parents[3] / 'datasets/auto_open/vlnverse/final_selected_1187_20261111/runtime_doorways.json'
+from .asset_bank import RUNTIME_CATALOG_PATH
+
+FINAL_CATALOG_PATH = RUNTIME_CATALOG_PATH
 FINAL_SELECTION_SHA256 = '3c238daa1d0ef8c2dd0dce2eb5305d424023bd9c35fdf47128e39a75aea9cd6d'
 INITIAL_CLEARANCE_RULE = 'full_enabled_panel_envelope_width_half_thickness_normal_vertical_2mm_v1'
 
@@ -28,3 +30,20 @@ def load_final_catalog(source=None):
                    for r in rows)):
         raise ValueError('Final VLNVerse selection identity mismatch')
     return data
+
+
+PREFERRED_APPROACH_PATH = FINAL_CATALOG_PATH.parent / 'approach_both_sides_preferred_540.json'
+PREFERRED_APPROACH_SHA256 = '4d59590592e8d0440d77f2179c473a134282437d1842c3f53643418f98679702'
+
+
+def preferred_approach_ids(data):
+    """Default experiment pool; the complete formal bank remains available."""
+    preferred = json.loads(PREFERRED_APPROACH_PATH.read_text())
+    ids = [r['asset_id'] for r in preferred['doors']]
+    digest = hashlib.sha256('\n'.join(sorted(ids)).encode()).hexdigest()
+    if (len(ids) != 540 or len(set(ids)) != 540
+            or digest != PREFERRED_APPROACH_SHA256
+            or preferred['formal_roster_sha256'] != FINAL_SELECTION_SHA256
+            or not set(ids).issubset({r['asset_id'] for r in data['doorways']})):
+        raise ValueError('Preferred540 Approach door identity mismatch')
+    return set(ids)

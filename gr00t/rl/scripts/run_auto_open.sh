@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
+export MKL_NUM_THREADS="${MKL_NUM_THREADS:-4}"
 export AUTO_OPEN_ENTRY_STARTED_NS="${AUTO_OPEN_ENTRY_STARTED_NS:-$(date +%s%N)}"
 
 # Shared door/pick entry: canonical, debug, and official collection.
@@ -48,7 +51,7 @@ if [[ ! -d /workspace/isaaclab ]]; then
         STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE RELEASE_HANDLE_HEIGHT_OFFSET_M \
         DOOR_SCENE DOORWAY_CATALOG DOORWAY_ID DOOR_SCENE_ID VLNVERSE_SCENES_ROOT \
         RANK_AFFINITY_MANIFEST PICK_EPISODE_MANIFEST PICK_OPERATION \
-        PICK_GEOMETRY_BACKEND USDC_USE_PREAD AUTO_OPEN_DERIVED_CACHE_ROOT BASKET_APPEARANCE_RANDOMIZATION ARM_COLOR_RANDOMIZATION; do
+        OPENBLAS_NUM_THREADS OMP_NUM_THREADS MKL_NUM_THREADS PICK_GEOMETRY_BACKEND USDC_USE_PREAD AUTO_OPEN_DERIVED_CACHE_ROOT BASKET_APPEARANCE_RANDOMIZATION ARM_COLOR_RANDOMIZATION; do
         if [[ -v "${name}" ]]; then
             docker_args+=(-e "${name}=${!name}")
         fi
@@ -183,10 +186,10 @@ if [[ "${DOOR_MOTION}" != push && "${DOOR_MOTION}" != pull ]]; then
     echo "DOOR_MOTION must be push or pull." >&2
     exit 2
 fi
-if [[ "${AUTO_OPEN_TASK}" == door && "${STOP_AFTER_STAGE}" != PASS_THROUGH_DOORWAY && "${STOP_AFTER_STAGE}" != STOW_ARM_AND_CLOSE_GRIPPER \
+if [[ "${AUTO_OPEN_TASK}" == door && "${STOP_AFTER_STAGE}" != APPROACH_HANDLE && "${STOP_AFTER_STAGE}" != PASS_THROUGH_DOORWAY && "${STOP_AFTER_STAGE}" != STOW_ARM_AND_CLOSE_GRIPPER \
       && "${STOP_AFTER_STAGE}" != MOVE_TO_GAP_STATION && "${STOP_AFTER_STAGE}" != INSERT_INTO_DOOR_GAP \
       && "${STOP_AFTER_STAGE}" != PRY_DOOR_OPEN && "${STOP_AFTER_STAGE}" != FOLLOW_WALL_TO_PANEL ]]; then
-    echo "STOP_AFTER_STAGE must be PASS_THROUGH_DOORWAY, STOW_ARM_AND_CLOSE_GRIPPER, MOVE_TO_GAP_STATION, INSERT_INTO_DOOR_GAP, PRY_DOOR_OPEN, or FOLLOW_WALL_TO_PANEL." >&2
+    echo "STOP_AFTER_STAGE must be APPROACH_HANDLE, PASS_THROUGH_DOORWAY, STOW_ARM_AND_CLOSE_GRIPPER, MOVE_TO_GAP_STATION, INSERT_INTO_DOOR_GAP, PRY_DOOR_OPEN, or FOLLOW_WALL_TO_PANEL." >&2
     exit 2
 fi
 if [[ "${AUTO_OPEN_TASK}" != door && "${STOP_AFTER_STAGE}" != SUCCESS ]]; then
@@ -402,9 +405,6 @@ run_phase() {
     if [[ "${camera_mode}" == dual && -n "${replay_source}" ]]; then supervisor_args+=(--replay); fi
     if [[ "${camera_mode}" == dual && -n "${replay_source}" && "${AUTO_OPEN_TASK}" != door ]]; then
         supervisor_args+=(--max-envs-per-rank "${REPLAY_RENDER_BATCH_SIZE}")
-    elif [[ "${AUTO_OPEN_TASK}" == door && "${DOOR_SCENE:-}" == vlnverse ]]; then
-        # Bound heterogeneous room memory using the existing rank-wave scheduler.
-        supervisor_args+=(--max-envs-per-rank 8)
     fi
     if [[ -n "${RANK_AFFINITY_MANIFEST:-}" ]]; then
         supervisor_args+=(--affinity-manifest "${RANK_AFFINITY_MANIFEST}")

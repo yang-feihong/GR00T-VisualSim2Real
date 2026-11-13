@@ -1,15 +1,13 @@
-"""VLNVerse static-scene discovery, sampling, and Isaac Sim installation."""
+"""VLNVerse asset discovery and occupancy clearance; no simulation entry."""
 
 from __future__ import annotations
 
 import json
-import math
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Sequence
 
 import numpy as np
-from PIL import Image
 
 from gr00t.rl.simulator.isaacsim.vlnverse_corrections import corrected_scene_path
 
@@ -28,16 +26,19 @@ class VlnverseSceneRecord:
         return (
             self.occupancy_path is not None
             and self.occupancy_metadata_path is not None
-            and self.rooms_path is not None
         )
 
 
-def _cfg_get(config: Any, key: str, default: Any = None) -> Any:
-    if config is None:
-        return default
-    if isinstance(config, dict):
-        return config.get(key, default)
-    return getattr(config, key, default)
+def read_occupancy_metadata(path):
+    """Read the provider's map extent shared by sampling and map compilation."""
+    metadata = json.loads(Path(path).read_text())
+    lower = np.asarray(metadata['lower'][:2], dtype=float)
+    upper = np.asarray(metadata['upper'][:2], dtype=float)
+    scale = float(metadata['scale'])
+    if (not np.isfinite([*lower, *upper, scale]).all()
+            or scale <= 0 or not (upper > lower).all()):
+        raise ValueError('Invalid VLNVerse occupancy metadata: ' + str(path))
+    return metadata
 
 
 def discover_vlnverse_scenes(
@@ -86,40 +87,6 @@ def discover_vlnverse_scenes(
     return records
 
 
-def select_vlnverse_scenes(
-    records: Sequence[VlnverseSceneRecord],
-    num_envs: int,
-    *,
-    seed: int,
-    mode: str = "random",
-    fixed_scene_id: str | None = None,
-) -> list[VlnverseSceneRecord]:
-    """Select one deterministic scene per environment."""
-    if num_envs < 1:
-        raise ValueError("num_envs must be positive")
-    records = list(records)
-    by_id = {record.scene_id: record for record in records}
-    if mode == "fixed":
-        if fixed_scene_id not in by_id:
-            raise ValueError(f"Fixed VLNVerse scene is unavailable: {fixed_scene_id}")
-        return [by_id[fixed_scene_id]] * num_envs
-    if mode == "cycle":
-        offset = int(seed) % len(records)
-        return [records[(offset + env_id) % len(records)] for env_id in range(num_envs)]
-    if mode != "random":
-        raise ValueError(f"Unknown VLNVerse scene selection mode: {mode}")
-
-    # Shuffle complete cycles instead of sampling with replacement. This gives
-    # broad scene coverage while remaining independent of worker batch size.
-    selected: list[VlnverseSceneRecord] = []
-    cycle = 0
-    while len(selected) < num_envs:
-        generator = np.random.default_rng(np.random.SeedSequence([int(seed), cycle, 0x564C4E]))
-        selected.extend(records[index] for index in generator.permutation(len(records)))
-        cycle += 1
-    return selected[:num_envs]
-
-
 def _clearance_mask(free_mask: np.ndarray, radius_pixels: int) -> np.ndarray:
     if radius_pixels <= 0:
         return free_mask.copy()
@@ -134,112 +101,3 @@ def _clearance_mask(free_mask: np.ndarray, radius_pixels: int) -> np.ndarray:
         + integral[:-width, :-width]
     )
     return free_mask & (window_sum == 0)
-
-
-def sample_scene_spawn_candidates(
-    record: VlnverseSceneRecord,
-    *,
-    count: int,
-    seed: int,
-    clearance_radius_m: float,
-    free_pixel_value: int = 255,
-) -> np.ndarray:
-    """Sample local ``(x, y, yaw)`` poses from a scene occupancy map."""
-    if not record.has_navigation_metadata:
-        raise ValueError(f"Scene has no navigation metadata: {record.scene_id}")
-    if count < 1:
-        raise ValueError("candidate count must be positive")
-
-    with record.occupancy_metadata_path.open("r", encoding="utf-8") as stream:
-        metadata = json.load(stream)
-    scale = float(metadata["scale"])
-    lower = np.asarray(metadata["lower"], dtype=np.float64)
-    upper = np.asarray(metadata["upper"], dtype=np.float64)
-    image = np.asarray(Image.open(record.occupancy_path).convert("L"))
-    free_mask = image == int(free_pixel_value)
-    radius_pixels = int(math.ceil(float(clearance_radius_m) / scale))
-    safe_mask = _clearance_mask(free_mask, radius_pixels)
-    rows, columns = np.nonzero(safe_mask)
-    if rows.size == 0:
-        raise RuntimeError(
-            f"Scene {record.scene_id} has no free spawn pixels with "
-            f"{clearance_radius_m:.3f} m clearance"
-        )
-
-    generator = np.random.default_rng(np.random.SeedSequence([int(seed), 0x535041574E]))
-    indices = generator.choice(rows.size, size=count, replace=rows.size < count)
-    selected_rows = rows[indices].astype(np.float64)
-    selected_columns = columns[indices].astype(np.float64)
-    x = upper[0] - (selected_columns + 0.5) * scale
-    y = lower[1] + (selected_rows + 0.5) * scale
-    yaw = generator.uniform(-math.pi, math.pi, size=count)
-    return np.stack((x, y, yaw), axis=-1).astype(np.float32)
-
-
-def install_vlnverse_scenes(simulator: Any, config: Any, sim_utils: Any) -> None:
-    """Install deterministic per-environment scene references and spawn banks."""
-    root_dir = _cfg_get(config, "root_dir")
-    selection = _cfg_get(config, "selection", {})
-    spawn = _cfg_get(config, "robot_spawn", {})
-    seed = int(_cfg_get(selection, "seed", 0))
-    scene_ids = list(_cfg_get(selection, "scene_ids", []) or [])
-    records = discover_vlnverse_scenes(
-        root_dir,
-        require_navigation_metadata=bool(
-            _cfg_get(selection, "require_navigation_metadata", True)
-        ),
-        scene_ids=scene_ids,
-    )
-    selected = select_vlnverse_scenes(
-        records,
-        simulator.num_envs,
-        seed=seed,
-        mode=str(_cfg_get(selection, "mode", "random")),
-        fixed_scene_id=_cfg_get(selection, "fixed_scene_id"),
-    )
-
-    from .scene_assembly import SceneAssembly
-
-    prim_name = str(_cfg_get(config, "prim_name", "VlnverseScene"))
-    assembly = SceneAssembly(
-        [(f"/World/envs/env_{env_id}/{prim_name}", str(record.usd_path))
-         for env_id, record in enumerate(selected)],
-        provider="vlnverse",
-    )
-    assembly.spawn(sim_utils)
-    simulator.scene_assembly = assembly
-    disabled_physics_scenes = assembly.disabled_physics_scenes
-
-    if bool(_cfg_get(spawn, "enabled", True)):
-        candidate_count = int(_cfg_get(spawn, "candidate_count", 256))
-        candidate_banks = []
-        for env_id, record in enumerate(selected):
-            candidate_banks.append(
-                sample_scene_spawn_candidates(
-                    record,
-                    count=candidate_count,
-                    seed=int(np.random.SeedSequence([seed, env_id]).generate_state(1)[0]),
-                    clearance_radius_m=float(_cfg_get(spawn, "clearance_radius_m", 0.55)),
-                    free_pixel_value=int(_cfg_get(spawn, "free_pixel_value", 255)),
-                )
-            )
-        simulator.static_scene_spawn_candidates = np.stack(candidate_banks)
-    simulator.static_scene_ids = [record.scene_id for record in selected]
-    simulator.static_scene_usd_paths = [str(record.usd_path) for record in selected]
-    simulator.static_scene_seed = seed
-    simulator.static_scene_metadata = {
-        "provider": "vlnverse",
-        "seed": seed,
-        "selection_mode": str(_cfg_get(selection, "mode", "random")),
-        "scene_ids": list(simulator.static_scene_ids),
-        "usd_paths": list(simulator.static_scene_usd_paths),
-        "disabled_embedded_physics_scenes": disabled_physics_scenes,
-        "robot_spawn_enabled": bool(_cfg_get(spawn, "enabled", True)),
-        "robot_spawn_clearance_radius_m": float(
-            _cfg_get(spawn, "clearance_radius_m", 0.55)
-        ),
-    }
-
-
-def static_scene_enabled(config: Any) -> bool:
-    return bool(_cfg_get(config, "enabled", False))

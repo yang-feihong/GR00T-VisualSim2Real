@@ -163,7 +163,7 @@ def test_domain_modules_do_not_call_removed_controller_methods():
 
 def test_auto_open_has_one_experiment_launcher():
     launchers = sorted(path.name for path in SCRIPTS.glob("run_auto_open*.sh"))
-    assert launchers == ["run_auto_open.sh", "run_auto_open_pitch_probe.sh"]
+    assert launchers == ["run_auto_open.sh"]
 
 
 def test_debug_workflow_always_publishes_six_camera_mosaics():
@@ -249,7 +249,8 @@ def test_direct_python_entry_requires_the_fixed_launcher_identity():
         for node in ast.walk(ast.parse(source))
         if isinstance(node, ast.Constant) and isinstance(node.value, str)
     }
-    assert {"run_auto_open.sh", "run_auto_open_pitch_probe.sh"} <= literals
+    assert "run_auto_open.sh" in literals
+    assert "run_auto_open_pitch_probe.sh" not in literals
     assert "run_auto_open_*.sh" not in source
 
 
@@ -350,7 +351,6 @@ def test_gpu_runtime_has_no_obsolete_backend_selection():
     for path in (
         AUTO_OPEN.parent / "apps/manipulation_cli.py",
         SCRIPTS / "run_auto_open.sh",
-        SCRIPTS / "run_auto_open_pitch_probe.sh",
     ):
         source = path.read_text(encoding="utf-8")
         assert all(option not in source for option in removed)
