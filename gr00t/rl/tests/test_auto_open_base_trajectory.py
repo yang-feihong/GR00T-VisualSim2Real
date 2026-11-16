@@ -7,6 +7,8 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from gr00t.rl.robot_control.precision import planning_tensor, command_tensor
+
 from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory, wrapped_angle
 from gr00t.rl.auto_open.base_trajectory import frame_traversal_waypoints, panel_station_waypoints
 from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
@@ -32,19 +34,19 @@ def test_fixed_forward_route_allows_early_stop_and_endpoint_updates(device):
         torch.tensor([[2., 0.]], device=device), torch.zeros(1, device=device),
     )
     bank.install(rows, start, route, .02)
-    prefix = torch.tensor([80], device=device)
+    prefix = bank.first_segment_end[rows].clone()
     target = torch.tensor([[.3, 0.]], device=device)
-    bank.index[:] = 140
+    bank.index[:] = prefix + 61
     pose, velocity, prefix_done, at_target = bank.sample_forward_target(rows, target, forward, prefix)
     assert prefix_done.all() and at_target.all()
     torch.testing.assert_close(pose[:, :2], target)
     assert not velocity.any()
-    assert bank.index.item() == 140 < bank.length.item() - 1
+    assert bank.index.item() == int(prefix[0]) + 61 < bank.length.item() - 1
     target[:, 0] = .6
     previous = pose.clone()
     pose, velocity, _, at_target = bank.sample_forward_target(rows, target, forward, prefix)
     assert not at_target.any()
-    assert bank.index.item() == 141
+    assert bank.index.item() == int(prefix[0]) + 62
     assert (pose[:, :2] - previous[:, :2]).abs().max() <= .005001
     assert velocity[0, 0] > 0
 
@@ -145,7 +147,7 @@ def test_through_route_uses_actual_depth_without_retreating():
         torch.tensor([[-1.0, 0.0]]),
         torch.tensor([[-1.4, 0.0, math.pi]]),
     )
-    torch.testing.assert_close(route[0, 0], torch.tensor([0.4, 0.0, math.pi]))
+    torch.testing.assert_close(route[0, 0], planning_tensor(torch.tensor([0.4, 0.0, math.pi])))
     assert route[0, 1, 0] < 0.0
 
 
@@ -165,7 +167,7 @@ def test_through_lateral_offset_moves_alignment_and_entire_straight_segment(devi
         frame_half_width=torch.full((2,), .5, device=device) if pull else None,
     )
     torch.testing.assert_close(((route[:, -2:, :2] - frame[:, None]) * lateral[:, None]).sum(-1),
-                               offset[:, None].expand(-1, 2), atol=1e-6, rtol=0)
+                               planning_tensor(offset[:, None].expand(-1, 2)), atol=1e-6, rtol=0)
     bank = BasePoseTrajectory(2, device)
     rows = torch.arange(2, device=device)
     bank.install(rows, start, route, .02, body_anchor_xy=anchor, prefix_segments=2 if pull else 1)
@@ -189,13 +191,13 @@ def test_panel_station_is_one_lateral_then_forward_trajectory(device):
     finish = torch.tensor([[-.4, 0.], [.4, 0.]], device=device)
     yaw = torch.tensor([0., math.pi], device=device)
     route = panel_station_waypoints(start, torch.zeros(2, 2, device=device), forward, finish, yaw)
-    torch.testing.assert_close(route[:, 0, :2], torch.tensor([[-1., 0.], [1., 0.]], device=device))
+    torch.testing.assert_close(route[:, 0, :2], planning_tensor(torch.tensor([[-1., 0.], [1., 0.]], device=device)))
     bank = BasePoseTrajectory(2, device)
     rows = torch.arange(2, device=device)
     bank.install(rows, start, route, .02)
     torch.testing.assert_close(bank.poses[:, 0, :2], start[:, :2])
     torch.testing.assert_close(wrapped_angle(bank.poses[:, 0, 2] - start[:, 2]), torch.zeros(2, device=device))
-    lateral_end = torch.ceil(torch.tensor(.4 / .25 / .02, device=device)).long()
+    lateral_end = bank.first_segment_end.clone()
     bank.index[:] = lateral_end
     pose, velocity, complete = bank.sample(rows)
     assert not complete.any()
@@ -327,7 +329,7 @@ def test_through_preserves_shoulder_wall_distance_at_every_alignment_sample(devi
         torch.testing.assert_close(pose[0, :2], start[row, :2], atol=1e-6, rtol=0)
         assert wrapped_angle(pose[0, 2]-start[row, 2]).abs() < 1e-6
         torch.testing.assert_close(pose[-1], finish[row], atol=1e-6, rtol=0)
-        torch.testing.assert_close(pose[prefix_end, :2], route[row, 0, :2], atol=2e-6, rtol=0)
+        torch.testing.assert_close(pose[prefix_end, :2], command_tensor(route[row, 0, :2]), atol=2e-6, rtol=0)
         assert wrapped_angle(pose[prefix_end, 2]-route[row, 0, 2]).abs() < 1e-6
         # The trunk must compensate for yaw; preserving trunk depth would fail this case.
         assert abs(((pose[prefix_end, :2]-pose[0, :2])*forward[row]).sum()) > .005
@@ -383,8 +385,8 @@ def test_pull_through_turns_only_inside_frame_opening(device):
     torch.testing.assert_close(
         shoulder[..., 0][prefix], shoulder[:, :1, 0].expand_as(prefix)[prefix], atol=2e-6, rtol=0,
     )
-    torch.testing.assert_close(route[:2, 0, 2], start[:2, 2])
-    torch.testing.assert_close(route[2, 0], start[2], atol=1e-6, rtol=0)
+    torch.testing.assert_close(route[:2, 0, 2], planning_tensor(start[:2, 2]))
+    torch.testing.assert_close(route[2, 0], planning_tensor(start[2]), atol=1e-6, rtol=0)
     delta = pose[:, 1:] - pose[:, :-1]
     assert torch.linalg.vector_norm(delta[..., :2], dim=-1).max() <= .005002
     assert wrapped_angle(delta[..., 2]).abs().max() <= .008002

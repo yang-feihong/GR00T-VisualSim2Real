@@ -69,8 +69,7 @@ class TensorAverageMeterDict:
 
     def add(self, data_dict):
         for k, v in data_dict.items():
-            # Originally used a defaultdict, this had lambda
-            # pickling issues with DDP.
+            # Lazily create meters without lambda factories for DDP serialization.
             if k not in self.data:
                 self.data[k] = TensorAverageMeter()
             self.data[k].add(v)

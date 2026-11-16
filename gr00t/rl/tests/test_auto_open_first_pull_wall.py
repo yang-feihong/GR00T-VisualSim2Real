@@ -1,6 +1,8 @@
 import pytest
 import torch
 
+from gr00t.rl.robot_control.precision import planning_tensor, command_tensor
+
 from gr00t.rl.auto_open.first_pull_entry import plan_first_pull_entry
 from gr00t.rl.auto_open.first_pull_wall import FirstPullArmWallGPU, retime_first_pull_paths
 from gr00t.rl.auto_open.panel_motion import PullPanelConfig
@@ -28,8 +30,8 @@ def test_first_approach_is_continuous_and_keeps_original_endpoint(device):
     new = plan_first_pull_entry(
         cache, state, torch.tensor([0], device=device), samples, include_approach=True, **kwargs
     )
-    torch.testing.assert_close(new["positions"][0, 0, 0], state["ee_pos"][0])
-    torch.testing.assert_close(new["orientations"][0, 0, 0], state["ee_orn"][0])
+    torch.testing.assert_close(new["positions"][0, 0, 0], planning_tensor(state["ee_pos"][0]))
+    torch.testing.assert_close(new["orientations"][0, 0, 0], planning_tensor(state["ee_orn"][0]))
     torch.testing.assert_close(new["endpoint"], old["endpoint"])
     length = int(new["lengths"][0, 0])
     torch.testing.assert_close(new["positions"][0, 0, length - 1], new["endpoint"][0, 0])

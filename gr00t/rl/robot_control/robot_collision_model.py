@@ -3,6 +3,8 @@
 import numpy as np
 import torch
 
+from gr00t.rl.robot_control.precision import PLANNING_DTYPE, planning_precision
+
 from gr00t.rl.robot_control.kinematics import _axis_rotation, oriented_boxes_overlap
 
 
@@ -122,8 +124,8 @@ class RobotCollisionModel:
                         self.names.index(parent[0].name),
                         index,
                         axis,
-                        torch.tensor(first, device=device, dtype=torch.float32),
-                        torch.tensor(second, device=device, dtype=torch.float32),
+                        torch.tensor(first, device=device, dtype=PLANNING_DTYPE),
+                        torch.tensor(second, device=device, dtype=PLANNING_DTYPE),
                     )
                 )
                 self.names.append(child[0].name)
@@ -138,25 +140,26 @@ class RobotCollisionModel:
             parts.extend(collider_boxes(stage, body, relative_to=body))
         self.body_indices = torch.tensor([self.names.index(p[0]) for p in parts], device=device)
         self.local_center = torch.tensor(
-            np.stack([p[1] for p in parts]), device=device, dtype=torch.float32
+            np.stack([p[1] for p in parts]), device=device, dtype=PLANNING_DTYPE
         )
         self.local_axes = torch.tensor(
-            np.stack([p[2] for p in parts]), device=device, dtype=torch.float32
+            np.stack([p[2] for p in parts]), device=device, dtype=PLANNING_DTYPE
         )
         self.half = torch.tensor(
-            np.stack([p[3] for p in parts]), device=device, dtype=torch.float32
+            np.stack([p[3] for p in parts]), device=device, dtype=PLANNING_DTYPE
         )
         self.nonfoot = torch.tensor([not p[0].endswith("_foot") for p in parts], device=device)
 
+    @planning_precision
     def body_transforms(self, positions):
-        transforms = [torch.eye(4, device=positions.device).expand(len(positions), 4, 4)]
+        transforms = [torch.eye(4, device=positions.device, dtype=positions.dtype).expand(len(positions), 4, 4)]
         for parent, joint_index, axis, first, second in self.joints:
-            rotation = torch.eye(4, device=positions.device).repeat(len(positions), 1, 1)
+            rotation = torch.eye(4, device=positions.device, dtype=positions.dtype).repeat(len(positions), 1, 1)
             if joint_index >= 0:
                 rotation[:, :3, :3] = _axis_rotation(
                     positions[:, joint_index], axis, positions.dtype
                 )
-            transforms.append(transforms[parent] @ first @ rotation @ second)
+            transforms.append(transforms[parent] @ first.to(positions) @ rotation @ second.to(positions))
         return torch.stack(transforms, 1)
 
     @property
@@ -191,12 +194,13 @@ class RobotCollisionModel:
 
     def local_boxes(self, joints):
         transforms = self.body_transforms(joints)[:, self.body_indices]
-        center = (transforms[..., :3, :3] @ self.local_center[None, ..., None]).squeeze(
+        center = (transforms[..., :3, :3] @ self.local_center.to(transforms)[None, ..., None]).squeeze(
             -1
         ) + transforms[..., :3, 3]
-        axes = transforms[..., :3, :3] @ self.local_axes
+        axes = transforms[..., :3, :3] @ self.local_axes.to(transforms)
         return center, axes
 
+    @planning_precision
     def collision_free(self, roots, yaw, owners, local_boxes, obstacles):
         """Broad-phase boxes, then bounded exact OBB SAT; never enumerate environments."""
         local_center, local_axes = local_boxes

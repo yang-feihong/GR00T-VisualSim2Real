@@ -1,12 +1,14 @@
 """Bounded pose search for a reachable, collision-checked insertion start."""
 import math
 import torch
+
+from gr00t.rl.robot_control.precision import planning_precision
 from gr00t.rl.robot_control.motion_math import _quat_multiply
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.robot_control.pose_planning import solve_pose_grid, PLANNING_POSITION_TOLERANCE_M
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M
 from gr00t.rl.pick.planning import retime_grasp_approach_batch
-from gr00t.rl.pick.pregrasp_path import plan_pregrasp_path
+from gr00t.rl.robot_control.motion_planning import plan_ee_path
 from gr00t.rl.pick.straight_insertion import insertion_start
 from gr00t.rl.pick.whole_body_reachability import validate_pick_pose_path
 
@@ -21,13 +23,14 @@ def select_state(state, rows):
     return {k: v[rows] for k, v in state.items()}
 
 
+@planning_precision
 def pose_candidates(state, points, mask, ground, nominal_q, profile, collision, geometry,
-                    standoff, *, basket=False):
-    """27 wrist choices x 5 bounded placements; no Cartesian-product explosion.
+                    standoff, *, basket=False, target_geometry=None, diagnostics=None):
+    """27 wrist choices x 5 bounded placements, with geometry-directed coverage.
 
-    Preserve the exact nominal pose as candidate zero. Heading alternatives are
+    Center each wrist baseline using the open fingertips. Heading alternatives are
     useful for round side grasps; face/width-sensitive shapes retain equivalent
-    face pairs. Perturbations of grip location scale with the actual object.
+    face pairs. Grip locations are constructed from the contact surfaces and support plane.
     """
     n = len(points)
     zero = points.new_zeros(n)
@@ -74,14 +77,72 @@ def pose_candidates(state, points, mask, ground, nominal_q, profile, collision, 
     roll_q = torch.cat((points.new_full((2, 1), math.cos(TILT_RAD/2)),
                         roll*math.sin(TILT_RAD/2)), -1)
     rolled = _quat_multiply(nominal_q[:, None], roll_q[None])
-    q = torch.cat((heading_q, tilted, rolled), 1)
+    # Use the closest direction that the existing face rules permit.
+    heads_forward = _quat_rotate(heading_q, points.new_tensor([1,0,0]))
+    approach_cost = -(heads_forward[...,:2]*toward[:,None]).sum(-1)
+    chosen_heading = approach_cost.masked_fill(~allowed[:,:9],torch.inf).argmin(-1)
+    base = heading_q[torch.arange(n,device=points.device),chosen_heading]
+    pitch_angle = points.new_tensor([-30, 30])*(math.pi/180)
+    pitch_q = torch.stack(((pitch_angle/2).cos(),pitch_angle*0,(pitch_angle/2).sin(),pitch_angle*0),-1)
+    rolls = torch.arange(8,device=points.device,dtype=points.dtype)*(math.pi/4)
+    roll_q2 = torch.stack(((rolls/2).cos(),(rolls/2).sin(),rolls*0,rolls*0),-1)
+    combinations = _quat_multiply(_quat_multiply(base[:,None,None],pitch_q[None,:,None]),roll_q2[None,None]).flatten(1,2)
+    side_q = torch.cat((heading_q[:,:8],tilted[:,1:4],combinations),1)
+    q = torch.where(top[:,None,None],torch.cat((heading_q,tilted,rolled),1),side_q)
+    allowed[:,8] |= ~top
+    # Use the duplicated pi-yaw slot and forbidden sensitive yaw slots
+    # for body-directed leans; retain every distinct admitted top pose.
+    down = points.new_tensor([0.,0.,-1.]).expand(n,-1)
+    direction = torch.cat((toward,zero[:,None]),-1)
+    norm = direction.norm(dim=-1,keepdim=True)
+    direction = torch.where(norm > 1e-8, direction/norm.clamp_min(1e-8),
+                            points.new_tensor([1.,0.,0.]))
+    lean_axis = torch.linalg.cross(down,direction)
+    lean_q = torch.cat((points.new_full((n,1),math.cos(math.pi/12)),lean_axis*math.sin(math.pi/12)),-1)
+    lean_nominal = _quat_multiply(lean_q,nominal_q)
+    lean_reverse = _quat_multiply(lean_q,reverse_q)
+    q[:,8] = torch.where(top[:,None],lean_nominal,q[:,8])
+    allowed[:,8] |= top
+    half = math.sqrt(.5)
+    left_axis = torch.stack((half*(lean_axis[:,0]-lean_axis[:,1]),half*(lean_axis[:,0]+lean_axis[:,1]),zero),-1)
+    right_axis = torch.stack((half*(lean_axis[:,0]+lean_axis[:,1]),half*(-lean_axis[:,0]+lean_axis[:,1]),zero),-1)
+    left_q = torch.cat((points.new_full((n,1),math.cos(math.pi/12)),left_axis*math.sin(math.pi/12)),-1)
+    right_q = torch.cat((points.new_full((n,1),math.cos(math.pi/12)),right_axis*math.sin(math.pi/12)),-1)
+    extras = (lean_reverse,_quat_multiply(left_q,nominal_q),_quat_multiply(right_q,nominal_q),_quat_multiply(left_q,reverse_q))
+    for slot,extra in zip((2,3,4,5),extras):
+        refill = top & sensitive
+        q[:,slot] = torch.where(refill[:,None],extra,q[:,slot])
+        allowed[:,slot] |= refill
+    from gr00t.rl.pick.grasp_rules import _euler_xyz_quat
+    body_forward = _quat_rotate(base,points.new_tensor([1,0,0]))
+    support_yaw = torch.atan2(body_forward[:,1],body_forward[:,0])
+    support_roll = points.new_tensor([90.,-90.,0.,-90.])*(math.pi/180)
+    support_pitch = points.new_tensor([15.,0.,30.,15.])*(math.pi/180)
+    support_angles = torch.stack((support_roll[None].expand(n,-1),support_pitch[None].expand(n,-1),support_yaw[:,None].expand(-1,4)),-1)
+    support_q = _euler_xyz_quat(support_angles)
+    fill = (~top)&sensitive
+    q[:,2:6] = torch.where(fill[:,None,None],support_q,q[:,2:6])
+    allowed[:,2:6] |= fill[:,None]
     owner = torch.arange(n, device=points.device).repeat_interleave(ORIENTATION_CHOICES)
     flat_state = select_state(state, owner)
-    p, _ = insertion_start(flat_state, points[owner], mask[owner], q.flatten(0, 1),
-                            standoff, collision,
-                            basket=getattr(geometry, 'basket_model', None) if basket else None)
+    p, placement = insertion_start(flat_state, points[owner], mask[owner], q.flatten(0, 1),
+                            standoff, collision, preview_mask=top[owner],
+                            basket=getattr(geometry, 'basket_model', None) if basket else None,
+                            target_geometry=target_geometry.select(owner) if target_geometry is not None else None)
+    preview_found = placement.get('endpoint_preview_found',
+                                  torch.ones(len(owner), device=points.device, dtype=torch.bool))
+    allowed &= preview_found.reshape(n, ORIENTATION_CHOICES)
+    if diagnostics is not None:
+        diagnostics['pregrasp_candidate_endpoint_preview_found'] = (
+            preview_found.reshape(n, ORIENTATION_CHOICES, 1)
+            .expand(-1, -1, PLACEMENT_CHOICES).flatten(1, 2))
     p = p.reshape(n, ORIENTATION_CHOICES, 3)
     p[..., 2] = torch.maximum(p[..., 2], ground[:, None] + .30)
+    from gr00t.rl.pick.reference_placement import target_volume_centers, center_reference_position
+    target_centers = target_volume_centers(points, mask, state['object_state'])
+    p, reference_shift = center_reference_position(p, q, target_centers[:, None])
+    if diagnostics is not None:
+        diagnostics['pregrasp_reference_centering_shift_world_m'] = reference_shift
     from gr00t.rl.pick.insertion import nominal_insertion_direction
     axis = nominal_insertion_direction(q.flatten(0, 1)).reshape(n, ORIENTATION_CHOICES, 3)
     # Put the axial budget where the arm is mounted, rather than applying
@@ -101,36 +162,93 @@ def pose_candidates(state, points, mask, ground, nominal_q, profile, collision, 
     closing = _quat_rotate(q, points.new_tensor([0, 0, 1]))
     width = torch.linalg.cross(axis, closing)
     width = width / width.norm(dim=-1, keepdim=True).clamp_min(1e-8)
-    world_points = _quat_rotate(state['object_state'][:, None, 3:7], points)
-    projected = torch.einsum('npi,nji->njp', world_points, width)
-    extent = (projected.masked_fill(~mask[:, None], -torch.inf).amax(-1)
-              - projected.masked_fill(~mask[:, None], torch.inf).amin(-1))
-    shift = width * (.20 * extent[..., None])
-    # Truncate a downward location variation along the SAME width direction
-    # at the height floor; clamping world Z alone would spoil the margins.
-    room = (middle[..., 2] - ground[:, None] - .30).clamp_min(0)
-    positive_scale = torch.where(shift[..., 2] < 0,
-        (room / (-shift[..., 2]).clamp_min(1e-9)).clamp_max(1), 1.)
-    negative_scale = torch.where(shift[..., 2] > 0,
-        (room / shift[..., 2].clamp_min(1e-9)).clamp_max(1), 1.)
-    candidates = torch.stack((p, middle, far,
-                              middle + shift * positive_scale[..., None],
-                              middle - shift * negative_scale[..., None]), 2)
-    candidates[..., 2] = torch.maximum(candidates[..., 2], ground[:, None, None] + .30)
+    from gr00t.rl.pick.grip_region import grip_width_interval, intersect_height
+    lower, upper, centering_weight = grip_width_interval(points, mask, state['object_state'], p, q, width)
+    if not basket and collision is not None and bool((~top).any()):
+        from gr00t.rl.pick.side_support import lowest_gripper_offset, SIDE_SUPPORT_MARGIN_M
+        support_z = state.get('support_z')
+        if support_z is None:
+            rotated = _quat_rotate(state['object_state'][:,None,3:7],points)
+            support_z = state['object_state'][:,2]+rotated[...,2].masked_fill(~mask,torch.inf).amin(-1)
+        required = support_z[:,None]+SIDE_SUPPORT_MARGIN_M-lowest_gripper_offset(q)
+        lower, upper = intersect_height(lower, upper, p, width, required, (~top)[:,None])
+    lower, upper = intersect_height(lower, upper, p, width, ground[:,None]+.30,
+                                    torch.ones_like(lower,dtype=torch.bool))
+    region_found = torch.isfinite(lower) & torch.isfinite(upper) & (lower<=upper+1e-6)
+    lo = torch.where(region_found, lower, 0.)
+    hi = torch.where(region_found, torch.maximum(upper,lower), 0.)
+    center_shift = torch.maximum(torch.minimum(torch.zeros_like(lo),hi),lo)
+    centered = p+width*center_shift[...,None]
+    centered_middle = middle+width*center_shift[...,None]
+    centered_far = far+width*center_shift[...,None]
+    candidates = torch.stack((centered,centered_middle,centered_far,
+                              middle+width*lo[...,None],middle+width*hi[...,None]),2)
+    candidates[...,2] = torch.maximum(candidates[...,2],ground[:,None,None]+.30)
+    # Width offsets and the height clamp can disturb C-to-G' alignment.
+    # Recenter EVERY completed placement, before any endpoint/IK/collision query.
+    candidate_q = q[:, :, None].expand(-1, -1, PLACEMENT_CHOICES, -1)
+    candidates, final_centering_shift = center_reference_position(
+        candidates, candidate_q, target_centers[:, None, None])
+    # Preserve the exact alignment: a conflicting height/support limit rejects
+    # the adjusted pose rather than clamping its coordinates again.
+    final_height_allowed = candidates[..., 2] >= ground[:, None, None] + .30 - 1e-6
+    if not basket and collision is not None and bool((~top).any()):
+        final_height_allowed &= top[:, None, None] | (candidates[..., 2] >= required[..., None] - 1e-6)
+    if diagnostics is not None:
+        diagnostics['pregrasp_candidate_centering_shift_world_m'] = final_centering_shift.flatten(1, 2)
+        diagnostics['pregrasp_candidate_final_height_allowed'] = final_height_allowed.flatten(1, 2)
+    # Each constructed side line gets its own endpoint check after its
+    # transverse position has been chosen from the feasible interval.
+    direction_allowed = torch.ones_like(allowed)
+    direction_allowed[:,:8] = ~sensitive[:,None] | sensitive_allowed[:,:8]
+    direction_allowed[:,2:6] |= ((~top)&sensitive)[:,None]
+    direction_allowed = torch.where(top[:,None],allowed,direction_allowed)
+    side_found = preview_found.reshape(n,ORIENTATION_CHOICES,1).expand(-1,-1,PLACEMENT_CHOICES).clone()
+    active = torch.where(((~top)[:,None,None] & region_found[:,:,None]
+                         & direction_allowed[:,:,None] & final_height_allowed).flatten())[0]
+    if target_geometry is not None and collision is not None and bool((~top).any()):
+        from gr00t.rl.pick.straight_insertion import insertion_endpoint
+        side_found[~top] = False
+        if len(active):
+            owner_side = active//CANDIDATE_COUNT
+            local = select_state(state,owner_side)
+            local['ee_pos'] = candidates.flatten(0,2)[active]
+            local['ee_orn'] = q[:,:,None].expand(-1,-1,PLACEMENT_CHOICES,-1).flatten(0,2)[active]
+            local['insertion_axis_world'] = axis[:,:,None].expand(-1,-1,PLACEMENT_CHOICES,-1).flatten(0,2)[active]
+            rotated = _quat_rotate(local['object_state'][:,None,3:7],points[owner_side])
+            local['support_z'] = local['object_state'][:,2]+rotated[...,2].masked_fill(~mask[owner_side],torch.inf).amin(-1)
+            _, detail = insertion_endpoint(local,collision=collision,target_geometry=target_geometry.select(owner_side))
+            side_found.flatten()[active] = detail['endpoint_found']
+    allowed = direction_allowed[:,:,None] & region_found[:,:,None] & side_found & final_height_allowed
+    if diagnostics is not None:
+        diagnostics['pregrasp_candidate_grip_center_cost_m'] = (torch.stack((center_shift,center_shift,center_shift,lo,hi),-1).abs()*centering_weight[...,None]).flatten(1,2)
+        diagnostics['pregrasp_candidate_grip_region_found'] = region_found[:,:,None].expand(-1,-1,PLACEMENT_CHOICES).flatten(1,2)
+        diagnostics['pregrasp_candidate_grip_shift_lower_m'] = lower
+        diagnostics['pregrasp_candidate_grip_shift_upper_m'] = upper
+        diagnostics['pregrasp_candidate_endpoint_preview_found'] = side_found.flatten(1,2)
     candidates = candidates.flatten(1, 2)
     orientations = q[:, :, None].expand(-1, -1, PLACEMENT_CHOICES, -1).flatten(1, 2)
-    allowed = allowed[:, :, None].expand(-1, -1, PLACEMENT_CHOICES).reshape(n, CANDIDATE_COUNT)
+    allowed = allowed.reshape(n, CANDIDATE_COUNT)
     return candidates, orientations, allowed
 
 
+@planning_precision
 def search_pregrasp(state, points, mask, ground, nominal_q, profile, limits, collision,
-                    geometry, dt, *, capacity=4096, standoff=.08, basket=False):
+                    geometry, dt, *, capacity=4096, standoff=.08, basket=False, target_geometry=None):
+    candidate_diagnostics = {}
     candidates, orientations, allowed = pose_candidates(
         state, points, mask, ground, nominal_q, profile, collision, geometry, standoff,
-        basket=basket)
-    result = solve_pose_grid(candidates.double(), orientations.double(),
-        state['root_states'].double(), state['arm_joint_positions'].double(), limits.double(),
+        basket=basket, target_geometry=target_geometry, diagnostics=candidate_diagnostics)
+    result = solve_pose_grid(candidates, orientations,
+        state['root_states'], state['arm_joint_positions'], limits,
         query_mask=allowed, deduplicate_requests=True)
+    if result is None:
+        # An empty admissible bank is a normal planning failure, not an IK
+        # result to dereference. Continue through the usual failed-route path.
+        from types import SimpleNamespace
+        invalid = candidates.new_full(candidates.shape, torch.inf)
+        result = SimpleNamespace(position_error=invalid, orientation_error=invalid,
+            arm_joint_positions=state['arm_joint_positions'][:,None].expand(-1,CANDIDATE_COUNT,-1))
     error = result.position_error.norm(dim=-1)
     angle = result.orientation_error.norm(dim=-1)
     joints = result.arm_joint_positions
@@ -141,7 +259,8 @@ def search_pregrasp(state, points, mask, ground, nominal_q, profile, limits, col
     travel = (joints-state['arm_joint_positions'][:, None]).norm(dim=-1)
     rotation = 2*(orientations*nominal_q[:, None]).sum(-1).abs().clamp_max(1).acos()
     cost = ((candidates-candidates[:, :1]).norm(dim=-1)+.06*rotation+.015*travel
-            +(.035-margin).clamp_min(0)).masked_fill(~feasible, torch.inf)
+            +(.035-margin).clamp_min(0)
+            +candidate_diagnostics.get('pregrasp_candidate_grip_center_cost_m',0)).masked_fill(~feasible, torch.inf)
     # Four different wrist choices plus two remaining placements: preserve
     # orientation coverage without dropping the alternatives of a single wrist.
     shape_cost = cost.reshape(len(points), ORIENTATION_CHOICES, PLACEMENT_CHOICES)
@@ -167,7 +286,7 @@ def search_pregrasp(state, points, mask, ground, nominal_q, profile, limits, col
     valid = torch.zeros(len(owner), device=points.device, dtype=torch.bool)
     if len(pending):
         routed_state = select_state(local, pending)
-        p, q, count, route_found = plan_pregrasp_path(
+        p, q, _, route_found = plan_ee_path(
             routed_state, end[pending], end_q[pending], limits, collision,
             scene.select(pending))
         routed_path, fits = retime_grasp_approach_batch(p, q, end[pending], dt,
@@ -195,6 +314,7 @@ def search_pregrasp(state, points, mask, ground, nominal_q, profile, limits, col
                        torch.asin((2*(w*y-z*x)).clamp(-1,1)),
                        torch.atan2(2*(w*z+x*y),1-2*(y*y+z*z))), -1)
     return selected_path, dict(
+        **candidate_diagnostics,
         nominal_pregrasp_position_world_m=candidates[:, 0],
         pregrasp_position_world_m=endpoint,
         pregrasp_orientation_world_wxyz=endpoint_q,
@@ -214,4 +334,4 @@ def search_pregrasp(state, points, mask, ground, nominal_q, profile, limits, col
         pregrasp_selected_candidate=torch.where(found,chosen,-1),
         pregrasp_position_adjustment_m=endpoint-candidates[:,0],
         pregrasp_orientation_adjustment_rad=rotation.gather(1,chosen[:,None])[:,0],
-        selection_policy='uniform_tilt_ring_balanced_width_bank_135_and_reachable_roadmap')
+        selection_policy='contact_region_support_intersection_bank_135')

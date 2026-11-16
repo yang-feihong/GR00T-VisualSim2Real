@@ -40,13 +40,13 @@ def extract_job(job_path, outfile=None):
         assert e['asset']['mass_kg'] > 0
         trans = s.get('transitions', [])
         planning = s.get('planning', {})
-        r = {**case, 'job': job['id'], 'summary_path': str(sf), 'summary_sha256': hashlib.sha256(sf.read_bytes()).hexdigest(), 'initial_accepted': bool(s.get('initial_accepted')), 'success': bool(s.get('success')), 'failed_stage': s.get('failed_stage'), 'failure': s.get('failure'), 'grasp_pass': has_edge(trans, 'GRASP_OBJECT', 'LIFT_OBJECT'), 'lift_pass': has_edge(trans, 'LIFT_OBJECT', 'VERIFY_RETENTION'), 'hold_pass': has_edge(trans, 'VERIFY_RETENTION', 'TRANSFER_PRESET'), 'carry_pass': bool(s.get('success')), 'transitions': trans, 'fixture': e.get('controlled_stability', {}), 'object_position': e['object_position'], 'initial_arm_joints': e['initial_arm_joints'], 'actual_mode': planning.get('grasp', {}).get('mode'), 'workflow_retries': s.get('workflow_retries', 0), 'source_mass_kg': e['asset']['mass_kg']}
+        r = {**case, 'job': job['id'], 'summary_path': str(sf), 'summary_sha256': hashlib.sha256(sf.read_bytes()).hexdigest(), 'initial_accepted': bool(s.get('initial_accepted')), 'success': bool(s.get('success')), 'failed_stage': s.get('failed_stage'), 'failure': s.get('failure'), 'grasp_pass': has_edge(trans, 'GRASP_OBJECT', 'LIFT_OBJECT'), 'lift_pass': has_edge(trans, 'LIFT_OBJECT', 'TRANSFER_PRESET'), 'hold_pass': has_edge(trans, 'LIFT_OBJECT', 'TRANSFER_PRESET'), 'carry_pass': bool(s.get('success')), 'transitions': trans, 'fixture': e.get('controlled_stability', {}), 'object_position': e['object_position'], 'initial_arm_joints': e['initial_arm_joints'], 'actual_mode': planning.get('grasp', {}).get('mode'), 'workflow_retries': s.get('workflow_retries', 0), 'source_mass_kg': e['asset']['mass_kg']}
         assert r['workflow_retries'] == 0, (case['seed'], 'Drop retry invalidates initial-condition control')
         path_checks = {k: v for k, v in planning.items() if k in ['trajectory_reachability.pregrasp', 'trajectory_reachability.axial_extension']}
         margins = [v.get('minimum_joint_margin_rad', -1) for v in path_checks.values()]
         r['minimum_planned_precapture_margin_rad'] = min(margins) if margins else None
         r['precapture_path_checks'] = path_checks
-        for phase in ['MOVE_TO_GRASP', 'AXIAL_INSERT', 'GRASP_OBJECT', 'LIFT_OBJECT', 'VERIFY_RETENTION', 'TRANSFER_PRESET']:
+        for phase in ['MOVE_TO_GRASP', 'AXIAL_INSERT', 'GRASP_OBJECT', 'LIFT_OBJECT', 'TRANSFER_PRESET']:
             r[phase] = {'frames': 0, 'executed': False}
         rec = p / 'control_record.pt'
         if rec.exists():
@@ -74,7 +74,7 @@ def extract_job(job_path, outfile=None):
             r['initial_target_contact_free'] = bool((force[0] < 1).all())
             points = np.load(e['asset']['collision_support_path']).astype(float)
             support_z = float(e['support_z'])
-            for phase in ['MOVE_TO_GRASP', 'AXIAL_INSERT', 'GRASP_OBJECT', 'LIFT_OBJECT', 'VERIFY_RETENTION', 'TRANSFER_PRESET']:
+            for phase in ['MOVE_TO_GRASP', 'AXIAL_INSERT', 'GRASP_OBJECT', 'LIFT_OBJECT', 'TRANSFER_PRESET']:
                 active = np.where(stages == phase)[0]
                 v = r[phase]
                 v.update(frames=len(active), executed=bool(len(active)), duration_s=len(active) * dt)
@@ -93,7 +93,7 @@ def extract_job(job_path, outfile=None):
                         clear.extend((bottom - support_z).tolist())
                     v['max_clearance_above_support_m'] = max(clear)
                     v['end_clearance_above_support_m'] = clear[-1]
-                if phase in ('VERIFY_RETENTION', 'TRANSFER_PRESET'):
+                if phase in ('LIFT_OBJECT', 'TRANSFER_PRESET'):
                     q0 = c['pre']['ee_orn'][int(active[0])].numpy().astype(float)
                     g = np.array([0.0, 0.0, -1.0])
                     localg = invrotate(eq[active], np.broadcast_to(g, (len(active), 3)))
@@ -133,7 +133,7 @@ def extract_job(job_path, outfile=None):
             r.update(initial_target_contact_free=None, operational_loss=s.get('failure') == 'object_lost_from_gripper', confirmed_separation_and_fall=False)
         r['comfortable_capture_setup'] = bool(r['initial_accepted'] and r.get('initial_target_contact_free') and (r['minimum_planned_precapture_margin_rad'] is not None) and (r['minimum_planned_precapture_margin_rad'] >= 0.15) and r['GRASP_OBJECT']['executed'])
         r['carry_stress_qualified'] = bool(r['TRANSFER_PRESET'].get('max_gravity_change_deg', 0) >= 20)
-        r['physical_endpoint_verified'] = bool(r['success'] and all((r[k].get('hold_gate', {}).get('value', 0) >= hold_frames for k in ['VERIFY_RETENTION', 'TRANSFER_PRESET'])) and all((r[k].get('last2s_min_clearance_above_support_m', -1) > 0.005 for k in ['VERIFY_RETENTION', 'TRANSFER_PRESET'])) and r['carry_stress_qualified'])
+        r['physical_endpoint_verified'] = bool(r['success'] and all((r[k].get('hold_gate', {}).get('value', 0) >= hold_frames for k in ['LIFT_OBJECT', 'TRANSFER_PRESET'])) and all((r[k].get('last2s_min_clearance_above_support_m', -1) > 0.005 for k in ['LIFT_OBJECT', 'TRANSFER_PRESET'])) and r['carry_stress_qualified'])
         if r['success']:
             assert r['physical_endpoint_verified'], (r['seed'], 'Reported success lacks complete free-hold and tilt evidence', r)
         r['ever_freely_lifted'] = r['LIFT_OBJECT'].get('max_clearance_above_support_m', -1) > 0.005 or r['hold_pass']

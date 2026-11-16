@@ -132,7 +132,7 @@ def test_ray_surface_labels_preserve_faces_frames_selection_and_shared_mesh_stor
             hit[row], offsets[row] + _quat_rotate(frame[row], h), atol=3e-6, rtol=1e-5
         )
         torch.testing.assert_close(normal[row], _quat_rotate(frame[row], n), atol=3e-6, rtol=1e-5)
-        torch.testing.assert_close(distance[row], d, atol=3e-6, rtol=1e-5)
+        torch.testing.assert_close(distance[row], d.to(distance.dtype), atol=3e-6, rtol=1e-5)
         torch.testing.assert_close(labels[row], mesh.last_hit_types.long())
 
 
@@ -278,7 +278,7 @@ def test_rotated_scene_frames_and_ragged_surface_clouds_match_local_queries(monk
         torch.testing.assert_close(
             normal[row], _quat_rotate(frames[row], expected_normal), atol=3e-6, rtol=1e-5
         )
-        torch.testing.assert_close(distance[row], expected_distance, atol=3e-6, rtol=1e-5)
+        torch.testing.assert_close(distance[row], expected_distance.to(distance.dtype), atol=3e-6, rtol=1e-5)
     torch.testing.assert_close(batch.distances(world), distance, atol=3e-6, rtol=1e-5)
     cloud = offsets.new_tensor(
         [
@@ -300,7 +300,7 @@ def test_rotated_scene_frames_and_ragged_surface_clouds_match_local_queries(monk
         expected = scene.rigid_surface_clearance(
             local[row], local.new_tensor([1, 0, 0, 0]).expand(2, -1), cloud[row, active[row]]
         )
-        torch.testing.assert_close(actual[row], expected, atol=3e-6, rtol=1e-5)
+        torch.testing.assert_close(actual[row], expected.to(actual.dtype), atol=3e-6, rtol=1e-5)
     order = torch.tensor([1, 0], device="cuda")
     selected = batch.select(order).rigid_surface_clearance(
         world[order], quats[order], cloud[order], local_point_mask=active[order]

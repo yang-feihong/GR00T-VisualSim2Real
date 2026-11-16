@@ -70,8 +70,8 @@ def install_native_cad(stage,path,spec):
     reference.SetRotate(Gf.Rotation(Gf.Vec3d(0,0,1),math.degrees(spec['reference_yaw_rad'])))
     reference.SetTranslateOnly(Gf.Vec3d(*spec['reference_center']))
     inverse_reference=reference.GetInverse()
-    # Generated shapes remain as nonphysical measurement guides for historical
-    # snapshots. Every rendered/colliding shape below is original source CAD.
+    # Generated shapes are nonphysical measurement guides for snapshots.
+    # Rendered and colliding shapes use source CAD geometry.
     for prim in Usd.PrimRange(stage.GetPrimAtPath(path)):
         if prim.IsA(UsdGeom.Gprim):
             UsdGeom.Imageable(prim).CreateVisibilityAttr('invisible')

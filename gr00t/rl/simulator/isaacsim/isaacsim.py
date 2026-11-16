@@ -648,7 +648,6 @@ class IsaacSim(BaseSimulator):
         self._sim_step_counter = 0
 
         # debug visualization
-        # self.draw = _debug_draw.acquire_debug_draw_interface()
 
         # print the environment information
         logger.info("Completed setting up the environment...")
@@ -1364,11 +1363,6 @@ class IsaacSim(BaseSimulator):
                 )
                 # save random_object_idx to self.simulator.xxx
                 self.random_object_idx = Random_object_idx
-                # also save this as one hot encoding
-                # NOTE qben: seems useless and can cause bug for multi-object tasks
-                # self.random_object_idx_one_hot = torch.zeros(self.num_envs, self.config.task.max_object_number)
-                # self.random_object_idx_one_hot[torch.arange(self.num_envs), Random_object_idx] = 1
-                # self.random_object_idx_one_hot = self.random_object_idx_one_hot.to(self.sim_device)
 
                 # Get object class names for each environment
                 self.object_class_names = task_module.get_object_class_name_for_indices(
@@ -1811,7 +1805,7 @@ class IsaacSim(BaseSimulator):
         # --------------------------------
 
     def setup_keyboard(self):
-        # TODO(haoru): fix: this is a ABI breaking change on IsaacLab side c.a. 2025-08. The commented out code is for the new version.
+        # Support keyboard constructors with and without an explicit configuration.
         try:
             from isaaclab.devices.keyboard.se2_keyboard import Se2Keyboard
 

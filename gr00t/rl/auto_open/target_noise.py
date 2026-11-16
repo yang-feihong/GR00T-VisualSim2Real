@@ -13,9 +13,6 @@ import numpy as np
 class SemanticTargetNoiseConfig:
     """Maximum absolute variation for independently meaningful task variables."""
 
-    approach_normal_m: float = 0.03  # Nonnegative extra distance away from the door.
-    approach_tangent_m: float = 0.03
-    approach_yaw_rad: float = math.radians(10.0)
     passage_tangent_m: float = 0.05
     align_panel_yaw_rad: float = math.radians(5.0)
     grasp_depth_m: float = 0.003

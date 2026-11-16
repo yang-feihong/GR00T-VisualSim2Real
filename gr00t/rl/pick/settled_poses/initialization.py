@@ -33,7 +33,7 @@ class SelectedSettledClasses:
                 class_rows.append([c['up_native'] for c in entry['classes']])
                 member_rows.append([c['class_id'] in group['class_ids'] for c in entry['classes']])
             else:
-                # Legacy descriptors without a group retain their recorded check.
+                # Descriptors without a group use their recorded check.
                 class_rows.append([normals[-1]])
                 member_rows.append([True])
         self.rotation = torch.tensor(rotations, device=device, dtype=torch.float32)

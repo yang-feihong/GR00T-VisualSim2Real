@@ -6,6 +6,8 @@ from gr00t.rl.robot_control.motion_math import _quat_multiply
 
 
 def _quat_rotate(quaternion, vector):
+    dtype = torch.promote_types(quaternion.dtype, vector.dtype)
+    quaternion, vector = quaternion.to(dtype), vector.to(dtype)
     q_vector, vector = torch.broadcast_tensors(quaternion[..., 1:], vector)
     cross = torch.cross(q_vector, vector, dim=-1)
     return vector + 2 * (quaternion[..., :1] * cross + torch.cross(q_vector, cross, dim=-1))
@@ -33,6 +35,8 @@ def _slerp(start, end, fraction):
 
 
 def align_vectors(source, target, base_quat):
+    dtype = torch.promote_types(source.dtype, target.dtype)
+    source, target = source.to(dtype), target.to(dtype)
     source, target = _normalize(source), _normalize(target)
     cross = torch.cross(source, target, dim=-1)
     dot = (source * target).sum(-1).clamp(-1.0, 1.0)

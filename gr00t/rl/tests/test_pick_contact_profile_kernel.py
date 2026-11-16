@@ -10,7 +10,8 @@ from gr00t.rl.pick.grasp_quality import first_closing_contact
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA bounded contact geometry")
 @pytest.mark.parametrize("masked", [False, True])
-def test_chunked_contact_preserves_global_extrema_and_patch_statistics(monkeypatch, masked):
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_chunked_contact_preserves_global_extrema_and_patch_statistics(monkeypatch, masked, dtype):
     from gr00t.rl.pick import contact_profile_kernel as kernel
     from gr00t.rl.pick.pocket import gripper_contact_profiles
 
@@ -18,6 +19,7 @@ def test_chunked_contact_preserves_global_extrema_and_patch_statistics(monkeypat
     local = torch.rand(2, 3, 257, 3, device="cuda", generator=g) * 0.08 - 0.04
     centers = torch.rand(2, 3, 4, 3, device="cuda", generator=g) * 0.02
     angles = torch.full(centers.shape[:-1], torch.pi / 3, device="cuda")
+    local, centers, angles = (value.to(dtype) for value in (local, centers, angles))
     profiles = gripper_contact_profiles("cuda")
     fixed, moving = profiles.maps["fixed"], profiles.maps["moving"]
     mask = None
@@ -34,6 +36,7 @@ def test_chunked_contact_preserves_global_extrema_and_patch_statistics(monkeypat
         return placed, valid, closed, gap, contacts, normals, minima
 
     expected = evaluate()
+    assert all(value.dtype == dtype for value in expected if value.is_floating_point())
     monkeypatch.setattr(kernel, "MAX_CONTACT_POINTS", 97)
     for actual, reference in zip(evaluate(), expected):
         torch.testing.assert_close(actual, reference, rtol=1e-5, atol=2e-6)

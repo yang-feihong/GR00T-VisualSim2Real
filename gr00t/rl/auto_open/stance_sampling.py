@@ -1,0 +1,71 @@
+"""Sample intact feasible x/y/yaw tuples from the complete offline stance table.
+
+No rectangular region or independent marginal sampling is used. Height linearly
+interpolates the recorded per-tuple rates; this is a lookup estimate, not a fresh
+IK or collision check. The bundled rates use the maintained current target geometry and IK criterion.
+"""
+from functools import lru_cache
+from pathlib import Path
+import numpy as np
+import torch
+
+
+@lru_cache(maxsize=1)
+def _distribution_data():
+    from gr00t.rl.auto_open.stance_table.validation import validate_bundle
+    validate_bundle()
+    with np.load(Path(__file__).with_name('stance_distribution.npz')) as data:
+        return {key: data[key].copy() for key in data.files}
+
+
+class JointStanceDistribution:
+    def __init__(self, height, motion):
+        data = _distribution_data()
+        modes = data['motions'].tolist()
+        if motion not in modes:
+            raise ValueError(f'Unknown door motion: {motion}')
+        heights = height.new_tensor(data['heights'])
+        self.points = torch.cartesian_prod(*(height.new_tensor(data[key])
+                                            for key in ('x', 'y', 'yaw')))
+        rates = height.new_tensor(data['rates'][:, modes.index(motion)]).flatten(1)
+        upper = torch.searchsorted(heights, height.contiguous(), right=True).clamp(1, len(heights)-1)
+        fraction = ((height-heights[upper-1])/(heights[upper]-heights[upper-1])).clamp(0, 1)
+        self.rates = torch.lerp(rates[upper-1], rates[upper], fraction[:, None])
+        supported = torch.isfinite(height) & (height >= heights[0]) & (height <= heights[-1])
+        eligible = (self.rates >= .95-1e-7) & supported[:, None]
+        self.cumulative = eligible.long().cumsum(-1)
+        self.count = self.cumulative[:, -1]
+        self.valid = self.count > 0
+
+    def prefer_forward_margin(self, start_xy, margin_m=.06, yaw_margin_deg=2.):
+        """Prefer 6cm forward room with ±2° yaw tolerance; sample uniformly."""
+        from torch.nn.functional import grid_sample
+
+        data = _distribution_data()
+        axes = [self.points.new_tensor(data[k]) for k in ('x', 'y', 'yaw')]
+        lower, upper = (torch.stack([a[i] for a in axes]) for i in (0, -1))
+        direction = self.points[None, :, :2] - start_xy[:, None]
+        direction /= direction.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+        probe = self.points[None, :, None, None].expand(len(start_xy), -1, 3, 3, -1).clone()
+        probe[..., :2] += direction[:, :, None, None] * self.points.new_tensor([0., .5, 1.])[None, None, :, None, None] * margin_m
+        probe[..., 2] += self.points.new_tensor([-1., 0., 1.])[None, None, None, :] * yaw_margin_deg
+        probe = probe.flatten(2, 3)
+        grid = (2*(probe-lower)/(upper-lower)-1).flip(-1)
+        field = self.rates.reshape(len(start_xy), 1, *(len(a) for a in axes))
+        rates = grid_sample(field, grid.clamp(-1, 1).unsqueeze(-2),
+                            align_corners=True, mode='bilinear')[:, 0, :, :, 0]
+        eligible = (self.rates >= .95-1e-7) & self.valid[:, None]
+        preferred = eligible & ((rates >= .95-1e-7) & (grid.abs() <= 1+1e-6).all(-1)).all(-1)
+        selected = torch.where(preferred.any(-1, keepdim=True), preferred, eligible)
+        self.cumulative = selected.long().cumsum(-1)
+        self.count = self.cumulative[:, -1]
+
+    def sample(self, rows, uniform):
+        """Uniformly choose a whole eligible tuple, preserving its correlations."""
+        target = (uniform*self.count[rows]).floor().long()
+        index = torch.searchsorted(self.cumulative[rows].contiguous(),
+                                   target[:, None].contiguous(), right=True)[:, 0]
+        index = index.clamp_max(len(self.points)-1)
+        values = self.points[index].clone()
+        values[~self.valid[rows]] = torch.nan
+        return values, index, self.rates[rows, index]

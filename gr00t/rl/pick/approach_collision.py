@@ -3,7 +3,7 @@
 import torch
 
 from gr00t.rl.pick.approach_station import approach_station
-from gr00t.rl.robot_control.pose_collision import RobotPoseCollision, sample_pose_routes
+from gr00t.rl.robot_control.motion_planning import RobotPoseCollision, sample_pose_routes
 from gr00t.rl.robot_control.scene_collision import CompositeSceneCollision, MeshSceneCollision
 from gr00t.rl.robot_control.triangle_collision import TriangleCollision
 
@@ -26,6 +26,11 @@ def scene_collision(geometry, ground_z):
             else:
                 triangles = mesh.points[mesh.faces.long().reshape(-1, 3)]
                 cached = TriangleCollision(triangles, mesh.device)
+            labels = getattr(mesh, "labels", None)
+            cached.floor_faces = (
+                torch.empty(0, device=mesh.device, dtype=torch.int32)
+                if labels is None else (labels == 0).to(dtype=torch.int32).reshape(-1).contiguous()
+            )
             mesh._pose_collision = cached
         meshes.append(cached)
     return MeshSceneCollision(

@@ -31,7 +31,7 @@ def test_every_stage_has_a_closed_execution_contract(pull):
     assert registry[Stage.MOVE_TO_PANEL_STANDOFF].arm == (
         ArmMode.TARGET if pull else ArmMode.TRAJECTORY
     )
-    assert registry[Stage.INSERT_AROUND_HANDLE].arm == ArmMode.TRAJECTORY
+    assert registry[Stage.GRASP_HANDLE].arm == ArmMode.TRAJECTORY
     assert registry[Stage.FAILURE].arm is None  # Hold the last issued target.
     assert {r.base for r in registry.values()} <= set(BaseMode)
     assert {r.arm for r in registry.values()} <= set(ArmMode) | {None}

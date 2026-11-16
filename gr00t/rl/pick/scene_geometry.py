@@ -331,6 +331,7 @@ class SceneGeometry:
         )
 
     def rays(self, origins, targets):
+        dtype = origins.dtype
         shape = origins.shape[:-1]
         origins = origins.reshape(-1, 3).float().contiguous()
         targets = targets.reshape(-1, 3).float().contiguous()
@@ -359,13 +360,14 @@ class SceneGeometry:
         self.last_hit_support_ids = torch.where(
             faces >= 0, self.support_ids[faces.clamp_min(0)].long(), -1
         ).reshape(shape)
-        return points.reshape(*shape, 3), normals.reshape(*shape, 3), distances.reshape(shape)
+        return points.reshape(*shape, 3).to(dtype), normals.reshape(*shape, 3).to(dtype), distances.reshape(shape).to(dtype)
 
     def visible(self, origins, targets, tolerance_m=0.01):
         _, _, hit = self.rays(origins, targets)
         return hit >= torch.linalg.vector_norm(targets - origins, dim=-1) - tolerance_m
 
     def distances(self, points):
+        dtype = points.dtype
         shape = points.shape[:-1]
         points = points.reshape(-1, 3).float().contiguous()
         distances = torch.empty(len(points), device=points.device)
@@ -376,7 +378,7 @@ class SceneGeometry:
             device=str(self.device),
             stream=wp.stream_from_torch(torch.cuda.current_stream(self.device)),
         )
-        return distances.reshape(shape)
+        return distances.reshape(shape).to(dtype)
 
     def rigid_surface_clearance(
         self,
@@ -390,6 +392,7 @@ class SceneGeometry:
         maximum_distance_m=2.0,
         query_mask=None,
     ):
+        dtype = positions.dtype
         shape = positions.shape[:-1]
         if query_mask is not None and query_mask.shape != shape:
             raise ValueError("Surface query mask must match the pose dimensions")
@@ -403,7 +406,7 @@ class SceneGeometry:
             else query_mask.reshape(-1).to(device=self.device, dtype=torch.int32).contiguous()
         )
         if not len(positions) or not len(local_points):
-            return minima.reshape(shape)
+            return minima.reshape(shape).to(dtype)
         from gr00t.rl.pick.surface_worklist import SURFACE_BLOCK_SIZE, surface_worklist
 
         if not hasattr(self, "_surface_scene_inputs"):
@@ -425,7 +428,7 @@ class SceneGeometry:
             check_rays,
         )
         if not len(pairs):
-            return minima.reshape(shape)
+            return minima.reshape(shape).to(dtype)
         wp.launch(
             _rigid_surface_clearance_kernel,
             dim=(len(pairs), SURFACE_BLOCK_SIZE),
@@ -448,4 +451,4 @@ class SceneGeometry:
             device=str(self.device),
             stream=wp.stream_from_torch(torch.cuda.current_stream(self.device)),
         )
-        return minima.reshape(shape)
+        return minima.reshape(shape).to(dtype)

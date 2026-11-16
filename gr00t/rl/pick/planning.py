@@ -4,6 +4,8 @@ import math
 
 import torch
 
+from gr00t.rl.robot_control.precision import planning_precision
+
 from gr00t.rl.robot_control.planning_geometry import _slerp
 from gr00t.rl.pick.pocket import gripper_pocket_geometry
 
@@ -11,6 +13,7 @@ GRASP_TRANSIT_SPEED_M_S = 0.20
 GRASP_CAPTURE_SPEED_M_S = 0.08
 
 
+@planning_precision
 def retime_grasp_approach_batch(
     positions,
     orientations,
@@ -36,11 +39,11 @@ def retime_grasp_approach_batch(
     angle = 2 * (orientations[:, 1:] * orientations[:, :-1]).sum(-1).abs().clamp_max(1).acos()
     segment_time = torch.maximum(distance / speed, angle).clamp_min(1e-6)
     timeline = torch.cat((segment_time.new_zeros(len(positions), 1), segment_time.cumsum(-1)), -1)
-    lengths = (1.875 * timeline[:, -1].double() / dt).ceil().long().clamp_min(1) + 1
+    lengths = (1.875 * timeline[:, -1] / dt).ceil().long().clamp_min(1) + 1
     valid = (lengths <= capacity) & torch.isfinite(timeline[:, -1])
     lengths = lengths.clamp(2, capacity)
     indices = torch.arange(capacity, device=positions.device)[None]
-    t = (indices / (lengths[:, None] - 1)).clamp_max(1).to(positions.dtype)
+    t = (indices.to(positions.dtype) / (lengths[:, None] - 1)).clamp_max(1)
     t = t.pow(3) * (10 + t * (-15 + 6 * t))
     times = (timeline[:, -1:] * t).contiguous()
     right = torch.searchsorted(timeline.contiguous(), times, right=True).clamp(

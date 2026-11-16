@@ -102,44 +102,73 @@ def _spd_solve(matrix: M6, rhs: V6):
 @wp.func
 def _constrained_delta(jacobian: M6, error: V6, arm: V6,
                        lower: V6, upper: V6, damping: wp.float64):
-    delta, free = V6(), V6(wp.float64(1.0))
-    for iteration in range(7):
-        residual = error
-        for joint in range(6):
-            if free[joint] == wp.float64(0.0):
-                for row in range(6):
-                    residual[row] = residual[row] - jacobian[row, joint] * delta[joint]
-        normal, rhs = M6(), V6()
+    normal, rhs = M6(), V6()
+    lo, hi, delta, active = V6(), V6(), V6(), V6()
+    for i in range(6):
+        lo[i] = lower[i] + wp.float64(0.001) - arm[i]
+        hi[i] = upper[i] - wp.float64(0.001) - arm[i]
+        delta[i] = wp.clamp(wp.float64(0.0), lo[i], hi[i])
         for row in range(6):
-            for i in range(6):
-                ji = jacobian[row, i] * free[i]
-                rhs[i] = rhs[i] + ji * residual[row]
+            rhs[i] = rhs[i] + jacobian[row, i] * error[row]
+            for j in range(6):
+                normal[i, j] = normal[i, j] + jacobian[row, i] * jacobian[row, j]
+        normal[i, i] = normal[i, i] + damping * damping
+    # Feasible active-set steps activate the first blocking bound. Active
+    # bounds can be released when their gradient violates the KKT sign.
+    for iteration in range(64):
+        reduced, residual = M6(), V6()
+        for i in range(6):
+            if active[i] == wp.float64(0.0):
+                residual[i] = rhs[i]
                 for j in range(6):
-                    normal[i, j] = normal[i, j] + ji * jacobian[row, j] * free[j]
-        for joint in range(6):
-            normal[joint, joint] = normal[joint, joint] + (
-                free[joint] * damping * damping + wp.float64(1.0) - free[joint]
-            )
-        candidate = _spd_solve(normal, rhs)
-        violation = False
-        for joint in range(6):
-            if free[joint] > wp.float64(0.0):
-                lo = lower[joint] + wp.float64(0.001) - arm[joint]
-                hi = upper[joint] - wp.float64(0.001) - arm[joint]
-                if candidate[joint] < lo or candidate[joint] > hi:
-                    violation = True
-        if not violation:
-            for joint in range(6):
-                if free[joint] > wp.float64(0.0):
-                    delta[joint] = candidate[joint]
-            break
-        for joint in range(6):
-            if free[joint] > wp.float64(0.0):
-                lo = lower[joint] + wp.float64(0.001) - arm[joint]
-                hi = upper[joint] - wp.float64(0.001) - arm[joint]
-                if candidate[joint] < lo or candidate[joint] > hi:
-                    delta[joint] = wp.clamp(candidate[joint], lo, hi)
-                    free[joint] = wp.float64(0.0)
+                    if active[j] == wp.float64(0.0):
+                        reduced[i, j] = normal[i, j]
+                    else:
+                        residual[i] = residual[i] - normal[i, j] * delta[j]
+            else:
+                reduced[i, i] = wp.float64(1.0)
+        candidate = _spd_solve(reduced, residual)
+        fraction = wp.float64(1.0)
+        blocker = int(-1)
+        side = wp.float64(0.0)
+        for i in range(6):
+            if active[i] == wp.float64(0.0):
+                direction = candidate[i] - delta[i]
+                bound_fraction = wp.float64(1.0)
+                bound_side = wp.float64(0.0)
+                if candidate[i] < lo[i]:
+                    bound_fraction = (lo[i] - delta[i]) / direction
+                    bound_side = wp.float64(-1.0)
+                elif candidate[i] > hi[i]:
+                    bound_fraction = (hi[i] - delta[i]) / direction
+                    bound_side = wp.float64(1.0)
+                if bound_fraction < fraction:
+                    fraction = wp.max(wp.float64(0.0), bound_fraction)
+                    blocker = i
+                    side = bound_side
+        for i in range(6):
+            if active[i] == wp.float64(0.0):
+                delta[i] = wp.clamp(delta[i] + fraction * (candidate[i] - delta[i]), lo[i], hi[i])
+        if blocker >= 0:
+            active[blocker] = side
+            if side < wp.float64(0.0):
+                delta[blocker] = lo[blocker]
+            else:
+                delta[blocker] = hi[blocker]
+        else:
+            release = int(-1)
+            violation = wp.float64(1.0e-10)
+            for i in range(6):
+                if active[i] != wp.float64(0.0):
+                    gradient = -rhs[i]
+                    for j in range(6):
+                        gradient = gradient + normal[i, j] * delta[j]
+                    if active[i] * gradient > violation:
+                        violation = active[i] * gradient
+                        release = i
+            if release < 0:
+                break
+            active[release] = wp.float64(0.0)
     return delta
 
 

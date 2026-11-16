@@ -23,7 +23,7 @@ RESET_ARRIVAL = BaseArrivalProfile(
 
 
 def places_object(episode):
-    # Old recorded scenes retain their original pick-only contract.
+    # Episodes without pick_operation default to pick-only.
     return episode.get("pick_operation", "pick_only") == "pick_place"
 
 
@@ -35,5 +35,5 @@ def initial_middle_joints(seeds, limits):
     )
 
 
-# Pick-owned approach acceptance; numerically unchanged by architecture migration.
+# Pick approach arrival and settling thresholds.
 APPROACH_ARRIVAL = BaseArrivalProfile(0.02, 0.10, 0.05, 0.15, 25, 0.02, 0.05)

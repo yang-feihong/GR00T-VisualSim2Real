@@ -1,6 +1,8 @@
 """Whole-body hypotheses cannot relax pose gates or switch bodies per sample."""
 
 import torch
+
+from gr00t.rl.robot_control.precision import planning_tensor, command_tensor
 from gr00t.rl.robot_control import pose_planning
 from gr00t.rl.pick.whole_body_reachability import descent_root_paths, validate_pick_pose_path
 from gr00t.rl.tests.test_pick_batched_grasp_inverse import fake_inverse
@@ -18,7 +20,7 @@ def test_forecasts_start_at_measured_body_and_are_bounded_and_continuous():
     p, _, _, root, _, _ = scene()
     p = p[:, :1] + torch.linspace(0, 1, 101)[None, :, None] * (p[:, -1:] - p[:, :1])
     forecast = descent_root_paths(p, root, p.new_zeros(1))
-    torch.testing.assert_close(forecast[:, :, 0], root[:, None].expand(-1, 12, -1))
+    torch.testing.assert_close(forecast[:, :, 0], planning_tensor(root[:, None].expand(-1, 12, -1)))
     assert (forecast[..., :2] == root[:, None, None, :2]).all()
     assert forecast[..., 2].min() >= .4 - 1e-6
     assert forecast[..., 2].diff(dim=-1).abs().max() < .003

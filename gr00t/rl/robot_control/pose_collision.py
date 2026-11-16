@@ -7,6 +7,8 @@ geometric prediction, not a replacement for runtime contact monitoring.
 
 import torch
 
+from gr00t.rl.robot_control.precision import planning_precision
+
 from gr00t.rl.robot_control.base_trajectory import wrapped_angle
 from gr00t.rl.robot_control.motion_math import _quat_rotate, _yaw_from_wxyz
 from gr00t.rl.robot_control.robot_collision_model import RobotCollisionModel
@@ -20,14 +22,16 @@ def pose_collision_margin(reference, *, sampling_margin=0.0):
 
 
 class RobotPoseCollision:
+    @planning_precision
     def __init__(self, model, roots, joints, obstacles, *, ground_z=None):
         self.obstacles = obstacles
         self.height = roots[:, 2].clone()
         self.ground_z = ground_z
         center, axes = model.local_boxes(joints)
+        center, axes = center.to(roots), axes.to(roots)
         signs = center.new_tensor([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)])
         corners = center[:, :, None] + torch.einsum(
-            "nbij,bkj->nbki", axes, signs[None] * model.half[:, None]
+            "nbij,bkj->nbki", axes, signs[None] * model.half.to(center)[:, None]
         )
         # Keep measured roll/pitch; vary only world yaw and XY during prediction.
         q = roots[:, 3:7]
@@ -49,6 +53,7 @@ class RobotPoseCollision:
         env._shared_robot_collision_model = model
         return cls(model, state["root_states"], state["dof_pos"], obstacles, ground_z=ground_z)
 
+    @planning_precision
     def clear(self, rows, poses, *, sampling_margin=0.0):
         """One boolean per pose; rows map poses to their source scene/snapshot."""
         rows, poses = rows.reshape(-1), poses.reshape(-1, 3)
@@ -75,6 +80,7 @@ def rotate_z(points, yaw):
     return torch.stack((c * x - s * y, s * x + c * y, z), -1)
 
 
+@planning_precision
 def route_is_clear(checker, rows, start, waypoints, *, resolution=ROUTE_SAMPLING_RESOLUTION_M):
     """Check every segment including turn sweeps; inflate by half sample spacing.
 
@@ -104,7 +110,7 @@ def route_is_clear(checker, rows, start, waypoints, *, resolution=ROUTE_SAMPLING
             if not len(live):
                 break
             indices = torch.arange(begin, min(begin + 64, count), device=start.device)
-            fraction = (indices[None] / steps[live, None]).clamp_max(1)
+            fraction = (indices[None].to(start.dtype) / steps[live, None]).clamp_max(1)
             poses = vertices[active[live], segment, None] + fraction[..., None] * delta[live, None]
             owners = rows[active[live], None].expand(poses.shape[:2])
             clear = checker.clear(
@@ -116,6 +122,7 @@ def route_is_clear(checker, rows, start, waypoints, *, resolution=ROUTE_SAMPLING
     return valid
 
 
+@planning_precision
 def plan_pose_routes(checker, rows, start, goal):
     """Try direct, turn/translate orderings, and lateral detours in both directions.
 
@@ -167,6 +174,7 @@ def plan_pose_routes(checker, rows, start, goal):
     return chosen, found, {"route_variant": route_index, "endpoint_clear": endpoint_clear}
 
 
+@planning_precision
 def search_pose_routes(checker, rows, start, goal, *, max_nodes=256, capacity=64,
                        goal_candidates=None, goal_candidate_mask=None):
     """Batched bidirectional SE(2) search with fully checked connecting edges.
@@ -272,8 +280,9 @@ def search_pose_routes(checker, rows, start, goal, *, max_nodes=256, capacity=64
     return routes, found
 
 
-def sample_pose_routes(checker, rows, start, sampler, *, max_attempts=50):
-    """Resample goals only for pending rows, retaining the first valid full route."""
+@planning_precision
+def sample_pose_routes(checker, rows, start, sampler, *, max_attempts=50, route_acceptor=None):
+    """Resample pending goals until route and optional downstream planning pass."""
     goals = start.clone()
     routes = start[:, None].expand(-1, 64, -1).clone()
     found = torch.zeros(len(rows), device=start.device, dtype=torch.bool)
@@ -294,6 +303,11 @@ def sample_pose_routes(checker, rows, start, sampler, *, max_attempts=50):
         goal = goal.to(start)
         metadata = {**metadata, "requested_pose": goal}
         route, valid, detail = plan_pose_routes(checker, rows[pending], start[pending], goal)
+        if route_acceptor is not None and valid.any():
+            candidate_rows = torch.where(valid)[0]
+            valid = valid.clone()
+            valid[candidate_rows] = route_acceptor(
+                pending[candidate_rows], goal[candidate_rows], route[candidate_rows])
         attempts[pending] += 1
         endpoint_rejections[pending] += (~detail["endpoint_clear"]).long()
         accepted = pending[valid]
@@ -316,6 +330,11 @@ def sample_pose_routes(checker, rows, start, sampler, *, max_attempts=50):
         first = search_candidates[pending].long().argmax(-1)
         route, valid = search_pose_routes(checker, rows[pending], start[pending],search_goals[pending,first],
             goal_candidates=search_goals[pending],goal_candidate_mask=search_candidates[pending])
+        if route_acceptor is not None and valid.any():
+            candidate_rows = torch.where(valid)[0]
+            valid = valid.clone()
+            valid[candidate_rows] = route_acceptor(
+                pending[candidate_rows], route[candidate_rows,-1], route[candidate_rows])
         accepted = pending[valid]
         routes[accepted], goals[accepted] = route[valid],route[valid,-1]
         found[accepted] = True

@@ -88,19 +88,11 @@ def pre_process_config(config) -> None:
 
     logger.info(f"algo_obs_dim_dict: {config.robot.algo_obs_dim_dict}")
 
-    # compute action_dim for ppo
-    # for agent in config.algo.config.network_dict.keys():
-    #     for network in config.algo.config.network_dict[agent].keys():
-    #         output_dim = config.algo.config.network_dict[agent][network].output_dim
-    #         if output_dim == "action_dim":
-    #             config.algo.config.network_dict[agent][network].output_dim = config.env.config.robot.actions_dim
-
     # print the config
 
     logger.debug("PPO CONFIG")
     if hasattr(config.algo.config, "module_dict"):
         logger.debug(f"{config.algo.config.module_dict}")
-    # logger.debug(f"{config.algo.config.network_dict}")
 
 
 def parse_observation(

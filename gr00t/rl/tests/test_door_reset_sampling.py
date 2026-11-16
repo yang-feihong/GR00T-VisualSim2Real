@@ -51,6 +51,34 @@ def door_obstacles(count, device):
     return pack_door_reset_obstacles([(parts, 1.)] * count, device)
 
 
+def test_room_reset_accepts_float32_proposals_with_real_float64_robot_boxes(model):
+    from gr00t.rl.vlnverse_doors.catalog import CollisionGrid
+    from gr00t.rl.vlnverse_doors.reset_sampling import sample_room_reset
+
+    geometry, _ = model
+    q = joints(model, 3)
+    assert q.dtype == torch.float32
+    assert geometry.local_boxes(q)[1].dtype == torch.float64
+    obstacles, widths = door_obstacles(3, q.device)
+    checked = []
+
+    class Room:
+        def clear(self, corners, margin):
+            checked.append(corners.dtype)
+            return torch.ones(corners.shape[:-2], device=corners.device, dtype=torch.bool)
+
+    pose = sample_room_reset(torch.arange(3, device=q.device) + 1700,
+        q, geometry, obstacles, widths, 1., (.46, 0.), .545,
+        center=[0., 0., 0.], door_yaw=.47,
+        grid=CollisionGrid([-5, -5], [5, 5], .02), room=Room())
+    assert checked and set(checked) == {torch.float64}
+    assert pose.dtype == torch.float32 and torch.isfinite(pose).all()
+    from gr00t.rl.vlnverse_doors.native_approach import robot_corners
+    quaternion = q.new_tensor([0., 0., 0., 1.]).expand(3, -1)
+    corners = robot_corners(geometry, q, pose[:, :3], quaternion)
+    assert corners.dtype == torch.float64 and torch.isfinite(corners).all()
+
+
 def test_fk_includes_actual_randomized_arm_and_all_colliders(model):
     geometry, names = model
     positions = joints(model, 8)
@@ -59,7 +87,8 @@ def test_fk_includes_actual_randomized_arm_and_all_colliders(model):
     transforms = geometry.body_transforms(positions)
     zeros = positions.new_zeros((8, 3))
     quaternion = positions.new_tensor([0., 0., 0., 1.]).expand(8, 4)
-    expected, rotation, _ = b2z1_gripper_pose_and_jacobian(zeros, quaternion, positions[:, ids])
+    expected, rotation, _ = b2z1_gripper_pose_and_jacobian(
+        zeros.double(), quaternion.double(), positions[:, ids].double())
     actual = transforms[:, geometry.names.index("gripper_link")]
     torch.testing.assert_close(actual[:, :3, 3], expected, atol=3e-6, rtol=0)
     torch.testing.assert_close(actual[:, :3, :3], rotation, atol=3e-6, rtol=0)

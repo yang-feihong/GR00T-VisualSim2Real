@@ -7,10 +7,13 @@ All hypotheses use the shared inverse, joint limits and unchanged pose tolerance
 
 import torch
 
+from gr00t.rl.robot_control.precision import planning_precision
+
 from gr00t.rl.robot_control.motion_math import _quat_multiply
 from gr00t.rl.robot_control.pose_planning import validate_pose_path
 
 
+@planning_precision
 def descent_root_paths(positions, roots, ground_z, *, rising=False):
     """Continuous, bounded crouch/forward-pitch responses starting at measured root.
 
@@ -42,6 +45,7 @@ def descent_root_paths(positions, roots, ground_z, *, rising=False):
     return forecast
 
 
+@planning_precision
 def validate_pick_pose_path(positions, orientations, lengths, roots, joints, limits,
                             *, inherited_until_z=None, feedback_ground_z=None, descent_target_z=None,
                             physical_positions=None, start_residual_fade_m=None):

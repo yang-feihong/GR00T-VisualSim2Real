@@ -9,15 +9,14 @@ import pytest
 import torch
 
 from gr00t.rl.robot_control.motion_targets import PaddedPathBank
-from gr00t.rl.tests.auto_open_pregrasp_reference import pregrasp_reachability_samples
+from gr00t.rl.tests.auto_open_pregrasp_reference import grasp_followup_samples
+from gr00t.rl.auto_open.joint_grasp_precheck import grasp_followup_pose_family
 from gr00t.rl.auto_open.tensor_stage_planning import (
     GPUStagePlanningMixin,
     align_vectors,
-    center_vertical_shift,
     panel_handle_height_mask,
     path_samples,
     pregrasp_pitch_constants,
-    pregrasp_pose_family,
     retract_pose_samples,
 )
 
@@ -59,11 +58,9 @@ def test_panel_handle_height_margin_and_current_handle_band(device):
 
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("hinge_sign", [-1, 1])
-def test_pregrasp_family_matches_reference_all_stages(device, hinge_sign):
+def test_followup_family_matches_reference_all_stages(device, hinge_sign):
     dtype = torch.float64
     inputs = dict(
-        pregrasp_position_world=[0.65, 0.12, 0.7],
-        pregrasp_orientation_world=[1.0, 0, 0, 0],
         grasp_position_world=[0.56, 0.12, 0.7],
         grasp_orientation_world=[1.0, 0, 0, 0],
         handle_axle_world=[0.48, 0.12, 0.72],
@@ -73,9 +70,9 @@ def test_pregrasp_family_matches_reference_all_stages(device, hinge_sign):
         handle_start_angle_rad=0.13,
         handle_target_angle_rad=0.78,
     )
-    reference = pregrasp_reachability_samples(**inputs)
+    reference = grasp_followup_samples(**inputs)
     values = [torch.tensor(value, device=device, dtype=dtype)[None] for value in inputs.values()]
-    position, orientation, owner = pregrasp_pose_family(*values)
+    position, orientation, owner = grasp_followup_pose_family(*values)
     np.testing.assert_allclose(position.cpu(), reference["reachability_positions"], atol=2.0e-7)
     np.testing.assert_allclose(
         orientation.cpu(), reference["reachability_orientations"], atol=2.0e-7
@@ -84,13 +81,13 @@ def test_pregrasp_family_matches_reference_all_stages(device, hinge_sign):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_pose_family_ragged_candidates_and_antipodal_slerp(device):
+def test_followup_family_ragged_candidates_and_quaternion_signs(device):
     p = torch.tensor([[0.5, 0, 0.7], [0.5, 0.1, 0.8]], device=device, dtype=torch.float64)
     q = torch.tensor([[1.0, 0, 0, 0], [-1.0, 0, 0, 0]], device=device, dtype=torch.float64)
     axis = torch.tensor([[0.0, 1, 0]], device=device, dtype=torch.float64).expand(2, -1)
     scalar = torch.tensor([0.1, 0.2], device=device, dtype=torch.float64)
-    pos, quat, owner = pregrasp_pose_family(
-        p, q, p + 0.01, -q, p, axis, p - 0.3, scalar, scalar * 0, scalar + 0.6
+    pos, quat, owner = grasp_followup_pose_family(
+        p + 0.01, -q, p, axis, p - 0.3, scalar, scalar * 0, scalar + 0.6
     )
     assert torch.isfinite(pos).all() and torch.isfinite(quat).all()
     assert torch.all(owner[1:] >= owner[:-1])
@@ -115,17 +112,6 @@ def test_path_sampling_preserves_start_rules_and_lengths(device):
     pos, _, lengths = path_samples(p, end, q, q, 50, steps=torch.tensor([35, 49], device=device))
     assert lengths.tolist() == [36, 50]
     torch.testing.assert_close(pos[:, 0], p)
-
-
-@pytest.mark.parametrize("device", DEVICES)
-def test_center_shift_thresholds_are_unchanged(device):
-    error = torch.tensor([0.007, 0.015, -0.016, 0.03, -0.03], device=device)
-    gap = torch.tensor([0.0, 0.015, 0.015, 0.0, 0.019], device=device)
-    shift, feasible = center_vertical_shift(error, gap)
-    torch.testing.assert_close(
-        shift, torch.tensor([0.0, -0.004, 0.004, -0.019, 0.0], device=device)
-    )
-    assert feasible.tolist() == [True, False, False, False, False]
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -389,7 +375,6 @@ def test_pitch_increment_is_added_before_grasp_geometry(device, increment):
         fixed_surface_target_z=0.73,
         fixed_inner_center_local=np.array([0.03, 0, 0.01], dtype=np.float32),
         grasp_center_pos=np.array([0.5, 0, 0.7], dtype=np.float32),
-        grasp_ee_offset_local=np.array([0.02, 0, 0], dtype=np.float32),
         handle_free_axis_world=np.array([0.0, 1, 0], dtype=np.float32),
         handle_upper_z=0.71,
         handle_lower_z=0.69,
@@ -426,7 +411,6 @@ def test_pitch_increment_is_added_before_grasp_geometry(device, increment):
         fixed_surface_target_z=controller.fixed_surface_target_z,
         fixed_inner_center_local=controller.fixed_inner_center_local,
         grasp_center_pos=controller.grasp_center_pos,
-        grasp_ee_offset_local=controller.grasp_ee_offset_local,
         handle_free_axis_world=controller.handle_free_axis_world,
         outer_half_length=0.09,
         depth_axis=controller.open_template["depth_axis"],
@@ -447,10 +431,8 @@ def test_pitch_increment_is_added_before_grasp_geometry(device, increment):
     nominal = np.column_stack((np.full(5, .6), np.zeros(5), .73 + .03 * s - .01 * c))
     depth, axis, closing = sample["semantic_position_delta"]
     delta = np.column_stack((depth * c + closing * s, np.full(5, axis), -depth * s + closing * c))
-    grasp = nominal.copy()
-    grasp[:, 0] = .5 - .02 * c
     expected = dict(nominal=nominal, nominal_q=expected_q, quat=expected_q,
-                    position=nominal + delta, grasp=grasp + delta, grasp_q=expected_q)
+                    position=nominal + delta)
     for key, value in expected.items():
         np.testing.assert_allclose(result[key].cpu()[0], value, atol=1.0e-7)
     np.testing.assert_allclose(result["actual_pitch_deg"].cpu()[0], np.rad2deg(angle), atol=2e-6)

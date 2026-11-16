@@ -14,13 +14,13 @@ from gr00t.rl.auto_open.target_noise import (
 def test_metadata_preserves_approach_posture_policy():
     noise = EpisodeTargetNoise(seed=1700)
     noise._samples["base:approach"] = {
-        "arm_posture_policy": "hold_initial",
+        "arm_posture_policy": "minimum_retraction_on_fixed_base_route",
         "initial_pose_clear": True,
         "position": np.array([0.1, 0.2]),
         "optional": None,
     }
     sample = json.loads(json.dumps(noise.metadata()))["samples"]["base:approach"]
-    assert sample["arm_posture_policy"] == "hold_initial"
+    assert sample["arm_posture_policy"] == "minimum_retraction_on_fixed_base_route"
     assert sample["initial_pose_clear"] is True
     assert sample["position"] == [0.1, 0.2]
     assert sample["optional"] is None
@@ -46,18 +46,18 @@ def test_explicit_zero_semantic_noise_is_exact_and_draw_free():
 
 def test_configuration_is_independent_and_rejects_unknown_variables():
     config = SemanticTargetNoiseConfig.from_assignments(
-        ["approach_normal_m=0.1", "grasp_handle_axis_m=0.02"]
+        ["passage_tangent_m=0.1", "grasp_handle_axis_m=0.02"]
     )
-    assert config.approach_normal_m == 0.1
+    assert config.passage_tangent_m == 0.1
     assert config.grasp_handle_axis_m == 0.02
     defaults = SemanticTargetNoiseConfig()
-    assert config.approach_tangent_m == defaults.approach_tangent_m
+    assert config.align_panel_yaw_rad == defaults.align_panel_yaw_rad
     assert config.grasp_closing_m == defaults.grasp_closing_m
     with pytest.raises(ValueError, match="unknown target-noise variable"):
         SemanticTargetNoiseConfig.from_assignments(["ee_position_m=0.01"])
     with pytest.raises(ValueError, match="duplicate"):
         SemanticTargetNoiseConfig.from_assignments(
-            ["approach_normal_m=0.1", "approach_normal_m=0.2"]
+            ["passage_tangent_m=0.1", "passage_tangent_m=0.2"]
         )
 
 
@@ -127,9 +127,9 @@ def test_all_defaults_enabled_and_individual_overrides_can_disable_them():
     defaults = SemanticTargetNoiseConfig.from_assignments([])
     assert defaults.enabled
     assert all(value > 0.0 for value in asdict(defaults).values())
-    single_disabled = SemanticTargetNoiseConfig.from_assignments(["approach_normal_m=0"])
-    assert single_disabled.approach_normal_m == 0.0
-    assert single_disabled.approach_tangent_m == defaults.approach_tangent_m
+    single_disabled = SemanticTargetNoiseConfig.from_assignments(["passage_tangent_m=0"])
+    assert single_disabled.passage_tangent_m == 0.0
+    assert single_disabled.align_panel_yaw_rad == defaults.align_panel_yaw_rad
     disabled = SemanticTargetNoiseConfig.from_assignments(
         [f"{name}=0" for name in asdict(defaults)]
     )
@@ -145,3 +145,9 @@ def test_semantic_labels_have_independent_random_streams():
     direct = only.perturb_base("through", [0., 0.], 0., [1., 0.], **kwargs)
     np.testing.assert_array_equal(after[0], direct[0])
     assert after[1] == direct[1]
+
+
+@pytest.mark.parametrize('name',['approach_normal_m','approach_tangent_m','approach_yaw_rad'])
+def test_removed_independent_approach_bounds_are_rejected(name):
+    with pytest.raises(ValueError,match='unknown target-noise variable'):
+        SemanticTargetNoiseConfig.from_assignments([f'{name}=0.1'])

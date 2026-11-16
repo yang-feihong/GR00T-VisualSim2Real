@@ -82,11 +82,11 @@ def test_batch_approach_publishes_same_references_as_single_task_configuration(m
             torch.testing.assert_close(getattr(buffers, name)[row : row + 1], getattr(single, name))
 
 
-def test_retry_keeps_jaws_open_and_updates_aperture_without_reclosing(monkeypatch):
+def test_attempt_count_does_not_change_stage_gripper_commands(monkeypatch):
     env, controllers, state = batch(monkeypatch, count=2)
     fsm = TensorPickFSM(env, controllers)
     buffers = TensorCommandBuffers.from_env(env)
-    # Mixed first-attempt/retry batch must preserve each row's own jaw command.
+    # Attempt counters do not select a different command policy.
     fsm.workflow_retries[:] = torch.tensor([0, 1])
     fsm.axial_open_angle[:] = 0.8
     fsm.arm_path.install_tensor(
@@ -96,13 +96,13 @@ def test_retry_keeps_jaws_open_and_updates_aperture_without_reclosing(monkeypatc
     for stage in (PickStage.APPROACH_OBJECT, PickStage.MOVE_TO_GRASP):
         fsm.stage.fill_(int(stage))
         fsm.command(state, buffers)
-        torch.testing.assert_close(buffers.gripper.flatten(), torch.tensor([0.0, -0.8]))
+        torch.testing.assert_close(buffers.gripper.flatten(), torch.tensor([0.0, 0.0]))
     # A newly computed opening may increase or decrease; apply it directly.
     for aperture in (1.0, 0.6):
         fsm.axial_open_angle[1] = aperture
         fsm.command(state, buffers)
         torch.testing.assert_close(
-            buffers.gripper.flatten(), torch.tensor([0.0, -aperture])
+            buffers.gripper.flatten(), torch.tensor([0.0, 0.0])
         )
     fsm.stage.fill_(int(PickStage.AXIAL_INSERT))
     fsm.command(state, buffers)
@@ -215,12 +215,12 @@ def test_nonplanning_stage_entries_reset_gpu_windows_without_row_dispatch(monkey
     planner.plan_events(fsm, state, {"grasp_object_plan": fsm.rows})
     assert (fsm.settled == 0).all()
     assert (fsm.stage_entry_from == int(PickStage.AXIAL_INSERT)).all()
-    fsm.stage.fill_(int(PickStage.LIFT_OBJECT))
+    fsm.stage.fill_(int(PickStage.MOVE_TO_PLACE))
     fsm.object_stability.count.fill_(12)
-    fsm.transition(fsm.rows, PickStage.VERIFY_RETENTION)
-    planner.plan_events(fsm, state, {"verify_retention_plan": fsm.rows})
+    fsm.transition(fsm.rows, PickStage.RELEASE_OBJECT)
+    planner.plan_events(fsm, state, {"release_object_plan": fsm.rows})
     assert (fsm.object_stability.count == 0).all()
-    assert (fsm.stage_entry_from == int(PickStage.LIFT_OBJECT)).all()
+    assert (fsm.stage_entry_from == int(PickStage.MOVE_TO_PLACE)).all()
 
 
 def test_missing_grasp_support_fails_only_requested_rows_without_serial_fallback(monkeypatch):
@@ -246,10 +246,10 @@ def test_missing_grasp_support_fails_only_requested_rows_without_serial_fallback
     assert not hasattr(planner, "plan_stage")
 
 
-@pytest.mark.parametrize("destination", [PickStage.GRASP_OBJECT, PickStage.VERIFY_RETENTION])
 def test_hold_plan_install_keeps_executed_endpoint_and_other_rows_untouched(
-    monkeypatch, destination
+    monkeypatch
 ):
+    destination = PickStage.GRASP_OBJECT
     env, controllers, state = batch(monkeypatch)
     fsm = TensorPickFSM(env, controllers)
     positions = torch.tensor([[[0.1, 0, 0.4], [0.2, 0, 0.5], [0.3, 0, 0.6]]])
@@ -274,6 +274,13 @@ def test_external_lift_is_open_loop_batch_and_deferred_diagnostics(monkeypatch):
     env, controllers, state = batch(monkeypatch)
     fsm = TensorPickFSM(env, controllers)
     planner = TensorPickPlanningCoordinator(controllers)
+    scene = SimpleNamespace(rigid_surface_clearance=lambda p, q, points, **kw:
+                            p.new_full(p.shape[:-1], .1))
+    scene.select = lambda rows: scene
+    monkeypatch.setattr(planner, "_external_scene_geometry", lambda *a: scene)
+    monkeypatch.setattr(controllers[0].collision, "gripper_pose_clearance",
+                        lambda scene, p, q, aperture, **kw: p.new_full(p.shape[:-1], .1),
+                        raising=False)
     fsm.command_compensation.intended[:] = state["ee_pos"]
     fsm.last_ee_command_world[:] = state["ee_pos"] - state["ee_pos"].new_tensor([0, 0, 0.02])
     before = fsm.last_ee_command_world.clone()
@@ -301,7 +308,7 @@ def test_basket_dispatch_uses_shared_stages_without_legacy_search_or_reposition(
     calls = []
     planner.plan_move_to_grasp = lambda fsm, live, rows: calls.append(rows.clone())
     fsm.stage.fill_(int(PickStage.MOVE_TO_GRASP))
-    planner.install_initial_basket_plans(fsm, state)
+    planner.plan_move_to_grasp(fsm, state, fsm.rows)
     torch.testing.assert_close(calls[0], fsm.rows)
 
 
@@ -317,7 +324,7 @@ def test_basket_pregrasp_uses_one_shared_batch_and_current_target_geometry(monke
     geometry = SimpleNamespace(select=lambda rows: rows)
     target = SimpleNamespace(select=lambda rows: rows + 10)
     planner.basket_geometry = SimpleNamespace(
-        update=lambda live: geometry, with_target=lambda live: (target, None)
+        update=lambda live: geometry, with_target=lambda live: (target, target)
     )
     calls = []
 
@@ -336,7 +343,7 @@ def test_basket_pregrasp_uses_one_shared_batch_and_current_target_geometry(monke
 
     monkeypatch.setattr(tensor_planning, "plan_rule_grasp", plan)
     fsm.stage.fill_(int(PickStage.MOVE_TO_GRASP))
-    planner.install_initial_basket_plans(fsm, state)
+    planner.plan_move_to_grasp(fsm, state, fsm.rows)
     assert len(calls) == 1
     torch.testing.assert_close(calls[0], fsm.rows)
 
@@ -377,7 +384,7 @@ def test_external_rule_entry_is_batched(monkeypatch):
     target_scene = SimpleNamespace(select=lambda rows: rows + 10)
     planner.external_geometry = SimpleNamespace(
         update=lambda live: planner.carry_geometry,
-        with_target=lambda live: (target_scene, None),
+        with_target=lambda live: (target_scene, target_scene),
     )
 
     def direct(local, points, mask, ground, limits, collision, geometry, dt, **options):
@@ -566,3 +573,40 @@ def test_approach_stop_overrides_previous_reversal_lock(monkeypatch):
     assert buffers.base.eq(0).all()
     assert fsm.base_command_previous.eq(0).all()
     assert fsm.base_reversal_lock_steps.eq(0).all()
+
+
+@pytest.mark.parametrize("component", [0, 1, 2])
+def test_nonzero_base_command_during_insertion_fails_before_publication(monkeypatch, component):
+    from gr00t.rl.pick.tensor_fsm import FAILURES
+    env, controllers, state = batch(monkeypatch, count=3)
+    fsm = TensorPickFSM(env, controllers)
+    fsm.basket = None
+    fsm.stage[:] = torch.tensor([int(PickStage.AXIAL_INSERT),int(PickStage.AXIAL_INSERT),int(PickStage.MOVE_TO_GRASP)])
+    fsm.arm_path.install_tensor(fsm.rows,state['ee_pos'][:,None],state['ee_orn'][:,None],torch.ones(3,dtype=torch.long))
+    fsm.axial_open_angle[:] = .8
+    buffers = TensorCommandBuffers.from_env(env)
+    before_gripper = buffers.gripper[0].clone()
+    before_arm = buffers.ee_cart[0].clone()
+    before_index = fsm.arm_path.index[0].clone()
+
+    def base_target(state, rows, xy, yaw, buffers, **kwargs):
+        buffers.base[rows] = 0
+        # Tiny nonzero translation or yaw is sufficient; no deadband.
+        buffers.base[rows[rows == 0],component] = -1e-8
+        # Motion in another stage must not trip the insertion guard.
+        buffers.base[rows[rows == 2],component] = .1
+    monkeypatch.setattr(fsm,'base_target',base_target)
+    fsm.command(state,buffers)
+    assert fsm.stage.tolist() == [int(PickStage.FAILURE),int(PickStage.AXIAL_INSERT),int(PickStage.MOVE_TO_GRASP)]
+    assert fsm.failure_code.tolist() == [26,0,0]
+    assert fsm.failure_from_stage[0] == int(PickStage.AXIAL_INSERT)
+    assert FAILURES[26] == 'nonzero_base_command_during_axial_insert'
+    assert (buffers.base[0] == 0).all()
+    assert buffers.base[2,component] != 0
+    torch.testing.assert_close(buffers.ee_cart[0],before_arm)
+    torch.testing.assert_close(buffers.gripper[0],before_gripper)
+    torch.testing.assert_close(fsm.arm_path.index[0],before_index)
+    # The failed row remains stopped on subsequent command cycles.
+    fsm.command(state,buffers)
+    assert fsm.stage[0] == int(PickStage.FAILURE)
+    assert (buffers.base[0] == 0).all()

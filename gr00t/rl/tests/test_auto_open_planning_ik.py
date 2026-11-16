@@ -24,7 +24,7 @@ def test_candidate_graph_replays_identical_math_and_refreshes_inputs(dtype, coun
         position, rotation, _ = b2z1_gripper_pose_and_jacobian(root, quat, target)
         inputs = (root, quat, position, rotation, initial, lower, upper)
         start = time.perf_counter()
-        reference = solve_b2z1_arm_ik(*inputs, iterations=120)
+        reference = solve_b2z1_arm_ik(*(value.double() for value in inputs), iterations=120)
         torch.cuda.synchronize()
         reference_s = time.perf_counter() - start
         actual = solve_candidate_ik(*inputs, iterations=120)

@@ -165,7 +165,6 @@ def configure_scene(cfg,args):
     cfg.doorman_initial_root_states=initial_root_states
     cfg.vlnverse_doorways=records
     cfg.vlnverse_episode_seeds=seeds
-    cfg.vlnverse_approach_yaw_bound_rad=float(getattr(getattr(args,'target_noise_config',None),'approach_yaw_rad',math.radians(10)))
     cfg.vlnverse_door_motion=args.door_motion or ('pull' if args.doorman_door_open_io=='out' else 'push')
     for record in records:
         record['task_motion']=cfg.vlnverse_door_motion

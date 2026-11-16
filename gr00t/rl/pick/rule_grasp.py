@@ -2,10 +2,13 @@
 
 import torch
 
+from gr00t.rl.robot_control.precision import planning_precision
+
 from gr00t.rl.pick.grasp_rules import grasp_orientation, placement_profile
 from gr00t.rl.pick.pregrasp_search import search_pregrasp
 
 
+@planning_precision
 def plan_rule_grasp(
     state,
     points,
@@ -18,10 +21,11 @@ def plan_rule_grasp(
     *,
     capacity=4096,
     transit_geometry=None,
+    target_geometry=None,
     force_top_down=False,
     pregrasp_standoff_m=0.08,
 ):
-    """Generate only the pregrasp path; do not compute an insertion endpoint here."""
+    """Generate the pregrasp path; preview insertion geometry for endpoint centering."""
     profile = placement_profile(
         points,
         mask,
@@ -57,6 +61,12 @@ def plan_rule_grasp(
     extra_standoff = torch.where(
         profile["top_allowed"], (ground_z + 0.30 - pregrasp[:, 2]).clamp_min(0), 0
     )
+    from gr00t.rl.pick.reference_placement import target_volume_centers, center_reference_position
+    pregrasp[:, 2] = torch.maximum(pregrasp[:, 2], ground_z + .30)
+    pregrasp, reference_shift = center_reference_position(
+        pregrasp, q, target_volume_centers(points, mask, state['object_state']))
+    start_detail['lateral_placement_world_m'] = pregrasp
+    start_detail['reference_centering_shift_world_m'] = reference_shift
     transit_scene = geometry if transit_geometry is None else transit_geometry
 
     path, searched = search_pregrasp(
@@ -73,6 +83,7 @@ def plan_rule_grasp(
         capacity=capacity,
         standoff=pregrasp_standoff_m,
         basket=force_top_down,
+        target_geometry=target_geometry,
     )
     return path, {
         **profile,

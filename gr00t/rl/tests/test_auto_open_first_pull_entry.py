@@ -5,6 +5,8 @@ import math
 import pytest
 import torch
 
+from gr00t.rl.robot_control.precision import planning_tensor, command_tensor
+
 from gr00t.rl.auto_open.first_pull_entry import plan_first_pull_entry, insertion_endpoint_radius
 from gr00t.rl.auto_open.panel_motion import PullPanelConfig
 from gr00t.rl.auto_open.pull_entry_gpu import quat_rotate
@@ -91,7 +93,7 @@ def test_radial_first_entry_without_collider_points(side, device):
     assert not rejected["feasible"].any()
     tip = result["endpoint"] + quat_rotate(result["orientation"], result["face_offset_local"])
     torch.testing.assert_close(
-        torch.linalg.vector_norm(tip[..., :2], dim=-1), 0.5 - samples["insertion_m"]
+        torch.linalg.vector_norm(tip[..., :2], dim=-1), planning_tensor(0.5 - samples["insertion_m"])
     )
     for i in range(27):
         length = int(result["lengths"][0, i])
@@ -99,7 +101,7 @@ def test_radial_first_entry_without_collider_points(side, device):
         torch.testing.assert_close(
             torch.linalg.vector_norm(path[0, :2]), path.new_tensor(0.5 + 0.03 + 0.101)
         )
-        torch.testing.assert_close(path[:, 2], samples["height_m"][0, i].expand(length))
+        torch.testing.assert_close(path[:, 2], planning_tensor(samples["height_m"][0, i].expand(length)))
         torch.testing.assert_close(
             result["orientations"][0, i, :length], result["orientation"][0, i].expand(length, -1)
         )

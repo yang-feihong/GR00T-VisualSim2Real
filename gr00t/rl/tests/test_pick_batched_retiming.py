@@ -3,6 +3,8 @@
 import pytest
 import torch
 
+from gr00t.rl.robot_control.precision import planning_tensor, command_tensor
+
 from gr00t.rl.pick.planning import retime_grasp_approach_batch
 
 
@@ -28,10 +30,10 @@ def test_retiming_preserves_quintic_time_law_and_speed_limit(paths):
     assert valid.all()
     for row in range(2):
         count = int(path[2][row])
-        t = torch.linspace(0, 1, count, device=p.device)
+        t = torch.linspace(0, 1, count, device=p.device, dtype=torch.float64)
         t = t.pow(3) * (10 + t * (-15 + 6 * t))
-        expected = p[row, :1] + t[:, None] * (p[row, -1:] - p[row, :1])
-        torch.testing.assert_close(path[0][row, :count], expected)
+        expected = p[row, :1].double() + t[:, None] * (p[row, -1:].double() - p[row, :1].double())
+        torch.testing.assert_close(path[0][row, :count], planning_tensor(expected))
     assert (path[0].diff(dim=1).norm(dim=-1) / 0.02).max() < 0.201
 
 

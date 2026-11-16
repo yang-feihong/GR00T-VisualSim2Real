@@ -1,12 +1,14 @@
 """Whole-robot geometry gates for a folded native-door approach."""
 import torch
 from gr00t.rl.robot_control.kinematics import quaternion_xyzw_to_matrix, oriented_boxes_overlap
+from gr00t.rl.robot_control.precision import planning_precision, planning_tensor
 
 
+@planning_precision
 def robot_corners(geometry,joints,root_position,root_quaternion_xyzw):
-    center,axes=geometry.local_boxes(joints)
+    center,axes=planning_tensor(geometry.local_boxes(joints))
     signs=torch.tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)],device=joints.device,dtype=joints.dtype)
-    corners=center[:,:,None]+torch.einsum('rbij,bkj->rbki',axes,signs[None]*geometry.half[:,None])
+    corners=center[:,:,None]+torch.einsum('rbij,bkj->rbki',axes,signs[None]*geometry.half.to(center)[:,None])
     rotation=quaternion_xyzw_to_matrix(root_quaternion_xyzw)
     return torch.einsum('rij,rbkj->rbki',rotation,corners)+root_position[:,None,None]
 

@@ -16,8 +16,8 @@ def passage_structure(asset, previous):
     low=min(g['world_bounds_m'][0][2] for g in groups)
     lower=[g for g in groups if g['world_bounds_m'][0][2]<=low+.02]
     if len(lower)!=1:return result
-    # A vertically divided assembly must not fall back to the old group-count
-    # multi-leaf label when its primary hinge cannot be resolved.
+    # Mark a vertically divided assembly for review until its primary leaf
+    # and hinge are resolved; group count alone does not establish leaf count.
     result.update(scope_status='leaf_structure_needs_review',leaf_count=None,
                   reason='vertical_panel_assembly_primary_leaf_or_hinge_unresolved')
     main=lower[0];lo,hi=main['world_bounds_m']
@@ -63,8 +63,8 @@ def opening_evidence(probe, hinge_xy=None):
                     interior=solid_frame.buffer(-1e-7)
                     surfaces.append((lines,interior,lines.intersection(interior).length))
                 elif leaf.area==0:
-                    # Legacy probes without a pivot can only use recorded line
-                    # intersections when the whole leaf section is line-only.
+                    # Without a pivot, use recorded line intersections only
+                    # when the entire leaf section is line-only.
                     line_sections.append(i)
     def line_increase(sample):
         if surfaces:

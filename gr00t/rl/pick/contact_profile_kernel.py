@@ -2,6 +2,32 @@
 
 import torch
 import warp as wp
+from functools import wraps
+
+from gr00t.rl.robot_control.precision import collision_tensor
+
+
+def _profile_backend(function):
+    """Pack already EE-local queries; restore the caller's floating dtype.
+
+    Profile kernels share the mesh backend's float32 boundary. Their existing
+    float64 patch-sum accumulators are retained to avoid reduction roundoff.
+    """
+    def convert(value, cast):
+        if torch.is_tensor(value):
+            return cast(value) if value.is_floating_point() else value
+        if isinstance(value, tuple):
+            return tuple(convert(item, cast) for item in value)
+        return value
+
+    @wraps(function)
+    def wrapped(local, *args, **kwargs):
+        dtype = local.dtype
+        result = function(collision_tensor(local),
+                          *convert(args, collision_tensor),
+                          **{key: convert(value, collision_tensor) for key, value in kwargs.items()})
+        return convert(result, lambda value: value.to(dtype=dtype))
+    return wrapped
 
 BLOCK_DIM = wp.constant(128)
 MAX_CONTACT_POINTS = 8192
@@ -55,6 +81,7 @@ def _minimum_gap(
         wp.atomic_min(output, row, minimum)
 
 
+@_profile_backend
 def moving_profile_minimum(local, centers, angles, profile):
     """Match grid_sample(..., align_corners=True, padding_mode='zeros') then min."""
     if local.device.type != "cuda" or local.dtype != torch.float32:
@@ -149,6 +176,7 @@ def _closing_contact(
         output[row] = (lower + upper) / 2.0
 
 
+@_profile_backend
 def first_profile_contact(local, centers, open_angles, profile):
     """Same 17-sample bracket and 16 bisections, in one GPU launch."""
     if local.device.type != "cuda" or local.dtype != torch.float32:
@@ -303,6 +331,7 @@ def _patch_statistics(
             output[row, jaw, 6] = sc
 
 
+@_profile_backend
 def fixed_profile_centers(local, centers, profile):
     if local.shape[-2] > MAX_CONTACT_POINTS:
         required = centers.new_full(centers.shape[:-1], -torch.inf)
@@ -367,6 +396,7 @@ def _profile_statistics_values(
     return values, gaps
 
 
+@_profile_backend
 def profile_contact_statistics(local, centers, angles, fixed, moving, support_mask=None):
     shape = centers.shape[:-1]
     if local.shape[-2] > MAX_CONTACT_POINTS:

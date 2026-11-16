@@ -629,9 +629,8 @@ class PullEntryGPU:
     ):
         """Plan every externally drawn candidate with no device-to-host reads."""
         output_dtype = state["ee_pos"].dtype
-        # Rounding a rigidly transformed dense hull to float32 can destroy its
-        # convexity before silhouette extraction. Promoting only the finished
-        # offsets is too late at the legacy 1e-8 strict-interior threshold.
+        # Transform the dense hull in float64 to preserve convexity during
+        # silhouette extraction with the 1e-8 strict-interior threshold.
         state = dict(state)
         for key in ("ee_pos", "ee_orn", "root_states", "robot_body_state_w", "door_joint_position"):
             state[key] = state[key].to(torch.float64)

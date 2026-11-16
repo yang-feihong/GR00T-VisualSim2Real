@@ -11,7 +11,6 @@ class PickStage(IntEnum):
     MOVE_TO_GRASP = 2
     GRASP_OBJECT = 3
     LIFT_OBJECT = 4
-    VERIFY_RETENTION = 6
     SUCCESS = 7
     FAILURE = 8
     AXIAL_INSERT = 14
@@ -54,22 +53,16 @@ def stage_definitions(*, basket, place=False):
             (S.LIFT_OBJECT,),
         ),
         S.LIFT_OBJECT: StageSpec(
-            "hold base and lift along a continuous EE trajectory",
-            "stable EE at lift goal, object retained above required height",
-            700,
-            (S.VERIFY_RETENTION, S.RECOVER_DROPPED_OBJECT),
-        ),
-        S.VERIFY_RETENTION: StageSpec(
-            "hold base and grasped object",
-            "bilateral grasp and lifted object remain stable for 50 frames",
+            "hold base and lift along a continuous EE trajectory, then retain the grasp",
+            "lift path complete; EE, bilateral grasp and lifted object stable for 50 frames",
             700,
             (S.TRANSFER_PRESET if place else S.SUCCESS, S.RECOVER_DROPPED_OBJECT),
         ),
         S.RECOVER_DROPPED_OBJECT: StageSpec(
-            "open jaws and raise EE from the last command; wait for the fallen object to settle",
-            "EE above ground by 30cm and object stable before a complete restart",
+            "close jaws, hold actual arm joints and stop base while the fallen object settles",
+            "closed gripper and stable fallen object; approach only if its current station is not reached",
             1500,
-            (S.MOVE_TO_GRASP if basket else S.APPROACH_OBJECT,),
+            ((S.MOVE_TO_GRASP,) if basket else (S.APPROACH_OBJECT, S.MOVE_TO_GRASP)),
         ),
         S.SUCCESS: StageSpec("stop base and retain object", "terminal success", None, ()),
         S.FAILURE: StageSpec("stop base", "terminal failure", None, ()),
@@ -125,14 +118,13 @@ def stage_definitions(*, basket, place=False):
         ),
     }
     # Keep the complete enum/interface contract even in pick-only mode. The
-    # original entry and retention edges make placement stages unreachable there.
+    # original entry and lift-success edges make placement stages unreachable there.
     specs.update(transfer_specs)
     paths = {
         S.APPROACH_OBJECT,
         S.MOVE_TO_GRASP,
         S.AXIAL_INSERT,
         S.LIFT_OBJECT,
-        S.RECOVER_DROPPED_OBJECT,
         S.PREPARE_BASKET,
         S.TRANSFER_PRESET,
         S.MOVE_TO_PLACE,
@@ -147,7 +139,7 @@ def stage_definitions(*, basket, place=False):
             None
             if stage == S.FAILURE
             else ArmMode.JOINT
-            if stage in (S.PREPARE_BASKET, S.TRANSFER_PRESET, S.RETURN_MIDDLE, S.CLEAR_FOR_RESET)
+            if stage in (S.RECOVER_DROPPED_OBJECT, S.PREPARE_BASKET, S.TRANSFER_PRESET, S.RETURN_MIDDLE, S.CLEAR_FOR_RESET)
             else ArmMode.TRAJECTORY
             if stage in paths
             else ArmMode.TARGET,

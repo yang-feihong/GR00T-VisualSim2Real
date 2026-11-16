@@ -4,6 +4,7 @@ import numpy as np
 import torch
 
 from gr00t.rl.robot_control.kinematics import _axis_rotation
+from gr00t.rl.robot_control.precision import planning_tensor
 from gr00t.rl.envs.door.reset_sampling import sample_door_resets, NoCollisionFreeDoorReset
 from gr00t.rl.robot_control.grid_segment_query import GridSegmentQuery
 from gr00t.rl.robot_control.pose_collision import pose_collision_margin, ROUTE_SAMPLING_RESOLUTION_M
@@ -66,16 +67,17 @@ def sample_room_reset(seeds, joints, geometry, obstacles, widths, side, offset_x
     if key not in queries:
         queries[key] = GridSegmentQuery(grid.occupied, grid.lower, grid.resolution, joints.device)
     segment_query = queries[key]
-    local_center, local_axes = geometry.local_boxes(joints)
-    signs = joints.new_tensor([[x, y, z] for x in (-1, 1)
+    local_center, local_axes = planning_tensor(geometry.local_boxes(joints))
+    signs = local_center.new_tensor([[x, y, z] for x in (-1, 1)
                                for y in (-1, 1) for z in (-1, 1)])
     corners = local_center[:, :, None] + torch.einsum(
-        'rbij,bkj->rbki', local_axes, signs[None] * geometry.half[:, None])
+        'rbij,bkj->rbki', local_axes, signs[None] * geometry.half.to(local_center)[:, None])
 
     rejection_counts = dict(tested_after_original_checks=0, room_collision_free=0,
                             doorway_line_free=0, both_room_checks_passed=0)
 
     def accept(roots, yaw, owners):
+        roots, yaw = planning_tensor((roots, yaw))
         rotation = _axis_rotation(yaw, 2, roots.dtype)
         world = torch.einsum('rij,rbkj->rbki', rotation, corners[owners])
         world += roots[:, None, None]

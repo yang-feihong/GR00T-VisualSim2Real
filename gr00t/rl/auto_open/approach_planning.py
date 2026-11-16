@@ -2,9 +2,8 @@
 
 import torch
 
-from gr00t.rl.auto_open.control import approach_targets_gpu
 from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
-from gr00t.rl.robot_control.pose_collision import RobotPoseCollision, sample_pose_routes
+from gr00t.rl.robot_control.motion_planning import RobotPoseCollision, sample_pose_routes
 from gr00t.rl.robot_control.scene_collision import (
     CompositeSceneCollision,
     MeshSceneCollision,
@@ -27,14 +26,14 @@ def _approach_obstacle(prim):
     return True
 
 
-def approach_scene_collision(env):
-    """Approach prediction excludes the panel, without changing real physics."""
+def approach_scene_collision(env, *, include_panel=False):
+    """Snapshot obstacles; only approach prediction excludes the panel by default."""
     from gr00t.rl.auto_open.geometry import _resolved_door_prim_path
     parts = [authored_subtree_collision(
         env.sim.stage,
         [env.sim.stage.GetPrimAtPath(_resolved_door_prim_path(env, row))
          for row in range(env.num_envs)],
-        env.scene.env_origins, predicate=_approach_obstacle)]
+        env.scene.env_origins, predicate=None if include_panel else _approach_obstacle)]
     room = getattr(env, "vlnverse_clearance", None)
     if room is not None:
         groups = room._room_geometries()
@@ -47,37 +46,57 @@ def approach_scene_collision(env):
     return CompositeSceneCollision(parts)
 
 
-def plan_approach(env, state, nominal_xy, normal_xy, hinge_xy, seeds, bounds, *,
-                  standoff):
+def plan_approach(env, state, nominal_xy, normal_xy, hinge_xy, seeds, *,
+                  standoff, handle_center, motion):
     roots = state["root_states"]
-    nominal_xy,normal_xy,hinge_xy,bounds,standoff = (
-        value.to(roots) for value in (nominal_xy,normal_xy,hinge_xy,bounds,standoff))
+    nominal_xy,normal_xy,hinge_xy,standoff = (
+        value.to(roots) for value in (nominal_xy,normal_xy,hinge_xy,standoff))
     start = torch.cat((roots[:, :2], _yaw_from_wxyz(roots[:, 3:7])[:, None]), -1)
     checker = RobotPoseCollision.from_env(env, state, approach_scene_collision(env))
+    from gr00t.rl.auto_open.coupled_approach import arm_mask
+    from gr00t.rl.auto_open.stance_sampling import JointStanceDistribution
+    from gr00t.rl.robot_control.tensor_random import episode_uniform
+    model = env._shared_robot_collision_model
+    keep = ~arm_mask(model, env)
+    checker.corners = checker.corners[:,keep]
+    checker.nonfoot = checker.nonfoot[keep]
+    checker.radius = checker.corners[...,:2].norm(dim=-1).amax((1,2))
+    distribution = JointStanceDistribution(handle_center[:,2]-env.scene.env_origins[:,2], motion)
+    region_valid = distribution.valid
+    tangent = torch.stack((-normal_xy[:,1],normal_xy[:,0]),-1)
+    hinge_sign = torch.where(((hinge_xy-handle_center[:,:2])*tangent).sum(-1)>=0,1.,-1.)
+    delta = start[:, :2] - handle_center[:, :2]
+    distribution.prefer_forward_margin(torch.stack(
+        ((delta*normal_xy).sum(-1), hinge_sign*(delta*tangent).sum(-1)), -1))
     rows = torch.arange(len(roots), device=roots.device)
     def sample(pending, attempt):
-        sliced = {key: state[key][pending] for key in ("root_states", "ee_pos")}
-        xy, yaw, _, record = approach_targets_gpu(
-            sliced,
-            nominal_xy[pending],
-            normal_xy[pending],
-            seeds[pending],
-            bounds[pending],
-            hinge_xy=hinge_xy[pending],
-            attempt=attempt,
-        )
-        return torch.cat((xy, yaw[:, None]), -1), record
+        u = episode_uniform(seeds[pending],0x43504C44+attempt*104729,1,lanes=1)[:,0,0].to(roots)
+        values, candidate, rate = distribution.sample(pending, u)
+        x,y,alpha = values.unbind(-1)
+        xy = handle_center[pending,:2]+x[:,None]*normal_xy[pending]+(hinge_sign[pending]*y)[:,None]*tangent[pending]
+        yaw = torch.atan2(-normal_xy[pending,1],-normal_xy[pending,0])-hinge_sign[pending]*torch.deg2rad(alpha)
+        pose = torch.cat((xy,yaw[:,None]),-1)
+        pose[~region_valid[pending]] = torch.nan
+        return pose, dict(ideal_coordinates=values, ideal_region_available=region_valid[pending],
+                          ideal_joint_candidate_index=candidate, ideal_joint_candidate_rate=rate)
 
-    # Approach changes only the base pose; all candidates use the current joints.
+    # A target is accepted only after both planners succeed on the same route.
+    from gr00t.rl.auto_open.coupled_approach import CoupledRouteAcceptance
+    acceptance = CoupledRouteAcceptance(env, state, approach_scene_collision(env, include_panel=True))
     goal, routes, valid, record = sample_pose_routes(
-        checker, rows, start, sample, max_attempts=APPROACH_TARGET_BUDGET)
+        checker, rows, start, sample, max_attempts=APPROACH_TARGET_BUDGET,
+        route_acceptor=acceptance)
     grasp_xy = nominal_xy-standoff[:, None]*normal_xy
     record.update(
         actual_base_normal_standoff_m=torch.where(
             valid, ((goal[:, :2]-grasp_xy)*normal_xy).sum(-1), 0.),
-        planning_valid=valid)
+        planning_valid=valid, ideal_joint_candidate_count=distribution.count,
+        ideal_height_m=handle_center[:,2]-env.scene.env_origins[:,2])
     env.approach_collision_prediction = checker
-    return goal, routes, valid, record
+    plan = acceptance.finish()
+    record.update(plan[3])
+    record['target_retry_budget_exhausted'] = ~valid & (record['sampling_attempts'] >= APPROACH_TARGET_BUDGET)
+    return goal, routes, valid, record, plan
 
 
 
@@ -150,6 +169,8 @@ def write_completion_geometry(env, fsm, seeds, output_dir, routes):
     world = _quat_rotate(q.reshape(-1, 4), corners.reshape(-1, 3)).reshape_as(corners)
     world += roots[:, None, None, :3]
     centers, door_axes, half = env._door_reset_obstacles
+    from gr00t.rl.robot_control.precision import planning_tensor
+    centers, door_axes, half = planning_tensor((centers, door_axes, half))
     door_corners = centers[:, :, None] + torch.einsum(
         "nbij,nbkj->nbki", door_axes, signs[None, None] * half[:, :, None]
     )

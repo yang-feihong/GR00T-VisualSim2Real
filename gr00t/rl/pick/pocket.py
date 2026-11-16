@@ -84,7 +84,7 @@ class ContactProfiles:
         grid = torch.stack(((xy[..., 0] - 0.01) / 0.11, xy[..., 1] / 0.05), -1)
         source = self.maps[name] if normals else self.maps[name][:, [0, 4]]
         values = F.grid_sample(
-            source, grid.reshape(1, 1, -1, 2), align_corners=True, padding_mode="zeros"
+            source.to(dtype=xy.dtype), grid.reshape(1, 1, -1, 2), align_corners=True, padding_mode="zeros"
         )[0, :, 0].T.reshape(*shape, source.shape[1])
         if not normals:
             return values[..., 0], None, values[..., 1] > 0.99
@@ -163,7 +163,7 @@ def gripper_pocket_geometry(device="cpu", dtype=torch.float32):
     opened = moving @ rotation.T
     fixed_tip = fixed[fixed[:, 0] >= torch.quantile(fixed[:, 0], 0.95), 0].mean()
     moving_tip = opened[opened[:, 0] >= torch.quantile(opened[:, 0], 0.95), 0].mean()
-    # Legacy placement seed only; back_x is NOT an object/root clearance.
+    # Placement seed only; back_x is not an object/root clearance.
     back = torch.maximum(fixed[:, 0].min(), opened[:, 0].min()) - 0.010
     return {
         "back_x": back,  # Deprecated compatibility value; no clearance constraint.

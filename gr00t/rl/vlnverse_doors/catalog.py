@@ -380,7 +380,7 @@ def build_scene(scene_dir, output_dir, resolution=.02):
                           environment_does_not_select_opening_sign=True,
                           direction_is_authored_joint_limit=False,
                           sweep_margin_m=safety,sweep_step_deg=1.,resolution_m=resolution)
-            # Background mask is saved per selected doorway, with its old assembly removed.
+            # Save a background mask per selected doorway, excluding its source assembly.
             cache_path=output_dir/(record['id'].replace(':','_')+'.npz')
             grid.occupied=obstacles
             grid.save(cache_path)

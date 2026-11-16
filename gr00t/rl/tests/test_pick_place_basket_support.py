@@ -91,4 +91,4 @@ def test_release_uses_actual_support_and_is_independent_of_basket_rim(monkeypatc
         torch.testing.assert_close(captured[0][1], runtime.external_z)
     for before, after in zip(captured[0], captured[1]):
         torch.testing.assert_close(before, after)
-    assert (captured[0][2][:, 2] >= fsm.command_compensation.ground_z+.30).all()
+    assert (captured[0][2][:, 2] >= fsm.command_compensation.ground_z.double()+.30).all()

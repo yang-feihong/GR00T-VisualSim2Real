@@ -18,8 +18,7 @@ def infer_internal_handle_binding(clouds,faces,basis,hinge_world,evidence_indice
     if not broad.any():broad[int(np.argmax(sizes[:,1]*sizes[:,2]))]=True
     body=np.concatenate([p for p,b in zip(projected,broad) if b]);mid=float((body[:,0].min()+body[:,0].max())/2)
     selected=np.concatenate([projected[i] for i in evidence_indices]);hardware_mid=float((selected[:,0].min()+selected[:,0].max())/2)
-    # Expand a single reported hardware mesh to its geometric mirror partner;
-    # a legacy group frame can have hidden the opposite source mesh.
+    # Include matching hardware geometry across the panel mid-plane.
     initial=list(evidence_indices);expanded=set(initial)
     centers=np.array([(p.min(0)+p.max(0))/2 for p in projected])
     for i in initial:

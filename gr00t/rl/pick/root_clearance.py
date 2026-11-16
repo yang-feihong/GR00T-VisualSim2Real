@@ -131,10 +131,12 @@ def root_surface_clearance(target,positions,orientations,*,maximum_distance_m=.0
     if maximum_distance_m<=0:raise ValueError('Root query range must be positive')
     active=torch.ones(shape,device=positions.device,dtype=torch.int32) if query_mask is None else query_mask.to(dtype=torch.int32,device=positions.device)
     if active.shape!=shape:raise ValueError('Root query mask must match poses')
-    p=positions.reshape(-1,3).float().contiguous();q=orientations.reshape(-1,4).float().contiguous();t=root_surface_triangles(str(p.device));low,high=_bounds(target)
+    p,q=target._mesh_local(positions,orientations)
+    backend_origins,backend_orientations=target._backend_frames()
+    t=root_surface_triangles(str(p.device));low,high=_bounds(target)
     gap=p.new_full((len(p),),maximum_distance_m)
-    wp.launch(_surface_gap,dim=(len(p),len(t)),inputs=[wp.from_torch(target.mesh_ids,dtype=wp.uint64),wp.from_torch(target.origins,dtype=wp.vec3),wp.from_torch(target.orientations,dtype=wp.vec4),math.prod(shape[1:]),wp.from_torch(p,dtype=wp.vec3),wp.from_torch(q,dtype=wp.vec4),wp.from_torch(t.reshape(-1,3),dtype=wp.vec3),wp.from_torch(active.flatten().contiguous(),dtype=wp.int32),wp.from_torch(low,dtype=wp.vec3),wp.from_torch(high,dtype=wp.vec3),maximum_distance_m,wp.from_torch(gap)],device=str(p.device),stream=wp.stream_from_torch(torch.cuda.current_stream(p.device)) if p.is_cuda else None)
-    return gap.reshape(shape)
+    wp.launch(_surface_gap,dim=(len(p),len(t)),inputs=[wp.from_torch(target.mesh_ids,dtype=wp.uint64),wp.from_torch(backend_origins,dtype=wp.vec3),wp.from_torch(backend_orientations,dtype=wp.vec4),math.prod(shape[1:]),wp.from_torch(p,dtype=wp.vec3),wp.from_torch(q,dtype=wp.vec4),wp.from_torch(t.reshape(-1,3),dtype=wp.vec3),wp.from_torch(active.flatten().contiguous(),dtype=wp.int32),wp.from_torch(low,dtype=wp.vec3),wp.from_torch(high,dtype=wp.vec3),maximum_distance_m,wp.from_torch(gap)],device=str(p.device),stream=wp.stream_from_torch(torch.cuda.current_stream(p.device)) if p.is_cuda else None)
+    return gap.reshape(shape).to(positions.dtype)
 
 
 def object_geometry(vertices,faces,orientations=None):

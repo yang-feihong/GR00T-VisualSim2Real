@@ -432,6 +432,7 @@ class PacketGeometry(SceneGeometry):
         )
 
     def distances(self, points):
+        dtype = points.dtype
         shape = points.shape[:-1]
         points = points.float().reshape(-1, 3).contiguous()
         output = points.new_empty(len(points))
@@ -445,7 +446,7 @@ class PacketGeometry(SceneGeometry):
                 wp.from_torch(output),
             ],
         )
-        return output.reshape(shape)
+        return output.reshape(shape).to(dtype)
 
     def rigid_surface_clearance(
         self,
@@ -458,6 +459,7 @@ class PacketGeometry(SceneGeometry):
         signed_distance=False,
         maximum_distance_m=2.0,
     ):
+        dtype = positions.dtype
         shape = positions.shape[:-1]
         positions = positions.float().reshape(-1, 3).contiguous()
         orientations = orientations.float().reshape(-1, 4).contiguous()
@@ -483,9 +485,10 @@ class PacketGeometry(SceneGeometry):
                 wp.from_torch(scratch),
             ],
         )
-        return minima.reshape(shape)
+        return minima.reshape(shape).to(dtype)
 
     def rays(self, origins, targets):
+        dtype = origins.dtype
         shape = origins.shape[:-1]
         origins, targets = (
             origins.reshape(-1, 3).float().contiguous(),
@@ -517,4 +520,4 @@ class PacketGeometry(SceneGeometry):
         hit = origins + distances[:, None] * torch.nn.functional.normalize(
             targets - origins, dim=-1
         )
-        return hit.reshape(*shape, 3), normals.reshape(*shape, 3), distances.reshape(shape)
+        return hit.reshape(*shape, 3).to(dtype), normals.reshape(*shape, 3).to(dtype), distances.reshape(shape).to(dtype)

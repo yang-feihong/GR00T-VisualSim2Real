@@ -65,7 +65,7 @@ def test_invalid_lengths_nonfinite_and_outside_limits_reject(monkeypatch, device
     assert diag["first_unreachable_sample"][0] == 0
 
 
-@pytest.mark.parametrize("label", ["approach_gaze", "pregrasp", "lift", "drop_recovery", "retry_approach_gaze"])
+@pytest.mark.parametrize("label", ["approach_gaze", "pregrasp", "lift"])
 def test_failed_path_never_replaces_installed_commands(monkeypatch, label):
     p, q, lengths, roots, joints, limits = inputs("cpu")
 

@@ -150,9 +150,10 @@ def run_shared_rank(args):
         "approach_station",
         "grasp_rules",
         "rule_grasp",
-        "pregrasp_path",
     )
     sources = {name: sys.modules[f"gr00t.rl.pick.{name}"].__file__ for name in source_modules}
+    for name in ("ee_planning", "joint_planning", "pose_collision"):
+        sources[name] = sys.modules[f"gr00t.rl.robot_control.{name}"].__file__
     _write(args.output_dir / "runtime_sources.json", sources)
     print(f"[pick:runtime] sources={json.dumps(sources)}", flush=True)
     episodes = [row["episode"] for row in args.prepared_scenes if "episode" in row]
@@ -294,13 +295,12 @@ def run_shared_rank(args):
         fsm.fail(fsm.rows[~env.pick_initial_admitted], 10)
         planner = TensorPickPlanningCoordinator(controllers)
         if args.task_kind == "pick_basket" and not fsm.place_enabled:
-            planner.install_initial_basket_plans(fsm, state)
+            planner.plan_move_to_grasp(fsm, state, fsm.rows[fsm.mask(fsm.Stage.MOVE_TO_GRASP)])
         else:
-            planner.install_initial_external_stations(fsm, state)
+            planner.plan_approach(fsm, state, fsm.rows[fsm.mask(fsm.Stage.APPROACH_OBJECT)])
             args.pick_initialization_timing["stations_ready_s"] = (
                 time.monotonic() - args.pick_initialization_started
             )
-            planner.install_initial_external_gaze(fsm)
         args.pick_initialization_timing["planning_ready_s"] = (
             time.monotonic() - args.pick_initialization_started
         )

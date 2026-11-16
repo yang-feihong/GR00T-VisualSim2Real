@@ -10,6 +10,8 @@ from functools import lru_cache
 from pathlib import Path
 
 import torch
+
+from gr00t.rl.robot_control.precision import planning_precision
 from legged_gym.utils.batch_invariant_math import fixed_norm
 
 from gr00t.rl.auto_open.pull_entry_gpu import _yaw_rotate, quat_rotate
@@ -17,7 +19,7 @@ from gr00t.rl.auto_open.pull_entry_gpu import _yaw_rotate, quat_rotate
 
 @lru_cache(maxsize=1)
 def _offline_goal_center_xy():
-    # Offline probes cannot import IsaacLab configuration without starting Kit.
+    # Read configuration as source text to keep offline queries independent of Kit.
     path = (
         Path(__file__).resolve().parents[1]
         / "third_party/visual_wholebody_lowlevel/legged_gym/envs/manip_loco/b2z1_config.py"
@@ -56,6 +58,7 @@ def insertion_endpoint_radius(endpoint, roots, goal_reference=None):
     return fixed_norm(local[..., :2])
 
 
+@planning_precision
 def plan_first_pull_entry(
     cache,
     state,
@@ -116,7 +119,7 @@ def plan_first_pull_entry(
         points = torch.stack((ee, alignment, endpoint), 1)
         orientations = torch.stack((ee_q, orientation, orientation), 1)
     else:
-        # Station feasibility keeps its existing radial insertion probe.
+        # Check station feasibility with a radial insertion query.
         points = torch.stack((alignment, endpoint), 1)
         orientations = orientation[:, None].expand(-1, 2, -1)
     positions, path_q, lengths, overflow = cache._sample(

@@ -1,3 +1,4 @@
+from gr00t.rl.robot_control.precision import planning_tensor
 """Release pose height uses scene ground for every wrist and location option."""
 from types import SimpleNamespace
 import pytest
@@ -28,13 +29,13 @@ def test_all_release_wrists_and_offsets_obey_scene_relative_height_floor(top, ne
     offset = torch.stack((torch.linspace(-.03, .03, count), torch.linspace(.03, -.03, count)), -1) if nearby else None
     end, world = release_pose(state, held, mask, destination, surface, q, collision,
                               offset, ground_z=ground)
-    assert (end[:, 2] >= ground + .30).all()
+    assert (end[:, 2] >= ground.double() + .30).all()
     # Preserve the geometric release clearance when it already demands >30cm.
     height = world[..., 2].amax(-1)-world[..., 2].amin(-1)
     object_height = torch.where(_quat_rotate(q, q.new_tensor([1., 0., 0.]))[:, 2].abs()<.7, 0., height)
     original = release_ee_height(surface, world[..., 2].amin(-1), q, sweep, object_height)
-    high = original > ground+.30
+    high = original > ground.double()+.30
     assert high.any() and (~high).any()
     torch.testing.assert_close(end[high, 2], original[high])
-    torch.testing.assert_close(end[~high, 2], (ground+.30)[~high])
-    torch.testing.assert_close(end[:, :2], destination[:, :2] + (offset if nearby else 0))
+    torch.testing.assert_close(end[~high, 2], (ground.double()+.30)[~high])
+    torch.testing.assert_close(end[:, :2], planning_tensor(destination[:, :2] + (offset if nearby else 0)))

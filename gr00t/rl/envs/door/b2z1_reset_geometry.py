@@ -12,7 +12,7 @@ from gr00t.rl.robot_control.kinematics import (
 import torch
 
 
-# The union of the refined fixed and moving gripper collision hulls at the
+# The union of the fixed and moving gripper collision hulls at the
 # closed reset position, expressed in gripper_link coordinates. These bounds
 # are derived from the OBJ vertices referenced by the production URDF.
 

@@ -5,6 +5,8 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from gr00t.rl.robot_control.precision import planning_tensor, command_tensor
+
 from gr00t.rl.robot_control.pose_collision import (
     RobotPoseCollision,
     plan_pose_routes,
@@ -42,12 +44,12 @@ def test_endpoint_clear_but_direct_route_blocked_and_detour_found():
     assert route_is_clear(query, rows, start, route).all()
 
 
-def test_float64_sample_is_checked_and_stored_in_state_dtype():
+def test_samples_are_checked_and_stored_in_shared_planning_precision():
     query=checker([((10.,10.,.5),(.1,.1,.1))])
     goals,routes,valid,record=sample_pose_routes(query,torch.tensor([0]),torch.zeros(1,3),
         lambda rows,attempt:(torch.tensor([[.5,0.,0.]],dtype=torch.float64),{}))
     assert valid.item()
-    assert goals.dtype==routes.dtype==record['requested_pose'].dtype==torch.float32
+    assert goals.dtype==routes.dtype==record['requested_pose'].dtype==torch.float64
 
 
 @pytest.mark.parametrize('bad', [float('nan'), float('inf'), -float('inf')])
@@ -69,7 +71,7 @@ def test_goal_forest_reaches_another_sample_when_first_goal_is_enclosed(monkeypa
     pool=torch.tensor([[[1.,0.,0.],[1.,1.,0.]]])
     route,valid=search_pose_routes(query,rows,start,first,max_nodes=32,goal_candidates=pool)
     assert valid.item()
-    torch.testing.assert_close(route[:,-1],pool[:,1])
+    torch.testing.assert_close(route[:,-1],planning_tensor(pool[:,1]))
     assert route_is_clear(query,rows,start,route).item()
     from gr00t.rl.robot_control import pose_collision
     def no_local_route(checker,owners,start,goal):
@@ -80,7 +82,7 @@ def test_goal_forest_reaches_another_sample_when_first_goal_is_enclosed(monkeypa
         return pool[:,attempt],{'sample_id':torch.tensor([attempt])}
     selected,route,valid,record=sample_pose_routes(query,rows,start,sample,max_attempts=2)
     assert valid.item() and record['sample_id'].item()==1
-    torch.testing.assert_close(selected,pool[:,1])
+    torch.testing.assert_close(selected,planning_tensor(pool[:,1]))
     torch.testing.assert_close(record['requested_pose'],selected)
 
 
@@ -151,30 +153,6 @@ def test_triangle_adapter_support_floor_and_wall():
     assert not geometry.clear(corners, margin=0.0, ground_z=torch.tensor([-0.1])).all()
 
 
-@pytest.mark.parametrize("normal", [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)])
-def test_hinge_side_sampling_limits(normal):
-    from gr00t.rl.auto_open.control import approach_targets_gpu
-
-    count = 1024
-    normal = torch.tensor([normal]).expand(count, -1)
-    tangent = torch.stack((-normal[:, 1], normal[:, 0]), -1)
-    roots = torch.tensor([[0.0, 0.0, 0.5, 1.0, 0.0, 0.0, 0.0]]).expand(count, -1)
-    state = {"root_states": roots, "ee_pos": roots[:, :3]}
-    bounds = torch.tensor([[0.03, 0.03, 0.1]]).expand(count, -1)
-    nominal = torch.zeros(count, 2)
-    for sign in (-1.0, 1.0):
-        hinge = tangent * sign
-        xy, yaw, _, detail = approach_targets_gpu(
-            state, nominal, normal, torch.arange(count), bounds, hinge_xy=hinge
-        )
-        towards = (xy * tangent).sum(-1) * sign
-        assert towards.min() >= -0.030001 and towards.max() <= 0.200001
-        assert towards.max() > 0.19 and towards.min() < -0.02
-        repeat = approach_targets_gpu(
-            state, nominal, normal, torch.arange(count), bounds, hinge_xy=hinge
-        )
-        assert torch.equal(xy, repeat[0]) and torch.equal(yaw, repeat[1])
-        assert (detail["semantic_delta"][:, 0] >= 0).all()
 
 
 def bind_approach_collision_fixture(env, controllers, state):
@@ -214,6 +192,10 @@ def test_approach_terminal_stops_without_requesting_pregrasp():
     fsm.record_acceptance = lambda *args, **kwargs: None
     state = {"root_states": torch.arange(26).float().reshape(2, 13), "dof_pos": torch.ones(2, 19),
              "door_body_state_w": torch.arange(78).float().reshape(2, 3, 13)}
+    state['ee_pos']=torch.zeros(2,3)
+    state['ee_orn']=torch.tensor([[1.,0.,0.,0.]]*2)
+    fsm.coupled_approach_ee=SimpleNamespace(length=torch.ones(2,dtype=torch.long),
+        positions=state['ee_pos'][:,None],orientations=state['ee_orn'][:,None])
     assert not len(fsm.advance_approach_handle(state))
     assert fsm.stage.tolist() == [int(Stage.SUCCESS), int(Stage.APPROACH_HANDLE)]
     torch.testing.assert_close(fsm.approach_completion_roots[0], state["root_states"][0])
@@ -385,4 +367,4 @@ def test_pose_tree_search_turns_at_corner_before_entering_narrow_corridor():
     route, valid = search_pose_routes(query, rows, start, goal, max_nodes=384)
     assert valid.item()
     assert route_is_clear(query, rows, start, route).item()
-    torch.testing.assert_close(route[:,-1],goal)
+    torch.testing.assert_close(route[:,-1],planning_tensor(goal))

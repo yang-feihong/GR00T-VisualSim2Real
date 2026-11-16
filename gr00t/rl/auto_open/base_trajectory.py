@@ -5,18 +5,12 @@ from gr00t.rl.robot_control.base_trajectory import _rotate_xy
 
 import torch
 
-
-def approach_retreat_waypoints(start, finish_xy, finish_yaw, wall_normal):
-    """Retreat at fixed yaw to the endpoint's wall depth, then translate and turn."""
-    retreat = ((finish_xy - start[:, :2]) * wall_normal).sum(-1).clamp_min(0.0)
-    retreat_xy = start[:, :2] + retreat[:, None] * wall_normal
-    return torch.stack(
-        (torch.cat((retreat_xy, start[:, 2:3]), -1),
-         torch.cat((finish_xy, finish_yaw[:, None]), -1)),
-        dim=1,
-    ), retreat > 1.0e-6
+from gr00t.rl.robot_control.precision import planning_precision
 
 
+
+
+@planning_precision
 def panel_station_waypoints(start, line_origin, forward, finish_xy, finish_yaw):
     """One continuous lateral-then-forward route, with no intermediate acceptance."""
     longitudinal = ((start[:, :2] - line_origin) * forward).sum(-1)
@@ -28,6 +22,7 @@ def panel_station_waypoints(start, line_origin, forward, finish_xy, finish_yaw):
     )
 
 
+@planning_precision
 def frame_traversal_waypoints(
     start, frame_xy, forward, finish, *, body_anchor_xy=None, frame_half_width=None,
 ):

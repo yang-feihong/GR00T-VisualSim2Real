@@ -21,7 +21,6 @@ from gr00t.rl.apps.manipulation_cli import LOWLEVEL_ROOT
 from gr00t.rl.auto_open.approach_planning import plan_approach
 from gr00t.rl.robot_control.execution import TensorCommandBuffers
 from gr00t.rl.auto_open.geometry import (
-    _batched_geometry_metrics_gpu,
     _batched_panel_finger_clearance_gpu,
     _make_batched_geometry_cache,
     _resolved_door_prim_path,
@@ -245,6 +244,7 @@ def _run_tensor_fsm_loop(
     device_state,
     approach_command_targets,
     approach_noise_record,
+    coupled_approach_plan,
     initial_root_states,
     initial_dof_positions,
     initial_policy_observations,
@@ -271,13 +271,21 @@ def _run_tensor_fsm_loop(
     )
     root = device_state["root_states"]
     initial_control_roots = root.detach().clone()
-    from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
-    start = torch.cat((root[:, :2], _yaw_from_wxyz(root[:, 3:7])[:, None]), -1)
-    valid_rows = torch.where(approach_command_targets[3])[0]
-    fsm.approach_trajectory.install(valid_rows, start[valid_rows],
-                                    approach_command_targets[2][valid_rows], fsm.dt)
-    fsm.approach_trajectory_initialized[:] = True
-    fsm.fail(torch.where(~approach_command_targets[3])[0], 56)
+    timeline, arm_commands, arm_valid, arm_report = coupled_approach_plan
+    fsm.approach_trajectory = timeline
+    from gr00t.rl.robot_control.motion_targets import PaddedPathBank
+    fsm.coupled_approach_ee = PaddedPathBank(num_envs,timeline.capacity,env.device)
+    fsm.coupled_approach_ee.install_tensor(torch.arange(num_envs,device=env.device),
+        env.coupled_approach_ee_positions,env.coupled_approach_ee_orientations,timeline.length)
+    body_available = arm_report['body_route_available']
+    fsm.fail(torch.where(~body_available)[0], 56)
+    fsm.fail(torch.where(body_available & ~arm_valid)[0], 57)
+    np.savez_compressed(args.output_dir/'coupled_approach_plan.npz',
+        **{key:value.detach().cpu().numpy() for key,value in approach_noise_record.items()},
+        base_poses=timeline.poses.cpu().numpy(),arm_joints=arm_commands.cpu().numpy(),
+        ee_positions=env.coupled_approach_ee_positions.cpu().numpy(),
+        ee_orientations=env.coupled_approach_ee_orientations.cpu().numpy(),
+        valid=arm_valid.cpu().numpy())
     buffers = TensorCommandBuffers.from_env(env)
     planner = TensorPlanningCoordinator(controllers, Stage)
     timing = {
@@ -287,7 +295,6 @@ def _run_tensor_fsm_loop(
         "state_to_host_s": 0.0,
         "advance_s": 0.0,
         "planning_s": 0.0,
-        "geometry_gpu_s": 0.0,
         "panel_clearance_backend_s": 0.0,
         "standard_capture_s": 0.0,
         "standard_complete_s": 0.0,
@@ -331,21 +338,6 @@ def _run_tensor_fsm_loop(
             fsm.begin_acceptance_frame()
 
     def scene_geometry(device_state):
-        grasp_rows = torch.where(
-            (fsm.stage == int(Stage.INSERT_AROUND_HANDLE)) | (fsm.stage == int(Stage.GRASP_HANDLE))
-        )[0]
-        geometry_start = time.perf_counter()
-        grasp_geometry = (
-            _batched_geometry_metrics_gpu(
-                device_state,
-                geometry_cache,
-                grasp_rows,
-                as_numpy=False,
-            )
-            if len(grasp_rows)
-            else None
-        )
-        timing["geometry_gpu_s"] += time.perf_counter() - geometry_start
         panel_rows = torch.where(
             (fsm.stage == int(Stage.MOVE_TO_PANEL_STANDOFF))
             | (fsm.stage == int(Stage.PUSH_PANEL_OPEN))
@@ -363,7 +355,7 @@ def _run_tensor_fsm_loop(
             )
             timing["panel_clearance_backend_s"] += time.perf_counter() - panel_start
 
-        return {"grasp_geometry": grasp_geometry, "finger_clearance": clearance}
+        return {"finger_clearance": clearance}
 
     def capture_before(step, active, device_state):
         nonlocal capture_env_ids, capture_root_states
@@ -519,6 +511,7 @@ def _run_tensor_fsm_loop(
                 time.monotonic() - loop_started,
             )
 
+
     for step, device_state, events in batch_loop.run_stages(
         fsm,
         planner,
@@ -579,24 +572,11 @@ def _run_tensor_fsm_loop(
             controller.target_noise._samples["positive:press_handle_latch_extra_m"] = {
                 "delta": latch_extra_host[env_id],
             }
-        if config.approach_normal_m or config.approach_tangent_m or config.approach_yaw_rad:
-            delta = approach_noise_host["semantic_delta"][env_id]
-            controller.target_noise._samples["base:approach"] = {
-                "normal_delta_m": float(delta[0]),
-                "tangent_delta_m": float(delta[1]),
-                "yaw_delta_rad": float(delta[2]),
-                "world_position_delta_m": approach_noise_host["world_position_delta_m"][env_id],
-                "pivot_world_xy_m": approach_noise_host["pivot_world_xy_m"][env_id],
-                "planning_valid": bool(approach_noise_host["planning_valid"][env_id]),
-                "sampling_attempts": int(approach_noise_host["sampling_attempts"][env_id]),
-                "route_variant": int(approach_noise_host["route_variant"][env_id]),
-                "endpoint_rejections": int(approach_noise_host["endpoint_rejections"][env_id]),
-                "hinge_side_sampling_limit_m": .20,
-                "initial_pose_clear": bool(approach_noise_host["initial_pose_clear"][env_id]),
-                "last_requested_pose": approach_noise_host["requested_pose"][env_id],
-                "actual_base_normal_standoff_m": float(approach_noise_host['actual_base_normal_standoff_m'][env_id]),
-                "arm_posture_policy": "hold_initial",
-            }
+        controller.target_noise._samples['base:approach'] = {
+            'sampling_policy':'height_motion_full_joint_distribution_body_only_intersection',
+            **{key: value[env_id] for key,value in approach_noise_host.items()},
+            'arm_posture_policy':'minimum_retraction_on_fixed_base_route',
+        }
 
     final_state = _control_state_to_host(device_state, num_envs)
     initial_control_roots_host = initial_control_roots.cpu().numpy()
@@ -607,8 +587,6 @@ def _run_tensor_fsm_loop(
     failure_from_stages = fsm.failure_from_stage.detach().cpu().numpy()
     failure_reason_by_code = {
         2: "finger_contact_force_exceeded_600_n",
-        10: "center_handle_panel_clearance_below_5_mm",
-        11: "grasp_handle_panel_clearance_below_5_mm",
         20: "push_door_overspeed_for_3_frames",
         21: "push_door_no_progress_for_300_frames",
         22: "door_hinge_angle_exceeded_94_deg",
@@ -618,19 +596,18 @@ def _run_tensor_fsm_loop(
         32: "through_base_made_no_progress_for_150_frames",
         33: "original_crossing_line_has_no_body_clear_endpoint_beyond_frame",
         40: "pregrasp_path_planning_failed",
-        41: "center_handle_geometry_invalid",
-        42: "center_handle_vertical_alignment_infeasible",
-        43: "center_handle_path_planning_failed",
+        43: "joint_grasp_path_planning_failed",
         44: "arm_path_planning_failed",
         45: "panel_contact_inverse_mapping_failed",
         46: "arm_retract_pose_sampling_failed",
-        47: "pregrasp_no_reachable_pitch",
+        47: "pregrasp_no_feasible_joint_grasp_pitch",
         49: "panel_path_inverse_residual_exceeded",
         50: "pull_panel_entry_geometry_invalid",
         51: "pull_panel_arc_no_progress",
         52: "pull_panel_door_overspeed",
         55: "pull_initial_station_no_clearance_and_full_insertion_feasible_candidate",
-        56: "approach_no_predicted_collision_free_pose_and_route_after_50_samples",
+        56: "approach_no_body_route_in_height_conditioned_ideal_region",
+        57: "approach_no_collision_free_arm_retraction_on_fixed_base_route",
     }
 
     def failure_reason(code, origin):
@@ -991,7 +968,6 @@ def _run_batched(args, *, controller_cls, stage_enum):
                 runner,
                 robot_side=(env.vlnverse_robot_sides[env_id]
                             if hasattr(env,'vlnverse_robot_sides') else args.robot_side),
-                position_only_center=args.position_only_center,
                 disable_push_base_assist=args.disable_push_base_assist,
                 env_id=env_id,
                 shared_arm_joint_limits=shared_arm_joint_limits,
@@ -1106,23 +1082,19 @@ def _run_batched(args, *, controller_cls, stage_enum):
         [int(seed) & 0x7FFFFFFFFFFFFFFF for seed in episode_seeds],
         dtype=torch.int64, device=env.device,
     )
-    approach_bounds = torch.tensor(
-        [
-            (c.target_noise.config.approach_normal_m,
-             c.target_noise.config.approach_tangent_m,
-             c.target_noise.config.approach_yaw_rad)
-            for c in controllers
-        ], dtype=station_xy.dtype, device=env.device,
-    )
     hinge_xy = torch.as_tensor(np.stack([c.hinge_world[:2] for c in controllers]),
                                device=env.device, dtype=station_xy.dtype)
     panel_surface_xy=torch.as_tensor(np.stack([
         (c.panel_center_world+c.panel_half_thickness*c.door_normal)[:2]
         for c in controllers]),device=env.device,dtype=station_xy.dtype)
-    approach_goal, approach_routes, approach_valid, approach_noise_record = plan_approach(
+    from gr00t.rl.robot_control.motion_math import _quat_rotate
+    handle_body = device_state['door_body_state_w'][:,geometry_cache['handle_body_idx'],:7]
+    handle_center = handle_body[:,:3]+_quat_rotate(handle_body[:,3:7],geometry_cache['handle_center_local'].to(handle_body))
+    approach_goal, approach_routes, approach_valid, approach_noise_record, coupled_approach_plan = plan_approach(
         env, device_state, station_xy, geometry_cache["door_normal"][:, :2],
-        hinge_xy, approach_seeds, approach_bounds,
-        standoff=approach_clearance['approach_distance_m'],
+        hinge_xy, approach_seeds,
+        standoff=approach_clearance['approach_distance_m'], handle_center=handle_center, motion=(getattr(args, 'door_motion', None) or
+                ('pull' if args.doorman_door_open_io == 'out' else 'push')),
     )
     approach_xy, approach_yaw = approach_goal[:, :2], approach_goal[:, 2]
     prediction = env.approach_collision_prediction
@@ -1153,8 +1125,9 @@ def _run_batched(args, *, controller_cls, stage_enum):
         controllers=controllers,
         geometry_cache=geometry_cache,
         device_state=device_state,
-        approach_command_targets=(approach_xy, approach_yaw, approach_routes, approach_valid),
+        approach_command_targets=(approach_xy, approach_yaw, approach_routes),
         approach_noise_record=approach_noise_record,
+        coupled_approach_plan=coupled_approach_plan,
         initial_root_states=initial_root_states,
         initial_dof_positions=initial_dof_positions,
         initial_policy_observations=initial_policy_observations,

@@ -166,10 +166,6 @@ def apply_pregrasp_metadata(self, candidate):
     for name in (
         "center_standoff_ee_world",
         "center_standoff_nominal_world",
-        "center_insert_waypoint_world",
-        "center_insert_nominal_world",
-        "grasp_waypoint_world",
-        "grasp_nominal_world",
     ):
         target = getattr(self, name)
         target[2] = end_position[2]

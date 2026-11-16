@@ -69,8 +69,7 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
             assembly.close()
         super().close()
 
-    # Native CAD uses its intrinsic joints and ordinary scene contacts. The old
-    # generated-handle AABB sweep must not rewrite limits or reject native doors.
+    # Native CAD uses its intrinsic joint limits and ordinary scene contacts.
 
     def _sample_room_door_reset(self,env_ids,seeds,joint_positions,geometry):
         from .reset_sampling import sample_grouped_room_resets

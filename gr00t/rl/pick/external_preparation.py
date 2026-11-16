@@ -21,6 +21,7 @@ from gr00t.rl.pick.randomization import (
 )
 from gr00t.rl.simulator.isaacsim.vlnverse_selection import scene_selection_metadata
 from gr00t.rl.pick.scene_selection import select_pick_scene
+from gr00t.rl.pick.spawn_collision import SpawnCollision
 from gr00t.rl.simulator.isaacsim.vlnverse_scene import discover_vlnverse_scenes
 
 
@@ -86,6 +87,8 @@ def prepare_external_batch(
         assets = [asset for _, asset, *_ in group]
         try:
             candidates = sample_candidates_batch(record, assets, geometry, group_seeds, config)
+            spawn = SpawnCollision(geometry, group_seeds, config)
+            spawn.filter_candidates(candidates, assets)
             episodes, counts = select_and_serialize_batch(
                 candidates, record, assets, group_seeds, [support] * len(group), config
             )
@@ -129,6 +132,7 @@ def prepare_external_batch(
                 else [len(distractor_assets)] * len(accepted)
             ),
             fixed_sequence=distractor_assets is not None,
+            spawn_collision=spawn,
         )
         for (episode, _), (distractors, sampling) in zip(accepted, objects, strict=True):
             seed = episode["seed"]

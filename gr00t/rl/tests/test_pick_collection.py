@@ -193,7 +193,7 @@ def dataset_record(frames=60):
         "action": torch.zeros(frames, 25),
         "pre": pre,
         "post": state,
-        "stages": ["VERIFY_RETENTION"] * frames,
+        "stages": ["LIFT_OBJECT"] * frames,
         "sim_times": [i * 0.02 for i in range(frames)],
         "contacts": [],
         "arm_joint_ids": torch.arange(12, 18),
@@ -300,7 +300,7 @@ def test_collector_preserves_pre_control_states_and_dispatched_actions(debug):
         after["physics_substep_torque"] = torch.full((1, 4, 19), float(i))
         before["dof_pos"][:, 12:18] = i * 0.001
         after["base_command"][:, 0] = 0.15 + i * 0.01
-        collector.append(before, after, "VERIFY_RETENTION", joint_mode=torch.tensor([False]))
+        collector.append(before, after, "LIFT_OBJECT", joint_mode=torch.tensor([False]))
     packed = collector.finish()
     assert packed["observation_state"][0, 6:12].abs().sum() == 0
     torch.testing.assert_close(packed["observation_state"][1, 6:12], torch.full((6,), 0.05))

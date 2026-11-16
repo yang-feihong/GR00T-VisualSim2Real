@@ -1,4 +1,5 @@
 import pytest,torch
+from gr00t.rl.robot_control.precision import planning_tensor
 from types import SimpleNamespace as NS
 from gr00t.rl.pick import straight_insertion as line
 from gr00t.rl.tests.test_pick_straight_insertion import simple_geometry,state
@@ -37,4 +38,4 @@ def test_execution_motion_does_not_move_reference_target_or_support(monkeypatch)
     torch.testing.assert_close(seen['object'][0],original[0])
     torch.testing.assert_close(seen['object'][1],s['object_state'][1])
     torch.testing.assert_close(seen['root'][0],fsm.axial_reference_root[0])
-    torch.testing.assert_close(seen['target'].origins,seen['object'][:,:3])
+    torch.testing.assert_close(seen['target'].origins,planning_tensor(seen['object'][:,:3]))

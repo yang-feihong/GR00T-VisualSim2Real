@@ -21,9 +21,7 @@ def test_pick_graphs_have_the_existing_stage_specs_and_closed_control_contracts(
     stage, specs, interfaces = stage_definitions(basket=basket)
     assert set(specs) == set(stage) == set(interfaces)
     assert all(isinstance(spec, StageSpec) for spec in specs.values())
-    assert specs[stage.LIFT_OBJECT].successors == (
-        (stage.VERIFY_RETENTION,) if basket else (stage.WITHDRAW_WITH_OBJECT,)
-    )
+    assert specs[stage.LIFT_OBJECT].successors == (stage.SUCCESS, stage.RECOVER_DROPPED_OBJECT)
     missing = dict(interfaces)
     del missing[stage.GRASP_OBJECT]
     with pytest.raises(ValueError, match="Every stage"):

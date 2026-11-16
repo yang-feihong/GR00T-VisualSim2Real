@@ -122,7 +122,7 @@ def convex_grasp_quality(
     )
     center = local.new_zeros(*local.shape[:2], depth.shape[-1], 3)
     center[..., 0] = minimum[..., None] + depth * (maximum - minimum).clamp_min(0)[..., None]
-    fused = local.is_cuda and local.dtype == torch.float32
+    fused = local.is_cuda
     if fused:
         from gr00t.rl.pick.contact_profile_kernel import fixed_profile_centers
 
@@ -173,7 +173,7 @@ def convex_grasp_quality(
         return clearance, normal
 
     def moving_gap_minimum(angle):
-        if local.device.type == "cuda" and local.dtype == torch.float32:
+        if local.device.type == "cuda":
             from gr00t.rl.pick.contact_profile_kernel import moving_profile_minimum
 
             return moving_profile_minimum(local, center, angle, profiles.maps["moving"])
@@ -186,7 +186,7 @@ def convex_grasp_quality(
     pocket_fit = has_fixed & (closed_distance <= 0) & (open_distance >= 0.0015)
     # A finite jaw can touch an overhanging object and later pass it. Bracket
     # the first collision from fully open before refining, not the last root.
-    if local.device.type == "cuda" and local.dtype == torch.float32:
+    if local.device.type == "cuda":
         from gr00t.rl.pick.contact_profile_kernel import first_profile_contact
 
         angle = first_profile_contact(local, center, open_angle, profiles.maps["moving"])

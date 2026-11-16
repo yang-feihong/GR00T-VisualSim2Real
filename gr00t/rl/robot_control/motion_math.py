@@ -47,6 +47,8 @@ def _quat_multiply(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
 
 
 def _quat_rotate_inverse(quaternion: torch.Tensor, vector: torch.Tensor) -> torch.Tensor:
+    dtype = torch.promote_types(quaternion.dtype, vector.dtype)
+    quaternion, vector = quaternion.to(dtype), vector.to(dtype)
     q_vector = quaternion[:, 1:]
     first_cross = torch.cross(-q_vector, vector, dim=-1)
     return vector + 2.0 * (
@@ -55,6 +57,8 @@ def _quat_rotate_inverse(quaternion: torch.Tensor, vector: torch.Tensor) -> torc
 
 
 def _quat_rotate(quaternion: torch.Tensor, vector: torch.Tensor) -> torch.Tensor:
+    dtype = torch.promote_types(quaternion.dtype, vector.dtype)
+    quaternion, vector = quaternion.to(dtype), vector.to(dtype)
     q_vector = quaternion[:, 1:]
     first_cross = torch.cross(q_vector, vector, dim=-1)
     return vector + 2.0 * (

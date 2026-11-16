@@ -98,19 +98,15 @@ def pick_acceptance_reasons(record, summary, initial_checks, *, episode=None):
     from gr00t.rl.pick.task_config import MIDDLE_PRESET, places_object
 
     placing = episode is not None and places_object(episode)
-    retention = [i for i, stage in enumerate(record["stages"]) if stage == "VERIFY_RETENTION"]
-    terminal = retention[-1] if placing and retention else frames - 1
+    lift = [i for i, stage in enumerate(record["stages"]) if stage == "LIFT_OBJECT"]
+    terminal = lift[-1] if placing and lift else frames - 1
     initial_height = record["pre"]["object_state"][0, 2]
-    if summary.get("workflow_retries", 0):
-        lift_entries = [
-            i
-            for i, stage in enumerate(record["stages"])
-            if stage == "LIFT_OBJECT" and (i == 0 or record["stages"][i - 1] != "LIFT_OBJECT")
-        ]
-        if "RECOVER_DROPPED_OBJECT" not in record["stages"] or not lift_entries:
-            reasons.append("retry_restart_not_recorded")
-        else:
-            initial_height = record["pre"]["object_state"][lift_entries[-1], 2]
+    # Each attempt uses its own entry state, independent of the attempt counter.
+    starts = [i for i, stage in enumerate(record["stages"])
+              if i > 0 and record["stages"][i - 1] == "RECOVER_DROPPED_OBJECT"
+              and stage in ("APPROACH_OBJECT", "MOVE_TO_GRASP")]
+    if starts:
+        initial_height = record["pre"]["object_state"][starts[-1], 2]
     ground = 0.0 if episode is None else episode.get("batch_scene_origin_m", [0, 0, 0])[2]
     final_height = post["object_state"][terminal, 2]
     if float(final_height) - ground < LIFT_HEIGHT_ACCEPTANCE_MIN_M:
@@ -119,8 +115,8 @@ def pick_acceptance_reasons(record, summary, initial_checks, *, episode=None):
         reasons.append("actual_object_net_lift_below_0.09m")
     if float(post["ee_pos"][terminal, 2]) - ground < LIFT_HEIGHT_ACCEPTANCE_MIN_M:
         reasons.append("actual_ee_final_height_below_0.29m")
-    if terminal < 49 or record["stages"][terminal - 49 : terminal + 1] != ["VERIFY_RETENTION"] * 50:
-        reasons.append("missing_terminal_retention_window")
+    if terminal < 49 or record["stages"][terminal - 49 : terminal + 1] != ["LIFT_OBJECT"] * 50:
+        reasons.append("missing_terminal_lift_hold_window")
     if placing:
         cursor = 0
         pickup = ["APPROACH_OBJECT"]
@@ -131,7 +127,6 @@ def pick_acceptance_reasons(record, summary, initial_checks, *, episode=None):
             "AXIAL_INSERT",
             "GRASP_OBJECT",
             "LIFT_OBJECT",
-            "VERIFY_RETENTION",
         ]
         for stage in pickup:
             indices = [i for i in range(cursor, terminal + 1) if record["stages"][i] == stage]

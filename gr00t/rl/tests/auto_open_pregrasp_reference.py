@@ -10,9 +10,7 @@ from gr00t.rl.auto_open.pregrasp_reachability import (
 )
 
 
-def pregrasp_reachability_samples(
-    pregrasp_position_world,
-    pregrasp_orientation_world,
+def grasp_followup_samples(
     grasp_position_world,
     grasp_orientation_world,
     *,
@@ -23,7 +21,7 @@ def pregrasp_reachability_samples(
     handle_start_angle_rad,
     handle_target_angle_rad,
 ):
-    """Sample insertion and three rigid rotations at 4 mm / 1 degree."""
+    """Sample the retained post-grasp rigid rotations at 4 mm / 1 degree."""
     positions, orientations, samples = [], [], []
 
     def append(stage, point, quat, angle=None, branch=None):
@@ -31,31 +29,9 @@ def pregrasp_reachability_samples(
         orientations.append(np.asarray(quat, dtype=np.float64))
         samples.append({"stage": stage, "angle_rad": angle, "press_branch_rad": branch})
 
-    start = np.asarray(pregrasp_position_world, dtype=np.float64)
-    grasp = np.asarray(grasp_position_world, dtype=np.float64)
-    start_q = np.asarray(pregrasp_orientation_world, dtype=np.float64).copy()
-    end_q = np.asarray(grasp_orientation_world, dtype=np.float64).copy()
-    start_q /= np.linalg.norm(start_q)
+    grasp = np.asarray(grasp_position_world,dtype=np.float64)
+    end_q = np.asarray(grasp_orientation_world,dtype=np.float64).copy()
     end_q /= np.linalg.norm(end_q)
-    if np.dot(start_q, end_q) < 0:
-        end_q = -end_q
-    orientation_distance = 2 * np.arccos(np.clip(np.dot(start_q, end_q), -1, 1))
-    count = max(
-        1,
-        int(np.ceil(np.linalg.norm(grasp - start) / PREGRASP_SAMPLE_POSITION_STEP_M)),
-        int(np.ceil(orientation_distance / PREGRASP_SAMPLE_ROTATION_STEP_RAD)),
-    )
-    for fraction in np.linspace(0, 1, count + 1):
-        # Slerp keeps the angular sampling bound when endpoint noise is present.
-        if orientation_distance < 1e-8:
-            quat = start_q.copy()
-        else:
-            half_angle = orientation_distance / 2
-            quat = (
-                np.sin((1 - fraction) * half_angle) * start_q
-                + np.sin(fraction * half_angle) * end_q
-            ) / np.sin(half_angle)
-        append("insertion", start + fraction * (grasp - start), quat)
 
     def rotate_path(stage, point, quat, pivot, axis, angle, branch=None):
         pivot = np.asarray(pivot, dtype=np.float64)

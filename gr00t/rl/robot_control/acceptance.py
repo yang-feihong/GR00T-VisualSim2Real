@@ -141,7 +141,7 @@ class TensorContactWindow:
 
 
 class TensorStabilityWindow:
-    """Device-only equivalent of the legacy 15-frame EE stability deque."""
+    """Device-only 15-frame EE stability window."""
 
     def __init__(
         self,

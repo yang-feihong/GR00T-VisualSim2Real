@@ -2436,12 +2436,6 @@ class LeggedRobotBase(BaseTask):
 
         with torch.no_grad():
 
-            ############################## Debugging #################################
-            # print(teacher_obs_dict['proprioception_obs'].max(), teacher_obs_dict['proprioception_obs'].min())
-            # std = torch.exp(0.5 * self.prior_sigma)
-            # actions_z = self.prior_mu + std * torch.randn_like(self.prior_mu); # print(prior_mu.max(), prior_mu.min())
-            # actions_z = self.prior_mu
-            ############################## Debugging #################################
 
             actions_z = actions_z + self.prior_mu
 

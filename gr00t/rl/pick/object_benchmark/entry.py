@@ -82,7 +82,7 @@ def install_protocol():
             conditions = dict(conditions)
             predicate = conditions.pop('carried_object_relative_error_m')[0]
             conditions['target_retention_guard'] = (predicate, predicate.float(), '==', 1)
-        if int(stage) in (int(self.Stage.LIFT_OBJECT), int(self.Stage.VERIFY_RETENTION), int(self.Stage.TRANSFER_PRESET)):
+        if int(stage) in (int(self.Stage.LIFT_OBJECT), int(self.Stage.TRANSFER_PRESET)):
             conditions = dict(conditions)
             state = self._lab_current_state
             inverse = state['object_state'][rows, 3:7].clone()
@@ -96,10 +96,9 @@ def install_protocol():
             conditions.pop('object_pose_stable', None)
             conditions.pop('object_speed_m_s', None)
             conditions['object_free_above_support_m'] = (clearance >= 0.01, clearance, '>=', 0.01)
-            if int(stage) in (int(self.Stage.VERIFY_RETENTION), int(self.Stage.TRANSFER_PRESET)):
-                pair = self._lab_contact_supported[rows]
-                conditions['bilateral_contact'] = (pair, pair.float(), '==', 1)
-        if int(stage) in (int(self.Stage.VERIFY_RETENTION), int(self.Stage.TRANSFER_PRESET)):
+            pair = self._lab_contact_supported[rows]
+            conditions['bilateral_contact'] = (pair, pair.float(), '==', 1)
+        if int(stage) in (int(self.Stage.LIFT_OBJECT), int(self.Stage.TRANSFER_PRESET)):
             if not hasattr(self, '_lab_hold_counts'):
                 self._lab_hold_counts = torch.zeros(self.num_envs, max((int(s) for s in self.Stage)) + 1, device=self.device, dtype=torch.long)
             passed = torch.ones(len(rows), device=self.device, dtype=torch.bool)
@@ -123,7 +122,7 @@ def install_protocol():
 
     def filter_terminal_events(self, *args, **kwargs):
         state = args[0]
-        held = self.mask(self.Stage.LIFT_OBJECT) | self.mask(self.Stage.VERIFY_RETENTION) | self.mask(self.Stage.TRANSFER_PRESET)
+        held = self.mask(self.Stage.LIFT_OBJECT) | self.mask(self.Stage.TRANSFER_PRESET)
         inverse = state['ee_orn'].clone()
         inverse[:, 1:] *= -1
         from gr00t.rl.robot_control.planning_geometry import _quat_rotate
@@ -162,8 +161,7 @@ def install_protocol():
         return original_rule_grasp(*args, **kwargs)
     planning.plan_rule_grasp = compact_staging
 
-    def start_at_pregrasp(self, fsm, state):
-        rows = fsm.rows[fsm.active_mask()]
+    def start_at_pregrasp(self, fsm, state, rows):
         fsm.stage[rows] = int(fsm.Stage.MOVE_TO_GRASP)
         fsm.stage_entry_from[rows] = int(fsm.Stage.MOVE_TO_GRASP)
         fsm.stage_visit[rows, int(fsm.Stage.APPROACH_OBJECT)] = 0
@@ -171,8 +169,7 @@ def install_protocol():
         fsm.hold_xy[rows] = state['root_states'][rows, :2]
         fsm.hold_yaw[rows] = 0.0
         self.plan_move_to_grasp(fsm, state, rows)
-    TensorPickPlanningCoordinator.install_initial_external_stations = start_at_pregrasp
-    TensorPickPlanningCoordinator.install_initial_external_gaze = lambda self, fsm: None
+    TensorPickPlanningCoordinator.plan_approach = start_at_pregrasp
     from gr00t.rl.task_runtime import BatchedTaskLoop
 
     def observe_terminal_ticks(self, stage):

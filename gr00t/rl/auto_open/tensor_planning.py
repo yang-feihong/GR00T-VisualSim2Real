@@ -26,7 +26,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
 
     planning_events = {
         "pregrasp_plan": "plan_pregrasp",
-        "center_plan": "plan_center",
+        "grasp_plan": "plan_grasp",
         "press_handle_plan": "plan_pose_path",
         "push_pull_plan": "plan_pose_path",
         "return_handle_plan": "plan_pose_path",
@@ -46,11 +46,20 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         self.Stage = stage_enum
         self.num_envs = len(controllers)
         env = controllers[0].env
+        self.pregrasp_environment = env
         self.arm_joint_ids = env.arm_joint_ids.to(dtype=torch.int64)
         self.joint_limits = env.dof_pos_limits[self.arm_joint_ids]
         self.stats = {"batches": 0, "requests": 0, "errors": 0, "labels": {}}
         self.path_diagnostics = []
         self.initialize_gpu_stage_constants()
+        from gr00t.rl.auto_open.joint_grasp import GripperContactModel
+        from gr00t.rl.auto_open.joint_grasp_scene import GraspScene
+        from gr00t.rl.auto_open.joint_grasp_lever import LeverSurfaces
+        initial_state = controllers[0].runner.get_control_state()
+        self.joint_grasp_scene = GraspScene(env, controllers, initial_state)
+        self.joint_grasp_lever = LeverSurfaces.from_env(env, controllers, initial_state, self.gpu_stage_constants["geometry"])
+        self.joint_grasp_model = GripperContactModel.from_state(
+            initial_state, controllers[0].center_geometry, self.gpu_stage_constants["geometry"])
         self.pull_geometry = PullEntryGPU.from_controllers(
             controllers, device=self.joint_limits.device, config=PullPanelConfig(), max_samples=1024
         )

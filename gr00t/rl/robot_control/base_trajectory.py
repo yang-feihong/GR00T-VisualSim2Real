@@ -1,6 +1,7 @@
 """Speed-bounded planar pose trajectories."""
 from dataclasses import dataclass
 import torch
+from gr00t.rl.robot_control.precision import planning_tensor, command_tensor, COMMAND_DTYPE
 from gr00t.rl.third_party.visual_wholebody_lowlevel.legged_gym.utils.batch_invariant_math import (
     fixed_norm,
 )
@@ -21,7 +22,7 @@ class BasePoseTrajectory:
     def __init__(self, num_envs, device, capacity=4096, config=BaseTrajectoryConfig()):
         self.config = config
         self.capacity = capacity
-        self.poses = torch.zeros(num_envs, capacity, 3, device=device)
+        self.poses = torch.zeros(num_envs, capacity, 3, device=device, dtype=COMMAND_DTYPE)
         self.velocities = torch.zeros_like(self.poses)
         self.length = torch.zeros(num_envs, dtype=torch.int64, device=device)
         self.index = torch.zeros_like(self.length)
@@ -35,6 +36,7 @@ class BasePoseTrajectory:
     def install(self, rows, start, waypoints, dt, *, body_anchor_xy=None, prefix_segments=1):
         if not len(rows):
             return
+        start, waypoints, body_anchor_xy = planning_tensor((start, waypoints, body_anchor_xy))
         vertices = torch.cat((start[:, None], waypoints), dim=1)
         if body_anchor_xy is not None:
             # Interpolate the selected body anchor; recover trunk XY after yaw interpolation.
@@ -64,12 +66,13 @@ class BasePoseTrajectory:
         count = steps.gather(1, segment)
         offset = (ends - steps).gather(1, segment)
         gather = segment[..., None].expand(-1, -1, 3)
-        fraction = ((sample_times - offset) / count.clamp_min(1)).clamp(0.0, 1.0)
+        fraction = ((sample_times - offset).to(start.dtype) / count.clamp_min(1)).clamp(0.0, 1.0)
         poses = vertices[:, :-1].gather(1, gather) + fraction[..., None] * delta.gather(1, gather)
         poses[..., 2] = wrapped_angle(poses[..., 2])
         if body_anchor_xy is not None:
             poses[..., :2] -= _rotate_xy(body_anchor_xy[:, None], poses[..., 2])
         poses = torch.where((times >= total[:, None])[..., None], waypoints[:, -1, None], poses)
+        poses = command_tensor(poses)
         velocity = (poses[:, 1:] - poses[:, :-1]) / dt
         velocity[..., 2] = wrapped_angle(poses[:, 1:, 2] - poses[:, :-1, 2]) / dt
         self.poses[rows] = poses

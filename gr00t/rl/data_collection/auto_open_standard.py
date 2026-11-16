@@ -30,7 +30,6 @@ AUTOOPEN_HANDLE_PRESS_STAGES = frozenset(
     {
         "MOVE_TO_PREGRASP",
         "OPEN_GRIPPER",
-        "INSERT_AROUND_HANDLE",
         "GRASP_HANDLE",
         "PRESS_HANDLE",
         "OPEN_DOOR_WITH_HANDLE",

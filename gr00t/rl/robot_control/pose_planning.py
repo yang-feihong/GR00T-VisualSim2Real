@@ -9,11 +9,14 @@ from dataclasses import fields
 
 import torch
 
+from gr00t.rl.robot_control.precision import planning_precision
+
 
 # Door and pick candidate, route and publication checks share one position standard.
 PLANNING_POSITION_TOLERANCE_M = 0.004
 
 
+@planning_precision
 def solve_pose_targets(*args, deduplicate_requests=False, **kwargs):
     from legged_gym.utils.ee_steady_inverse_gpu import batched_steady_ee_inverse_no_gravity
 
@@ -48,6 +51,7 @@ def solve_pose_targets(*args, deduplicate_requests=False, **kwargs):
     return type(result)(**{field.name: getattr(result, field.name)[owners] for field in fields(result)})
 
 
+@planning_precision
 def solve_pose_grid(
     positions,
     orientations,
@@ -161,6 +165,7 @@ def pose_target_admissible(position_error, orientation_error, positions, *, grou
     return finite & (exact | low_target_feedback_mask(positions, ground_z))
 
 
+@planning_precision
 def validate_pose_path(positions, orientations, lengths, roots, joints, limits,
                        *, inherited_until_z=None, feedback_ground_z=None, deduplicate_requests=False, checked_mask=None, start_residual_fade_m=None):
     """Check task paths with the shared inverse and 4mm position tolerance.
@@ -182,8 +187,8 @@ def validate_pose_path(positions, orientations, lengths, roots, joints, limits,
         query &= checked_mask
     feedback = low_target_feedback_mask(positions, feedback_ground_z) & active
     result = solve_pose_grid(
-        positions.double(), orientations.double(), roots.double(), joints.double(),
-        limits.double(), query_mask=query, deduplicate_requests=deduplicate_requests,
+        positions, orientations, roots, joints,
+        limits, query_mask=query, deduplicate_requests=deduplicate_requests,
     )
     owner, sample = torch.where(query)
     if result is None:

@@ -13,7 +13,8 @@ import math
 
 import torch
 
-from gr00t.rl.auto_open.geometry import _quat_rotate_points_torch
+from gr00t.rl.robot_control.precision import planning_precision
+
 from gr00t.rl.robot_control.motion_math import (
     _axis_angle_quat,
     _euler_xyz_quat,
@@ -25,13 +26,9 @@ from gr00t.rl.robot_control.planning_geometry import (
     _nlerp,
     _normalize,
     _quat_rotate,
-    _slerp,
     align_vectors,
 )
 from gr00t.rl.robot_control.pose_planning import PLANNING_POSITION_TOLERANCE_M, first_feasible, pose_bank_errors
-from gr00t.rl.auto_open.pregrasp_reachability import (
-    PRESS_HANDLE_LATCH_RELEASE_M, PRESS_HANDLE_TARGET_ANGLE_RAD,
-)
 from gr00t.rl.auto_open.control import release_handle_target_gpu
 
 
@@ -44,6 +41,7 @@ def panel_handle_height_mask(candidate_height, jaw_z_bounds, handle_z_bounds, cl
     )
 
 
+@planning_precision
 def path_samples(start, end, start_q, end_q, capacity, *, steps=None):
     """Match legacy steady (excluding start) and release (including start) paths.
 
@@ -61,159 +59,11 @@ def path_samples(start, end, start_q, end_q, capacity, *, steps=None):
         count = steps.to(torch.int64)
         length = count + 1
         sample = torch.arange(capacity, device=start.device)
-    fraction = (sample[None] / count[:, None]).clamp_max(1.0)
+    fraction = (sample[None].to(start.dtype) / count[:, None]).clamp_max(1.0)
     positions = start[:, None] + fraction[..., None] * (end - start)[:, None]
     orientations = _nlerp(start_q[:, None], end_q[:, None], fraction)
     return positions, orientations, length
 
-
-def pregrasp_avoidance_waypoints(
-    state, geometry, rows, normal, end, end_q, *, height_clearance_m=0.002, retreat_clearance_m=0.02
-):
-    """Separate vertically, withdraw normally, then approach the unchanged goal."""
-    start, start_q = state["ee_pos"][rows].double(), state["ee_orn"][rows].double()
-    bodies = state["robot_body_state_w"][rows].double()
-    fixed_pose = bodies[:, geometry["fixed_body_idx"], :7]
-    moving_pose = bodies[:, geometry["moving_body_idx"], :7]
-    fixed = (
-        _quat_rotate_points_torch(fixed_pose[:, 3:7], geometry["fixed_points"].double())
-        + fixed_pose[:, None, :3]
-    )
-    moving = (
-        _quat_rotate_points_torch(moving_pose[:, 3:7], geometry["moving_points"].double())
-        + moving_pose[:, None, :3]
-    )
-    lower = torch.minimum(fixed[..., 2].amin(1), moving[..., 2].amin(1))
-    upper = torch.maximum(fixed[..., 2].amax(1), moving[..., 2].amax(1))
-    handle = state["door_body_state_w"][rows, geometry["handle_body_idx"], :7].double()
-    center = handle[:, :3] + _quat_rotate(
-        handle[:, 3:7], geometry["handle_center_local"][rows].double()
-    )
-    axis = _quat_rotate(handle[:, 3:7], geometry["handle_axis_local"][rows].double())
-    half, radius = (
-        geometry["handle_half_length"][rows].double(),
-        geometry["handle_radius"][rows].double(),
-    )
-    extent_z = half * axis[:, 2].abs() + radius
-    handle_lower, handle_upper = center[:, 2] - extent_z, center[:, 2] + extent_z
-    above = (lower + upper) * 0.5 >= center[:, 2]
-    shift = torch.where(
-        above,
-        (handle_upper + height_clearance_m - lower).clamp_min(0.0),
-        (handle_lower - height_clearance_m - upper).clamp_max(0.0),
-    )
-    raised = start.clone()
-    raised[:, 2] += shift
-    normal = normal.double()
-    normal_extent = half * (axis * normal).sum(-1).abs() + radius
-    handle_front = (center * normal).sum(-1) + normal_extent
-    jaw_front = torch.minimum(
-        (fixed * normal[:, None]).sum(-1).amin(1), (moving * normal[:, None]).sum(-1).amin(1)
-    )
-    retreat = (handle_front + retreat_clearance_m - jaw_front).clamp_min(0.0)
-    withdrawn = raised + retreat[:, None] * normal
-    points = torch.stack((start, raised, withdrawn, end.double()), 1)
-    quats = torch.stack((start_q, start_q, start_q, end_q.double()), 1)
-    diagnostics = dict(
-        waypoints_world_m=points,
-        waypoint_orientations_wxyz=quats,
-        vertical_shift_m=shift,
-        normal_retreat_m=retreat,
-        initial_gripper_lower_z_m=lower,
-        initial_gripper_upper_z_m=upper,
-        handle_lower_z_m=handle_lower,
-        handle_upper_z_m=handle_upper,
-        height_clearance_after_shift_m=torch.where(
-            above, lower + shift - handle_upper, handle_lower - upper - shift
-        ),
-        normal_clearance_after_retreat_m=jaw_front + retreat - handle_front,
-    )
-    return points, quats, diagnostics
-
-
-def _segment_indices(count):
-    """Pack ragged inclusive samples without copying a maximum to the host."""
-    length = count + 1
-    owner = torch.repeat_interleave(torch.arange(len(count), device=count.device), length)
-    offset = torch.cumsum(length, 0) - length
-    sample = torch.arange(owner.shape[0], device=count.device) - offset[owner]
-    return owner, sample / count[owner]
-
-
-def pregrasp_pose_family(
-    start, start_q, grasp, grasp_q, axle, axis, hinge, hinge_angle, handle_start, handle_target
-):
-    """Pack insertion, press, and three door/return branches for each candidate.
-
-    Input leading dimension is the flattened (environment, pitch) dimension.
-    Returns flat poses plus candidate owners, in legacy sample order per owner.
-    Duplicate branches when release == target are harmless for exact acceptance.
-    """
-    start_q, grasp_q = _normalize(start_q), _normalize(grasp_q)
-    angle = 2 * torch.acos((start_q * grasp_q).sum(-1).abs().clamp(0.0, 1.0))
-    count = (
-        torch.maximum(
-            torch.ceil(torch.linalg.vector_norm(grasp - start, dim=-1) / 0.004),
-            torch.ceil(angle / math.radians(1)),
-        )
-        .clamp_min(1)
-        .long()
-    )
-    owner, fraction = _segment_indices(count)
-    positions = [start[owner] + fraction[:, None] * (grasp - start)[owner]]
-    orientations = [_slerp(start_q[owner], grasp_q[owner], fraction)]
-    owners = [owner]
-    axis = _normalize(axis)
-
-    def rotation_segment(point, quat, pivot, rotation_axis, rotation_angle):
-        radius = torch.linalg.vector_norm(torch.cross(point - pivot, rotation_axis, dim=-1), dim=-1)
-        count = (
-            torch.maximum(
-                torch.ceil(rotation_angle.abs() / math.radians(1)),
-                torch.ceil(rotation_angle.abs() * radius / 0.004),
-            )
-            .clamp_min(1)
-            .long()
-        )
-        owner, fraction = _segment_indices(count)
-        rotation = _axis_angle_quat(rotation_axis[owner], rotation_angle[owner] * fraction)
-        positions.append(pivot[owner] + _quat_rotate(rotation, (point - pivot)[owner]))
-        orientations.append(_quat_multiply(rotation, quat[owner]))
-        owners.append(owner)
-        final = _axis_angle_quat(rotation_axis, rotation_angle)
-        return pivot + _quat_rotate(final, point - pivot), _quat_multiply(final, quat)
-
-    target = torch.maximum(handle_start, handle_target)
-    rotation_segment(grasp, grasp_q, axle, axis, target - handle_start)
-    release = torch.minimum(
-        torch.maximum(
-            torch.full_like(target, math.radians(45) * PRESS_HANDLE_LATCH_RELEASE_M / 0.03),
-            handle_start,
-        ),
-        target,
-    )
-    z_axis = torch.zeros_like(axis)
-    z_axis[:, 2] = 1
-    door_rotation = _axis_angle_quat(z_axis, hinge_angle)
-    return_axle = hinge + _quat_rotate(door_rotation, axle - hinge)
-    return_axis = _quat_rotate(door_rotation, axis)
-    for branch in (release, (release + target) / 2, target):
-        rotation = _axis_angle_quat(axis, branch - handle_start)
-        point = axle + _quat_rotate(rotation, grasp - axle)
-        quat = _quat_multiply(rotation, grasp_q)
-        point, quat = rotation_segment(point, quat, hinge, z_axis, hinge_angle)
-        rotation_segment(point, quat, return_axle, return_axis, handle_start - branch)
-    # Stable owner sort retains segment and sample order for every candidate.
-    owner = torch.cat(owners)
-    order = torch.argsort(owner, stable=True)
-    return torch.cat(positions)[order], torch.cat(orientations)[order], owner[order]
-
-
-def center_vertical_shift(error, fixed_gap):
-    needed = (error.abs() - 0.008).clamp_min(0.0)
-    available = (0.019 - fixed_gap.clamp_min(0.0)).clamp_min(0.0)
-    shift = -torch.copysign(torch.minimum(needed, available), error)
-    return shift, (error + shift).abs() <= 0.010
 
 
 def grasp_noise_target(cache, nominal, nominal_q):
@@ -264,19 +114,12 @@ def pregrasp_pitch_constants(cache, pitches):
         - _quat_rotate(nominal_q, cache["fixed_inner_center_local"][:, None])[..., 2]
     )
     position, quat, raw_delta, axial_min, axial_max = grasp_noise_target(cache, nominal, nominal_q)
-    grasp = cache["grasp_center_pos"][:, None] - _quat_rotate(
-        nominal_q, cache["grasp_ee_offset_local"][:, None]
-    )
-    grasp[..., 2] = nominal[..., 2]
-    grasp, grasp_q, _, _, _ = grasp_noise_target(cache, grasp, nominal_q)
     return dict(
         actual_pitch_deg=torch.rad2deg(angle.reshape(len(horizontal), -1)),
         nominal=nominal,
         nominal_q=nominal_q,
         position=position,
         quat=quat,
-        grasp=grasp,
-        grasp_q=grasp_q,
         raw_delta=raw_delta,
         axial_min=axial_min,
         axial_max=axial_max,
@@ -334,7 +177,6 @@ class GPUStagePlanningMixin:
             return torch.as_tensor(np.asarray(values), device=device, dtype=dtype)
 
         for name in (
-            "grasp_waypoint_world",
             "grasp_center_pos",
             "handle_free_axis_world",
             "arm_retract_pose_local",
@@ -372,7 +214,6 @@ class GPUStagePlanningMixin:
             ("center_standoff", "center_standoff_ee_world"),
             ("fixed_surface_target_z", "fixed_surface_target_z"),
             ("fixed_inner_center_local", "fixed_inner_center_local"),
-            ("grasp_ee_offset_local", "grasp_ee_offset_local"),
         ):
             cache[key] = tensor([getattr(c, attribute) for c in self.controllers])
         for name in ("depth_axis", "separation_axis"):
@@ -484,7 +325,9 @@ class GPUStagePlanningMixin:
                 bank.capacity,
                 steps=steps,
             )
-        positions, orientations, lengths = samples
+        from gr00t.rl.robot_control.precision import planning_tensor, command_pose_path
+
+        positions, orientations, lengths = planning_tensor(samples)
         valid = (lengths <= bank.capacity) & torch.isfinite(positions).all(dim=(1, 2))
         valid &= torch.isfinite(orientations).all(dim=(1, 2))
         rejected = rows[~valid]
@@ -510,8 +353,9 @@ class GPUStagePlanningMixin:
                 p_error, inverse_tolerance_m, positions, orientations, owner, sample)
             accepted_q_error = q_error - packed_prefix_allowance(
                 q_error, 1e-4, positions, orientations, owner, sample)
-        positions[owner, sample] = result.command_position_world.to(positions.dtype)
-        orientations[owner, sample] = result.command_orientation_world_wxyz.to(orientations.dtype)
+        positions[owner, sample] = result.command_position_world
+        orientations[owner, sample] = result.command_orientation_world_wxyz
+        positions, orientations, _ = command_pose_path(positions, orientations)
         finite = torch.isfinite(positions).all(dim=(1, 2)) & torch.isfinite(orientations).all(
             dim=(1, 2)
         )
@@ -536,6 +380,16 @@ class GPUStagePlanningMixin:
                     },
                 )
             )
+        # Quantization is a command boundary shared with pick. Certify the
+        # float32 references that will actually be installed, in float64 IK.
+        published, published_owner, _ = self._inverse_pose_bank(
+            fsm, state, rows, positions, orientations, lengths)
+        from gr00t.rl.robot_control.pose_planning import PLANNING_POSITION_TOLERANCE_M
+
+        published_p, published_q = pose_bank_errors(
+            published.position_error, published.orientation_error, published_owner, len(rows))
+        finite &= (torch.isfinite(published_p) & torch.isfinite(published_q)
+                   & (published_p <= PLANNING_POSITION_TOLERANCE_M) & (published_q <= 1e-4))
         failed = rows[~finite]
         fsm.fail(failed, failure_code)
         valid[valid.clone()] = finite
@@ -555,70 +409,48 @@ class GPUStagePlanningMixin:
         )
         return rows, valid
 
+    def _pregrasp_route(self, state, rows, end, end_q):
+        from gr00t.rl.auto_open.approach_planning import approach_scene_collision
+        from gr00t.rl.auto_open.pregrasp_routes import plan_pregrasp_route
+
+        if not hasattr(self, "pregrasp_obstacles"):
+            self.pregrasp_obstacles = approach_scene_collision(
+                self.pregrasp_environment, include_panel=True
+            )
+        return plan_pregrasp_route(
+            self.pregrasp_obstacles, state, rows, self.gpu_stage_constants["geometry"],
+            end, end_q, self.arm_joint_ids, self.joint_limits,
+        )
+
+    def _pregrasp_route_clear(self, state, rows, positions, orientations, lengths):
+        from gr00t.rl.auto_open.pregrasp_routes import sampled_pregrasp_route_clear
+        return sampled_pregrasp_route_clear(
+            self.pregrasp_obstacles, state, rows, self.gpu_stage_constants["geometry"],
+            positions, orientations, lengths,
+        )
+
     def plan_pregrasp(self, fsm, device_state, rows):
         if not len(rows):
             return
         cache = self.gpu_stage_constants
-        count = cache["position"].shape[1]
-        candidate_rows = rows.repeat_interleave(count)
-        start = cache["position"][rows].flatten(0, 1)
-        start_q = cache["quat"][rows].flatten(0, 1)
-        bodies = device_state["door_body_state_w"]
-        panel_q = bodies[candidate_rows, fsm.panel_body_idx, 3:7]
-        axis = _quat_rotate(panel_q, fsm.handle_joint_axis_panel_local[candidate_rows])
-        handle_start = device_state["door_joint_position"][candidate_rows, fsm.handle_joint_idx]
-        hinge_angle = fsm.hinge_axis_sign[candidate_rows] * (
-            fsm.turn_gap_angle[candidate_rows]
-            + math.radians(2)
-            + fsm.turn_gap_margin[candidate_rows]
-        )
-        position, orientation, candidate = pregrasp_pose_family(
-            start,
-            start_q,
-            cache["grasp"][rows].flatten(0, 1),
-            cache["grasp_q"][rows].flatten(0, 1),
-            bodies[candidate_rows, fsm.handle_body_idx, :3],
-            axis,
-            fsm.hinge_world[candidate_rows],
-            hinge_angle,
-            handle_start,
-            torch.full_like(handle_start, PRESS_HANDLE_TARGET_ANGLE_RAD),
-        )
-        # Treat packed samples as one-pose paths to reuse the coordinator's inverse.
-        result, owner, _ = self._inverse_pose_bank(
-            fsm,
-            device_state,
-            candidate_rows[candidate],
-            position[:, None],
-            orientation[:, None],
-            torch.ones(len(position), device=fsm.device, dtype=torch.int64),
-        )
-        position_error = torch.linalg.vector_norm(result.position_error, dim=-1)
-        rotation_error = torch.linalg.vector_norm(result.orientation_error, dim=-1)
-        bad = (
-            ~torch.isfinite(position_error)
-            | ~torch.isfinite(rotation_error)
-            | (position_error > PLANNING_POSITION_TOLERANCE_M)
-            | (rotation_error > 1.0e-4)
-        )
-        failed = torch.zeros(len(candidate_rows), device=fsm.device, dtype=torch.int64)
-        failed.scatter_add_(0, candidate[owner], bad.long())
-        self.gpu_stage_metadata.append(
-            (
-                "pregrasp_errors",
-                rows.clone(),
-                {
-                    "candidate": candidate[owner].clone(),
-                    "position_error": position_error.clone(),
-                    "orientation_error": rotation_error.clone(),
-                    "positions": position[owner].clone(),
-                    "orientations": orientation[owner].clone(),
-                    "pitch_deg": cache["actual_pitch_deg"][rows].clone(),
-                    "pitch_increment_rad": cache["pregrasp_pitch_increment_rad"][rows].clone(),
-                },
-            )
-        )
-        exact = failed.reshape(-1, count) == 0
+        from gr00t.rl.auto_open.joint_grasp_precheck import qualify_pregrasp
+        qualification=qualify_pregrasp(self,fsm,device_state,rows)
+        exact=qualification['valid']
+        self.gpu_stage_metadata.append(('pregrasp_errors',rows.clone(),{
+            **{key:value.clone() for key,value in qualification['errors'].items()},
+            'pitch_deg':cache['actual_pitch_deg'][rows].clone(),
+            'pitch_increment_rad':cache['pregrasp_pitch_increment_rad'][rows].clone(),
+            'qualified':exact.clone(),
+            'joint_checked':qualification['joint_checked'].clone(),
+            'joint_ok':qualification['joint_ok'].clone(),
+        }))
+        self.path_diagnostics.append(('pregrasp_joint_grasp',rows.clone(),{
+            **qualification['diagnostics'],
+            'pose_feasible':qualification['pose_ok'],
+            'joint_checked':qualification['joint_checked'],
+            'joint_feasible':qualification['joint_ok'],
+            'followup_feasible':qualification['followup_ok'],
+        }))
         accepted = exact.any(-1)
         selected, _ = first_feasible(exact)
         self.path_diagnostics.append(
@@ -628,7 +460,7 @@ class GPUStagePlanningMixin:
                 {
                     "exact": exact,
                     "selected_pitch_deg": cache["actual_pitch_deg"][rows, selected],
-                    "failed_samples": failed.reshape(-1, count),
+                    "failed_samples": qualification["failed_samples"],
                 },
             )
         )
@@ -638,21 +470,31 @@ class GPUStagePlanningMixin:
             return
         cache["selected_pitch"][rows] = selected
         end, end_q = cache["position"][rows, selected], cache["quat"][rows, selected]
-        points, quats, diagnostics = pregrasp_avoidance_waypoints(
-            device_state,
-            cache["geometry"],
-            rows,
-            cache["geometry"]["door_normal"][rows],
-            end,
-            end_q,
+        points, quats, waypoint_lengths, found = self._pregrasp_route(
+            device_state, rows, end, end_q
         )
+        self.path_diagnostics.append(("pregrasp_route", rows.clone(), {
+            "route_found": found.clone(), "waypoint_lengths": waypoint_lengths.clone(),
+        }))
+        fsm.fail(rows[~found], 40)
+        rows, selected, end, end_q = rows[found], selected[found], end[found], end_q[found]
+        if not len(rows):
+            return
+        points, quats, waypoint_lengths = points[found], quats[found], waypoint_lengths[found]
         positions, orientations, lengths, overflow = self.pull_geometry._sample(
-            points, quats, torch.full_like(rows, 4)
+            points, quats, waypoint_lengths
         )
         capacity = fsm.arm_align_path.capacity
-        # The common sampler reports overflow separately; never accept truncation.
         lengths = torch.where(overflow, torch.full_like(lengths, capacity + 1), lengths)
-        self.path_diagnostics.append(("pregrasp_avoidance", rows.clone(), diagnostics))
+        clear = self._pregrasp_route_clear(device_state, rows, positions, orientations, lengths)
+        self.path_diagnostics.append(("pregrasp_sampled_route", rows.clone(), {
+            "collision_clear": clear.clone(),
+        }))
+        fsm.fail(rows[~clear], 40)
+        rows, selected, end, end_q = rows[clear], selected[clear], end[clear], end_q[clear]
+        positions, orientations, lengths = positions[clear], orientations[clear], lengths[clear]
+        if not len(rows):
+            return
         planned, valid = self._stage_path(
             fsm,
             device_state,
@@ -683,59 +525,37 @@ class GPUStagePlanningMixin:
         fsm.transition(planned, fsm.Stage.MOVE_TO_PREGRASP)
         fsm.stage_steps[planned] = 1
 
-    def plan_center(self, fsm, device_state, rows):
+    def plan_grasp(self, fsm, device_state, rows):
         if not len(rows):
             return
-        from gr00t.rl.auto_open.geometry import _batched_geometry_metrics_gpu
-
+        from gr00t.rl.auto_open.joint_grasp import plan_joint_grasp
         cache = self.gpu_stage_constants
-        metrics = _batched_geometry_metrics_gpu(
-            device_state, cache["geometry"], rows, as_numpy=False
-        )
-        handle_pose = device_state["door_body_state_w"][rows, fsm.handle_body_idx]
-        center = handle_pose[:, :3] + _quat_rotate(
-            handle_pose[:, 3:7], fsm.handle_center_local[rows]
-        )
-        fixed_upper = metrics["fixed_center"][:, 2] >= center[:, 2]
-        gap = torch.where(fixed_upper, metrics["upper_gap"], metrics["lower_gap"])
-        shift, feasible = center_vertical_shift(metrics["channel_vertical_error"], gap)
-        finite = torch.isfinite(shift) & torch.isfinite(gap) & torch.isfinite(center).all(-1)
-        fsm.fail(rows[~finite], 41)
-        fsm.fail(rows[finite & ~feasible], 42)
-        rows, shift = rows[finite & feasible], shift[finite & feasible]
+        self.joint_grasp_scene.update(device_state)
+        self.joint_grasp_lever.update(device_state)
+        handle = device_state["door_body_state_w"][rows, fsm.handle_body_idx].double()
+        center = handle[:, :3] + _quat_rotate(handle[:, 3:7], fsm.handle_center_local[rows].double())
+        axis = _quat_rotate(handle[:, 3:7], fsm.handle_axis_local[rows].double())
         pitch = cache["selected_pitch"][rows]
-        target = cache["grasp_waypoint_world"][rows].clone()
-        target[:, 2] = cache["nominal"][rows, pitch, 2] + shift
-        target += cache["raw_delta"][rows, pitch]
-        free_axis = cache["handle_free_axis_world"][rows]
-        axial = ((target - cache["grasp_center_pos"][rows]) * free_axis).sum(-1)
-        low = -cache["outer_half_length"][rows] + 0.025 - axial - cache["axial_min"][rows, pitch]
-        high = cache["outer_half_length"][rows] - 0.015 - axial - cache["axial_max"][rows, pitch]
-        target += (
-            torch.minimum(torch.maximum(torch.zeros_like(low), low), high)[:, None] * free_axis
-        )
-        quat = cache["quat"][rows, pitch]
-        nominal_q = cache["nominal_q"][rows, pitch]
-        planned, valid = self._stage_path(
-            fsm,
-            device_state,
-            rows,
-            "arm_forward_path",
-            "arm_forward_path",
-            target,
-            quat,
-            start_q=nominal_q,
-            failure_code=43,
-        )
-        fsm.arm_forward_desired_target_world[planned] = target[valid]
-        bank = fsm.arm_forward_path
-        endpoint = bank.length[planned].long() - 1
-        fsm.arm_forward_command_world[planned] = bank.positions[planned, endpoint]
-        fsm.arm_forward_command_quat[planned] = bank.orientations[planned, endpoint]
-        fsm.arm_stability.clear(planned)
-        fsm.handle_align_settle_steps[planned] = 0
-        fsm.transition(planned, fsm.Stage.INSERT_AROUND_HANDLE)
-        fsm.stage_steps[planned] = 1
+        result = plan_joint_grasp(
+            device_state, rows, self.joint_grasp_model, self.joint_grasp_scene,
+            center, axis, fsm.handle_radius[rows].double(), fsm.handle_half_length[rows].double(),
+            fsm.q_open[rows].double(), fsm.q_closed[rows].double(), cache["quat"][rows, pitch],
+            self.arm_joint_ids, self.joint_limits, capacity=fsm.grasp_path.capacity,
+            free_axis=_quat_rotate(handle[:,3:7], cache["geometry"]["handle_free_axis_local"][rows].double()), lever=self.joint_grasp_lever, control_dt=float(fsm.env.dt),
+            door_normal=cache["geometry"]["door_normal"][rows],panel_body_index=fsm.panel_body_idx)
+        self.path_diagnostics.append(("joint_grasp", rows.clone(), result.diagnostics))
+        self._record_stats("joint_grasp", len(rows), errors=(~result.valid).sum())
+        fsm.fail(rows[~result.valid], 43)
+        good = rows[result.valid]
+        fsm.grasp_path.install_tensor(good, result.positions[result.valid].float(), result.orientations[result.valid].float(), result.lengths[result.valid])
+        fsm.grasp_aperture_path[good] = result.apertures[result.valid].float()
+        fsm.joint_grasp_scene = self.joint_grasp_scene
+        fsm.joint_grasp_model = self.joint_grasp_model
+        fsm.joint_grasp_lever = self.joint_grasp_lever
+        fsm.arm_stability.clear(good)
+        fsm.grasp_settle_steps[good] = 0
+        fsm.transition(good, fsm.Stage.GRASP_HANDLE)
+        fsm.stage_steps[good] = 1
 
     def plan_release_open(self, fsm, device_state, rows):
         if not len(rows):
@@ -1314,10 +1134,16 @@ class GPUStagePlanningMixin:
                             | (orientation_error > 1.0e-4)
                         )
                         first = int(failed[0]) if len(failed) else None
+                        qualified=bool(values['qualified'][index,pitch_index])
+                        non_ik_failure=None
+                        if first is None and not qualified and values['joint_checked'][index,pitch_index]:
+                            non_ik_failure=dict(reason='joint_grasp_path_planning_failed' if not values['joint_ok'][index,pitch_index] else 'followup_inverse_failed')
                         diagnostics.append(
                             dict(
                                 pitch_deg=float(pitch),
-                                exact=not len(failed),
+                                exact=qualified,
+                                joint_grasp_checked=bool(values['joint_checked'][index,pitch_index]),
+                                joint_grasp_feasible=bool(values['joint_ok'][index,pitch_index]),
                                 sample_count=len(position_error),
                                 max_position_error_m=float(
                                     np.nan_to_num(position_error, nan=np.inf).max()
@@ -1325,7 +1151,7 @@ class GPUStagePlanningMixin:
                                 max_orientation_error=float(
                                     np.nan_to_num(orientation_error, nan=np.inf).max()
                                 ),
-                                first_failure=None
+                                first_failure=non_ik_failure
                                 if first is None
                                 else dict(
                                     sample_index=first,

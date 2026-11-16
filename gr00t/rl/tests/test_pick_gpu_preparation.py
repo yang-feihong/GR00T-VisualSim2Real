@@ -325,6 +325,19 @@ def test_initial_external_preparation_uses_one_spatial_batch_for_one_hundred_see
     from gr00t.rl.pick import external_preparation
 
     record, geometry = proposal_fixture(monkeypatch, device)
+    # This fixture tests scene batching, not catalog admission or mesh SAT.
+    # Real room/object collision predicates are covered in test_pick_spawn_collision.
+    monkeypatch.setattr(external_preparation, 'target_asset_eligible', lambda asset: True)
+    spawn_batches = []
+    class Spawn:
+        def __init__(self, geometry, seeds, config):
+            spawn_batches.append(len(seeds))
+        def filter_candidates(self, candidates, assets):
+            for row in candidates:
+                row['checks']['spawn_whole_robot_clear'] = row['checks']['valid'].clone()
+        def filter_distractors(self, episodes, assets, asset_ids, positions, yaw, valid):
+            return valid
+    monkeypatch.setattr(external_preparation, 'SpawnCollision', Spawn)
     asset = {
         "name": "fruit",
         "category": "fruit",
@@ -355,6 +368,7 @@ def test_initial_external_preparation_uses_one_spatial_batch_for_one_hundred_see
     assert len(combined) == 100
     assert all(isinstance(value, dict) for value in combined.values())
     assert geometry.ray_queries == 6
+    assert spawn_batches == [100]
     for row in (0, 47, 99):
         single = external_preparation.prepare_external_batch([row], None, cache)
         assert single[row] == combined[row]

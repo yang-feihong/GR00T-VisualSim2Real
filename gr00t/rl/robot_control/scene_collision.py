@@ -2,6 +2,8 @@
 
 import torch
 
+from gr00t.rl.robot_control.precision import planning_tensor, planning_precision
+
 
 def authored_subtree_collision(stage, roots, origins, *, predicate=None):
     """Snapshot authored initial obstacles, preserving holes in mesh colliders.
@@ -68,10 +70,11 @@ class MeshSceneCollision:
     def __init__(self, geometries, scene_indices, origins, orientations=None, ground_z=None):
         self.geometries = geometries
         self.scene_indices = scene_indices
-        self.origins = origins
-        self.orientations = orientations
-        self.ground_z = ground_z
+        self.origins = planning_tensor(origins)
+        self.orientations = planning_tensor(orientations)
+        self.ground_z = planning_tensor(ground_z)
 
+    @planning_precision
     def clear(self, rows, corners, margin):
         result = torch.ones(corners.shape[:-2], device=corners.device, dtype=torch.bool)
         for index, geometry in enumerate(self.geometries):
@@ -98,8 +101,9 @@ class MeshSceneCollision:
 
 class BoxSceneCollision:
     def __init__(self, centers, axes, half):
-        self.centers, self.axes, self.half = centers, axes, half
+        self.centers, self.axes, self.half = planning_tensor((centers, axes, half))
 
+    @planning_precision
     def clear(self, rows, corners, margin):
         center = corners.mean(-2)
         vectors = torch.stack(

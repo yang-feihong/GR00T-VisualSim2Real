@@ -1,0 +1,336 @@
+"""Passive EE pose roadmap with a fixed base and collision-query adapter.
+
+State supplies ee_pos, ee_orn, root_states and arm_joint_positions. Geometry
+supports select(rows); collision.gripper_clearance evaluates the caller's chosen
+moving geometry (existing callers use jaws, optionally with a payload). This
+predicts sampled geometry and IK only; it never writes actors or steps physics.
+Callers may supply a bounded pose sampler; all routes retain the caller's
+endpoint and the shared collision and inverse acceptance gates.
+"""
+
+import torch
+
+from gr00t.rl.robot_control.precision import planning_precision
+from gr00t.rl.robot_control.ee_pose_nodes import sample_pose_nodes, refine_pose_nodes
+
+from gr00t.rl.robot_control.planning_geometry import _nlerp, _slerp
+from gr00t.rl.robot_control.path_acceptance import lower_bound_path
+
+
+def select_geometry(geometry, rows):
+    return geometry.select(rows) if hasattr(geometry, "select") else geometry
+
+
+@planning_precision
+def check_edges(
+    state,
+    p0,
+    q0,
+    p1,
+    q1,
+    limits,
+    collision,
+    geometry,
+    *,
+    clearance_m=0.006,
+    translation_step_m=0.002, rotation_step_rad=0.025,
+    normalized_linear=True, max_samples=513, inverse_probe=True, known_endpoints=None,
+    screen_only=False,
+):
+    """Validate at the caller's reference resolution, or only screen geometry.
+
+    A screen checks a subset of the same reference samples without IK. Passing
+    a screen never certifies an edge: full collision and IK checks are required.
+    """
+    distance = (p1 - p0).norm(dim=-1)
+    angle = 2 * (q0 * q1).sum(-1).abs().clamp_max(1).acos()
+    steps = torch.maximum((distance / translation_step_m).ceil(), (angle / rotation_step_rad).ceil()).long().clamp_min(1)
+    # A long connection is rejected, never validated with coarser samples.
+    indices = torch.arange(max_samples, device=p0.device)[None]
+    active = indices <= steps[:, None]
+    fraction = (indices.to(p0.dtype) / steps[:, None]).clamp_max(1)
+    p = ((1-fraction[..., None])*p0[:,None] + fraction[...,None]*p1[:,None]
+         if normalized_linear else p0[:, None] + fraction[..., None] * (p1 - p0)[:, None])
+    q = (_nlerp if normalized_linear else _slerp)(q0[:, None], q1[:, None], fraction)
+    original_start = ((p0 - state["ee_pos"]).norm(dim=-1) < 1e-6) & (
+        (q0 * state["ee_orn"]).sum(-1).abs() > 1 - 1e-6
+    )
+    if normalized_linear:
+        # The publisher preserves the original command at reference zero.
+        p[:,0] = torch.where(original_start[:,None],p0,p[:,0])
+        q[:,0] = torch.where(original_start[:,None],q0,q[:,0])
+    collision_mask = active
+    if screen_only:
+        probes = torch.stack((torch.zeros_like(steps),torch.ones_like(steps),steps//2,
+                              (steps-1).clamp_min(0),steps),-1).clamp_max(max_samples-1)
+        collision_mask = torch.zeros_like(active).scatter_(1,probes,True) & active
+    options = {"query_mask": collision_mask} if getattr(geometry, "supports_query_mask", False) else {}
+    gap = collision.gripper_clearance(
+        geometry, p, q, maximum_distance_m=clearance_m + 0.0001, **options
+    )
+    if screen_only:
+        # Unknown gaps contribute neither a clearance claim nor a gained prefix.
+        gap = torch.where(collision_mask,gap,-torch.inf)
+    valid = (steps < max_samples) & lower_bound_path(
+        gap, clearance_m, p, collision_mask, allow_escape=original_start, orientations=q, distance_m=.03
+    )
+    if screen_only:
+        return valid
+    from gr00t.rl.robot_control.pose_planning import validate_pose_path
+
+    # A colliding connection cannot be used; do not spend inverse solves
+    # on its samples. This preserves the exact existing acceptance gates.
+    rows = torch.where(valid)[0]
+    if not inverse_probe:
+        if len(rows):
+            reachable, _ = validate_pose_path(
+                p[rows], q[rows], (steps[rows]+1).clamp_max(max_samples),
+                state['root_states'][rows], state['arm_joint_positions'][rows], limits,
+                start_residual_fade_m=original_start[rows].to(p.dtype)*.05,
+                deduplicate_requests=True)
+            valid[rows] &= reachable
+        return valid
+
+    reference_ok = (torch.isfinite(p).all(-1) & torch.isfinite(q).all(-1)
+                    & ((q.norm(dim=-1)-1).abs() <= 1e-4))
+    valid &= (~active | reference_ok).all(-1)
+    checked = torch.zeros_like(active)
+    if known_endpoints is not None:
+        if known_endpoints.shape != (len(p),2) or known_endpoints.dtype != torch.bool:
+            raise ValueError('Known endpoint flags must be a boolean [edges,2] mask')
+        end_index = steps.clamp_max(max_samples-1)
+        edge_index = torch.arange(len(p),device=p.device)
+        def normalized(value):
+            return value/torch.linalg.vector_norm(value,dim=-1,keepdim=True).clamp_min(1e-12)
+        same_start = (p[:,0] == p0).all(-1) & (normalized(q[:,0]) == normalized(q0)).all(-1)
+        same_end = ((p[edge_index,end_index] == p1).all(-1)
+                    & (normalized(q[edge_index,end_index]) == normalized(q1)).all(-1))
+        checked[:,0] = known_endpoints[:,0] & same_start
+        checked[edge_index,end_index] = known_endpoints[:,1] & same_end
+
+    def check_queries(candidate_rows, query):
+        # Two inheritance classes are batched independently; no environment loop.
+        for inherits in (False,True):
+            local_rows = candidate_rows[(original_start[candidate_rows] == inherits)
+                                        & query[candidate_rows].any(-1)]
+            if not len(local_rows):
+                continue
+            mask = query[local_rows].clone()
+            if inherits:
+                mask[:,0] = True
+            reachable, _ = validate_pose_path(
+                p[local_rows], q[local_rows], steps[local_rows]+1,
+                state['root_states'][local_rows],state['arm_joint_positions'][local_rows],limits,
+                start_residual_fade_m=.05 if inherits else None,
+                checked_mask=mask,deduplicate_requests=True)
+            valid[local_rows] &= reachable
+
+    rows = torch.where(valid)[0]
+    if len(rows):
+        # Reject unstable endpoint neighborhoods before solving interior probes.
+        # These are original reference samples; remaining samples are still checked.
+        inward = torch.stack((torch.ones_like(steps), (steps-1).clamp_min(0)), -1)
+        inward = inward.clamp_max(max_samples-1)
+        boundary_mask = torch.zeros_like(active)
+        boundary_mask.scatter_(1, inward, True)
+        check_queries(rows, boundary_mask & active & ~checked)
+        checked |= boundary_mask & active
+    rows = torch.where(valid)[0]
+    if len(rows):
+        golden = ((torch.arange(1,4,device=p.device,dtype=p.dtype)*(5**.5-1)/2)%1)
+        fraction = torch.cat((p.new_tensor([0.,.5,1.]),golden))
+        probes = (steps[:,None]*fraction).long()
+        probes = torch.cat((probes,(steps-1).clamp_min(0)[:,None]),1).clamp_max(max_samples-1)
+        probe_mask = torch.zeros_like(active)
+        probe_mask.scatter_(1,probes,True)
+        check_queries(rows,probe_mask & active & ~checked)
+        checked |= probe_mask & active
+    rows = torch.where(valid)[0]
+    if len(rows):
+        check_queries(rows,active & ~checked)
+    return valid
+
+
+@planning_precision
+def plan_ee_path(
+    state, end, end_q, limits, collision, geometry, *, clearance_m=0.006, node_sampler=sample_pose_nodes, node_refiner=refine_pose_nodes
+):
+    """Try direct motion, then connect a bounded deterministic pose roadmap.
+
+    An optional refiner replaces intermediate proposals and their inverse records;
+    it must preserve the fixed first and last poses.
+    """
+    start, start_q = state["ee_pos"], state["ee_orn"]
+    count = len(start)
+    # At most sixteen accepted connections; unused output slots repeat the goal.
+    nodes = 17
+    positions = end[:, None].expand(-1, nodes, -1).clone()
+    orientations = end_q[:, None].expand(-1, nodes, -1).clone()
+    positions[:, 0], orientations[:, 0] = start, start_q
+    edge_options = dict(translation_step_m=.002, rotation_step_rad=.025,
+                        normalized_linear=True, max_samples=513, inverse_probe=True)
+    direct = check_edges(
+        state,
+        start,
+        start_q,
+        end,
+        end_q,
+        limits,
+        collision,
+        geometry,
+        clearance_m=clearance_m, **edge_options,
+    )
+    lengths = torch.full((count,), 2, dtype=torch.long, device=end.device)
+    connected = direct.clone()
+    return _lazy_pose_roadmap(state,end,end_q,limits,collision,geometry,node_sampler,
+                              positions,orientations,lengths,connected,clearance_m,
+                              node_refiner=node_refiner)
+
+def _lazy_pose_roadmap(state, end, end_q, limits, collision, geometry, node_sampler,
+                       positions, orientations, lengths, connected, clearance_m, *, node_refiner=None):
+    """Use 128 intermediates, 1024 geometry screens and 256 full edge checks."""
+    rows = torch.where(~connected)[0]
+    if not len(rows):
+        return positions, orientations, lengths, connected
+    local = {key: value[rows] for key, value in state.items()}
+    scene = select_geometry(geometry, rows)
+    pp, qq = node_sampler(local, end[rows], end_q[rows], limits)
+    if pp.shape[1] > 128 or qq.shape[1] != pp.shape[1]:
+        raise ValueError("EE node samplers must preserve the 128-intermediate-node budget")
+    p = torch.cat((local['ee_pos'][:, None], pp, end[rows, None]), 1)
+    q = torch.cat((local['ee_orn'][:, None], qq, end_q[rows, None]), 1)
+    count, nodes = p.shape[:2]
+    from gr00t.rl.robot_control.pose_planning import solve_pose_grid, PLANNING_POSITION_TOLERANCE_M
+    inverse = solve_pose_grid(p, q, local['root_states'],
+                             local['arm_joint_positions'], limits,deduplicate_requests=True)
+    if node_refiner is not None:
+        p, q, inverse = node_refiner(local, p, q, inverse, limits)
+    margin = torch.minimum(inverse.arm_joint_positions-limits[:, 0],
+                           limits[:, 1]-inverse.arm_joint_positions).amin(-1)
+    valid = ((inverse.position_error.norm(dim=-1) <= PLANNING_POSITION_TOLERANCE_M)
+             & (inverse.orientation_error.norm(dim=-1) <= 1e-4) & (margin >= 0))
+    verified_vertices = valid.clone()
+    inherited = ((p-local['ee_pos'][:, None]).norm(dim=-1) < 1e-6) & (
+        (q*local['ee_orn'][:, None]).sum(-1).abs() > 1-1e-6)
+    valid |= inherited
+    options = {'query_mask': valid} if getattr(scene, 'supports_query_mask', False) else {}
+    gap = collision.gripper_clearance(scene, p, q, maximum_distance_m=clearance_m+.0001, **options)
+    valid &= (gap >= clearance_m) | inherited
+    metric = torch.cdist(p, p) + .15*2*torch.einsum('bni,bmi->bnm',q,q).abs().clamp_max(1).acos()
+    eye = torch.eye(nodes, device=p.device, dtype=torch.bool)[None]
+    candidate = metric.masked_fill(~valid[:, None] | eye, torch.inf).topk(8, largest=False).indices
+    allowed = torch.zeros_like(metric, dtype=torch.bool)
+    allowed.scatter_(2, candidate, True)
+    allowed[:, :, 0] = True
+    allowed[:, :, -1] = True
+    allowed |= allowed.transpose(1, 2).clone()
+    allowed &= valid[:, :, None] & valid[:, None, :] & ~eye
+    allowed[:, 0, -1] = False
+    allowed[:, -1, 0] = False
+    adjacency = metric.clamp_min(1e-5).masked_fill(~allowed, torch.inf)
+    checked = torch.zeros_like(allowed)
+    screened_cache = torch.zeros_like(allowed)
+    used = torch.zeros(count, device=p.device, dtype=torch.long)
+    solved = torch.zeros(count, device=p.device, dtype=torch.bool)
+    bridge_mode = torch.zeros_like(solved)
+    batch = torch.arange(count, device=p.device)
+    # Sixteen connections bound route complexity; only requested edges are solved.
+    for _ in range(32):
+        costs = p.new_full((count, nodes), torch.inf); costs[:, 0] = 0
+        parent = torch.zeros(count, nodes, device=p.device, dtype=torch.long)
+        # Known reachability excludes redundant directed connections.
+        reachable = (checked & torch.isfinite(adjacency)) | eye
+        for _ in range((nodes-1).bit_length()):
+            links = reachable.to(torch.float32)
+            reachable = torch.bmm(links, links) > 0
+        bridge_mode |= ~solved & (used >= 192)
+        bridge_phase = ~solved & bridge_mode
+        frontier = reachable[:,0,:,None] & reachable[:,:,-1][:,None,:] & ~checked & ~reachable
+        frontier[:,0,-1] = False
+        frontier &= valid[:,:,None] & valid[:,None,:]
+        priority = bridge_phase[:,None,None] & frontier
+        adjacency = torch.where(priority, metric.clamp_min(1e-5), adjacency)
+        search_cost = adjacency * torch.where(checked, 1., 2.)
+        linked = reachable[:, 0, -1]
+        search_cost = search_cost.masked_fill(linked[:, None, None] & ~checked, torch.inf)
+        for _ in range(16):
+            proposed, previous = (costs[:, :, None]+search_cost).min(1)
+            parent = torch.where(proposed < costs, previous, parent)
+            costs = torch.minimum(costs, proposed)
+        found = torch.isfinite(costs[:, -1]) & ~solved
+        current = torch.full((count,),nodes-1,device=p.device,dtype=torch.long)
+        reverse = torch.zeros(count,17,device=p.device,dtype=torch.long)
+        route_length = torch.ones_like(current)
+        for step in range(17):
+            reverse[:, step] = current
+            route_length += (current != 0).long()
+            current = parent[batch,current]
+        found &= route_length <= 17
+        index = (route_length[:,None]-1-torch.arange(17,device=p.device)).clamp(0,16)
+        order = reverse.gather(1,index)
+        edge = torch.arange(16,device=p.device)[None] < route_length[:,None]-1
+        source, target = order[:,:-1], order[:,1:]
+        goal_cost = p.new_full((count,nodes),torch.inf);goal_cost[:,-1]=0
+        for _ in range(16):
+            proposed = (search_cost+goal_cost[:,None,:]).min(-1).values
+            goal_cost = torch.minimum(goal_cost,proposed)
+        bridge_score = costs[:,:,None]+search_cost+goal_cost[:,None,:]
+        eligible = ~eye&~checked&~reachable&found[:,None,None]&torch.isfinite(adjacency)
+        eligible[:,:,0] = False
+        eligible[:,-1,:] = False
+        # Join the two verified frontiers before exploring more speculative branches.
+        joining = priority.flatten(1).any(-1)
+        eligible = torch.where(joining[:,None,None], priority, eligible)
+        bridge_score = torch.where(joining[:,None,None], metric, bridge_score)
+        bridge_score.masked_fill_(~eligible,torch.inf)
+        scores,pairs = bridge_score.flatten(1).topk(32,largest=False)
+        keep = torch.isfinite(scores)&(torch.arange(32,device=p.device)[None] < 256-used[:,None])
+        owner,slot = torch.where(keep)
+        a,b = pairs[owner,slot]//nodes,pairs[owner,slot]%nodes
+        if len(owner):
+            screened = screened_cache[owner,a,b].clone()
+            need = torch.where(~screened)[0]
+            if len(need):
+                no,na,nb = owner[need],a[need],b[need]
+                screened[need] = check_edges({key:value[no] for key,value in local.items()},
+                    p[no,na],q[no,na],p[no,nb],q[no,nb],limits,collision,select_geometry(scene,no),
+                    clearance_m=clearance_m,translation_step_m=.002,rotation_step_rad=.025,
+                    normalized_linear=True,max_samples=513,screen_only=True)
+                screened_cache[no,na,nb] = screened[need]
+            rejected=~screened
+            checked[owner[rejected],a[rejected],b[rejected]]=True
+            adjacency[owner[rejected],a[rejected],b[rejected]]=torch.inf
+            survivors=torch.zeros_like(keep);survivors[owner,slot]=screened
+            take=(survivors.cumsum(-1)[owner,slot] <= 8) & screened
+            owner,a,b=owner[take],a[take],b[take]
+        if len(owner):
+            for begin in range(0,len(owner),128):
+                sl=slice(begin,begin+128);oo,aa,bb=owner[sl],a[sl],b[sl]
+                clear=check_edges({key:value[oo] for key,value in local.items()},
+                    p[oo,aa],q[oo,aa],p[oo,bb],q[oo,bb],limits,collision,select_geometry(scene,oo),
+                    clearance_m=clearance_m, translation_step_m=.002,rotation_step_rad=.025,
+                    normalized_linear=True,max_samples=513,inverse_probe=True,
+                    known_endpoints=torch.stack((verified_vertices[oo,aa],verified_vertices[oo,bb]),-1))
+                checked[oo,aa,bb]=True
+                bad=~clear
+                adjacency[oo[bad],aa[bad],bb[bad]]=torch.inf
+            used.scatter_add_(0,owner,torch.ones_like(owner))
+        complete = (~edge | (checked[batch[:,None],source,target]
+                    & torch.isfinite(adjacency[batch[:,None],source,target]))).all(-1) & found
+        accepted=torch.where(complete)[0]
+        if len(accepted):
+            output_width=positions.shape[1]
+            active=torch.arange(output_width,device=p.device)[None] < route_length[accepted,None]
+            route_order=torch.full((len(accepted),output_width),nodes-1,device=p.device,dtype=torch.long)
+            route_order[:,:17]=order[accepted]
+            route_order=torch.where(active,route_order,nodes-1)
+            positions[rows[accepted]]=p[accepted].gather(1,route_order[:,:,None].expand(-1,-1,3))
+            orientations[rows[accepted]]=q[accepted].gather(1,route_order[:,:,None].expand(-1,-1,4))
+            lengths[rows[accepted]]=route_length[accepted]
+            connected[rows[accepted]]=True
+            solved[accepted]=True
+        reopen = ~solved & ~found & ~bridge_mode & (used < 256)
+        bridge_mode |= reopen
+        if not ((~solved)&(found|reopen)&(used<256)).any():
+            break
+    return positions,orientations,lengths,connected

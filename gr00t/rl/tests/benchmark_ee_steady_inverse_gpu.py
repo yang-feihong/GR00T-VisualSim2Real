@@ -28,7 +28,7 @@ def recorded_inputs(dataset, seeds):
         stages = np.asarray(audit["autoopen_stage"])
         for stage in (
             "MOVE_TO_PREGRASP",
-            "INSERT_AROUND_HANDLE",
+            "GRASP_HANDLE",
             "PRESS_HANDLE",
             "OPEN_DOOR_WITH_HANDLE",
             "RESET_HANDLE",

@@ -21,7 +21,6 @@ def test_both_tasks_use_the_complete_current_stage_graph(basket):
         "AXIAL_INSERT",
         "GRASP_OBJECT",
         "LIFT_OBJECT",
-        "VERIFY_RETENTION",
         "RECOVER_DROPPED_OBJECT",
         "SUCCESS",
         "FAILURE",
@@ -37,13 +36,19 @@ def test_both_tasks_use_the_complete_current_stage_graph(basket):
     assert set(specs) == set(interfaces) == set(stage)
     assert specs[stage.MOVE_TO_GRASP].successors[0] == stage.AXIAL_INSERT
     assert specs[stage.AXIAL_INSERT].successors == (stage.GRASP_OBJECT,)
-    assert specs[stage.LIFT_OBJECT].successors[0] == stage.VERIFY_RETENTION
-    restart = stage.MOVE_TO_GRASP if basket else stage.APPROACH_OBJECT
-    assert specs[stage.RECOVER_DROPPED_OBJECT].successors == (restart,)
+    assert specs[stage.LIFT_OBJECT].successors[0] == stage.SUCCESS
+    restart = ((stage.MOVE_TO_GRASP,) if basket else (stage.APPROACH_OBJECT, stage.MOVE_TO_GRASP))
+    assert specs[stage.RECOVER_DROPPED_OBJECT].successors == restart
 
 
 def test_every_pick_module_is_reachable_from_the_shared_entry_or_supported_tools():
     modules = {p.stem: ast.parse(p.read_text()) for p in ROOT.glob("*.py")}
+    # The wiring check treats each top-level package as one module node.
+    for package in ROOT.iterdir():
+        if package.is_dir() and (package / '__init__.py').is_file():
+            body = [node for source in package.rglob('*.py')
+                    for node in ast.parse(source.read_text()).body]
+            modules[package.name] = ast.Module(body=body, type_ignores=[])
     edges = {}
     for name, tree in modules.items():
         deps = set()

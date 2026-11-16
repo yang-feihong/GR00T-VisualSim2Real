@@ -296,7 +296,7 @@ def acquire(entry, root=ASSET_ROOT):
     if (directory / "asset.json").exists():
         path = directory / "asset.json"
         asset = json.loads(path.read_text())
-        # Correct category annotations without changing existing geometry or old episodes.
+        # Override category metadata while preserving asset geometry.
         for key in (
             "category",
             "family",

@@ -5,6 +5,8 @@ import math
 import torch
 import warp as wp
 
+from gr00t.rl.robot_control.precision import planning_tensor
+
 from gr00t.rl.pick import batched_geometry as native
 from gr00t.rl.pick.packet_geometry import packet_distance, packet_ray, packet_signed_distance
 
@@ -227,14 +229,14 @@ class BatchedPacketGeometry(native.BatchedSceneGeometry):
         if len(self.scene_indices) != len(origins):
             raise ValueError("Every environment requires exactly one scene BVH")
         self.mesh_ids = self.scene_indices
-        self.origins = origins.float().contiguous()
+        self.origins = planning_tensor(origins).contiguous()
         if orientations is None:
             self.orientations = self.origins.new_zeros(len(origins), 4)
             self.orientations[:, 0] = 1
         else:
             if orientations.shape != (len(origins), 4):
                 raise ValueError("Rigid scene frames require one wxyz quaternion per environment")
-            self.orientations = native.fixed_normalize(orientations, eps=1e-8).float().contiguous()
+            self.orientations = native.fixed_normalize(planning_tensor(orientations), eps=1e-8).contiguous()
         self.label_offsets = torch.zeros(len(origins), device=self.device, dtype=torch.long)
         self.face_labels = torch.zeros(1, device=self.device, dtype=torch.int32)
         self.support_offsets = self.label_offsets
@@ -283,6 +285,7 @@ class BatchedPacketGeometry(native.BatchedSceneGeometry):
         selected = object.__new__(type(self))
         selected.__dict__.update(self.__dict__)
         selected.__dict__.pop("_support_surface_batch", None)
+        selected.__dict__.pop("_local_backend_frames", None)
         selected.scene_indices = self.scene_indices[rows].contiguous()
         selected.mesh_ids = selected.scene_indices
         selected.origins = self.origins[rows].contiguous()
@@ -294,11 +297,12 @@ class BatchedPacketGeometry(native.BatchedSceneGeometry):
     def _inputs(self, shape):
         if not shape or shape[0] != len(self.mesh_ids) or not len(self.mesh_ids):
             raise ValueError("Scene queries require a leading environment dimension")
+        origin, orientation = self._backend_frames()
         return [
             wp.from_torch(self.scene_indices),
             self.descriptors,
-            wp.from_torch(self.origins, dtype=wp.vec3),
-            wp.from_torch(self.orientations, dtype=wp.vec4),
+            wp.from_torch(origin, dtype=wp.vec3),
+            wp.from_torch(orientation, dtype=wp.vec4),
             math.prod(shape[1:]),
         ]
 

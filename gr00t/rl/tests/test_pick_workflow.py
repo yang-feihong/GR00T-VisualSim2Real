@@ -406,8 +406,6 @@ def fake_controller(monkeypatch, **options):
         "station_yaw": 0,
         "asset": {"size_m": [0.06] * 3},
     }
-    options.pop("defer_initial_station", None)
-    options.pop("defer_approach_gaze", None)
     return PickController(env, episode, None, **options), state
 
 
@@ -452,20 +450,20 @@ def test_retention_requires_both_object_world_height_and_net_lift(
     monkeypatch, initial_height, final_height, lift_pass, height_pass
 ):
     task, state = fake_controller(monkeypatch)
-    task.current_stage = PickStage.VERIFY_RETENTION
-    task.stage.fill_(int(PickStage.VERIFY_RETENTION))
+    task.current_stage = PickStage.LIFT_OBJECT
+    task.stage.fill_(int(PickStage.LIFT_OBJECT))
     task.initial_object_z.fill_(initial_height)
     state["object_state"][:, 2] = final_height
     task.grasp_object_relative = state["object_state"][:, :3] - state["ee_pos"]
     task = tensor_task(task, state)
     task.advance(state)
     assert (
-        bool(task._acceptance[(int(PickStage.VERIFY_RETENTION), "object_lift_m")]["current"])
+        bool(task._acceptance[(int(PickStage.LIFT_OBJECT), "object_lift_m")]["current"])
         == lift_pass
     )
     assert (
         bool(
-            task._acceptance[(int(PickStage.VERIFY_RETENTION), "object_height_above_ground_m")][
+            task._acceptance[(int(PickStage.LIFT_OBJECT), "object_height_above_ground_m")][
                 "current"
             ]
         )
@@ -497,7 +495,8 @@ def test_grasp_acceptance_allows_crouched_base_and_publishes_original_low_target
     torch.testing.assert_close(buffers.ee_cart + torch.tensor([[0.22, 0, 0.7]]), low[:, 0])
     task.advance(state)
     assert int(task.stage[0]) != int(PickStage.FAILURE)
-    assert task._acceptance[(int(PickStage.MOVE_TO_GRASP), "start_reached_or_persistent_no_motion")]["current"].all()
+    for check in ("path_complete", "ee_position_error_m", "ee_orientation_error_rad"):
+        assert task._acceptance[(int(PickStage.MOVE_TO_GRASP), check)]["current"].all()
 
 
 def test_contact_recency_tolerates_solver_zero_but_expires_real_contact_loss():

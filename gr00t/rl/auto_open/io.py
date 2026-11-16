@@ -13,7 +13,7 @@ from gr00t.rl.simulator.isaacsim.asset_provenance import (
     usd_json_value as usd_json_value,
 )
 
-# Historical door provenance API; the implementation is task-independent.
+# Door-specific alias for the shared asset provenance snapshot function.
 door_asset_stage_snapshot = asset_stage_snapshot
 
 SCRIPT_ROOT = Path(__file__).resolve().parents[1]

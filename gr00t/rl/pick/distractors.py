@@ -46,7 +46,8 @@ def sample_nearby_objects(
 
 
 def sample_nearby_objects_batch(
-    episodes, asset_rows, geometry, *, counts=None, proposals=512, fixed_sequence=False
+    episodes, asset_rows, geometry, *, counts=None, proposals=512, fixed_sequence=False,
+    spawn_collision=None,
 ):
     """Query all scene-local environments together; only dependent object slots iterate."""
     from gr00t.rl.robot_control.tensor_metadata import to_host
@@ -177,6 +178,10 @@ def sample_nearby_objects_batch(
         ]
     )
     valid &= pair_ids != target_pair[:, None]
+    if spawn_collision is not None:
+        valid = spawn_collision.filter_distractors(
+            episodes, effective_assets, asset_ids, positions, random[..., 2] * (2 * math.pi), valid
+        )
     alive = torch.ones(batch, device=device, dtype=torch.bool)
     selected, active_slots = [], []
     owner = torch.arange(batch, device=device)

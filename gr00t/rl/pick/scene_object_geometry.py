@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from gr00t.rl.robot_control.precision import planning_tensor
 
 from gr00t.rl.pick.batched_geometry import BatchedCompositeGeometry, BatchedSceneGeometry
 from gr00t.rl.pick.scene_geometry import SceneGeometry
@@ -20,8 +21,8 @@ def load_collider_mesh(path, device):
 
 
 def bind_rigid_frames(view, positions, orientations):
-    view.origins = positions.float().clone().contiguous()
-    view.orientations = fixed_normalize(orientations, eps=1e-8).float().contiguous()
+    view.origins = planning_tensor(positions).clone().contiguous()
+    view.orientations = fixed_normalize(planning_tensor(orientations), eps=1e-8).contiguous()
 
 
 class SceneObjectGeometryBatch:

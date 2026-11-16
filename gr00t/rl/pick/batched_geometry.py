@@ -5,6 +5,10 @@ import math
 import torch
 import warp as wp
 
+from gr00t.rl.robot_control.precision import planning_tensor, collision_tensor
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.motion_math import _quat_multiply
+
 from gr00t.rl.third_party.visual_wholebody_lowlevel.legged_gym.utils.batch_invariant_math import (
     fixed_normalize,
 )
@@ -229,14 +233,14 @@ class BatchedSceneGeometry:
             support_offsets.append(unique_support[identity])
         self.face_support_ids = torch.cat(support_parts)
         self.support_offsets = torch.tensor(support_offsets, device=self.device, dtype=torch.long)[scene_indices.long()].contiguous()
-        self.origins = origins.float().contiguous()
+        self.origins = planning_tensor(origins).contiguous()
         if orientations is None:
             self.orientations = self.origins.new_zeros(len(origins), 4)
             self.orientations[:, 0] = 1
         else:
             if orientations.shape != (len(origins), 4):
                 raise ValueError("Rigid scene frames require one wxyz quaternion per environment")
-            self.orientations = fixed_normalize(orientations, eps=1e-8).float().contiguous()
+            self.orientations = fixed_normalize(planning_tensor(orientations), eps=1e-8).contiguous()
         if len(self.mesh_ids) != len(origins):
             raise ValueError("Every environment requires exactly one scene BVH")
 
@@ -256,12 +260,44 @@ class BatchedSceneGeometry:
     def _inputs(self, shape):
         if not shape or shape[0] != len(self.mesh_ids):
             raise ValueError("Scene queries require a leading environment dimension")
+        origin, orientation = self._backend_frames()
         return [
             wp.from_torch(self.mesh_ids, dtype=wp.uint64),
-            wp.from_torch(self.origins, dtype=wp.vec3),
-            wp.from_torch(self.orientations, dtype=wp.vec4),
+            wp.from_torch(origin, dtype=wp.vec3),
+            wp.from_torch(orientation, dtype=wp.vec4),
             math.prod(shape[1:]),
         ]
+
+    def _backend_frames(self):
+        # Queries have already been transformed in float64. Giving the backend
+        # identity frames avoids subtracting large world coordinates in float32.
+        if not hasattr(self, '_local_backend_frames'):
+            origins = collision_tensor(self.origins.new_zeros(len(self.origins), 3))
+            rotations = origins.new_zeros(len(origins), 4)
+            rotations[:, 0] = 1
+            self._local_backend_frames = origins, rotations
+        return self._local_backend_frames
+
+    def _mesh_local(self, positions, orientations=None):
+        shape = positions.shape[:-1]
+        if not shape or shape[0] != len(self.mesh_ids):
+            raise ValueError('Scene queries require a leading environment dimension')
+        expand = (len(self.origins),) + (1,) * (positions.ndim - 2)
+        inverse = self.orientations.reshape(*expand, 4).clone()
+        inverse[..., 1:] *= -1
+        local = _quat_rotate(inverse, planning_tensor(positions)
+                             - self.origins.reshape(*expand, 3))
+        packed = collision_tensor(local.reshape(-1, 3))
+        if orientations is None:
+            return packed
+        rotation = _quat_multiply(inverse, planning_tensor(orientations))
+        return packed, collision_tensor(rotation.reshape(-1, 4))
+
+    def _world_vectors(self, vectors, shape, *, position=False):
+        expand = (len(self.origins),) + (1,) * (len(shape) - 1)
+        value = _quat_rotate(self.orientations.reshape(*expand, 4),
+                             planning_tensor(vectors.reshape(*shape, 3)))
+        return value + self.origins.reshape(*expand, 3) if position else value
 
     def _launch(self, kernel, dim, inputs):
         wp.launch(
@@ -292,8 +328,9 @@ class BatchedSceneGeometry:
         if origins.shape != targets.shape:
             raise ValueError("Ray origins and targets must have matching shapes")
         shape = origins.shape[:-1]
-        points = origins.reshape(-1, 3).float().contiguous()
-        targets = targets.reshape(-1, 3).float().contiguous()
+        dtype = origins.dtype
+        points = self._mesh_local(origins)
+        targets = self._mesh_local(targets)
         hits, normals = torch.empty_like(points), torch.empty_like(points)
         distances = torch.empty(len(points), device=self.device)
         hit_types = torch.empty(len(points), device=self.device, dtype=torch.long)
@@ -302,7 +339,7 @@ class BatchedSceneGeometry:
         if not len(points):
             self.last_hit_types = hit_types.reshape(shape)
             self.last_hit_support_ids = hit_support_ids.reshape(shape)
-            return hits.reshape(*shape, 3), normals.reshape(*shape, 3), distances.reshape(shape)
+            return hits.reshape(*shape, 3).to(dtype), normals.reshape(*shape, 3).to(dtype), distances.reshape(shape).to(dtype)
         self._launch(
             _batched_ray,
             len(points),
@@ -323,18 +360,20 @@ class BatchedSceneGeometry:
         )
         self.last_hit_types = hit_types.reshape(shape)
         self.last_hit_support_ids = hit_support_ids.reshape(shape)
-        return hits.reshape(*shape, 3), normals.reshape(*shape, 3), distances.reshape(shape)
+        return (self._world_vectors(hits, shape, position=True).to(dtype),
+                self._world_vectors(normals, shape).to(dtype), distances.reshape(shape).to(dtype))
 
     def visible(self, origins, targets, tolerance_m=0.01):
         return self.rays(origins, targets)[2] >= (targets - origins).norm(dim=-1) - tolerance_m
 
     def distances(self, points):
         shape = points.shape[:-1]
-        packed = points.reshape(-1, 3).float().contiguous()
+        dtype = points.dtype
+        packed = self._mesh_local(points)
         output = torch.empty(len(packed), device=self.device)
         inputs = self._inputs(shape)
         if not len(packed):
-            return output.reshape(shape)
+            return output.reshape(shape).to(dtype)
         self._launch(
             _batched_distance,
             len(packed),
@@ -344,7 +383,7 @@ class BatchedSceneGeometry:
                 wp.from_torch(output),
             ],
         )
-        return output.reshape(shape)
+        return output.reshape(shape).to(dtype)
 
     def rigid_surface_clearance(
         self,
@@ -360,8 +399,8 @@ class BatchedSceneGeometry:
         local_point_mask=None,
     ):
         shape = positions.shape[:-1]
-        packed = positions.reshape(-1, 3).float().contiguous()
-        rotations = orientations.reshape(-1, 4).float().contiguous()
+        dtype = positions.dtype
+        packed, rotations = self._mesh_local(positions, orientations)
         if local_points.ndim not in (2, 3) or local_points.shape[-1] != 3:
             raise ValueError(
                 "Local surface points require (points, 3) or (environments, points, 3)"
@@ -372,7 +411,7 @@ class BatchedSceneGeometry:
             raise ValueError("Local surface point mask must match the point cloud")
         local_stride = 0 if local_points.ndim == 2 else local_points.shape[1]
         samples = local_points.shape[-2]
-        local = local_points.reshape(-1, 3).float().contiguous()
+        local = collision_tensor(local_points.reshape(-1, 3))
         point_active = (
             torch.ones(len(local), device=self.device, dtype=torch.int32)
             if local_point_mask is None
@@ -388,13 +427,12 @@ class BatchedSceneGeometry:
         output = torch.full((len(packed),), maximum_distance_m, device=self.device)
         inputs = self._inputs(shape)
         if not len(packed) or not samples:
-            return output.reshape(shape)
+            return output.reshape(shape).to(dtype)
         from gr00t.rl.pick.surface_worklist import SURFACE_BLOCK_SIZE, surface_worklist
 
         pairs, blocks = surface_worklist(
             self.mesh_ids,
-            self.origins,
-            self.orientations,
+            *self._backend_frames(),
             math.prod(shape[1:]),
             packed,
             rotations,
@@ -407,7 +445,7 @@ class BatchedSceneGeometry:
             point_mask=local_point_mask,
         )
         if not len(pairs):
-            return output.reshape(shape)
+            return output.reshape(shape).to(dtype)
         self._launch(
             _batched_surface,
             (len(pairs), SURFACE_BLOCK_SIZE),
@@ -430,7 +468,7 @@ class BatchedSceneGeometry:
                 wp.from_torch(output),
             ],
         )
-        return output.reshape(shape)
+        return output.reshape(shape).to(dtype)
 
 
 class BatchedCompositeGeometry:

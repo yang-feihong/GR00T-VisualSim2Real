@@ -34,13 +34,8 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
     self.base_arrival_settle_steps = 0
     self.base_arrival_confirmed = False
     self.pregrasp_settle_steps = 0
-    self.handle_align_settle_steps = 0
     self.grasp_settle_steps = 0
-    self.handle_contact_last_seen[:] = -1000
-    self.handle_contact_last_points[:] = np.nan
     self.grasp_bilateral_contact_seen = False
-    self.grasp_waypoint_world = None
-    self.center_insert_waypoint_world = None
     self.arm_retract_entry_count = 0
     self.arm_retract_randomization_records = []
     self.active_arm_retract_pose_local = self.arm_retract_pose_local.copy()
@@ -76,14 +71,7 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
     self.stage_exit_diagnostics = {}
     self.gripper_open_settle = 0
     self.pregrasp_pitch_deg = 0.0
-    self.arm_forward_desired_target_world = None
     self.arm_align_desired_target_world = None
-    self.arm_forward_command_world = None
-    self.arm_forward_command_quat = None
-    self.grasp_latched = False
-    self.grasp_vertical_lift = 0.0
-    self.grasp_vertical_lift_target = 0.0
-    self.grasp_vertical_balance_started = False
     if state is None:
         state = self.runner.get_control_state()
     door_root = _as_np(state["door_root_pose_w"])[0]
@@ -254,15 +242,13 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
         pocket_capture_center += (
             pocket_depth - float(np.dot(pocket_capture_center, depth_local))
         ) * depth_local
-        # This point is the handle-center target carried by the TCP.  The
-        # grasp frame maps local +X to the door-facing shaft direction,
-        # so include the former 10 mm INSERT_AROUND_HANDLE insertion in the
-        # local geometry instead of adding a separate world-frame offset.
+        # Apply a -10 mm local-X offset to the handle-center reference
+        # used to solve the TCP pose. Local +X follows the gripper shaft.
         pocket_capture_center[0] -= 0.010
         pocket_depth = float(np.dot(pocket_capture_center, depth_local))
         # A grasp may slide along the lever without becoming invalid.
         # Record the axial band covered by both inner jaw surfaces; the
-        # INSERT_AROUND_HANDLE gate later checks its physical overlap with the
+        # pregrasp qualification checks its physical overlap with the
         # finite handle segment instead of forcing both centers to match.
         joint_axis_local = np.array([0.0, 1.0, 0.0], dtype=np.float32)
         fixed_axial = (fixed_local[fixed_inner_indices] - pocket_capture_center) @ joint_axis_local
@@ -295,13 +281,8 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
             float(np.dot(panel_surface, self.door_normal)),
             float(np.dot(self.grasp_center_pos, self.door_normal)) + handle_radius,
         )
-        # Keep the aligned arm waypoint far enough from the handle and
-        # panel for the complete move from the reset pose to be safe.
-        # The refined mount-90 gripper reaches this all-orientations-safe
-        # waypoint with a 0.13 m obstacle margin.  The old 0.18 m margin
-        # put branch 1 beyond the bounded IK workspace (joint5 saturated),
-        # while the full measured rotation_sweep_radius still remains
-        # outside the panel and handle envelope.
+        # Place the alignment waypoint beyond the panel/handle front by
+        # the gripper's full rotation-sweep radius plus a 0.13 m margin.
         safe_ee_projection = obstacle_front + rotation_sweep_radius + 0.13
         self.orientation_standoff_ee_world = ee_pos.copy()
         self.orientation_standoff_ee_world += (
@@ -346,6 +327,13 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
             np.dot(handle_axis_world, desired_axis_world)
         )
         handle_axis_world /= max(float(np.linalg.norm(handle_axis_world)), 1.0e-8)
+        # Canonicalize the unoriented lever axis to door-local -Y for wrist
+        # orientation only, independently of the asset's axis convention.
+        reference_axis_world = _quat_rotate_np(
+            door_root[3:7], np.array([0.0, -1.0, 0.0], dtype=np.float32)
+        )
+        if float(np.dot(handle_axis_world, reference_axis_world)) < 0.0:
+            handle_axis_world = -handle_axis_world
 
         def _grasp_candidate(joint_axis_world):
             joint_axis_world = np.asarray(joint_axis_world, dtype=np.float32)
@@ -419,8 +407,6 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
         )
         final_min_normal_offset = float((final_offsets_world @ self.door_normal).min())
         self.final_min_normal_offset = final_min_normal_offset
-        final_fixed_offsets_world = _quat_rotate_points_np(self.grasp_orientation_quat, fixed_local)
-        fixed_distal_normal_offset = float((final_fixed_offsets_world @ self.door_normal).min())
         fixed_inner_offset_world = _quat_rotate_np(self.grasp_orientation_quat, fixed_inner_center)
         fixed_is_upper = bool(fixed_inner_offset_world[2] > 0.0)
         fixed_surface_target_z = float(
@@ -429,15 +415,6 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
         self.fixed_inner_center_local = fixed_inner_center.copy()
         self.fixed_surface_target_z = fixed_surface_target_z
         fixed_anchored_ee_z = float(fixed_surface_target_z - fixed_inner_offset_world[2])
-        self.grasp_waypoint_world = _effective_grasp_target(
-            self, self.grasp_center_pos, self.grasp_orientation_quat
-        )
-        self.grasp_waypoint_world[2] = fixed_anchored_ee_z
-        # Both wrist-roll branches use the same collider-derived target.
-        # Runtime geometry feedback below compensates IK/load residuals;
-        # branch-specific Cartesian constants do not generalize across
-        # randomized arm states or handle heights.
-        self.center_insert_waypoint_world = self.grasp_waypoint_world.copy()
         self.center_standoff_ee_world = _effective_grasp_target(
             self, self.target_tip_mid_world, self.grasp_orientation_quat
         )
@@ -448,8 +425,6 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
             - float(np.dot(self.center_standoff_ee_world, self.door_normal))
         ) * self.door_normal
         self.center_standoff_nominal_world = self.center_standoff_ee_world.copy()
-        self.center_insert_nominal_world = self.center_insert_waypoint_world.copy()
-        self.grasp_nominal_world = self.grasp_waypoint_world.copy()
         tip_separation_local = tip_sep_local
         insertion_local = depth_local
         self.grasp_ee_offset_world = _quat_rotate_np(
@@ -471,10 +446,7 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
             f"measured_sep_world={measured_sep_world.round(4).tolist()} "
             f"direct_sep_world={direct_sep_world.round(4).tolist()} "
             f"target_sep_world={target_sep_world.round(4).tolist()} "
-            f"target_depth_world={target_depth_world.round(4).tolist()} "
-            f"center_insert_waypoint={self.center_insert_waypoint_world.round(4).tolist()} "
-            f"grasp_waypoint={self.grasp_waypoint_world.round(4).tolist()} "
-            f"fixed_distal_normal_offset={fixed_distal_normal_offset:.4f}",
+            f"target_depth_world={target_depth_world.round(4).tolist()}",
             flush=True,
         )
 
@@ -578,7 +550,6 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
                 ).tolist(),
                 "pregrasp_target_ee_world": self.pregrasp_target_world.astype(float).tolist(),
                 "center_standoff_ee_world": self.center_standoff_ee_world.astype(float).tolist(),
-                "center_insert_ee_world": self.center_insert_waypoint_world.astype(float).tolist(),
             },
         }
         print(

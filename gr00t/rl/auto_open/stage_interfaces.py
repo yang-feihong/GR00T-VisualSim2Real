@@ -24,7 +24,7 @@ def stage_interfaces(stage_enum, *, pull):
     arm_paths = {
         "MOVE_TO_PREGRASP",
         "OPEN_GRIPPER",
-        "INSERT_AROUND_HANDLE",
+        "GRASP_HANDLE",
         "PRESS_HANDLE",
         "OPEN_DOOR_WITH_HANDLE",
         "RESET_HANDLE",
@@ -36,7 +36,6 @@ def stage_interfaces(stage_enum, *, pull):
         "PRY_DOOR_OPEN",
     }
     arm_targets = {
-        "GRASP_HANDLE",
         "MOVE_TO_PANEL_STANDOFF",
         "PUSH_PANEL_OPEN",
         "STOW_ARM_AFTER_PUSH",

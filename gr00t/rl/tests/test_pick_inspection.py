@@ -119,7 +119,7 @@ def test_stage_metrics_include_contact_gripper_pocket_and_tracking_for_each_stag
 
 def test_force_history_selects_actual_stage_labels_and_preserves_force_convention(tmp_path):
     record = dataset_record(4)
-    record["stages"] = ["GRASP_OBJECT", "LIFT_OBJECT", "LIFT_OBJECT", "VERIFY_RETENTION"]
+    record["stages"] = ["GRASP_OBJECT", "LIFT_OBJECT", "LIFT_OBJECT", "SUCCESS"]
     record["gripper_joint_id"] = 18
     record["post"]["object_finger_forces"][1, 0] = torch.tensor([1.0, 2.0, 3.0])
     record["post"]["object_finger_friction_forces"] = torch.zeros(4, 2, 3)

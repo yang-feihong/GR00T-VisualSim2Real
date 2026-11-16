@@ -1,6 +1,8 @@
 from types import SimpleNamespace as NS
 import pytest
 import torch
+
+from gr00t.rl.robot_control.precision import planning_tensor, command_tensor
 from gr00t.rl.pick import straight_insertion as line
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
@@ -40,14 +42,14 @@ def test_only_root_or_top_tip_plane_ends_one_fixed_line(monkeypatch,device,top):
     positions,orientations,lengths=path
     axis=s['insertion_axis_world'];delta=positions-s['ee_pos'][:,None]
     torch.testing.assert_close(delta-(delta*axis[:,None]).sum(-1,keepdim=True)*axis[:,None],torch.zeros_like(delta),atol=1e-6,rtol=0)
-    torch.testing.assert_close(orientations,s['ee_orn'][:,None].expand_as(orientations),atol=1e-6,rtol=0)
+    torch.testing.assert_close(orientations,planning_tensor(s['ee_orn'][:,None].expand_as(orientations)),atol=1e-6,rtol=0)
     assert d['depth_search_found'].all()
     if top:
         assert d['endpoint_at_support'].all()
-        torch.testing.assert_close(d['tip_support_distance_m'],p.new_full((32,),.006),atol=1e-6,rtol=0)
+        torch.testing.assert_close(d['tip_support_distance_m'],planning_tensor(p.new_full((32,),.006)),atol=1e-6,rtol=0)
     else:
         assert d['endpoint_at_root'].all()
-        torch.testing.assert_close(d['root_distance_m'],p.new_full((32,),.006),atol=3e-5,rtol=0)
+        torch.testing.assert_close(d['root_distance_m'],planning_tensor(p.new_full((32,),.006)),atol=3e-5,rtol=0)
 
 
 def test_gpu_batch_planning_does_not_read_rows_on_host(monkeypatch):
@@ -77,7 +79,7 @@ def test_wall_changes_start_only_and_accepts_intersecting_ideal_line(monkeypatch
         distances=start.new_full(start.shape[:-1],.25);distances[:,0]=gap+.02
         return start,normal,distances
     start,d=line.insertion_start(s,p,m,s['ee_orn'],.04,NS(),basket=NS(geometry=NS(rays=rays)))
-    torch.testing.assert_close(d['start_wall_adjustment_world_m'][0],p.new_tensor([expected_shift,0,0]),atol=1e-6,rtol=0)
+    torch.testing.assert_close(d['start_wall_adjustment_world_m'][0],planning_tensor(p.new_tensor([expected_shift,0,0])),atol=1e-6,rtol=0)
     assert torch.isfinite(start).all()
 
 

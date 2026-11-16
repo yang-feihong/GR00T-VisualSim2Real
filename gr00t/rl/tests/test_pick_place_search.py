@@ -86,7 +86,7 @@ def test_endpoints_are_pruned_before_bounded_routes(monkeypatch, path_free, clea
         qs = torch.stack((state["ee_orn"], q), 1)
         return p, qs, torch.full((len(end),), 2), torch.full((len(end),), path_free)
 
-    monkeypatch.setattr(search, "plan_pregrasp_path", route)
+    monkeypatch.setattr(search, "plan_ee_path", route)
     monkeypatch.setattr(
         search,
         "validate_pick_pose_path",
@@ -109,7 +109,7 @@ def test_endpoints_are_pruned_before_bounded_routes(monkeypatch, path_free, clea
     assert (report["release_endpoint_candidates"] <= 27).all()
     if clear and path_free:
         assert len(calls) == 1
-        torch.testing.assert_close(calls[0][:, 2], torch.full((n,), 0.4))
+        torch.testing.assert_close(calls[0][:, 2], torch.full((n,), 0.4, dtype=torch.float64))
         assert report["selected_release_candidate"].tolist() == [1, 1]
     if not clear:
         assert calls == []

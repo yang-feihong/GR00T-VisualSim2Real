@@ -5,7 +5,8 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from gr00t.rl.pick import pregrasp_path
+from gr00t.rl.robot_control import ee_planning
+from gr00t.rl.tests.test_auto_open_pregrasp_routes import _detour_nodes
 
 DEVICES = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
 
@@ -47,18 +48,18 @@ def test_generation_checks_reachable_detours(monkeypatch, device):
         lambda p, *a, **kw: (torch.ones(len(p), device=p.device, dtype=torch.bool), {}))
     scene = Scene(torch.tensor([True, False], device=device))
     collision = SimpleNamespace(gripper_clearance=clearance)
-    p, orn, lengths, found = pregrasp_path.plan_pregrasp_path(
-        state, end, q, start.new_tensor([[-3, 3]] * 6), collision, scene
+    p, orn, lengths, found = ee_planning.plan_ee_path(
+        state, end, q, start.new_tensor([[-3, 3]] * 6), collision, scene, node_sampler=_detour_nodes, node_refiner=None
     )
     assert found.all()
     assert inverse_requests
     assert lengths[0] > 2 and lengths[1] == 2
-    torch.testing.assert_close(p[:, 0], start)
-    torch.testing.assert_close(p[:, -1], end)
+    torch.testing.assert_close(p[:, 0], start.double())
+    torch.testing.assert_close(p[:, -1], end.double())
     for row in range(2):
         n = int(lengths[row])
         for edge in range(n - 1):
-            assert pregrasp_path.check_edges(
+            assert ee_planning.check_edges(
                 {k: v[row : row + 1] for k, v in state.items()},
                 p[row : row + 1, edge],
                 orn[row : row + 1, edge],

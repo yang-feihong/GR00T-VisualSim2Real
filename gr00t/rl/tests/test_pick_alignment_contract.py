@@ -62,7 +62,11 @@ def test_pose_bank_covers_heading_height_tilt_with_bounded_choices(monkeypatch):
  assert (axes[:,:,1].abs().amax(1)>.5).all()
  profile['direction_sensitive'][:]=True;profile['direction_sensitive_two_axis'][:]=False
  _,_,sensitive=search.pose_candidates(state,points,mask,root[:,2],nominal_q,profile,None,None,.08)
- assert sensitive[:,:45].sum(-1).tolist()==[10,10]
+ # Two allowed headings and four support-frame wrists occupy these slots.
+ assert sensitive[:,:10].all()
+ assert sensitive[:,10:30].all()
+ assert not sensitive[:,30:40].any()
+ assert sensitive[:,40:45].all()
 
 @pytest.mark.parametrize('reachable,route_valid',[(False,False),(True,False),(True,True)])
 def test_search_never_accepts_a_filtered_endpoint_without_a_valid_route(monkeypatch,reachable,route_valid):
@@ -82,7 +86,7 @@ def test_search_never_accepts_a_filtered_endpoint_without_a_valid_route(monkeypa
  scene=Scene();collision=SimpleNamespace(gripper_clearance=lambda g,p,q,**kw:torch.ones(p.shape[:2]))
  def route(local,end,end_q,*a,**kw):
   calls.append('route');return torch.stack((local['ee_pos'],end),1),torch.stack((local['ee_orn'],end_q),1),torch.full((len(end),),2),torch.ones(len(end),dtype=torch.bool)
- monkeypatch.setattr(search,'plan_pregrasp_path',route)
+ monkeypatch.setattr(search,'plan_ee_path',route)
  monkeypatch.setattr(search,'validate_pick_pose_path',lambda p,*a,**kw:(torch.full((len(p),),route_valid),{}))
  _,report=search.search_pregrasp(state,torch.zeros(1,8,3),torch.ones(1,8,dtype=torch.bool),torch.zeros(1),root[:,3:7],{},torch.tensor([[-3.,3.]]*6),collision,scene,.02,capacity=32)
  assert calls.count('inverse')==1

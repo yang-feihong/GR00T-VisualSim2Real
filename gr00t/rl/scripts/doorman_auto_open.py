@@ -48,7 +48,6 @@ class Stage(IntEnum):
     APPROACH_HANDLE = 1
     MOVE_TO_PREGRASP = 2
     OPEN_GRIPPER = 3
-    INSERT_AROUND_HANDLE = 4
     GRASP_HANDLE = 5
     PRESS_HANDLE = 6
     OPEN_DOOR_WITH_HANDLE = 7
@@ -84,25 +83,19 @@ STAGE_SPECS = {
         "hold the base station; follow the planned pregrasp EE path",
         "path complete and the measured EE/base pose is stable and contact-free",
         500,
-        (Stage.OPEN_GRIPPER,),
+        (Stage.OPEN_GRIPPER, Stage.SUCCESS),
     ),
     Stage.OPEN_GRIPPER: StageSpec(
         "hold the pregrasp EE pose and command the gripper open",
         "pregrasp remains valid and measured gripper opening is stable",
         100,
-        (Stage.INSERT_AROUND_HANDLE,),
-    ),
-    Stage.INSERT_AROUND_HANDLE: StageSpec(
-        "follow the planned insertion path with the gripper open",
-        "handle is centered in the capture pocket/channel and EE pose is stable",
-        800,
         (Stage.GRASP_HANDLE,),
     ),
     Stage.GRASP_HANDLE: StageSpec(
-        "hold EE pose and command gripper closure",
-        "stable force-qualified opposed contacts establish a grasp",
-        400,
-        (Stage.PRESS_HANDLE,),
+        "follow the jointly planned EE and aperture trajectory, with bounded force feedback",
+        "stable force-qualified opposed clamping contacts establish a grasp",
+        1200,
+        (Stage.PRESS_HANDLE, Stage.SUCCESS),
     ),
     Stage.PRESS_HANDLE: StageSpec(
         "rotate the grasped handle until the latch releases",
@@ -222,7 +215,6 @@ BASE_HOLD_STAGES = frozenset(
     {
         Stage.MOVE_TO_PREGRASP,
         Stage.OPEN_GRIPPER,
-        Stage.INSERT_AROUND_HANDLE,
         Stage.GRASP_HANDLE,
         Stage.PRESS_HANDLE,
         Stage.OPEN_DOOR_WITH_HANDLE,
@@ -250,7 +242,6 @@ class DoorController:
         self,
         runner: ManipLoco_Policy,
         robot_side: str = "positive_x",
-        position_only_center: bool = False,
         disable_push_base_assist: bool = False,
         env_id: int = 0,
         shared_arm_joint_limits=None,
@@ -265,7 +256,6 @@ class DoorController:
         self.runner = runner
         self.env = runner.env
         self.robot_side = robot_side
-        self.position_only_center = position_only_center
         self.disable_push_base_assist = disable_push_base_assist
         self.env_id = int(env_id)
         self.shared_robot_geometry = shared_robot_geometry
@@ -312,7 +302,6 @@ class DoorController:
         self.base_arrival_settle_steps = 0
         self.base_arrival_confirmed = False
         self.pregrasp_settle_steps = 0
-        self.handle_align_settle_steps = 0
         self.grasp_settle_steps = 0
         self.turn_release_max_hinge_speed = math.radians(2.0)
         self.turn_release_slow_duration = 2.0
@@ -323,11 +312,7 @@ class DoorController:
         # The inverse steady-state model removes the systematic load error,
         # but the measured PhysX equilibrium retains about 5.6 mm for B2Z1.
         self.pregrasp_position_tolerance = 0.010
-        self.handle_contact_last_seen = np.full(2, -1000, dtype=np.int32)
-        self.handle_contact_last_points = np.full((2, 3), np.nan, dtype=np.float32)
         self.grasp_bilateral_contact_seen = False
-        self.grasp_waypoint_world = None
-        self.center_insert_waypoint_world = None
         self.release_return_steps = 60
         self.panel_center_world = None
         self.panel_push_world = None
@@ -429,16 +414,10 @@ class DoorController:
         self.ee_orientation_command = None
         self.q_open = None
         self.q_closed = None
-        self.grasp_latched = False
-        self.grasp_vertical_lift = 0.0
-        self.grasp_vertical_lift_target = 0.0
-        self.grasp_vertical_balance_started = False
         self.gripper_open_settle = 0
         self.center_standoff_ee_world = None
         self.orientation_standoff_ee_world = None
         self.center_standoff_nominal_world = None
-        self.center_insert_nominal_world = None
-        self.grasp_nominal_world = None
         self.initial_ee_orientation = None
         self.target_tip_mid_world = None
         self.center_geometry = None
@@ -449,10 +428,7 @@ class DoorController:
             if shared_arm_joint_limits is None
             else shared_arm_joint_limits
         )
-        self.arm_forward_desired_target_world = None
         self.arm_align_desired_target_world = None
-        self.arm_forward_command_world = None
-        self.arm_forward_command_quat = None
         self.failure_reason = None
         self.failure_stage = None
         self.last_acceptance_diagnostics = {}

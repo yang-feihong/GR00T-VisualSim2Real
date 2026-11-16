@@ -42,6 +42,16 @@ class NoSafeRobotSpawn(ValueError):
     """A scene has no occupancy cell meeting the requested body clearance."""
 
 
+def initial_arm_joints(seeds, device, config):
+    """One unchanged per-seed pose for spawn prediction and reset serialization."""
+    from gr00t.rl.robot_control.tensor_random import episode_uniform
+
+    seeds = torch.as_tensor(seeds, device=device, dtype=torch.int64)
+    return seeds.new_tensor([-1.57, 2.6, -1.5, .4, 0., 0.], dtype=torch.float32) + (
+        episode_uniform(seeds, 0x41524D, 1, 6)[:, 0] * 2 - 1
+    ) * config.arm_joint_noise_rad
+
+
 class Occupancy:
     def __init__(self, record, device, config):
         metadata = read_occupancy_metadata(record.occupancy_metadata_path)
@@ -524,11 +534,7 @@ def select_and_serialize_batch(candidates, record, assets, seeds, supports, conf
             },
             "checks": {key: value[rows, selected] for key, value in checks.items()},
             "counts": {key: value.sum(-1) for key, value in checks.items()},
-            "initial_arm_joints": valid.new_tensor(
-                [-1.57, 2.6, -1.5, 0.4, 0.0, 0.0], dtype=torch.float32
-            )
-            + (episode_uniform(seed_tensor, 0x41524D, 1, 6)[:, 0] * 2 - 1)
-            * config.arm_joint_noise_rad,
+            "initial_arm_joints": initial_arm_joints(seeds, valid.device, config),
         }
     )
     episodes = []

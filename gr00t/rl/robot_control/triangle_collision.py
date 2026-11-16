@@ -3,6 +3,8 @@
 import torch
 import warp as wp
 
+from gr00t.rl.robot_control.precision import planning_tensor, collision_tensor
+
 
 @wp.func
 def separated(axis: wp.vec3, a: wp.vec3, b: wp.vec3, c: wp.vec3, half: wp.vec3):
@@ -41,6 +43,7 @@ def boxes_clear(
     halves: wp.array(dtype=wp.vec3),
     result: wp.array(dtype=wp.int32),
     ground: wp.array(dtype=wp.float32),
+    floor_faces: wp.array(dtype=wp.int32),
 ):
     i = wp.tid()
     center, half = centers[i], halves[i]
@@ -54,8 +57,15 @@ def boxes_clear(
         p2 = wp.mesh_eval_position(mesh, face, 0.0, 0.0)
         normal = wp.cross(p1 - p0, p2 - p0)
         horizontal = wp.abs(normal[2]) >= 0.99 * wp.length(normal)
-        if horizontal and wp.max(p0[2], wp.max(p1[2], p2[2])) <= ground[i] + 0.005:
-            continue
+        if wp.max(p0[2], wp.max(p1[2], p2[2])) <= ground[i] + 0.005:
+            if horizontal:
+                continue
+            # Authored floors include thin vertical skirts below the support
+            # plane. They belong to ground support, rather than an obstacle.
+            # Unlabelled faces, walls and raised steps retain their SAT checks.
+            if floor_faces.shape[0] > 0:
+                if floor_faces[face] != 0:
+                    continue
         av = p0 - center
         bv = wp.mesh_eval_position(mesh, face, 0.0, 1.0) - center
         cv = wp.mesh_eval_position(mesh, face, 0.0, 0.0) - center
@@ -68,7 +78,7 @@ def boxes_clear(
 
 
 class TriangleCollision:
-    def __init__(self, triangles, device, *, indices=None):
+    def __init__(self, triangles, device, *, indices=None, floor_faces=None):
         wp.init()
         self.device = torch.device(device)
         self.points = torch.as_tensor(
@@ -80,11 +90,16 @@ class TriangleCollision:
             points=wp.from_torch(self.points, dtype=wp.vec3),
             indices=wp.from_torch(self.indices, dtype=wp.int32),
         )
+        self.floor_faces = torch.as_tensor(
+            [] if floor_faces is None else floor_faces, device=device, dtype=torch.int32
+        ).reshape(-1).contiguous()
+        if self.floor_faces.numel() not in (0, self.indices.numel() // 3):
+            raise ValueError("Floor mask must identify every mesh triangle")
 
     def clear(self, corners, margin=0.02, ground_z=None):
         """Exact triangle/OBB SAT for eight corners ordered x, y, z."""
         shape = corners.shape[:-2]
-        corners = corners.reshape(-1, 8, 3).float()
+        corners = planning_tensor(corners.reshape(-1, 8, 3))
         center = corners.mean(-2).contiguous()
         vectors = torch.stack(
             [
@@ -120,11 +135,12 @@ class TriangleCollision:
             dim=len(center),
             inputs=[
                 self.mesh.id,
-                wp.from_torch(center, dtype=wp.vec3),
-                wp.from_torch(axes, dtype=wp.vec3),
-                wp.from_torch(half, dtype=wp.vec3),
+                wp.from_torch(collision_tensor(center), dtype=wp.vec3),
+                wp.from_torch(collision_tensor(axes), dtype=wp.vec3),
+                wp.from_torch(collision_tensor(half), dtype=wp.vec3),
                 wp.from_torch(result),
                 wp.from_torch(ground),
+                wp.from_torch(self.floor_faces),
             ],
             device=str(self.device),
             **kwargs,

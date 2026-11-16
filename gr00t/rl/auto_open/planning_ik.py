@@ -5,6 +5,8 @@ from collections import OrderedDict
 
 import torch
 
+from gr00t.rl.robot_control.precision import planning_precision
+
 from gr00t.rl.robot_control.kinematics import solve_b2z1_arm_ik as _solve_ik
 
 _CACHE = OrderedDict()
@@ -53,6 +55,7 @@ class _CandidateIKGraph:
         return outputs
 
 
+@planning_precision
 def solve_candidate_ik(*inputs, iterations=80, damping=0.03):
     """Keep sampling, iteration count, clamping and acceptance exactly unchanged."""
     if not inputs[0].is_cuda or not inputs[0].numel():

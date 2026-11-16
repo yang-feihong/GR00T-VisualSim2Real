@@ -1,0 +1,23 @@
+"""Small endpoint banks isolate target publication, timing and scene ownership."""
+import torch
+
+
+def install_endpoint_bank(monkeypatch,positions,angle=-.2):
+    from gr00t.rl.auto_open import joint_grasp as planner,joint_grasp_endpoint as endpoint
+    checked=[]
+    def solve(model,scene,lever,rows,center,q,free,half,radius,opened,closed,normal,panel):
+        p=positions.to(center).float().double().clone()
+        n,k=p.shape[:2];orient=q[:,None].expand(n,k,4).float().double().clone()
+        a=center.new_full((n,k),angle).float().double()
+        env=rows[:,None].expand(n,k).reshape(-1)
+        boxes=planner.world_boxes(model,p.reshape(-1,3),orient.reshape(-1,4),a.reshape(-1))
+        valid=scene.clear(env,boxes,center.new_full((3,),.003)).all(-1).reshape(n,k)
+        checked.append((p.clone(),orient.clone(),a.clone()))
+        return p,orient,a,valid,torch.ones_like(valid),center.new_full((n,k),.01)
+    monkeypatch.setattr(endpoint,'solve_grasp_endpoints',solve)
+    def geometry(model,scene,rows,p,q,a,*args,**kwargs):
+        n,t=a.shape;boxes=planner.world_boxes(model,p,q,a)
+        good=scene.clear(rows[:,None].expand(n,t).reshape(-1),boxes.reshape(n*t,-1,8,3),p.new_full((3,),.003)).all(-1).reshape(n,t)
+        return good,dict(fixed_gap=torch.zeros_like(a),moving_gap=torch.zeros_like(a))
+    monkeypatch.setattr(planner,'trajectory_geometry',geometry)
+    return checked

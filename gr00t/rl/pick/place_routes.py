@@ -2,12 +2,14 @@
 
 import torch
 
+from gr00t.rl.robot_control.precision import planning_precision
+
 from gr00t.rl.robot_control.motion_math import _quat_multiply
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.robot_control.pose_planning import PLANNING_POSITION_TOLERANCE_M, solve_pose_grid
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M
 from gr00t.rl.pick.planning import retime_grasp_approach_batch
-from gr00t.rl.pick.pregrasp_path import plan_pregrasp_path
+from gr00t.rl.robot_control.motion_planning import plan_ee_path
 from gr00t.rl.pick.whole_body_reachability import validate_pick_pose_path
 
 HEIGHT_CANDIDATES = 3
@@ -26,7 +28,7 @@ def release_height_bank(minimum, current):
 def fallback_wrist_bank(reference):
     """Four uniform tilt directions at 5/10/15/20 degrees, no asset rules."""
     angles = reference.new_tensor([5, 10, 15, 20]).repeat_interleave(4)
-    azimuth = torch.arange(4, device=reference.device).repeat(4) * (torch.pi / 2)
+    azimuth = torch.arange(4, device=reference.device, dtype=reference.dtype).repeat(4) * (torch.pi / 2)
     half = angles * (torch.pi / 360)
     delta = torch.stack(
         (half.cos(), half * 0, half.sin() * azimuth.cos(), half.sin() * azimuth.sin()), -1
@@ -34,6 +36,7 @@ def fallback_wrist_bank(reference):
     return delta, angles
 
 
+@planning_precision
 def plan_release_search(
     runtime, coordinator, state, rows, orientation, destination, surface, base_end, base_world
 ):
@@ -70,11 +73,11 @@ def plan_release_search(
         choices = endpoints.shape[1]
         owners = rows[parents].repeat_interleave(choices)
         solution = solve_pose_grid(
-            endpoints.double(),
-            quaternions.double(),
-            state["root_states"][rows[parents]].double(),
-            state["dof_pos"][rows[parents]][:, env.arm_joint_ids].double(),
-            limits.double(),
+            endpoints,
+            quaternions,
+            state["root_states"][rows[parents]],
+            state["dof_pos"][rows[parents]][:, env.arm_joint_ids],
+            limits,
             query_mask=query_mask,
         )
         endpoint_count[parents] += query_mask.sum(-1)
@@ -153,7 +156,7 @@ def plan_release_search(
             carried = CarriedCollision(
                 model, held[owner], runtime.point_mask[owner], aperture[owner]
             )
-            nodes, node_q, _, connected = plan_pregrasp_path(
+            nodes, node_q, _, connected = plan_ee_path(
                 local,
                 end,
                 q,

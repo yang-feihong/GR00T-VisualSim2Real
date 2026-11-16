@@ -211,8 +211,10 @@ def _parser() -> argparse.ArgumentParser:
             "SUCCESS",
             "MOVE_TO_GRASP",
             "GRASP_OBJECT",
+            "GRASP_HANDLE",
             "PASS_THROUGH_DOORWAY",
             "APPROACH_HANDLE",
+            "MOVE_TO_PREGRASP",
             "STOW_ARM_AND_CLOSE_GRIPPER",
             "MOVE_TO_GAP_STATION",
             "INSERT_INTO_DOOR_GAP",
@@ -245,11 +247,6 @@ def _parser() -> argparse.ArgumentParser:
         choices=("positive_x", "negative_x"),
         default="positive_x",
         help="Side of the door where the robot starts; positive_x is the default collection setup.",
-    )
-    parser.add_argument(
-        "--position_only_center",
-        action="store_true",
-        help="Keep EE orientation fixed during INSERT_AROUND_HANDLE.",
     )
     parser.add_argument(
         "--disable_push_base_assist",

@@ -2,12 +2,14 @@
 
 import torch
 
+from gr00t.rl.robot_control.precision import planning_tensor
+
 from gr00t.rl.pick.scene_geometry import SceneGeometry
 
 
 class TranslatedGeometry:
     def __init__(self, source, origin):
-        self.source, self.origin, self.device = source, origin, source.device
+        self.source, self.origin, self.device = source, planning_tensor(origin), source.device
         self.labels = source.labels
 
     @property
@@ -19,29 +21,29 @@ class TranslatedGeometry:
         return self.source.faces
 
     def rays(self, origins, targets):
-        hit, normal, distance = self.source.rays(origins - self.origin, targets - self.origin)
+        hit, normal, distance = self.source.rays(planning_tensor(origins) - self.origin, planning_tensor(targets) - self.origin)
         self.last_hit_types = self.source.last_hit_types
         self.last_hit_support_ids = self.source.last_hit_support_ids
-        return hit + self.origin, normal, distance
+        return (hit + self.origin).to(origins.dtype), normal.to(origins.dtype), distance.to(origins.dtype)
 
     def support_rays(self, origins, targets):
         from gr00t.rl.pick.support_surfaces import support_rays
 
-        hit, normal, distance = support_rays(self.source, origins - self.origin, targets - self.origin)
+        hit, normal, distance = support_rays(self.source, planning_tensor(origins) - self.origin, planning_tensor(targets) - self.origin)
         self.last_hit_types = self.source.last_hit_types
         self.last_hit_support_ids = self.source.last_hit_support_ids
-        return hit + self.origin, normal, distance
+        return (hit + self.origin).to(origins.dtype), normal.to(origins.dtype), distance.to(origins.dtype)
 
     def visible(self, origins, targets, tolerance_m=0.01):
         return self.rays(origins, targets)[2] >= (targets - origins).norm(dim=-1) - tolerance_m
 
     def distances(self, points):
-        return self.source.distances(points - self.origin)
+        return self.source.distances(planning_tensor(points) - self.origin).to(points.dtype)
 
     def rigid_surface_clearance(self, positions, orientations, local_points, **kwargs):
         return self.source.rigid_surface_clearance(
-            positions - self.origin, orientations, local_points, **kwargs
-        )
+            planning_tensor(positions) - self.origin, orientations, local_points, **kwargs
+        ).to(positions.dtype)
 
     def with_obstacles(self, obstacles):
         return CompositeGeometry(

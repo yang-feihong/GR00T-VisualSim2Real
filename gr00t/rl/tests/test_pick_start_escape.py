@@ -6,7 +6,7 @@ from gr00t.rl.pick.grasp_clearance import path_clearance_with_escape
 from gr00t.rl.tests.test_pick_batched_grasp_inverse import fake_inverse
 
 
-@pytest.mark.parametrize("label", ["pregrasp", "lift", "drop_recovery", "axial_extension"])
+@pytest.mark.parametrize("label", ["pregrasp", "lift", "axial_extension"])
 def test_pick_stage_publication_preserves_continuous_start_rule(monkeypatch, label):
     from types import SimpleNamespace
     from gr00t.rl.pick import tensor_planning
@@ -31,8 +31,8 @@ def test_pick_stage_publication_preserves_continuous_start_rule(monkeypatch, lab
     planner._install_arm_path(fsm, {"root_states": p.new_zeros(1, 13), "dof_pos": p.new_zeros(1, 6)},
                               torch.tensor([0]), p, q, torch.tensor([2]), label=label)
     assert len(installed) == 1
-    if label in ("pregrasp","axial_extension"):
-        assert not seen  # desired references are not passed through an IK gate
+    if label == "axial_extension":
+        assert not seen  # insertion references bypass the publication IK gate
     else:
         assert seen["start_residual_fade_m"] == .05
         assert "feedback_ground_z" not in seen
@@ -172,8 +172,8 @@ def test_basket132_measured_stop_overshoot_is_preserved_in_preset_path():
         points=torch.zeros(1, 1, 3), mask=torch.ones(1, 1, dtype=torch.bool),
         aperture=torch.zeros(1), carrying=False, capacity=4096, physical_limits=bounds)
     assert valid.all()
-    torch.testing.assert_close(commands[:, 0], start, rtol=0, atol=0)
-    torch.testing.assert_close(commands[torch.arange(1), path[2]-1], goal)
+    torch.testing.assert_close(commands[:, 0], start.double(), rtol=0, atol=0)
+    torch.testing.assert_close(commands[torch.arange(1), path[2]-1], goal.double())
     # Terminal acceptance and trajectory validation agree on physical tolerance.
     env = SimpleNamespace(arm_joint_ids=torch.arange(6), hard_dof_pos_limits=bounds)
     margin = physical_arm_margin(env, {'dof_pos': start}, torch.tensor([0]))

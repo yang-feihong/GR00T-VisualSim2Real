@@ -2,6 +2,8 @@
 
 import torch
 
+from gr00t.rl.robot_control.precision import command_tensor, COMMAND_DTYPE
+
 from gr00t.rl.third_party.visual_wholebody_lowlevel.legged_gym.utils.batch_invariant_math import (
     fixed_dot,
     fixed_normalize,
@@ -13,8 +15,8 @@ class PaddedPathBank:
 
     def __init__(self, num_envs: int, capacity: int, device):
         self.capacity = int(capacity)
-        self.positions = torch.zeros((num_envs, capacity, 3), dtype=torch.float32, device=device)
-        self.orientations = torch.zeros((num_envs, capacity, 4), dtype=torch.float32, device=device)
+        self.positions = torch.zeros((num_envs, capacity, 3), dtype=COMMAND_DTYPE, device=device)
+        self.orientations = torch.zeros((num_envs, capacity, 4), dtype=COMMAND_DTYPE, device=device)
         self.length = torch.zeros(num_envs, dtype=torch.int32, device=device)
         self.index = torch.zeros(num_envs, dtype=torch.int32, device=device)
 
@@ -35,8 +37,8 @@ class PaddedPathBank:
         torch._assert_async(
             ((lengths >= 1) & (lengths <= width)).all(), "path lengths are outside the padded path"
         )
-        self.positions[rows, :width] = positions
-        self.orientations[rows, :width] = orientations
+        self.positions[rows, :width] = command_tensor(positions)
+        self.orientations[rows, :width] = command_tensor(orientations)
         self.length[rows] = lengths.to(dtype=self.length.dtype)
         self.index[rows] = 0
 

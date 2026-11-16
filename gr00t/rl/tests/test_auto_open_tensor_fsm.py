@@ -19,28 +19,6 @@ from gr00t.rl.robot_control.motion_math import (
 from gr00t.rl.robot_control.acceptance import update_robot_stability
 
 
-def test_opposed_grasp_allows_contacts_near_handle_end():
-    fsm = TensorDoorFSM.__new__(TensorDoorFSM)
-    fsm.handle_body_idx = 0
-    fsm.handle_center_local = torch.zeros(4, 3)
-    fsm.handle_axis_local = torch.tensor([[1.0, 0.0, 0.0]]).repeat(4, 1)
-    fsm.door_normal = torch.tensor([[0.0, 1.0, 0.0]]).repeat(4, 1)
-    fsm.handle_radius = torch.full((4,), 0.01)
-    fsm.handle_half_length = torch.full((4,), 0.05)
-    poses = torch.zeros(4, 1, 7)
-    poses[:, :, 3] = 1.0
-    points = torch.tensor(
-        [
-            [[0.049, 0.0, 0.005], [0.049, 0.0, -0.005]],
-            [[0.049, 0.0, 0.005], [0.049, 0.0, 0.006]],
-            [[0.049, 0.0, 0.001], [0.049, 0.0, -0.001]],
-            [[float("nan"), 0.0, 0.005], [0.049, 0.0, -0.005]],
-        ]
-    )
-    actual = fsm._opposed_grasp({"door_body_state_w": poses}, torch.arange(4), points)
-    assert actual.tolist() == [True, False, False, False]
-
-
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
 def test_press_handle_waits_for_random_latch_threshold(device):
     from gr00t.rl.auto_open.pregrasp_reachability import PRESS_HANDLE_LATCH_RELEASE_M
@@ -699,8 +677,9 @@ def test_approach_checks_random_station_instead_of_nominal_station():
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.Stage = SimpleNamespace(APPROACH_HANDLE=0)
     fsm.mask = lambda stage: torch.tensor([True])
-    fsm.approach_trajectory_initialized = torch.ones(1, dtype=torch.bool)
-    fsm.approach_trajectory = SimpleNamespace(length=torch.zeros(1, dtype=torch.int64))
+    fsm.approach_trajectory = SimpleNamespace(index=torch.zeros(1,dtype=torch.int64),
+        sample=lambda rows:(torch.tensor([[.85,.04,.08]]),torch.zeros(1,3),torch.ones(1,dtype=torch.bool)))
+    fsm.coupled_approach_ee = SimpleNamespace(index=torch.zeros(1,dtype=torch.int32))
     fsm.device = torch.device('cpu')
     fsm.station_xy = torch.tensor([[.85, .04]])
     fsm.station_yaw = torch.tensor([.08])
@@ -708,9 +687,8 @@ def test_approach_checks_random_station_instead_of_nominal_station():
     fsm.nominal_station_yaw = torch.zeros(1)
     fsm.pending_station_distance = torch.zeros(1)
     fsm.pending_yaw_error = torch.zeros(1)
-    for name in ('initial_arm_joint_target', 'default_ee_goal_local', 'initial_ee_orientation', 'q_closed'):
-        setattr(fsm, name, torch.zeros(1))
-    fsm.arm_joint_target = fsm.gripper_target = lambda *args, **kwargs: None
+    fsm.q_closed = torch.zeros(1)
+    fsm.arm_trajectory = fsm.gripper_target = lambda *args, **kwargs: None
 
     def track(state, rows, xy, yaw, acceptance_xy, acceptance_yaw, **kwargs):
         torch.testing.assert_close(acceptance_xy, fsm.station_xy)

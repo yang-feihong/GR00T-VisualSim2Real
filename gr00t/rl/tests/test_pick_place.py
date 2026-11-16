@@ -3,6 +3,8 @@
 import pytest
 import torch
 
+from gr00t.rl.robot_control.precision import planning_tensor, command_tensor
+
 from gr00t.rl.pick.prepare_batch import local_episode_descriptor
 from gr00t.rl.pick.stages import PickStage as S
 from gr00t.rl.pick.stages import stage_definitions
@@ -22,11 +24,11 @@ def test_pick_only_and_pick_place_have_distinct_complete_graphs(basket):
     assert specs[S.APPROACH_OBJECT].successors[0] == (
         S.PREPARE_BASKET if basket else S.MOVE_TO_GRASP
     )
-    path = [S.VERIFY_RETENTION]
+    path = [S.LIFT_OBJECT]
     while path[-1] != S.SUCCESS:
         path.append(specs[path[-1]].successors[0])
     assert path == [
-        S.VERIFY_RETENTION,
+        S.LIFT_OBJECT,
         S.TRANSFER_PRESET,
         S.MOVE_TO_PLACE,
         S.RELEASE_OBJECT,
@@ -37,7 +39,7 @@ def test_pick_only_and_pick_place_have_distinct_complete_graphs(basket):
         S.SUCCESS,
     ]
     _, old, _ = stage_definitions(basket=basket)
-    assert old[S.VERIFY_RETENTION].successors[0] == S.SUCCESS
+    assert old[S.LIFT_OBJECT].successors[0] == S.SUCCESS
     assert not places_object({})
 
 
@@ -61,8 +63,8 @@ def test_pick_place_export_checks_lift_before_release_and_final_middle_return():
     from gr00t.rl.pick.dataset import pick_acceptance_reasons
     from gr00t.rl.tests.test_pick_collection import dataset_record
 
-    stages = ["APPROACH_OBJECT", "MOVE_TO_GRASP", "AXIAL_INSERT", "GRASP_OBJECT", "LIFT_OBJECT"]
-    stages += ["VERIFY_RETENTION"] * 50
+    stages = ["APPROACH_OBJECT", "MOVE_TO_GRASP", "AXIAL_INSERT", "GRASP_OBJECT"]
+    stages += ["LIFT_OBJECT"] * 50
     stages += [
         "TRANSFER_PRESET",
         "MOVE_TO_PLACE",
@@ -246,7 +248,7 @@ def test_reset_prediction_moves_only_robot_owned_geometry(to_basket):
         def select(self, rows):
             return View(self.origins[rows].clone())
 
-    origins = torch.tensor([[1.0, 0, 0], [2.0, 0, 0]])
+    origins = torch.tensor([[1.0, 0, 0], [2.0, 0, 0]], dtype=torch.float64)
     room, prop, target, basket = (View(origins.clone()) for _ in range(4))
     factory = SimpleNamespace(
         rooms=room,
@@ -264,9 +266,9 @@ def test_reset_prediction_moves_only_robot_owned_geometry(to_basket):
     expected = origins[owners]
     shift = roots[:, :3]
     torch.testing.assert_close(scene.components[0].origins, expected)
-    torch.testing.assert_close(scene.components[1].origins, expected + (0 if to_basket else shift))
-    torch.testing.assert_close(scene.components[2].origins, expected + (shift if to_basket else 0))
-    torch.testing.assert_close(scene.components[3].origins, roots[:, :3])
+    torch.testing.assert_close(scene.components[1].origins, planning_tensor(expected + (0 if to_basket else shift)))
+    torch.testing.assert_close(scene.components[2].origins, planning_tensor(expected + (shift if to_basket else 0)))
+    torch.testing.assert_close(scene.components[3].origins, roots[:, :3].double())
     torch.testing.assert_close(prop.origins, origins)
     torch.testing.assert_close(target.origins, origins)
 
