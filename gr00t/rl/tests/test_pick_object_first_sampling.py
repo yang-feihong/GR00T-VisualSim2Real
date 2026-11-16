@@ -9,8 +9,8 @@ import torch
 from PIL import Image
 
 from gr00t.rl.pick import randomization
-from gr00t.rl.pick.scene_geometry import static_scene_geometry
-from gr00t.rl.pick.support_surfaces import native_support_rays, support_rays
+from gr00t.rl.scene.scene_geometry import static_scene_geometry
+from gr00t.rl.scene.support_surfaces import native_support_rays, support_rays
 from gr00t.rl.tests.test_pick_gpu_preparation import proposal_fixture
 
 

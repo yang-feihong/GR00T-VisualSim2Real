@@ -7,6 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import torch
+from gr00t.rl.robot_control.precision import planning_precision
 from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
 
 from gr00t.rl.robot_control.motion_math import _euler_xyz_quat, _quat_multiply
@@ -110,7 +111,7 @@ def perturb_camera_aim(position, orientation, offsets, dt, blend_s=1.5, sample_t
     """Rotate about the optical center, including genuine optical-axis roll."""
     count = position.shape[1]
     times = (
-        (torch.arange(count, device=position.device) * dt)[None]
+        (torch.arange(count, device=position.device, dtype=position.dtype) * dt)[None]
         if sample_times is None
         else sample_times
     )
@@ -161,7 +162,7 @@ def q3_gaze_path(roots, initial_joints, target, limits, dt, blend_s=1.5):
     selected = score.argmax(-1, keepdim=True)
     desired_q3 = q3.gather(-1, selected).squeeze(-1)
     blend = (
-        (torch.arange(count, device=roots.device) * dt / blend_s).clamp_max(1)
+        (torch.arange(count, device=roots.device, dtype=roots.dtype) * dt / blend_s).clamp_max(1)
         if blend_s > 0
         else torch.ones(count, device=roots.device)
     )
@@ -253,6 +254,7 @@ def natural_gaze_candidates(
     return p, q, template, expanded_roots, shoulder, rolls
 
 
+@planning_precision
 def _plan_approach_gaze_dense(
     roots,
     initial_joints,
@@ -377,6 +379,11 @@ def _plan_approach_gaze_dense(
     rows = torch.arange(batch, device=roots.device)
     endpoint_joints = joints.reshape(batch, candidates, count, 6)[rows, :, lengths - 1]
     selected = torch.where(valid, cost, torch.inf).argmin(-1)
+    from gr00t.rl.data_collection.planning import record_search
+    record_search(parameters={"q2_offset_rad": shoulder[None].expand(batch, -1),
+                              "optical_roll_offset_rad": rolls[None].expand(batch, -1)},
+                  checks={"feasible": valid}, scores={"cost": cost},
+                  selected_index=torch.where(valid.any(-1), selected, -1), policy="minimum_valid_dense_path_cost")
     return (
         p.reshape(batch, candidates, count, 3)[rows, selected],
         q.reshape(batch, candidates, count, 4)[rows, selected],
@@ -476,6 +483,7 @@ def _gaze_inverse_samples(
     )
 
 
+@planning_precision
 def plan_approach_gaze_batch(
     roots,
     initial_joints,
@@ -513,7 +521,7 @@ def plan_approach_gaze_batch(
     if lengths is None:
         lengths = torch.full((batch,), count, device=roots.device, dtype=torch.long)
     torch._assert_async(((lengths > 0) & (lengths <= count)).all(), "Invalid gaze lengths")
-    anchors = (torch.linspace(0, 1, 8, device=roots.device)[None] * (lengths - 1)[:, None]).long()
+    anchors = (torch.linspace(0, 1, 8, device=roots.device, dtype=roots.dtype)[None] * (lengths - 1)[:, None]).long()
     blend_end = (lengths - 1).clamp_max(int(1.5 / dt))[:, None]
     anchors = torch.cat((anchors, blend_end), 1).sort(-1).values
 
@@ -607,6 +615,18 @@ def plan_approach_gaze_batch(
     path, path_q = position[rows, selected], orientation[rows, selected]
     dense_valid = torch.zeros((batch, candidates), device=roots.device, dtype=torch.bool)
     dense_valid.scatter_(1, choice, valid)
+    from gr00t.rl.data_collection.planning import record_search
+    record_search(parameters={"q2_offset_rad": shoulder[None].expand(batch, -1),
+                              "q4_offset_rad": elbow[None].expand(batch, -1),
+                              "optical_roll_offset_rad": rolls[None].expand(batch, -1)},
+                  checks={"coarse_feasible": torch.isfinite(cost)}, scores={"coarse_cost": cost},
+                  selected_index=torch.where(valid.any(-1), original, -1),
+                  policy="coarse_anchors_then_four_lowest_cost_paths")
+    record_search(parameters={}, candidate_ids=choice, checks={"dense_feasible": valid},
+                  scores={"selection_cost": score, "minimum_clearance_m": clearance.masked_fill(~active, torch.inf).amin(-1),
+                          "maximum_position_error_m": physical_error.masked_fill(~active, 0).amax(-1)},
+                  selected_index=torch.where(valid.any(-1), selected, -1),
+                  policy="minimum_valid_dense_path_cost")
     return (
         path,
         path_q,

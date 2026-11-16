@@ -143,8 +143,10 @@ def test_large_middle_randomization_is_batch_invariant_and_in_limits():
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU batch planning")
-def test_preset_routes_are_joint_reachable_and_preserve_endpoints():
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_preset_routes_are_joint_reachable_and_preserve_endpoints(dtype):
     from gr00t.rl.pick.transfer import plan_preset_batch
+    from gr00t.rl.robot_control.precision import PLANNING_DTYPE, COMMAND_DTYPE
 
     class Scene:
         def select(self, rows):
@@ -157,7 +159,7 @@ def test_preset_routes_are_joint_reachable_and_preserve_endpoints():
         def gripper_pose_clearance(self, geometry, p, q, aperture, **options):
             return p.new_full(p.shape[:-1], 0.02)
 
-    roots = torch.zeros(2, 13, device="cuda")
+    roots = torch.zeros(2, 13, device="cuda", dtype=dtype)
     roots[:, 2], roots[:, 3] = 0.55, 1
     start = roots.new_tensor(MIDDLE_PRESET).expand(2, -1).clone()
     start[1] += 0.03
@@ -178,9 +180,13 @@ def test_preset_routes_are_joint_reachable_and_preserve_endpoints():
         capacity=4096,
     )
     assert valid.all() and report["candidate_feasible"].all()
-    torch.testing.assert_close(commands[:, 0], start)
+    assert commands.dtype == PLANNING_DTYPE
+    assert command_tensor(commands).dtype == COMMAND_DTYPE
+    torch.testing.assert_close(commands[:, 0], planning_tensor(command_tensor(start)), rtol=0, atol=0)
     owner = torch.arange(2, device="cuda")
-    torch.testing.assert_close(commands[owner, path[2] - 1], goal)
+    torch.testing.assert_close(
+        commands[owner, path[2] - 1], planning_tensor(command_tensor(goal)), rtol=0, atol=0,
+    )
     assert (commands[:, 1:] - commands[:, :-1]).abs().max() <= 0.6 * 0.02 + 1e-5
     assert path[0].device.type == "cuda" and (path[2] > 1).all()
     # Physical-limit starts can move back inside the planner's inward margin.
@@ -382,7 +388,7 @@ def test_release_dispatches_top_and_side_rows_without_an_idle_ik_stage(monkeypat
 
 
 def test_floor_support_identity_does_not_alias_furniture_or_missing_hits():
-    from gr00t.rl.pick.support_surfaces import same_support_instance
+    from gr00t.rl.pick.admission_policy import same_support_instance
 
     actual = torch.tensor([514, 0, 12, 12, -1, 514, 0])
     expected = torch.tensor([0, 514, 13, 12, 0, 0, 514])

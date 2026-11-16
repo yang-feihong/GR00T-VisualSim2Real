@@ -10,8 +10,8 @@ from gr00t.rl.robot_control.motion_math import (
     _quat_rotate,
     _quat_rotate_inverse,
 )
-from gr00t.rl.pick.batched_geometry import BatchedCompositeGeometry, BatchedSceneGeometry
-from gr00t.rl.pick.scene_geometry import SceneGeometry
+from gr00t.rl.scene.batched_geometry import BatchedCompositeGeometry, BatchedSceneGeometry
+from gr00t.rl.scene.scene_geometry import SceneGeometry
 from gr00t.rl.pick.scene_object_geometry import bind_rigid_frames
 
 

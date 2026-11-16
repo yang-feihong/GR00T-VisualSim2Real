@@ -280,6 +280,7 @@ class BatchedTaskLoop:
                     report(step, stage_before, events)
                 if not model_control:
                     started = time.perf_counter()
+                    fsm.recording_frame = self.physics_steps
                     planner.plan_events(fsm, state, events)
                     timing["planning_s"] += time.perf_counter() - started
                 yield step, state, events

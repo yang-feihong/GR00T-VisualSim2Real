@@ -1,8 +1,6 @@
-import json
 
 from gr00t.rl.auto_open.debug_trace import (
     summarize_acceptance_trace,
-    write_debug_trace,
 )
 
 
@@ -55,11 +53,9 @@ def test_debug_trace_writer_preserves_raw_rows_and_events(tmp_path):
             "event": "stage_transition",
         }
     ]
-    summary = write_debug_trace(tmp_path, rows, events)
-    restored = [
-        json.loads(line)
-        for line in (tmp_path / "acceptance_trace.jsonl").read_text(encoding="utf-8").splitlines()
-    ]
-    assert restored == rows
-    assert summary["rows"] == 1
-    assert summary["event_rows"] == 1
+    from gr00t.rl.data_collection.episode import EpisodeData, EpisodeReader, EpisodeWriter
+    EpisodeWriter(tmp_path).write(EpisodeData(episode_index=0, seed=1,
+        diagnostics={"trace": {"acceptance": rows, "events": events}}), reasons=["fixture"])
+    restored = EpisodeReader(tmp_path).records("diagnostics")["trace"]
+    assert restored["acceptance"] == rows
+    assert restored["events"] == events

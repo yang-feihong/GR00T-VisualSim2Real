@@ -64,9 +64,10 @@ import time
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--episode_seeds', nargs='+', type=int)
-parser.add_argument('--standard_dataset_dir', type=Path)
 parser.add_argument('--output_dir', type=Path)
 args, _ = parser.parse_known_args()
+args.dataset_dir = args.output_dir / 'shards'
+args.output_dir = args.output_dir / 'logs' / f"rank{os.environ['AUTO_OPEN_RANK']}-control"
 time.sleep(0.1)
 gpu = os.environ['CUDA_VISIBLE_DEVICES']
 if os.environ['STUB_HANG'] == '1':
@@ -81,15 +82,15 @@ if gpu == '1' or os.environ['STUB_ALL_FAIL'] == '1':
     if status:
         sys.exit(status)
     if os.environ['STUB_MISSING'] == '1':
-        args.output_dir.mkdir(parents=True)
+        args.output_dir.mkdir(parents=True, exist_ok=True)
         (args.output_dir / 'summary.json').write_text('{}')
         sys.exit(0)
 for seed in args.episode_seeds:
-    report = args.standard_dataset_dir / f'episode-seed{seed}/meta/acceptance_report.json'
+    report = args.dataset_dir / f'episode-seed{seed}/meta/acceptance_report.json'
     report.parent.mkdir(parents=True)
     report.write_text('{}')
 if os.environ['STUB_MISSING_SUMMARY'] != '1' or gpu != '1':
-    args.output_dir.mkdir(parents=True)
+    args.output_dir.mkdir(parents=True, exist_ok=True)
     (args.output_dir / 'summary.json').write_text('{}')
 """)
     if force_fork:
@@ -117,10 +118,12 @@ ACTIVE_PIDS=()
 ACTIVE_MONITOR_PID=""
 LEASE_WATCHDOG_PID=""
 sleep() { command sleep 0.02; }
+remove_batch_derived_cache() { :; }
 """
         + (
             "cleanup() {\n"
-            + source.split("\ncleanup() {\n", 1)[1].split("\ntrap cleanup HUP", 1)[0]
+            + source.split("\ncleanup() {\n", 1)[1].split("\n}\n", 1)[0]
+            + "\n}\n"
             + "\ntrap cleanup EXIT\ntrap 'exit 130' TERM\n"
             if cancel
             else ""

@@ -1,3 +1,5 @@
+
+from gr00t.rl.data_collection.episode import EpisodeData
 import math
 import json
 
@@ -6,7 +8,9 @@ import pytest
 
 from gr00t.rl.data_collection.schema import ACTION_NAMES, OBSERVATION_STATE_NAMES, dataset_tool_quaternion_from_gripper_quaternion, height_invariant_pose, dataset_tool_pose_from_gripper_pose, pack_action, pack_observation_state, transform_dataset_images, camera_streams_for_mode, transform_collection_images
 from gr00t.rl.data_collection.auto_open_standard import derive_stage_boundaries
-from gr00t.rl.data_collection.auto_open_writer import AutoOpenEpisodeData, AutoOpenDatasetWriter, _contact_acceptance_summary, _episode_acceptance_metrics, _grasp_hold_targets_valid, _physical_acceptance_reasons, _short_round_trips, aggregate_standard_shards, write_six_camera_mosaics
+from gr00t.rl.data_collection.dataset import DatasetWriter
+from gr00t.rl.data_collection.door_acceptance import _contact_acceptance_summary, _episode_acceptance_metrics, _grasp_hold_targets_valid, _physical_acceptance_reasons, _short_round_trips
+from gr00t.rl.data_collection.dataset_review import aggregate_standard_shards, write_six_camera_mosaics
 from gr00t.rl.data_collection.recording import StreamingVideoEncoder, _verify_video
 from gr00t.rl.data_collection.auto_open_collector import _door_edge_gap_m, AutoOpenStandardEpisodeCollector
 from gr00t.rl.data_collection.robot_targets import batched_target_height_invariant_poses
@@ -416,7 +420,7 @@ def test_arm_round_trip_audit_does_not_flag_sustained_motion_then_retraction():
 
 
 def test_contact_classifier_rejects_non_foot_ground_contact():
-    episode = AutoOpenEpisodeData(
+    episode = EpisodeData(
         episode_index=0,
         seed=1700,
         observation_state=np.zeros((10, 58), dtype=np.float32),
@@ -444,7 +448,7 @@ def test_contact_classifier_rejects_non_foot_ground_contact():
 @pytest.mark.parametrize("stage", ["INSERT_INTO_DOOR_GAP", "PRY_DOOR_OPEN", "STOW_ARM_AFTER_PULL"])
 @pytest.mark.parametrize("penetration", [0.002, 0.004])
 def test_pull_panel_contact_uses_existing_panel_penetration_limit(stage, penetration):
-    episode = AutoOpenEpisodeData(
+    episode = EpisodeData(
         episode_index=0,
         seed=1700,
         observation_state=np.zeros((1, 58), dtype=np.float32),
@@ -640,7 +644,7 @@ def test_physical_validator_requires_standard_full_open_target():
             "max_normal_impulse": 0.06,
         },
     )
-    episode = AutoOpenEpisodeData(
+    episode = EpisodeData(
         episode_index=0,
         seed=1700,
         observation_state=np.zeros((frames, 58), dtype=np.float32),
@@ -687,7 +691,7 @@ def test_physical_validator_requires_standard_full_open_target():
     inconsistent_audit = dict(audit)
     inconsistent_audit["arm_joint_position"] = np.zeros((frames, 6), dtype=np.float32)
     inconsistent_audit["arm_joint_position"][80:, 2] = 0.1
-    inconsistent_episode = AutoOpenEpisodeData(
+    inconsistent_episode = EpisodeData(
         **{**episode.__dict__, "raw_audit": inconsistent_audit}
     )
     assert any(
@@ -695,7 +699,7 @@ def test_physical_validator_requires_standard_full_open_target():
         for reason in _physical_acceptance_reasons(inconsistent_episode, boundary)
     )
 
-    zero_contact_episode = AutoOpenEpisodeData(
+    zero_contact_episode = EpisodeData(
         **{
             **episode.__dict__,
             "raw_contacts": tuple(
@@ -711,14 +715,14 @@ def test_physical_validator_requires_standard_full_open_target():
     moving_audit = dict(audit)
     moving_audit["root_linear_velocity_world"] = np.zeros((frames, 3), dtype=np.float32)
     moving_audit["root_linear_velocity_world"][-50:, 0] = 0.08
-    moving_episode = AutoOpenEpisodeData(**{**episode.__dict__, "raw_audit": moving_audit})
+    moving_episode = EpisodeData(**{**episode.__dict__, "raw_audit": moving_audit})
     assert "terminal_base_linear_velocity_not_stable" in _physical_acceptance_reasons(
         moving_episode, boundary
     )
 
     nonzero_terminal_action = action.copy()
     nonzero_terminal_action[-50:, 1] = 0.01
-    nonzero_terminal_episode = AutoOpenEpisodeData(
+    nonzero_terminal_episode = EpisodeData(
         **{**episode.__dict__, "action": nonzero_terminal_action}
     )
     assert "terminal_base_command_not_zero" in _physical_acceptance_reasons(
@@ -773,7 +777,7 @@ def test_standard_shard_aggregation_writes_machine_and_chinese_reports(tmp_path)
 
 
 def test_camera_calibration_covers_renderer_config_and_saved_pixel_transform(tmp_path):
-    writer = AutoOpenDatasetWriter(
+    writer = DatasetWriter(
         tmp_path,
         camera_calibration={"cameras": []},
         simulation_provenance={"camera_calibration_id": "abc123"},
@@ -803,14 +807,14 @@ def test_camera_calibration_covers_renderer_config_and_saved_pixel_transform(tmp
 
 
 def test_zero_frame_planning_failure_is_exported_without_fabricated_actions(tmp_path):
-    episode = AutoOpenEpisodeData(
+    episode = EpisodeData(
         episode_index=0, seed=42,
         observation_state=np.zeros((0, 58), dtype=np.float32),
         action=np.zeros((0, 25), dtype=np.float32), images={}, raw_audit={},
         acceptance_reasons=('autoopen_failure:APPROACH_HANDLE:no_collision_free_route',),
         provenance={'images_enabled': False},
     )
-    writer = AutoOpenDatasetWriter(tmp_path, camera_calibration={'audit_only': True},
+    writer = DatasetWriter(tmp_path, camera_calibration={'audit_only': True},
                                    simulation_provenance={})
     writer.write_episode(episode)
     writer.finalize()

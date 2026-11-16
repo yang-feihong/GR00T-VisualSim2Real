@@ -218,10 +218,10 @@ def test_basket_payload_reset_uses_measured_root_frame_without_origin_double_add
             "basket_local_yaw": 0,
             "object_position": [0, 0, 0],
         },
-        {"object_position": [0, 0, -100]},
+        {"object_position": [0, 0, 0.3]},
     ]
     reset = basket_payload_reset_tensors([descriptors], roots, origins)[0]
-    torch.testing.assert_close(reset[:, :3], roots.new_tensor([[100, -39.8, 0.66], [-32, 0, -100]]))
+    torch.testing.assert_close(reset[:, :3], roots.new_tensor([[100, -39.8, 0.66], [-32, 0, 0.3]]))
     torch.testing.assert_close(reset[0, 3:7], roots[0, 3:7])
     assert reset[:, 7:].eq(0).all()
 

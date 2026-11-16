@@ -260,7 +260,7 @@ def test_basket_resampling_preserves_slots_and_local_origins(device):
 @pytest.mark.parametrize("backend", ["native", "packet"])
 def test_real_saved_twenty_seed_resampling_batch_and_split(device, tmp_path, backend):
     from gr00t.rl.pick.prepare import NoValidInitialScene
-    from gr00t.rl.pick.scene_geometry import read_scene_triangles, static_scene_geometry
+    from gr00t.rl.scene.scene_geometry import read_scene_triangles, static_scene_geometry
     from gr00t.rl.pick.scene_selection import AdmissionSceneCache
     from gr00t.rl.pick.task_initialization import _external_resample_proposals
 

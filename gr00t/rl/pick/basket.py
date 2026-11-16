@@ -12,8 +12,8 @@ import torch
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M
 from gr00t.rl.pick.prepare import NoValidInitialScene, reject_preparation
-from gr00t.rl.pick.scene_geometry import SceneGeometry
-from gr00t.rl.pick.support_surfaces import support_rays
+from gr00t.rl.scene.scene_geometry import SceneGeometry
+from gr00t.rl.scene.support_surfaces import support_rays
 from gr00t.rl.utils.b2z1_asset import ROBOT_USD
 
 

@@ -29,23 +29,6 @@ def basket_camera_center_local(usd_path):
     return tuple(center.tolist())
 
 
-def diagnostic_view_label(name, task_kind):
-    labels = {
-        "pick_external": {
-            "robot_rear_diagnostic": "robot_side_arm_mount",
-            "robot_top_diagnostic": "robot_top_arm_mount",
-            "object_side_diagnostic": "object_side_close",
-            "object_top_diagnostic": "object_top_close",
-        },
-        "pick_basket": {
-            "robot_rear_diagnostic": "basket_side",
-            "robot_top_diagnostic": "basket_top",
-            "object_side_diagnostic": "basket_side_upper",
-            "object_top_diagnostic": "basket_rear_upper",
-        },
-    }
-    return labels.get(task_kind, {}).get(name, name)
-
 
 def diagnostic_pose(
     name, root, item, *, task_kind="pick_external", arm_mount_local=None, basket_center_local=None

@@ -153,8 +153,8 @@ class LeverSurfaces:
         self.pose=state['door_body_state_w'][:,self.handle_body_index,:7].double()
 
     def set_root_target_surfaces(self,triangles_by_row):
-        """Build shared target BVHs for Pick's existing triangle-distance query."""
-        from gr00t.rl.pick.scene_geometry import SceneGeometry
+        """Build target BVHs for the shared scene triangle-distance query."""
+        from gr00t.rl.scene.scene_geometry import SceneGeometry
         lookup={};meshes=[]
         indices=torch.full((len(triangles_by_row),),-1,device=self.points.device,dtype=torch.long)
         for row,triangles in enumerate(triangles_by_row):
@@ -168,10 +168,28 @@ class LeverSurfaces:
                 meshes.append(SceneGeometry(points,faces,device=str(self.points.device)))
             indices[row]=lookup[key]
         self.root_target_meshes=meshes;self.root_target_indices=indices
+        # Exact authored vertices, shared per mesh, for release-height support.
+        vertices=[torch.unique(mesh.points.double(), dim=0) for mesh in meshes]
+        width=max(len(points) for points in vertices)
+        self.height_vertices=self.points.new_zeros((len(vertices),width,3))
+        self.height_vertex_mask=torch.zeros((len(vertices),width),device=self.points.device,dtype=torch.bool)
+        for index,points in enumerate(vertices):
+            self.height_vertices[index,:len(points)]=points
+            self.height_vertex_mask[index,:len(points)]=True
+
+    def world_height_bounds(self, rows):
+        """Exact world-z support of each selected handle's collision triangles."""
+        indices=self.root_target_indices[rows]
+        points=self.height_vertices[indices]
+        mask=self.height_vertex_mask[indices]
+        pose=self.pose[rows]
+        z=rotate(pose[:,None,3:7],points)[...,2]+pose[:,None,2]
+        return torch.stack((torch.where(mask,z,torch.inf).amin(-1),
+                            torch.where(mask,z,-torch.inf).amax(-1)),-1)
 
     def root_target_geometry(self,rows):
         """Keep original mesh triangles, shared BVHs and selected lever poses."""
-        from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
+        from gr00t.rl.scene.batched_geometry import BatchedSceneGeometry
         indices=self.root_target_indices[rows]
         if (indices<0).any():raise ValueError('Missing selected-lever triangle geometry')
         return BatchedSceneGeometry(self.root_target_meshes,indices,

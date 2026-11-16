@@ -8,12 +8,12 @@ import torch
 
 def _recorded_batch(root, *, count=8, frame=0):
     from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
-    from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
+    from gr00t.rl.scene.batched_geometry import BatchedSceneGeometry
     from gr00t.rl.pick.collision import ArmCollisionSamples
     from gr00t.rl.pick.gaze import sample_approach_offsets_batch
-    from gr00t.rl.pick.geometry_views import TranslatedGeometry
+    from gr00t.rl.scene.geometry_views import TranslatedGeometry
     from gr00t.rl.pick.grasp_quality import load_grasp_support
-    from gr00t.rl.pick.scene_geometry import read_scene_triangles, static_scene_geometry
+    from gr00t.rl.scene.scene_geometry import read_scene_triangles, static_scene_geometry
     from gr00t.rl.pick.scene_object_geometry import SceneObjectGeometryBatch
     from gr00t.rl.pick.tensor_rows import pad_device_rows
     from gr00t.rl.utils.b2z1_asset import ROBOT_URDF

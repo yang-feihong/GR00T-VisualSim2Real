@@ -55,7 +55,6 @@ def main():
     args.env_spacing = 8.0
     args.collection_camera_mode = "six"
     args.disable_rgb_cameras = False
-    args.standard_dataset_dir = args.output_dir / "camera_config"
     args.rgb_camera_shared_sidecar = True
     args.rgb_camera_sidecar_pool_size = len(cases)
     args.doorman_source_asset_snapshots = [item[3]["provenance"]["door_asset"] for item in loaded]

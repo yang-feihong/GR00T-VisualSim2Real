@@ -8,7 +8,7 @@ import torch
 def test_signed_target_surface_distinguishes_solid_overlap_from_cross_pocket_ray():
     import trimesh
 
-    from gr00t.rl.pick.scene_geometry import SceneGeometry
+    from gr00t.rl.scene.scene_geometry import SceneGeometry
 
     box = trimesh.creation.box(extents=(0.2, 0.2, 0.2))
     geometry = SceneGeometry(box.vertices, box.faces)

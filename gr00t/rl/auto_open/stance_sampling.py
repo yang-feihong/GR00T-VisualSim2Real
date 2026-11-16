@@ -2,7 +2,7 @@
 
 No rectangular region or independent marginal sampling is used. Height linearly
 interpolates the recorded per-tuple rates; this is a lookup estimate, not a fresh
-IK or collision check. The bundled rates use the maintained current target geometry and IK criterion.
+IK or collision check. The bundled rates retain the target geometry and IK criterion recorded at publication.
 """
 from functools import lru_cache
 from pathlib import Path

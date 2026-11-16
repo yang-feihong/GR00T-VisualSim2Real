@@ -157,7 +157,7 @@ def test_triangle_adapter_support_floor_and_wall():
 
 def bind_approach_collision_fixture(env, controllers, state):
     """Give lightweight stage fixtures a real scene query and a small robot OBB."""
-    from gr00t.rl.pick.scene_geometry import SceneGeometry
+    from gr00t.rl.scene.scene_geometry import SceneGeometry
 
     count = len(controllers)
     center = torch.zeros(count, 1, 3)
@@ -263,8 +263,8 @@ def test_mesh_queries_keep_each_scene_rigid_frame_separate():
 
 def test_carried_basket_is_not_a_stationary_world_obstacle_for_base_route():
     from gr00t.rl.pick.approach_collision import scene_collision
-    from gr00t.rl.pick.scene_geometry import SceneGeometry
-    from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
+    from gr00t.rl.scene.scene_geometry import SceneGeometry
+    from gr00t.rl.scene.batched_geometry import BatchedSceneGeometry
     room = SceneGeometry(torch.tensor([[100.,100.,0.], [101.,100.,0.], [100.,101.,0.]]),
                          torch.tensor([[0,1,2]]), device='cpu')
     view = BatchedSceneGeometry.from_views([room])

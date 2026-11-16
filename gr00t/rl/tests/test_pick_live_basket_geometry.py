@@ -7,8 +7,8 @@ import torch
 
 from gr00t.rl.robot_control.motion_math import _euler_xyz_quat
 from gr00t.rl.pick.basket_geometry import BasketGeometryBatch
-from gr00t.rl.pick.geometry_views import TranslatedGeometry
-from gr00t.rl.pick.scene_geometry import SceneGeometry
+from gr00t.rl.scene.geometry_views import TranslatedGeometry
+from gr00t.rl.scene.scene_geometry import SceneGeometry
 
 pytestmark = pytest.mark.skipif(
     not torch.cuda.is_available(), reason="GPU rigid basket scene frames"

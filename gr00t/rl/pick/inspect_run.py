@@ -1,5 +1,8 @@
 """Inspect recorded approach commands, physical camera gaze, and debug video integrity."""
 
+from gr00t.rl.pick.dataset import scene_descriptor_path
+
+from gr00t.rl.pick.dataset import load_control_record, load_collision_model
 import argparse
 import json
 from pathlib import Path
@@ -16,7 +19,7 @@ def inspect_control_record(run, *, mosaic_times_s=()):
     from collections import Counter
 
     summary = json.loads((run / "summary.json").read_text())
-    record = torch.load(run / "control_record.pt", map_location="cpu", weights_only=False)
+    record = load_control_record(run)
     peaks = {}
     for row in record["contacts"]:
         a, b = row["body_a_path"], row["body_b_path"]
@@ -126,7 +129,7 @@ def recorded_stage_metrics(record):
 
 def inspect_force_history(run, stage):
     """Export measured forces and object slip using the shared record's stage labels."""
-    record = torch.load(run / "control_record.pt", map_location="cpu", weights_only=False)
+    record = load_control_record(run)
     rows = [index for index, value in enumerate(record["stages"]) if value == stage]
     if not rows:
         raise ValueError(f"No recorded frames for stage: {stage}")
@@ -180,7 +183,7 @@ def inspect_trunk_transform(run):
     from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
     from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
 
-    record = torch.load(run / "control_record.pt", map_location="cpu", weights_only=False)
+    record = load_control_record(run)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     before, after = (
         {key: value.to(device) for key, value in record[phase].items()} for phase in ("pre", "post")
@@ -295,7 +298,7 @@ def terminal_inverse_preview(record, *, body_offsets=(0, -0.025, -0.05, -0.075, 
 
 
 def inspect_terminal_inverse(run):
-    record = torch.load(run / "control_record.pt", map_location="cpu", weights_only=False)
+    record = load_control_record(run)
     report = terminal_inverse_preview(record)
     (run / "terminal_inverse_inspection.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report), flush=True)
@@ -304,7 +307,7 @@ def inspect_terminal_inverse(run):
 
 def inspect_goal_bounds(run, limits):
     """Audit supplied publication bounds against recorded effective EE goals."""
-    record = torch.load(run / "control_record.pt", map_location="cpu", weights_only=False)
+    record = load_control_record(run)
     goals = record["post"]["ee_goal_cart_local"]
     bounds = goals.new_tensor(limits).reshape(3, 2)
     violation = torch.maximum(bounds[:, 0] - goals, goals - bounds[:, 1]).clamp_min(0)
@@ -330,12 +333,12 @@ def inspect_floor_tracking(run):
     from gr00t.rl.pick.collision import ArmCollisionSamples
 
     keys = ("ee_pos", "ee_orn", "ee_goal_cart_world", "ee_goal_orn_quat_world")
-    record = torch.load(run / "control_record.pt", map_location="cpu", weights_only=False)
+    record = load_control_record(run)
     missing = [key for key in keys if key not in record["post"]]
     if missing:
         raise ValueError(f"Recording has no raw debug targets for this audit: {missing}")
     states = {key: record["post"][key].cuda() for key in keys}
-    model = torch.load(run / "collision_model.pt", weights_only=False)
+    model = load_collision_model(run)
     collision = ArmCollisionSamples.__new__(ArmCollisionSamples)
     collision.gripper_surface = [points.cuda() for points in model["gripper_surface"]]
     fixed, _ = collision._gripper_local_surfaces(states["ee_pos"])
@@ -373,10 +376,10 @@ def compare_recorded_runs(run, other, tolerance=1e-5):
     """Compare one seed across batch layouts, ignoring only inert distractor padding."""
     device = "cuda" if torch.cuda.is_available() else "cpu"
     records = [
-        torch.load(path / "control_record.pt", map_location=device, weights_only=False)
+        load_control_record(path, map_location=device)
         for path in (run, other)
     ]
-    episodes = [json.loads((path / "episode.json").read_text()) for path in (run, other)]
+    episodes = [json.loads(scene_descriptor_path(path).read_text()) for path in (run, other)]
     if episodes[0]["seed"] != episodes[1]["seed"]:
         raise ValueError("Batch independence comparison requires the same seed")
     count = min(len(record["observation_state"]) for record in records)

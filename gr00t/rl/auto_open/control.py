@@ -35,12 +35,17 @@ def through_forward_targets_gpu(nominal_xy, forward_xy, seeds, bounds):
     return nominal_xy + delta[:, None] * forward_xy, delta
 
 
-def release_handle_target_gpu(current, preclose_height, hinge_xy, frame_xy, forward_xy, offset):
-    """Use the hinge side seen along the robot's approach, independent of world yaw."""
-    left = torch.stack((-forward_xy[:, 1], forward_xy[:, 0]), -1)
-    hinge_left = ((hinge_xy - frame_xy) * left).sum(-1) > 0.0
+def release_handle_target_gpu(current, handle_z_bounds, open_tip_offsets_world):
+    """Center the handle's height interval between the open distal jaw caps.
+
+    Tip offsets include each cap's thickness and the current EE orientation.
+    Only world z changes; XY and the caller's orientation remain fixed.
+    """
+    tip_z = open_tip_offsets_world[..., 2]
+    lower_inner = tip_z.amax(dim=-1).amin(dim=-1)
+    upper_inner = tip_z.amin(dim=-1).amax(dim=-1)
     target = current.clone()
-    target[:, 2] = preclose_height + torch.where(hinge_left, offset, -offset)
+    target[:, 2] = handle_z_bounds.mean(dim=-1) - (lower_inner + upper_inner) / 2
     return target
 
 

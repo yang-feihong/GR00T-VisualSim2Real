@@ -6,8 +6,9 @@ from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.admission_policy import SUPPORT_TOLERANCE_M
 from gr00t.rl.pick.distractors import object_category
 from gr00t.rl.pick.grasp_rules import asset_rule_support, placement_profile
-from gr00t.rl.pick.scene_geometry import SURFACE_NAMES
-from gr00t.rl.pick.support_surfaces import same_support_instance, support_rays, upward_support
+from gr00t.rl.scene.scene_geometry import SURFACE_NAMES
+from gr00t.rl.pick.admission_policy import same_support_instance
+from gr00t.rl.scene.support_surfaces import support_rays, upward_support
 
 
 class ExternalAdmissionInputs:

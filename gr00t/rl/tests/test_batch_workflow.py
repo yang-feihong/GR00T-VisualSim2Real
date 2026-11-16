@@ -92,7 +92,8 @@ def test_1000_seeds_start_exactly_four_persistent_rank_processes(tmp_path):
         seeds = [int(value) for value in command[begin:end]]
         assert seeds == list(range(rank, 1000, 4))
         assert command[end + 1] == "250"
-        output = Path(command[command.index("--output_dir") + 1])
+        output = (Path(command[command.index("--output_dir") + 1]) / "logs"
+                  / f"rank{kwargs['env']['AUTO_OPEN_RANK']}-control")
         output.mkdir()
         (output / "summary.json").write_text("{}")
         for seed in seeds:
@@ -111,7 +112,8 @@ def test_1000_seeds_start_exactly_four_persistent_rank_processes(tmp_path):
 
 def test_clean_exit_without_all_seed_shards_is_a_batch_failure(tmp_path):
     def popen(command, **kwargs):
-        output = Path(command[command.index("--output_dir") + 1])
+        output = (Path(command[command.index("--output_dir") + 1]) / "logs"
+                  / f"rank{kwargs['env']['AUTO_OPEN_RANK']}-control")
         output.mkdir()
         (output / "summary.json").write_text("{}")
         return SimpleNamespace(pid=1000000000, poll=lambda: 0, wait=lambda **kw: 0)
@@ -133,7 +135,8 @@ def test_asset_affinity_launches_four_100_environment_processes_not_seed_queues(
         end = command.index("--batched_envs")
         assigned = list(map(int, command[begin:end]))
         assert len(assigned) == 100 and command[end + 1] == "100"
-        output = Path(command[command.index("--output_dir") + 1])
+        output = (Path(command[command.index("--output_dir") + 1]) / "logs"
+                  / f"rank{kwargs['env']['AUTO_OPEN_RANK']}-control")
         output.mkdir()
         (output / "summary.json").write_text("{}")
         for seed in assigned:

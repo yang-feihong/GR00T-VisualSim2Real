@@ -11,6 +11,7 @@ from pathlib import Path
 import torch
 
 from gr00t.rl.scene_layout import PICK_ENV_SPACING_M
+from gr00t.rl.data_collection.ee_commands import ACTION_SEMANTICS_VERSION
 
 
 def _write(path, value):
@@ -58,14 +59,16 @@ def prepare_shared_rank(args):
         if value is not None:
             command += [flag, str(value)]
     if args.replay_source_dataset_dir is not None:
+        from gr00t.rl.pick.dataset import scene_descriptor_path
+
         supplied = {}
         for seed in seeds:
             matches = list(
-                args.replay_source_dataset_dir.glob(f"logs/rank*-control/seed_{seed}/episode.json")
+                args.replay_source_dataset_dir.glob(f"logs/rank*-control/seed_{seed}")
             )
             if len(matches) != 1:
                 raise ValueError(f"No unique canonical scene descriptor for seed {seed}")
-            supplied[str(seed)] = str(matches[0])
+            supplied[str(seed)] = str(scene_descriptor_path(matches[0]))
         source_manifest = args.output_dir / "replay_scenes.json"
         _write(source_manifest, supplied)
         command += ["--episodes-manifest", str(source_manifest), "--replay"]
@@ -79,19 +82,24 @@ def prepare_shared_rank(args):
     args.pick_initialization_timing["preparation_s"] = (
         time.monotonic() - args.pick_initialization_started
     )
-    from gr00t.rl.pick.dataset import write_initialization_rejection
+    from gr00t.rl.data_collection.dataset import DatasetWriter
+    from gr00t.rl.data_collection.episode import EpisodeData
 
     for row in args.prepared_scenes:
         if "rejection" in row:
             reason = row["rejection"]["reason"]
-            write_initialization_rejection(
-                args.standard_dataset_dir / f"episode-seed{row['seed']}",
-                seed=row["seed"],
-                task_type=args.task_kind,
-                reason=reason,
-                details=row["rejection"]["details"],
-                ee_recording_mode=args.ee_recording_mode,
-            )
+            writer = DatasetWriter(args.dataset_dir / f"episode-seed{row['seed']}",
+                simulation_provenance={"physics_started": False, "camera_mode": "none",
+                                       "ee_recording_mode": args.ee_recording_mode})
+            writer.write_episode(EpisodeData(
+                episode_index=0, seed=row["seed"],
+                task={"kind": "object_pick", "variant": args.task_kind.removeprefix("pick_")},
+                outcome={"execution_status": "rejected", "failure_stage": "INITIALIZATION",
+                         "failure_reason": reason, "task_success": None},
+                acceptance_reasons=(reason,), diagnostics={"initialization": row["rejection"]["details"]},
+                provenance={"images_enabled": False, "ee_recording_mode": args.ee_recording_mode,
+                            "action_semantics_version": ACTION_SEMANTICS_VERSION}))
+            writer.finalize()
             _write(
                 args.output_dir / f"seed_{row['seed']}/summary.json",
                 {
@@ -100,6 +108,9 @@ def prepare_shared_rank(args):
                     "failure": reason,
                     "failed_stage": "INITIALIZATION",
                     "task_type": args.task_kind,
+                    "data_collection": {"dataset": os.path.relpath(
+                        args.dataset_dir / f"episode-seed{row['seed']}",
+                        args.output_dir / f"seed_{row['seed']}")},
                 },
             )
     if not any("episode" in row for row in args.prepared_scenes):
@@ -132,13 +143,15 @@ def run_shared_rank(args):
         create_pick_contact_audit,
     )
     from gr00t.rl.pick.controller import PickController
-    from gr00t.rl.pick.dataset import write_initialization_rejection, write_pick_dataset
+    from gr00t.rl.data_collection.dataset import DatasetWriter
+    from gr00t.rl.data_collection.episode import EpisodeData
+    from gr00t.rl.pick.dataset import build_episode
     from gr00t.rl.pick.distractors import target_semantics
     from gr00t.rl.pick.gaze import sample_approach_offsets_batch
-    from gr00t.rl.pick.geometry_views import TranslatedGeometry
+    from gr00t.rl.scene.geometry_views import TranslatedGeometry
     from gr00t.rl.pick.grasp_quality import load_grasp_support
     from gr00t.rl.pick.scene_adapter import create_pick_environment
-    from gr00t.rl.pick.scene_geometry import read_scene_triangles, static_scene_geometry
+    from gr00t.rl.scene.scene_geometry import read_scene_triangles, static_scene_geometry
     from gr00t.rl.pick.task_initialization import admit_pick_batch
     from gr00t.rl.pick.tensor_fsm import FAILURES, TensorPickFSM
     from gr00t.rl.pick.tensor_planning import TensorPickPlanningCoordinator, episode_in_world
@@ -241,16 +254,12 @@ def run_shared_rank(args):
         args.pick_initialization_timing["admission_ready_s"] = (
             time.monotonic() - args.pick_initialization_started
         )
-        model_path = args.output_dir / "collision_model.pt"
-        torch.save(
-            {
-                "parts": [(index, points.cpu()) for index, points in collision.parts],
-                "gripper_surface": [points.cpu() for points in collision.gripper_surface],
-                "arm_joint_ids": collision.arm_joint_ids.cpu(),
-                "gripper_joint_ids": env.gripper_joint_ids.cpu(),
-            },
-            model_path,
-        )
+        collision_model = {
+            "parts": [(index, points.cpu()) for index, points in collision.parts],
+            "gripper_surface": [points.cpu() for points in collision.gripper_surface],
+            "arm_joint_ids": collision.arm_joint_ids.cpu(),
+            "gripper_joint_ids": env.gripper_joint_ids.cpu(),
+        }
         factory = PickController
         if args.task_kind == "pick_basket":
             from gr00t.rl.pick.basket_controller import BasketPickController
@@ -262,8 +271,7 @@ def run_shared_rank(args):
         for row, episode in enumerate(episodes):
             world = episode_in_world(episode, origins_host[row])
             world["target_semantics"] = target_semantics(world)
-            _write(args.output_dir / f"seed_{episode['seed']}/episode.json", world)
-            os.link(model_path, args.output_dir / f"seed_{episode['seed']}/collision_model.pt")
+            _write(args.output_dir / f"seed_{episode['seed']}/scene.json", world)
             support = getattr(planning[row], "object_support_points", None)
             if support is None:
                 support = load_grasp_support(episode["asset"]["usd_path"], env.device)
@@ -295,9 +303,9 @@ def run_shared_rank(args):
         fsm.fail(fsm.rows[~env.pick_initial_admitted], 10)
         planner = TensorPickPlanningCoordinator(controllers)
         if args.task_kind == "pick_basket" and not fsm.place_enabled:
-            planner.plan_move_to_grasp(fsm, state, fsm.rows[fsm.mask(fsm.Stage.MOVE_TO_GRASP)])
+            planner.execute_plan("plan_move_to_grasp", fsm, state, fsm.rows[fsm.mask(fsm.Stage.MOVE_TO_GRASP)])
         else:
-            planner.plan_approach(fsm, state, fsm.rows[fsm.mask(fsm.Stage.APPROACH_OBJECT)])
+            planner.execute_plan("plan_approach", fsm, state, fsm.rows[fsm.mask(fsm.Stage.APPROACH_OBJECT)])
             args.pick_initialization_timing["stations_ready_s"] = (
                 time.monotonic() - args.pick_initialization_started
             )
@@ -449,6 +457,7 @@ def run_shared_rank(args):
             pass
         fsm.fail(torch.where(fsm.active_mask())[0], 8)
         planner.finish_diagnostics()
+        planner.finish_recording()
         for step, before_stage, after_stage in to_host(transition_frames):
             for row, (before_value, after_value) in enumerate(
                 zip(before_stage, after_stage, strict=True)
@@ -525,7 +534,7 @@ def run_shared_rank(args):
                 },
             }
             count = final_host["steps"][row]
-            shard = args.standard_dataset_dir / f"episode-seed{seed}"
+            shard = args.dataset_dir / f"episode-seed{seed}"
             if count:
                 record = collector.finish(env_id=row, frame_count=count)
                 record["runtime_config"] = {
@@ -534,36 +543,56 @@ def run_shared_rank(args):
                 }
                 record["contact_body_names"] = list(env.contact_sensor.body_names)
                 record["robot_body_names"] = list(env.body_names)
-                torch.save(record, output / "control_record.pt")
-                report = write_pick_dataset(
-                    shard,
+                episode_data = build_episode(
                     controller.episode,
                     record,
                     summary,
                     checks[row],
                     staged_videos={key: encoder.path for key, encoder in encoders[row].items()},
-                    camera_calibration=getattr(args, "camera_mount_randomizations", {}).get(seed),
                     contact_audit={} if audit is None else audit.description,
+                    planning_records=getattr(controller, "planning_records", ()),
                 )
-                summary["data_collection"] = {
-                    "dataset": os.path.relpath(shard, output),
-                    "accepted_episodes": report["accepted_episodes"],
-                    "quarantined_episodes": report["quarantined_episodes"],
-                }
-            else:
-                write_initialization_rejection(
+                episode_data.diagnostics = {**episode_data.diagnostics, "geometry": collision_model,
+                    "trace": {"acceptance": traces[row], "events": transitions[row]},
+                    "initialization_history": env.pick_initialization_history[row],
+                    "initialization_proposals": env.pick_initialization_proposals[row],
+                    "initialization_samples": ([] if initialization_recorder is None else [
+                        {key: value[row].numpy() if torch.is_tensor(value) else value
+                         for key, value in frame.items()} for frame in initialization_recorder.state_frames]),
+                    "initialization_video_frames": ([] if initialization_recorder is None else initialization_recorder.frames)}
+                writer = DatasetWriter(
                     shard,
-                    seed=seed,
-                    task_type=args.task_kind,
-                    reason=reason,
-                    details=checks[row],
-                    ee_recording_mode=args.ee_recording_mode,
+                    camera_calibration=getattr(args, "camera_mount_randomizations", {}).get(seed) or {},
+                    simulation_provenance={"task_type": args.task_kind, "scene": controller.episode,
+                                           "camera_mode": args.collection_camera_mode,
+                                           **{key: record[key] for key in ("ee_recording_mode", "action_semantics_version")}},
                 )
+                writer.write_episode(episode_data)
+                report = writer.finalize()
+            else:
+                writer = DatasetWriter(shard, simulation_provenance={
+                    "physics_started": True, "camera_mode": "none", "ee_recording_mode": args.ee_recording_mode})
+                writer.write_episode(EpisodeData(
+                    episode_index=0, seed=seed,
+                    task={"kind": "object_pick", "variant": args.task_kind.removeprefix("pick_")},
+                    outcome={"execution_status": "rejected", "failure_stage": failed_stage,
+                             "failure_reason": reason, "task_success": None},
+                    acceptance_reasons=(reason or "no_control_frames",),
+                    planning=getattr(controller, "planning_records", ()),
+                    diagnostics={"initialization": checks[row], "geometry": collision_model,
+                                 "trace": {"acceptance": traces[row], "events": transitions[row]},
+                                 "initialization_history": env.pick_initialization_history[row],
+                                 "initialization_proposals": env.pick_initialization_proposals[row]},
+                    provenance={"scene": controller.episode, "images_enabled": False,
+                                "ee_recording_mode": args.ee_recording_mode,
+                                "action_semantics_version": ACTION_SEMANTICS_VERSION}))
+                report = writer.finalize()
+            summary["data_collection"] = {
+                "dataset": os.path.relpath(shard, output),
+                "accepted_episodes": report["accepted_episodes"],
+                "quarantined_episodes": report["quarantined_episodes"],
+            }
             _write(output / "summary.json", summary)
-            if args.debug_trace:
-                (output / "acceptance_trace.jsonl").write_text(
-                    "".join(json.dumps(item, allow_nan=True) + "\n" for item in traces[row])
-                )
         _write(
             args.output_dir / "summary.json",
             {

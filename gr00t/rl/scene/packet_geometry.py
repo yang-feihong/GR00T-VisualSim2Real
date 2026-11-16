@@ -5,7 +5,8 @@ from string import Template
 import torch
 import warp as wp
 
-from gr00t.rl.pick.scene_geometry import SceneGeometry
+from gr00t.rl.scene.scene_geometry import SceneGeometry
+from gr00t.rl.scene.resources import release_idle_torch_cache
 
 _MODERN_BVH = tuple(int(part) for part in wp.__version__.split(".")[:2]) >= (1, 11)
 
@@ -361,6 +362,7 @@ class PacketGeometry(SceneGeometry):
         source_faces = torch.as_tensor(faces, device=self.device, dtype=torch.int32).reshape(-1, 3)
         original = reference_mesh
         if original is None:
+            release_idle_torch_cache(self.device)
             original = wp.Mesh(
                 points=wp.from_torch(self.points, dtype=wp.vec3),
                 indices=wp.from_torch(source_faces.flatten()),
@@ -407,6 +409,8 @@ class PacketGeometry(SceneGeometry):
                 wp.from_torch(self.upper, dtype=wp.vec3),
             ],
         )
+        del centers, coordinates, morton, lower, upper
+        release_idle_torch_cache(self.device)
         self.bvh = wp.Bvh(
             wp.from_torch(self.lower, dtype=wp.vec3),
             wp.from_torch(self.upper, dtype=wp.vec3),

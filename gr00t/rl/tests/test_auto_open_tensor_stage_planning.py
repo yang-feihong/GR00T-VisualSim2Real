@@ -149,6 +149,18 @@ class Planner(GPUStagePlanningMixin):
     def __init__(self, device):
         self.path_diagnostics = []
         self.calls = []
+        identity = torch.tensor([[1., 0., 0., 0.]], device=device, dtype=torch.float64)
+        tips = torch.tensor([[0., 0., -.04], [0., 0., -.03]], device=device, dtype=torch.float64)
+        self.joint_grasp_model = SimpleNamespace(
+            pivot=torch.zeros(3, device=device, dtype=torch.float64),
+            _endpoint_tip_boxes=(tips, -tips),
+            moving_pose=lambda angles: identity.expand(len(angles), -1),
+        )
+        self.handle_height_bounds = torch.tensor([[.80, .82], [.91, .93], [1.02, 1.04]], device=device)
+        self.joint_grasp_lever = SimpleNamespace(
+            update=lambda state: None,
+            world_height_bounds=lambda rows: self.handle_height_bounds[rows],
+        )
         self.gpu_stage_constants = {
             "retreat_delta": torch.zeros((3, 3), device=device),
         }
@@ -185,9 +197,8 @@ def make_fsm(device):
         stage=torch.zeros(3, device=device, dtype=torch.int64),
         stage_steps=torch.zeros(3, device=device, dtype=torch.int64),
         release_stable_steps=torch.ones(3, device=device),
-        grasp_preclose_height_world=torch.tensor([0.81, 0.92, 1.03], device=device),
         release_open_target_world=torch.zeros((3, 3), device=device),
-        release_handle_height_offset_m=torch.zeros(3, device=device),
+        q_open=torch.full((3,), -torch.pi/3, device=device),
         hinge_world=torch.tensor([[0., -0.5, 0.], [0., 0.5, 0.], [0., -0.5, 0.]], device=device),
         initial_door_root=torch.zeros((3, 3), device=device),
         door_forward=torch.tensor([[-1., 0., 0.]], device=device).expand(3, -1),
@@ -291,9 +302,9 @@ def test_release_and_retreat_install_tensor_banks_without_legacy_installers(devi
     planner.plan_release_open(fsm, state, rows)
     assert fsm.release_open_path.length.tolist() == [36, 0, 36]
     torch.testing.assert_close(
-        fsm.release_open_path.positions[rows, 35, 2], fsm.grasp_preclose_height_world[rows] + 0.001
+        fsm.release_open_path.positions[rows, 35, 2], planner.handle_height_bounds[rows].mean(-1) + 0.001
     )
-    torch.testing.assert_close(fsm.release_open_target_world[rows, 2], fsm.grasp_preclose_height_world[rows])
+    torch.testing.assert_close(fsm.release_open_target_world[rows, 2], planner.handle_height_bounds[rows].mean(-1))
     assert fsm.stage.tolist() == [1, 0, 1]
     planner.plan_retreat(fsm, state, rows)
     torch.testing.assert_close(
@@ -315,38 +326,28 @@ def test_path_capacity_failure_does_not_truncate(device):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_release_restores_absolute_preclose_height_despite_reset_drift(device):
+def test_release_centers_on_current_handle_despite_ee_height_drift(device):
     planner = Planner(device)
     fsm, state = make_fsm(device)
     state["ee_pos"][:, 2] = torch.tensor([0.60, 1.50, 0.20], device=device)
     planner.plan_release_open(fsm, state, torch.arange(3, device=device))
-    expected = fsm.grasp_preclose_height_world
+    expected = planner.handle_height_bounds.mean(-1)
     torch.testing.assert_close(fsm.release_open_target_world[:, 2], expected)
     torch.testing.assert_close(fsm.release_open_target_world[:, :2], state["ee_pos"][:, :2])
     torch.testing.assert_close(fsm.release_open_path.positions[:, 35, 2], expected + 0.001)
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_release_uses_configured_signed_height_for_plan_and_acceptance_target(device):
+def test_release_tracks_handle_geometry_height_and_rejects_missing_geometry(device):
     planner = Planner(device)
     fsm, state = make_fsm(device)
-    fsm.release_handle_height_offset_m[:] = 0.01
-    # Rows 0/2 have a left hinge; row 1 has a right hinge, seen from approach.
+    planner.handle_height_bounds[:, :] += .07
+    planner.handle_height_bounds[1] = torch.nan
     planner.plan_release_open(fsm, state, torch.arange(3, device=device))
-    expected = fsm.grasp_preclose_height_world + torch.tensor([.01, -.01, .01], device=device)
-    torch.testing.assert_close(fsm.release_open_target_world[:, 2], expected)
-    torch.testing.assert_close(fsm.release_open_path.positions[:, 35, 2], expected + .001)
-    torch.testing.assert_close(fsm.release_open_target_world[:, :2], state["ee_pos"][:, :2])
-
-
-@pytest.mark.parametrize("device", DEVICES)
-def test_release_rejects_missing_preclose_height_instead_of_guessing(device):
-    planner = Planner(device)
-    fsm, state = make_fsm(device)
-    fsm.grasp_preclose_height_world[1] = torch.nan
-    planner.plan_release_open(fsm, state, torch.tensor([1], device=device))
+    expected = planner.handle_height_bounds[[0, 2]].mean(-1)
+    torch.testing.assert_close(fsm.release_open_target_world[[0, 2], 2], expected)
     assert fsm.release_open_path.length[1] == 0
-    assert fsm.failed[0][1] == 44
+    assert any(code == 44 and rows.tolist() == [1] for rows, code in fsm.failed)
 
 
 def test_runtime_has_no_host_materialization_or_controller_access():

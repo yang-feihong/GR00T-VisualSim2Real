@@ -139,7 +139,7 @@ def test_basket_payload_can_settle_past_eighty_steps_without_resampling(monkeypa
     _, _, _, checks, _ = initial.admit_pick_batch(runner, [episode], [object()], tmp_path)
     assert checks[0]["accepted"] and checks[0]["attempt"] == 0
     assert len(calls) == 96 and resets == [[0]]
-    history = json.loads((tmp_path / "seed_1700/initial_attempts.json").read_text())
+    history = runner.env.pick_initialization_history[0]
     assert len(history) == 1 and history[0]["checks"]["all_objects_stable_15_frames"]
     snapshot = history[0]["initial_acceptance_values"]
     assert snapshot["actual_joint_positions_rad"] == state["dof_pos"][0].tolist()
@@ -246,7 +246,7 @@ def test_resample_rejections_do_not_reset_physics_or_hide_unknown_errors(
     )
     assert not checks[0]["accepted"]
     assert len(calls) == 32 and resets == [[0]]
-    history = json.loads((tmp_path / "seed_1700/initial_attempts.json").read_text())
+    history = runner.env.pick_initialization_history[0]
     assert [item["attempt"] for item in history] == [0, 1, 2]
     assert history[-1]["details"] == {"object_count": 4}
 
@@ -457,7 +457,7 @@ def test_unstable_row_exhausts_only_the_original_physical_and_attempt_budgets(
     assert not checks[0]["accepted"] and checks[0]["attempt"] == 1
     assert checks[0]["settle_steps"] == 300 and checks[0]["shared_physics_step"] == 600
     assert not checks[0]["checks"]["robot_stable_25_frames"]
-    history = json.loads((tmp_path / "seed_1700/initial_attempts.json").read_text())
+    history = runner.env.pick_initialization_history[0]
     assert [item["attempt"] for item in history] == [0, 1]
 
 
@@ -503,7 +503,7 @@ def test_accepted_rows_are_not_revalidated_only_for_pose_change(
     assert all(check["accepted"] for check in checks)
     assert resets == [[0, 1], [1]]
     assert len(calls) == 64
-    history = json.loads((tmp_path / "seed_1700/initial_attempts.json").read_text())
+    history = runner.env.pick_initialization_history[0]
     assert len(history) == 1
     assert not hasattr(plans[0], "initial_grasp_plan")
 
@@ -607,7 +607,7 @@ def test_partner_retry_does_not_change_accepted_rows_warmup_commands(monkeypatch
     for first, repeated in zip(commands[:32], commands[32:], strict=True):
         for first_value, repeated_value in zip(first, repeated, strict=True):
             torch.testing.assert_close(first_value, repeated_value, rtol=0, atol=0)
-    history = json.loads((tmp_path / "seed_1700/initial_attempts.json").read_text())
+    history = runner.env.pick_initialization_history[0]
     assert len(history) == 1 and history[0]["attempt"] == 0
 
 
@@ -686,7 +686,7 @@ def test_accumulated_pose_drift_does_not_trigger_revalidation(monkeypatch, tmp_p
     )
     assert all(check["accepted"] for check in checks)
     assert resets == [[0, 1], [1], [1]]
-    history = json.loads((tmp_path / "seed_1700/initial_attempts.json").read_text())
+    history = runner.env.pick_initialization_history[0]
     assert [entry["attempt"] for entry in history] == [0]
     assert [entry["shared_physics_step"] for entry in history] == [32]
     assert not hasattr(plans[0], "initial_grasp_plan")

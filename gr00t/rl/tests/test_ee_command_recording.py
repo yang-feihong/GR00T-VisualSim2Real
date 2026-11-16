@@ -37,16 +37,17 @@ def test_raw_pose_conversion_matches_scalar_reference_without_fk(mode):
 def test_door_records_current_raw_goal_and_keeps_b_independent(joint_mode):
     collector = AutoOpenStandardEpisodeCollector.__new__(AutoOpenStandardEpisodeCollector)
     root = np.array([2., 3., .5, 1., 0., 0., 0., 0., 0., 0., 0., 0., 0.], dtype=np.float32)
-    collector._pending = {'snapshot': {'root': root}, 'high': np.zeros(10), 'frame_index': 0, 'sim_time_ns': 0}
+    collector._pending = {'snapshot': {'root': root}, 'high': np.zeros(10), 'frame_index': 0, 'sim_time_ns': 0, 'stage_name': 'GRASP_HANDLE'}
     collector.ee_recording_mode = 'physical'
     collector.actions = []
     collector.audit = defaultdict(list)
     collector.timing = defaultdict(float)
-    collector.debug_diagnostics = False
     collector._mode_flags = lambda *a, **kw: (joint_mode, False)
     collector._record_events = lambda state: None
+    collector._append_post_state_audit = lambda *args: None
     b = np.array([1., 0., 0., 0., 1., 0., .1, .2, .3], dtype=np.float32)
     post = {
+        'root_states': root[None],
         'arm_position_target': np.zeros((1, 6)), 'arm_raw_position_target': np.zeros((1, 6)),
         'base_command': np.zeros((1, 3)), 'gripper_command': np.zeros((1, 1)),
         'gripper_actuator_target': np.zeros((1, 1)),
@@ -81,12 +82,12 @@ def _new_pick_record():
 def test_pick_parquet_round_trip_and_duplicate_b_rejection(tmp_path, overwrite_a):
     import json
     import pyarrow.parquet as pq
-    from gr00t.rl.pick.dataset import write_pick_dataset
+    from gr00t.rl.tests.episode_fixtures import export_pick_episode
 
     record = _new_pick_record()
     if overwrite_a:
         record['action'][:, 5:14] = record['action'][:, 16:25]
-    report = write_pick_dataset(
+    report = export_pick_episode(
         tmp_path, {'seed': 1, 'target_semantics': {'object_category': 'apple', 'support_category': 'table'}, 'asset': {}, 'distractors': []},
         record, {'success': True, 'mode': 'canonical', 'acceptance_diagnostics': {}}, {'accepted': True},
     )
@@ -125,7 +126,7 @@ def test_changing_only_raw_command_does_not_change_b_or_joint_targets():
 def test_shard_aggregation_refuses_to_mix_old_and_new_action_meanings(tmp_path):
     import json
     from gr00t.rl.data_collection.schema import SCHEMA_VERSION
-    from gr00t.rl.data_collection.auto_open_writer import aggregate_standard_shards
+    from gr00t.rl.data_collection.dataset_review import aggregate_standard_shards
     for seed, version in [(1, ACTION_SEMANTICS_VERSION), (2, LEGACY_ACTION_SEMANTICS_VERSION)]:
         folder = tmp_path/f'shards/episode-seed{seed}/meta'
         folder.mkdir(parents=True)
@@ -142,7 +143,7 @@ def test_equal_a_and_b_are_valid_when_their_sources_match(tmp_path):
     from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
     from gr00t.rl.robot_control.motion_math import _euler_xyz_quat
     from gr00t.rl.data_collection.robot_frames import pack_control_frame
-    from gr00t.rl.pick.dataset import write_pick_dataset
+    from gr00t.rl.tests.episode_fixtures import export_pick_episode
 
     record = _new_pick_record()
     root = record['pre']['root_states']
@@ -161,7 +162,7 @@ def test_equal_a_and_b_are_valid_when_their_sources_match(tmp_path):
     # Also exercise bit-for-bit equality, within the same valid pose tolerance.
     action[:, 5:14] = action[:, 16:25]
     record['observation_state'], record['action'] = state, action
-    report = write_pick_dataset(
+    report = export_pick_episode(
         tmp_path, {'seed': 1, 'target_semantics': {'object_category': 'apple', 'support_category': 'table'}, 'asset': {}, 'distractors': []},
         record, {'success': True, 'mode': 'canonical', 'acceptance_diagnostics': {}}, {'accepted': True},
     )

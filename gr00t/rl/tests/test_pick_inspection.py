@@ -172,6 +172,7 @@ def test_batch_comparison_rejects_prefix_only_and_reports_first_divergence(tmp_p
         assert report["initial_frame_absolute_difference_by_field"]["pre.root_states"] > 0.0009
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="steady inverse requires CUDA")
 def test_terminal_inverse_preview_recovers_a_known_pose_without_simulation():
     from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
 

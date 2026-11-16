@@ -399,6 +399,10 @@ class GPUStagePlanningMixin:
             orientations[finite],
             lengths[finite],
         )
+        from gr00t.rl.data_collection.planning import record_trajectory
+        record_trajectory(rows=rows, label=label, channels={"ee_position_world_m": positions,
+                          "ee_orientation_world_wxyz": orientations}, lengths=lengths,
+                          accepted=torch.ones(len(rows), device=rows.device, dtype=torch.bool))
         bank.positions[rows] = positions.to(bank.positions.dtype)
         bank.orientations[rows] = orientations.to(bank.orientations.dtype)
         bank.length[rows] = lengths.to(bank.length.dtype)
@@ -453,6 +457,15 @@ class GPUStagePlanningMixin:
         }))
         accepted = exact.any(-1)
         selected, _ = first_feasible(exact)
+        from gr00t.rl.data_collection.planning import record_search
+        record_search(rows=rows, parameters={"pitch_deg": cache["actual_pitch_deg"][rows],
+                      "position_world_m": cache["position"][rows], "orientation_world_wxyz": cache["quat"][rows]},
+                      checks={"pose_feasible": qualification["pose_ok"],
+                              "joint_feasible": qualification["joint_ok"],
+                              "followup_feasible": qualification["followup_ok"], "feasible": exact},
+                      evaluated={"joint_feasible": qualification["joint_checked"]},
+                      scores={"failed_samples": qualification["failed_samples"]},
+                      selected_index=torch.where(accepted, selected, -1), policy="first_feasible_pitch")
         self.path_diagnostics.append(
             (
                 "pregrasp_pitch",
@@ -543,6 +556,10 @@ class GPUStagePlanningMixin:
             self.arm_joint_ids, self.joint_limits, capacity=fsm.grasp_path.capacity,
             free_axis=_quat_rotate(handle[:,3:7], cache["geometry"]["handle_free_axis_local"][rows].double()), lever=self.joint_grasp_lever, control_dt=float(fsm.env.dt),
             door_normal=cache["geometry"]["door_normal"][rows],panel_body_index=fsm.panel_body_idx)
+        from gr00t.rl.data_collection.planning import record_trajectory
+        record_trajectory(rows=rows, label="joint_grasp", channels={"ee_position_world_m": result.positions,
+                          "ee_orientation_world_wxyz": result.orientations, "gripper_aperture_rad": result.apertures},
+                          lengths=result.lengths, accepted=result.valid)
         self.path_diagnostics.append(("joint_grasp", rows.clone(), result.diagnostics))
         self._record_stats("joint_grasp", len(rows), errors=(~result.valid).sum())
         fsm.fail(rows[~result.valid], 43)
@@ -560,11 +577,15 @@ class GPUStagePlanningMixin:
     def plan_release_open(self, fsm, device_state, rows):
         if not len(rows):
             return
-        end = release_handle_target_gpu(
-            device_state["ee_pos"][rows], fsm.grasp_preclose_height_world[rows],
-            fsm.hinge_world[rows, :2], fsm.initial_door_root[rows, :2],
-            fsm.door_forward[rows, :2], fsm.release_handle_height_offset_m[rows],
+        from gr00t.rl.auto_open.joint_grasp_endpoint import _world_tips
+
+        self.joint_grasp_lever.update(device_state)
+        handle_z = self.joint_grasp_lever.world_height_bounds(rows)
+        tip_offsets = _world_tips(
+            self.joint_grasp_model, torch.zeros_like(device_state["ee_pos"][rows]).double(),
+            device_state["ee_orn"][rows].double(), fsm.q_open[rows].double(),
         )
+        end = release_handle_target_gpu(device_state["ee_pos"][rows], handle_z, tip_offsets)
         planned, valid = self._stage_path(
             fsm,
             device_state,
@@ -891,6 +912,12 @@ class GPUStagePlanningMixin:
                 prefer_longest=not pull_door,
             )
         ids = torch.arange(len(rows), device=fsm.device)
+        from gr00t.rl.data_collection.planning import record_search
+        record_search(rows=rows, parameters={"tip_distance_height_yaw_m_m_deg": parameters},
+                      checks={"candidate_valid": candidate_valid, "static_valid": static_valid,
+                              "path_samples_valid": valid.reshape(len(rows), count, -1)},
+                      scores={"path_length": lengths}, selected_index=torch.where(accepted, selected, -1),
+                      policy="longest_valid_panel_arc" if not pull_door else "first_valid_panel_arc")
         diagnostics = {
             "selected_tip_hinge_distance_m": parameters[ids, selected, 0],
             "selected_height_offset_m": parameters[ids, selected, 1],
@@ -1001,6 +1028,14 @@ class GPUStagePlanningMixin:
             )
             found = reachable.any(-1)
             first, _ = first_feasible(reachable)
+            from gr00t.rl.data_collection.planning import record_search
+            record_search(rows=ids, parameters={"local_pose_xyz_rpy_m_rad": local},
+                          checks={"reachable": reachable},
+                          scores={"position_error_m": position_error.reshape(-1, 64),
+                                  "orientation_error_rad": orientation_error.reshape(-1, 64),
+                                  "joint_margin_rad": margin.reshape(-1, 64)},
+                          candidate_ids=torch.arange(start, start + 64, device=ids.device)[None].expand(len(ids), -1),
+                          selected_index=torch.where(found, first, -1), policy="first_reachable_retract_pose")
             selected = active[found]
             poses[selected] = local[found, first[found]]
             accepted[selected] = True

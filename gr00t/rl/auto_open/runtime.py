@@ -3,7 +3,6 @@
 from gr00t.rl.data_collection.robot_targets import _target_height_invariant_poses_gpu
 from gr00t.rl.data_collection.progress import _write_stage_progress
 
-import contextlib
 import json
 import math
 import os
@@ -30,8 +29,6 @@ from gr00t.rl.auto_open.io import (
     door_asset_stage_snapshot as _door_asset_stage_snapshot,
     usd_json_value,
 )
-from gr00t.rl.auto_open.io import save_rgb_mosaic_video as _save_rgb_mosaic_video
-from gr00t.rl.auto_open.io import save_rgb_video as _save_rgb_video
 from gr00t.rl.auto_open.io import standard_simulation_provenance as _standard_simulation_provenance
 from gr00t.rl.auto_open.lifecycle import reset_controller
 from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
@@ -75,7 +72,7 @@ def _control_state_to_host(state, num_envs):
     return hosted
 
 
-def _write_batched_episode_result(
+def _episode_runtime_diagnostics(
     args,
     controller,
     runner,
@@ -90,8 +87,6 @@ def _write_batched_episode_result(
     initial_policy_observation,
     first_low_level_action,
 ):
-    episode_dir = args.output_dir / f"seed_{seed}"
-    episode_dir.mkdir(parents=True, exist_ok=False)
     door_path = _resolved_door_prim_path(runner.env, env_id)
     door_prim = runner.env.sim.stage.GetPrimAtPath(door_path)
     door_randomization = usd_json_value(dict(door_prim.GetMetadata("customData") or {}))
@@ -120,7 +115,6 @@ def _write_batched_episode_result(
         "acceptance_diagnostics": controller.last_acceptance_diagnostics,
         "stage_exit_diagnostics": controller.stage_exit_diagnostics,
         "target_noise": controller.target_noise.metadata(),
-        "release_handle_height_offset_m": controller.release_handle_height_offset_m,
         "arm_retract_randomization": {
             "base_pose_local": controller.arm_retract_pose_local.tolist(),
             "position_radius_m": float(controller.arm_retract_position_noise_radius_m),
@@ -163,10 +157,9 @@ def _write_batched_episode_result(
             "steps": int(step_count),
             "max_finger_force_n": float(max_finger_force),
             "max_abs_hinge_speed_deg_s": math.degrees(max_abs_hinge_speed),
-            "summary_only": True,
         },
     }
-    (episode_dir / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    return metadata
 
 
 def _finish_standard_collection(
@@ -214,19 +207,36 @@ def _finish_standard_collection(
             ),
             "contact_audit": collector.contact_view_description,
             "robot_joint_names": list(runner.env.dof_names),
+            "batch_scene_origin_m": _as_np(runner.env.scene.env_origins)[controller.env_id].tolist(),
             "gripper_joint_index": int(runner.env.gripper_joint_ids[0].item()),
             "images_enabled": args.collection_camera_mode != "none",
             "camera_mode": args.collection_camera_mode,
         },
     )
+    episode.task = {"kind": "door_open", "variant": getattr(args, "door_motion", None)
+                    or ("pull" if args.doorman_door_open_io == "out" else "push"), "operation": "open"}
+    episode.outcome = {"execution_status": "finished", "terminal_success": success,
+                       "task_success": success if args.terminal_stage == "SUCCESS" else None,
+                       "requested_terminal_stage": args.terminal_stage,
+                       "failure_reason": controller.failure_reason, "failure_stage": controller.failure_stage}
+    episode.planning = getattr(controller, "planning_records", ())
+    episode.diagnostics = {"trace": getattr(controller, "diagnostic_trace", {}),
+                           "completion_geometry": getattr(controller, "completion_geometry", {}),
+                           "runtime": getattr(controller, "episode_runtime_diagnostics", {}),
+                           "acceptance": controller.last_acceptance_diagnostics,
+                           "stage_exit": controller.stage_exit_diagnostics,
+                           "pregrasp_pitch": getattr(controller, "pregrasp_pitch_diagnostics", ())}
     collector.close()
-    from gr00t.rl.data_collection.auto_open_writer import AutoOpenDatasetWriter
+    from gr00t.rl.data_collection.dataset import DatasetWriter
 
     camera_calibration = getattr(args, "episode_camera_configs", {}).get(
         int(episode_seed), {"audit_only": True}
     )
-    writer = AutoOpenDatasetWriter(
+    from gr00t.rl.data_collection.door_acceptance import evaluate_door_episode
+
+    writer = DatasetWriter(
         dataset_dir,
+        acceptance=evaluate_door_episode,
         camera_calibration=camera_calibration,
         simulation_provenance=_standard_simulation_provenance(args, runner, episode_seed),
     )
@@ -253,8 +263,6 @@ def _run_tensor_fsm_loop(
     standard_door_randomizations,
     standard_door_asset_snapshots,
     episode_seeds,
-    video_frames,
-    video_timestamps,
 ):
     """Run the GPU-resident FSM without per-env command/advance calls."""
     Stage = stage_enum
@@ -280,14 +288,9 @@ def _run_tensor_fsm_loop(
     body_available = arm_report['body_route_available']
     fsm.fail(torch.where(~body_available)[0], 56)
     fsm.fail(torch.where(body_available & ~arm_valid)[0], 57)
-    np.savez_compressed(args.output_dir/'coupled_approach_plan.npz',
-        **{key:value.detach().cpu().numpy() for key,value in approach_noise_record.items()},
-        base_poses=timeline.poses.cpu().numpy(),arm_joints=arm_commands.cpu().numpy(),
-        ee_positions=env.coupled_approach_ee_positions.cpu().numpy(),
-        ee_orientations=env.coupled_approach_ee_orientations.cpu().numpy(),
-        valid=arm_valid.cpu().numpy())
     buffers = TensorCommandBuffers.from_env(env)
     planner = TensorPlanningCoordinator(controllers, Stage)
+    planner.planning_journal = env.planning_journal
     timing = {
         "command_s": 0.0,
         "teleop_prepare_s": 0.0,
@@ -325,9 +328,11 @@ def _run_tensor_fsm_loop(
         contact_rows = fsm.contact_plan_requests()
         retract_rows = fsm.push_retract_requests(device_state)
         if len(contact_rows):
-            planner.plan_contact(fsm, device_state, contact_rows)
+            fsm.recording_frame = batch_loop.physics_steps
+            planner.execute_plan("plan_contact", fsm, device_state, contact_rows)
         if len(retract_rows):
-            planner.plan_push_retract(fsm, device_state, retract_rows)
+            fsm.recording_frame = batch_loop.physics_steps
+            planner.execute_plan("plan_push_retract", fsm, device_state, retract_rows)
         timing["planning_s"] += time.perf_counter() - planning_start
         forces = device_state.get("finger_contact_forces_w")
         if forces is not None:
@@ -359,103 +364,84 @@ def _run_tensor_fsm_loop(
 
     def capture_before(step, active, device_state):
         nonlocal capture_env_ids, capture_root_states
-        capture_env_ids = []
-        capture_state_host = None
-        capture_root_states = None
-        if standard_collectors:
-            standard_capture_start = time.perf_counter()
-            capture_env_ids = torch.where(active)[0].detach().cpu().tolist()
-            capture_root_states = device_state["root_states"].detach().clone()
-            capture_state_host = _control_state_to_host(device_state, num_envs)
-            capture_states = _slice_all_control_states(capture_state_host, num_envs)
-            high_batch = (
-                torch.cat(
-                    (buffers.base, buffers.ee_cart, buffers.ee_rpy, env.gripper_pos_targets),
-                    dim=1,
-                )
-                .detach()
-                .cpu()
-                .numpy()
+        standard_capture_start = time.perf_counter()
+        capture_env_ids = torch.where(active)[0].detach().cpu().tolist()
+        capture_root_states = device_state["root_states"].detach().clone()
+        capture_state_host = _control_state_to_host(device_state, num_envs)
+        capture_states = _slice_all_control_states(capture_state_host, num_envs)
+        high_batch = (
+            torch.cat(
+                (buffers.base, buffers.ee_cart, buffers.ee_rpy, env.gripper_pos_targets),
+                dim=1,
             )
-            stages_before_step = fsm.stage.detach().cpu().numpy()
-            standard_collectors[0].contact_audit.begin_tick()
-            for env_id in capture_env_ids:
-                standard_collectors[env_id].capture_before_step(
-                    capture_states[env_id],
-                    high_batch[env_id],
-                    stage_name=Stage(int(stages_before_step[env_id])).name,
-                    begin_contact_tick=False,
-                )
-            timing["standard_capture_s"] += time.perf_counter() - standard_capture_start
+            .detach()
+            .cpu()
+            .numpy()
+        )
+        stages_before_step = fsm.stage.detach().cpu().numpy()
+        standard_collectors[0].contact_audit.begin_tick()
+        for env_id in capture_env_ids:
+            standard_collectors[env_id].capture_before_step(
+                capture_states[env_id],
+                high_batch[env_id],
+                stage_name=Stage(int(stages_before_step[env_id])).name,
+                begin_contact_tick=False,
+            )
+        timing["standard_capture_s"] += time.perf_counter() - standard_capture_start
 
     def capture_after(step, active, result):
         nonlocal max_hinge_speeds
-        if standard_collectors:
-            standard_complete_start = time.perf_counter()
-            contacts_by_env = standard_collectors[0].contact_audit.end_tick_by_env()
-            post_state = dict(result["state"])
-            separating = torch.zeros((num_envs, 2), dtype=torch.bool, device=env.device)
-            release_rows = torch.where(
-                fsm.mask(Stage.RELEASE_HANDLE) | fsm.mask(Stage.WITHDRAW_FROM_HANDLE)
-            )[0]
-            if len(release_rows):
-                separating[release_rows] = fsm.release_separating_handle_contacts(post_state, release_rows)
-            post_state["release_separating_handle_contacts"] = separating
-            post_state["doorway_projection_gap_m"] = fsm._doorway_gap(
-                post_state, torch.arange(num_envs, device=env.device)
-            )
-            post_state_host = _control_state_to_host(post_state, num_envs)
-            post_states = _slice_all_control_states(post_state_host, num_envs)
-            target_poses = (
-                _target_height_invariant_poses_gpu(
-                    capture_root_states, result["state"]["arm_position_target"],
-                    ee_recording_mode=args.ee_recording_mode,
-                )
-                .detach()
-                .cpu()
-                .numpy()
-            )
-            from gr00t.rl.data_collection.ee_commands import command_height_invariant_poses
-
-            command_poses = command_height_invariant_poses(
-                capture_root_states,
-                result["state"]["ee_goal_cart_world"],
-                result["state"]["ee_goal_orn_quat_world"],
+        standard_complete_start = time.perf_counter()
+        contacts_by_env = standard_collectors[0].contact_audit.end_tick_by_env()
+        post_state = dict(result["state"])
+        separating = torch.zeros((num_envs, 2), dtype=torch.bool, device=env.device)
+        release_rows = torch.where(
+            fsm.mask(Stage.RELEASE_HANDLE) | fsm.mask(Stage.WITHDRAW_FROM_HANDLE)
+        )[0]
+        if len(release_rows):
+            separating[release_rows] = fsm.release_separating_handle_contacts(post_state, release_rows)
+        post_state["release_separating_handle_contacts"] = separating
+        post_state["doorway_projection_gap_m"] = fsm._doorway_gap(
+            post_state, torch.arange(num_envs, device=env.device)
+        )
+        post_state_host = _control_state_to_host(post_state, num_envs)
+        post_states = _slice_all_control_states(post_state_host, num_envs)
+        target_poses = (
+            _target_height_invariant_poses_gpu(
+                capture_root_states, result["state"]["arm_position_target"],
                 ee_recording_mode=args.ee_recording_mode,
-            ).detach().cpu().numpy()
-            inverse_output_world, _, _ = b2z1_gripper_pose_and_jacobian(
-                capture_root_states[:, :3],
-                capture_root_states[:, [4, 5, 6, 3]],
-                result["state"]["arm_position_target"],
             )
-            inverse_input_host = result["state"]["ee_goal_cart_world"].detach().cpu().numpy()
-            inverse_output_host = inverse_output_world.detach().cpu().numpy()
-            joint_modes = env.teleop_arm_joint_control_mask.detach().cpu().numpy()
-            for env_id in capture_env_ids:
-                standard_collectors[env_id].complete_after_step(
-                    {"state": post_states[env_id]},
-                    contacts=contacts_by_env.get(env_id, ()),
-                    target_height_invariant_pose=target_poses[env_id],
-                    command_height_invariant_pose=command_poses[env_id],
-                    joint_mode=joint_modes[env_id],
-                    ee_inverse_input_world=inverse_input_host[env_id],
-                    ee_inverse_output_world=inverse_output_host[env_id],
-                )
-            timing["standard_complete_s"] += time.perf_counter() - standard_complete_start
-        elif args.record_video:
-            manager = runner.rgb_camera_manager
-            if manager is None or not manager.enabled:
-                raise RuntimeError("video regression requires enabled RGB cameras")
-            timestamp = step * float(env.dt)
-            for env_id in torch.where(active)[0].detach().cpu().tolist():
-                images_by_name = manager.render_images(env_id=env_id, update=False)
-                for name, images in images_by_name.items():
-                    if len(images) != 1:
-                        raise RuntimeError(
-                            f"camera {name} returned {len(images)} frames for environment {env_id}"
-                        )
-                    video_frames.setdefault(env_id, {}).setdefault(name, []).append(images[0])
-                    video_timestamps.setdefault(env_id, {}).setdefault(name, []).append(timestamp)
+            .detach()
+            .cpu()
+            .numpy()
+        )
+        from gr00t.rl.data_collection.ee_commands import command_height_invariant_poses
+
+        command_poses = command_height_invariant_poses(
+            capture_root_states,
+            result["state"]["ee_goal_cart_world"],
+            result["state"]["ee_goal_orn_quat_world"],
+            ee_recording_mode=args.ee_recording_mode,
+        ).detach().cpu().numpy()
+        inverse_output_world, _, _ = b2z1_gripper_pose_and_jacobian(
+            capture_root_states[:, :3],
+            capture_root_states[:, [4, 5, 6, 3]],
+            result["state"]["arm_position_target"],
+        )
+        inverse_input_host = result["state"]["ee_goal_cart_world"].detach().cpu().numpy()
+        inverse_output_host = inverse_output_world.detach().cpu().numpy()
+        joint_modes = env.teleop_arm_joint_control_mask.detach().cpu().numpy()
+        for env_id in capture_env_ids:
+            standard_collectors[env_id].complete_after_step(
+                {"state": post_states[env_id]},
+                contacts=contacts_by_env.get(env_id, ()),
+                target_height_invariant_pose=target_poses[env_id],
+                command_height_invariant_pose=command_poses[env_id],
+                joint_mode=joint_modes[env_id],
+                ee_inverse_input_world=inverse_input_host[env_id],
+                ee_inverse_output_world=inverse_output_host[env_id],
+            )
+        timing["standard_complete_s"] += time.perf_counter() - standard_complete_start
         device_state = result["state"]
         hinge_speed = device_state["door_joint_velocity"][:, fsm.hinge_idx].abs()
         max_hinge_speeds = torch.maximum(max_hinge_speeds, hinge_speed)
@@ -528,6 +514,7 @@ def _run_tensor_fsm_loop(
         pass
 
     planner.finalize_diagnostics()
+    planner.finish_recording()
     # Output-only materialization; samples never return to CPU for planning.
     approach_noise_host = {
         name: value.detach().cpu().numpy() for name, value in approach_noise_record.items()
@@ -649,15 +636,8 @@ def _run_tensor_fsm_loop(
             code = int(failure_codes[env_id])
             controller.failure_reason = failure_reason(code, origin)
             controller.failure_stage = Stage(origin).name if origin else Stage.FAILURE.name
-        root = final_state["root_states"][env_id]
-        root_frame = int(batch_loop.physics_steps)
-        root_source = 'batch_end_unrecorded'
-        if standard_collectors:
-            root,root_frame,root_source = standard_collectors[env_id].recorded_root_state(
-                initial_control_roots_host[env_id])
-        elif int(step_counts_np[env_id]) == 0:
-            root = initial_control_roots_host[env_id]
-            root_frame,root_source = 0,'initial_before_control'
+        root, root_frame, root_source = standard_collectors[env_id].recorded_root_state(
+            initial_control_roots_host[env_id])
         if fsm.pull_door and int(fsm.stage_visit[env_id, int(Stage.MOVE_TO_GAP_STATION)].item()):
             controller.last_acceptance_diagnostics["pull_clear_sweep_plan"] = {
                 "target_xy_world_m": fsm.pull_initial_station_xy[env_id].detach().cpu().tolist(),
@@ -703,8 +683,8 @@ def _run_tensor_fsm_loop(
                     {
                         "schema_version": debug_trace_summaries[env_id]["schema_version"],
                         "rows": debug_trace_summaries[env_id]["rows"],
-                        "path": "debug/acceptance_trace.jsonl",
-                        "summary_path": "debug/acceptance_summary.json",
+                        "path": "episodes/episode_000000/diagnostics.json",
+                        "pointer": "/trace/acceptance",
                     }
                     if args.debug_trace
                     else None
@@ -724,7 +704,7 @@ def _run_tensor_fsm_loop(
             }
         )
         successes += int(controller.stage == Stage.SUCCESS)
-        _write_batched_episode_result(
+        controller.episode_runtime_diagnostics = _episode_runtime_diagnostics(
             args,
             controller,
             runner,
@@ -739,66 +719,39 @@ def _run_tensor_fsm_loop(
             initial_policy_observations[env_id],
             first_actions_np[env_id],
         )
-    if args.record_video:
-        for env_id, episode_seed in enumerate(episode_seeds):
-            video_dir = args.output_dir / f"seed_{int(episode_seed)}" / "video"
-            video_dir.mkdir(exist_ok=True)
-            env_frames = video_frames.get(env_id, {})
-            env_timestamps = video_timestamps.get(env_id, {})
-            for name, frames in env_frames.items():
-                _save_rgb_video(
-                    frames,
-                    env_timestamps[name],
-                    video_dir / f"{name}.mp4",
-                )
-            _save_rgb_mosaic_video(
-                env_frames,
-                env_timestamps,
-                video_dir / "all_cameras_mosaic.mp4",
-            )
-    if standard_collectors:
-        standard_finalize_start = time.perf_counter()
-        for env_id, collector in enumerate(standard_collectors):
-            episode_seed = int(episode_seeds[env_id])
-            _finish_standard_collection(
-                args,
-                collector=collector,
-                controller=controllers[env_id],
-                runner=runner,
-                episode_seed=episode_seed,
-                dataset_dir=(Path(args.standard_dataset_dir) / f"episode-seed{episode_seed}"),
-                initial_root_state=initial_root_states[env_id],
-                initial_dof_position=initial_dof_positions[env_id],
-                initial_gripper_position=initial_gripper_positions[env_id],
-                door_randomization=standard_door_randomizations[env_id],
-                door_asset_snapshot=standard_door_asset_snapshots[env_id],
-            )
-            if args.debug_trace:
-                from gr00t.rl.auto_open.debug_trace import write_debug_trace
-
-                trace_root = (
-                    Path(args.standard_dataset_dir) / f"episode-seed{episode_seed}" / "debug"
-                )
-                write_debug_trace(
-                    trace_root,
-                    debug_acceptance_rows[env_id],
-                    debug_event_rows[env_id],
-                )
-        standard_collectors[0].contact_audit.detach()
-        timing["standard_finalize_s"] += time.perf_counter() - standard_finalize_start
-        timing.update(
-            {
-                f"collector_{name}": float(value)
-                for name, value in {
-                    key: sum(float(c.timing.get(key, 0.0)) for c in standard_collectors)
-                    for key in {key for c in standard_collectors for key in c.timing}
-                }.items()
-            }
-        )
     if args.terminal_stage == "APPROACH_HANDLE" and hasattr(fsm, "approach_completion_roots"):
-        from gr00t.rl.auto_open.approach_planning import write_completion_geometry
-        write_completion_geometry(env, fsm, episode_seeds, args.output_dir,
-                                  approach_command_targets[2])
+        from gr00t.rl.auto_open.approach_planning import completion_geometry
+        for row, values in completion_geometry(env, fsm, approach_command_targets[2]).items():
+            controllers[row].completion_geometry = values
+    standard_finalize_start = time.perf_counter()
+    for env_id, collector in enumerate(standard_collectors):
+        episode_seed = int(episode_seeds[env_id])
+        controllers[env_id].diagnostic_trace = {"acceptance": debug_acceptance_rows[env_id],
+                                                  "events": debug_event_rows[env_id]}
+        _finish_standard_collection(
+            args,
+            collector=collector,
+            controller=controllers[env_id],
+            runner=runner,
+            episode_seed=episode_seed,
+            dataset_dir=(Path(args.dataset_dir) / f"episode-seed{episode_seed}"),
+            initial_root_state=initial_root_states[env_id],
+            initial_dof_position=initial_dof_positions[env_id],
+            initial_gripper_position=initial_gripper_positions[env_id],
+            door_randomization=standard_door_randomizations[env_id],
+            door_asset_snapshot=standard_door_asset_snapshots[env_id],
+        )
+    standard_collectors[0].contact_audit.detach()
+    timing["standard_finalize_s"] += time.perf_counter() - standard_finalize_start
+    timing.update(
+        {
+            f"collector_{name}": float(value)
+            for name, value in {
+                key: sum(float(c.timing.get(key, 0.0)) for c in standard_collectors)
+                for key in {key for c in standard_collectors for key in c.timing}
+            }.items()
+        }
+    )
     summary = {
         "batch_seed": base_seed,
         "episode_seeds": [int(seed) for seed in episode_seeds],
@@ -871,7 +824,7 @@ def _run_tensor_fsm_loop(
             str(int(episode_seeds[env_id])): {
                 "rows": int(debug_trace_summaries[env_id]["rows"]),
                 "event_rows": len(debug_event_rows[env_id]),
-                "path": f"episode-seed{int(episode_seeds[env_id])}/debug/acceptance_trace.jsonl",
+                "path": f"episode-seed{int(episode_seeds[env_id])}/episodes/episode_000000/diagnostics.json",
             }
             for env_id in range(num_envs)
         }
@@ -956,40 +909,33 @@ def _run_batched(args, *, controller_cls, stage_enum):
     )
     controllers = []
     shared_robot_geometry = None
-    controller_stdout = open(os.devnull, "w") if args.summary_only else None
-    with (
-        contextlib.redirect_stdout(controller_stdout)
-        if controller_stdout is not None
-        else contextlib.nullcontext()
-    ):
-        for env_id in range(num_envs):
-            sliced_state = state_rows[env_id]
-            controller = DoorController(
-                runner,
-                robot_side=(env.vlnverse_robot_sides[env_id]
-                            if hasattr(env,'vlnverse_robot_sides') else args.robot_side),
-                disable_push_base_assist=args.disable_push_base_assist,
-                env_id=env_id,
-                shared_arm_joint_limits=shared_arm_joint_limits,
-                shared_robot_geometry=shared_robot_geometry,
-                target_noise_seed=episode_seeds[env_id],
-                target_noise_config=args.target_noise_config,
-                arm_retract_pose_local=args.arm_retract_pose_local,
-                arm_retract_position_noise_radius_m=(args.arm_retract_position_noise_radius_m),
-                arm_retract_rotation_noise_deg=args.arm_retract_rotation_noise_deg,
-                release_handle_height_offset_m=args.release_handle_height_offset_m,
-            )
-            reset_controller(
-                controller,
-                state=sliced_state,
-                reset_env=False,
-                close_gripper=False,
-            )
-            if hasattr(env,'vlnverse_doorways'):
-                controller.push_goal_hinge_angle = math.radians(env.vlnverse_doorways[env_id]['goal_open_angle_deg'])
-            controllers.append(controller)
-            if shared_robot_geometry is None:
-                shared_robot_geometry = controller.center_geometry
+    for env_id in range(num_envs):
+        sliced_state = state_rows[env_id]
+        controller = DoorController(
+            runner,
+            robot_side=(env.vlnverse_robot_sides[env_id]
+                        if hasattr(env,'vlnverse_robot_sides') else args.robot_side),
+            disable_push_base_assist=args.disable_push_base_assist,
+            env_id=env_id,
+            shared_arm_joint_limits=shared_arm_joint_limits,
+            shared_robot_geometry=shared_robot_geometry,
+            target_noise_seed=episode_seeds[env_id],
+            target_noise_config=args.target_noise_config,
+            arm_retract_pose_local=args.arm_retract_pose_local,
+            arm_retract_position_noise_radius_m=(args.arm_retract_position_noise_radius_m),
+            arm_retract_rotation_noise_deg=args.arm_retract_rotation_noise_deg,
+        )
+        reset_controller(
+            controller,
+            state=sliced_state,
+            reset_env=False,
+            close_gripper=False,
+        )
+        if hasattr(env,'vlnverse_doorways'):
+            controller.push_goal_hinge_angle = math.radians(env.vlnverse_doorways[env_id]['goal_open_angle_deg'])
+        controllers.append(controller)
+        if shared_robot_geometry is None:
+            shared_robot_geometry = controller.center_geometry
     geometry_cache = _make_batched_geometry_cache(controllers, env.device)
 
     # Initialization measures open-jaw geometry. Close the complete batch
@@ -1033,43 +979,41 @@ def _run_batched(args, *, controller_cls, stage_enum):
     standard_collectors = []
     standard_door_randomizations = []
     standard_door_asset_snapshots = []
-    video_frames = {}
-    video_timestamps = {}
-    if args.standard_dataset_dir is not None:
-        from gr00t.rl.data_collection.auto_open_collector import (
-            AutoOpenStandardEpisodeCollector,
-        )
-        from gr00t.rl.data_collection.contact_audit import SubstepContactAudit
+    from gr00t.rl.data_collection.auto_open_collector import (
+        AutoOpenStandardEpisodeCollector,
+    )
+    from gr00t.rl.data_collection.contact_audit import SubstepContactAudit
+    from gr00t.rl.data_collection.provenance import ProvenanceStore
 
-        contact_audit = SubstepContactAudit.create(env)
-        contact_audit.attach()
-        snapshot_attributes = {}
-        for env_id, episode_seed in enumerate(episode_seeds):
-            shard_dir = Path(args.standard_dataset_dir) / f"episode-seed{episode_seed}"
-            standard_collectors.append(
-                AutoOpenStandardEpisodeCollector(
-                    runner,
-                    controllers[env_id],
-                    episode_index=0,
-                    seed=episode_seed,
-                    video_staging_root=(shard_dir / ".staging" / "episode_000000"),
-                    capture_images=args.collection_camera_mode != "none",
-                    camera_mode=args.collection_camera_mode,
-                    env_id=env_id,
-                    contact_audit=contact_audit,
-                    debug_diagnostics=args.debug_trace,
-                    ee_recording_mode=args.ee_recording_mode,
-                )
+    contact_audit = SubstepContactAudit.create(env)
+    contact_audit.attach()
+    snapshot_attributes = {}
+    for env_id, episode_seed in enumerate(episode_seeds):
+        shard_dir = Path(args.dataset_dir) / f"episode-seed{episode_seed}"
+        standard_collectors.append(
+            AutoOpenStandardEpisodeCollector(
+                runner,
+                controllers[env_id],
+                episode_index=0,
+                seed=episode_seed,
+                video_staging_root=(shard_dir / ".staging" / "episode_000000"),
+                capture_images=args.collection_camera_mode != "none",
+                camera_mode=args.collection_camera_mode,
+                env_id=env_id,
+                contact_audit=contact_audit,
+                ee_recording_mode=args.ee_recording_mode,
             )
-            door_prim = env.sim.stage.GetPrimAtPath(_resolved_door_prim_path(env, env_id))
-            standard_door_randomizations.append(usd_json_value(dict(door_prim.GetMetadata("customData") or {})))
-            standard_door_asset_snapshots.append(
-                _door_asset_stage_snapshot(env.sim.stage, door_prim,
-                                           attribute_cache=snapshot_attributes)
-            )
-            if (env_id+1) % 20 == 0:
-                print(f"[doorman][asset-snapshot] environments={env_id+1} "
-                      f"unique_arrays={len(snapshot_attributes)}", flush=True)
+        )
+        door_prim = env.sim.stage.GetPrimAtPath(_resolved_door_prim_path(env, env_id))
+        standard_door_randomizations.append(usd_json_value(dict(door_prim.GetMetadata("customData") or {})))
+        standard_door_asset_snapshots.append(
+            _door_asset_stage_snapshot(env.sim.stage, door_prim,
+                                       attribute_cache=snapshot_attributes,
+                                       store=ProvenanceStore(shard_dir))
+        )
+        if (env_id+1) % 20 == 0:
+            print(f"[doorman][asset-snapshot] environments={env_id+1} "
+                  f"cached_entries={len(snapshot_attributes)}", flush=True)
     print(
         "[doorman][batch-init] door_joint_position="
         f"{_as_np(full_state['door_joint_position']).round(5).tolist()} "
@@ -1084,40 +1028,36 @@ def _run_batched(args, *, controller_cls, stage_enum):
     )
     hinge_xy = torch.as_tensor(np.stack([c.hinge_world[:2] for c in controllers]),
                                device=env.device, dtype=station_xy.dtype)
-    panel_surface_xy=torch.as_tensor(np.stack([
-        (c.panel_center_world+c.panel_half_thickness*c.door_normal)[:2]
-        for c in controllers]),device=env.device,dtype=station_xy.dtype)
     from gr00t.rl.robot_control.motion_math import _quat_rotate
     handle_body = device_state['door_body_state_w'][:,geometry_cache['handle_body_idx'],:7]
     handle_center = handle_body[:,:3]+_quat_rotate(handle_body[:,3:7],geometry_cache['handle_center_local'].to(handle_body))
-    approach_goal, approach_routes, approach_valid, approach_noise_record, coupled_approach_plan = plan_approach(
-        env, device_state, station_xy, geometry_cache["door_normal"][:, :2],
-        hinge_xy, approach_seeds,
-        standoff=approach_clearance['approach_distance_m'], handle_center=handle_center, motion=(getattr(args, 'door_motion', None) or
-                ('pull' if args.doorman_door_open_io == 'out' else 'push')),
-    )
+    from gr00t.rl.data_collection.planning import PlanningJournal, record_trajectory
+    env.planning_journal = PlanningJournal()
+    rows = torch.arange(env.num_envs, device=env.device)
+    with env.planning_journal.decision(
+        rows=rows, stage=torch.full_like(rows, int(Stage.APPROACH_HANDLE)),
+        stage_names={int(stage): stage.name for stage in Stage}, frame_index=0,
+        label="approach_plan", sim_time_s=device_state.get("sim_time"),
+        inputs={"root_states": device_state["root_states"], "dof_pos": device_state["dof_pos"]},
+    ):
+        approach_goal, approach_routes, approach_valid, approach_noise_record, coupled_approach_plan = plan_approach(
+            env, device_state, station_xy, geometry_cache["door_normal"][:, :2],
+            hinge_xy, approach_seeds,
+            standoff=approach_clearance['approach_distance_m'], handle_center=handle_center, motion=(getattr(args, 'door_motion', None) or
+                    ('pull' if args.doorman_door_open_io == 'out' else 'push')),
+        )
+        timeline, joints, valid, _ = coupled_approach_plan
+        record_trajectory(channels={"base_pose_world_xy_yaw_rad": timeline.poses,
+                          "arm_joints_rad": joints, "ee_position_world_m": env.coupled_approach_ee_positions,
+                          "ee_orientation_world_wxyz": env.coupled_approach_ee_orientations},
+                          lengths=timeline.length, accepted=valid)
+        env.planning_journal.diagnostics(rows, "initial_geometry", {
+            "robot_collision_corners_local_m": env.approach_collision_prediction.corners,
+            "origins_world_m": env.scene.env_origins, "joint_names": list(env.dof_names),
+            "door_centers_world_m": env._door_reset_obstacles[0],
+            "door_axes_world": env._door_reset_obstacles[1], "door_half_m": env._door_reset_obstacles[2],
+            **approach_noise_record})
     approach_xy, approach_yaw = approach_goal[:, :2], approach_goal[:, 2]
-    prediction = env.approach_collision_prediction
-    np.savez_compressed(args.output_dir/"approach_planning_geometry.npz",
-        local_corners=prediction.corners.cpu().numpy(),
-        root_states=device_state["root_states"].cpu().numpy(),
-        origins=env.scene.env_origins.cpu().numpy(),
-        requested_pose=approach_noise_record["requested_pose"].cpu().numpy(),
-        initial_pose_clear=approach_noise_record["initial_pose_clear"].cpu().numpy(),
-        planning_valid=approach_valid.cpu().numpy(),
-        initial_joints=device_state['dof_pos'].cpu().numpy(),
-        robot_joint_names=np.asarray(env.dof_names),
-        nominal_approach_xy=station_xy.cpu().numpy(),
-        approach_normal_xy=geometry_cache['door_normal'][:,:2].cpu().numpy(),
-        hinge_xy=hinge_xy.cpu().numpy(),
-        panel_surface_xy=panel_surface_xy.cpu().numpy(),
-        **{'planner_'+key:value.detach().cpu().numpy() for key,value in approach_noise_record.items()},
-        door_centers=env._door_reset_obstacles[0].cpu().numpy(),
-        door_axes=env._door_reset_obstacles[1].cpu().numpy(),
-        door_half=env._door_reset_obstacles[2].cpu().numpy(),
-        seeds=np.asarray(episode_seeds))
-    if controller_stdout is not None:
-        controller_stdout.close()
     return _run_tensor_fsm_loop(
         args,
         stage_enum=Stage,
@@ -1136,6 +1076,4 @@ def _run_batched(args, *, controller_cls, stage_enum):
         standard_door_randomizations=standard_door_randomizations,
         standard_door_asset_snapshots=standard_door_asset_snapshots,
         episode_seeds=episode_seeds,
-        video_frames=video_frames,
-        video_timestamps=video_timestamps,
     )

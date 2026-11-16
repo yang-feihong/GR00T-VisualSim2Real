@@ -1,5 +1,7 @@
 """Dataset frame selection must never change physical commands or joint state."""
 
+
+from gr00t.rl.data_collection.episode import EpisodeData
 import json
 
 import numpy as np
@@ -7,11 +9,8 @@ import pytest
 import torch
 
 from gr00t.rl.data_collection.schema import DEFAULT_EE_RECORDING_MODE, dataset_tool_pose_from_gripper_pose, dataset_tool_quaternion_from_gripper_quaternion, dataset_tool_rotation, ee_recording_metadata, read_ee_recording_mode, validate_ee_recording_mode
-from gr00t.rl.data_collection.auto_open_writer import (
-    AutoOpenDatasetWriter,
-    AutoOpenEpisodeData,
-    aggregate_standard_shards,
-)
+from gr00t.rl.data_collection.dataset import DatasetWriter
+from gr00t.rl.data_collection.dataset_review import aggregate_standard_shards
 
 
 def test_physical_is_default_but_unmarked_historical_data_is_legacy():
@@ -65,7 +64,7 @@ def test_invalid_modes_fail_explicitly(mode):
 
 @pytest.mark.parametrize("mode", ["legacy", "physical"])
 def test_writer_labels_dataset_info_provenance_and_report(tmp_path, mode):
-    writer = AutoOpenDatasetWriter(
+    writer = DatasetWriter(
         tmp_path, camera_calibration={},
         simulation_provenance={"camera_mode": "none", **ee_recording_metadata(mode)},
     )
@@ -113,10 +112,10 @@ def test_aggregation_rejects_mixed_modes(tmp_path):
 
 
 def test_writer_rejects_episode_from_other_frame_before_writing(tmp_path):
-    writer = AutoOpenDatasetWriter(
+    writer = DatasetWriter(
         tmp_path, camera_calibration={}, simulation_provenance={"camera_mode": "none"},
     )
-    episode = AutoOpenEpisodeData(
+    episode = EpisodeData(
         episode_index=0, seed=1, observation_state=np.zeros((0, 58)),
         action=np.zeros((0, 25)), images={}, raw_audit={},
         provenance=ee_recording_metadata("legacy"),
@@ -176,15 +175,15 @@ def test_official_replay_inherits_source_frame_without_changing_tables(tmp_path,
     monkeypatch.setattr(pq, "read_table", lambda path: tables[
         "audit" if "raw_audit" in str(path) else "contacts" if "raw_contacts" in str(path) else "data"
     ])
-    namespace = dict(Path=Path, np=np, AutoOpenDatasetWriter=Writer,
-                     AutoOpenEpisodeData=AutoOpenEpisodeData, _table_mapping=lambda x: x,
+    namespace = dict(Path=Path, np=np, DatasetWriter=Writer,
+                     EpisodeData=EpisodeData, _table_mapping=lambda x: x,
                      _contacts_from_table=lambda x: [], standard_simulation_provenance=lambda *a:
                      ee_recording_metadata("physical"))
     exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), "exec",
                  flags=__future__.annotations.compiler_flag), namespace)
     args = SimpleNamespace(collection_camera_mode="dual", ee_recording_mode="physical",
                            camera_mount_randomizations={1: {}}, episode_camera_configs={1: {}},
-                           standard_dataset_dir=tmp_path)
+                           dataset_dir=tmp_path)
     provenance = {} if source_mode is None else ee_recording_metadata(source_mode)
     namespace["_write_replayed_episode"](
         args, None, 1, tmp_path, {}, tables, {"provenance": provenance}, {},

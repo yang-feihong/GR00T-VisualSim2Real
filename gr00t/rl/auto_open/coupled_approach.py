@@ -309,12 +309,12 @@ class CoupledRouteAcceptance:
             delta[..., 2] = torch.atan2(delta[..., 2].sin(), delta[..., 2].cos())
             timeline.velocities[selected, :-1] = delta / float(self.env.dt)
             timeline.length[selected] = result.lengths[result.valid]
-            commands[selected] = result.joints[result.valid]
+            commands[selected] = result.joints[result.valid].to(commands)
             valid[selected] = True
             for name in ('arm_graph_valid', 'arm_joint_speed_valid', 'arm_dense_valid'):
                 report[name][selected] = True
-            report['arm_retraction_m'][selected] = result.endpoint_retraction_m[result.valid]
-            report['arm_peak_retraction_m'][selected] = result.peak_retraction_m[result.valid]
+            report['arm_retraction_m'][selected] = result.endpoint_retraction_m[result.valid].to(report['arm_retraction_m'])
+            report['arm_peak_retraction_m'][selected] = result.peak_retraction_m[result.valid].to(report['arm_peak_retraction_m'])
             report['base_path_frames'][selected] = result.lengths[result.valid]
             self.timing_successes[original] += 1
             self.timing_extra_s[original] = result.extra_time_s[result.valid]

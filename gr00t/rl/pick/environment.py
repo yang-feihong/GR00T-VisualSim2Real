@@ -112,13 +112,16 @@ class PickEnvironment(ManipLocoIsaacLab):
         self.pick_object = _spawn_object(episode, "PickObject")
         self.scene.rigid_objects["pick_object"] = self.pick_object
         self.pick_distractors = []
+        # Tensor batches require a slot in each row. Missing slots reuse an
+        # existing descriptor only for storage; disable them explicitly below.
+        # Their coordinates never encode absence.
         descriptors = []
         for slot in range(max(len(item.get("distractors", [])) for item in episode)):
             descriptors.append(
                 [
                     item["distractors"][slot]
                     if slot < len(item.get("distractors", []))
-                    else {**item, "object_position": [0, 0, -100.0 - slot], "object_yaw": 0.0}
+                    else item
                     for item in episode
                 ]
             )
@@ -222,7 +225,7 @@ class PickEnvironment(ManipLocoIsaacLab):
             [
                 item["distractors"][slot]
                 if slot < len(item.get("distractors", []))
-                else {**item, "object_position": [0, 0, -100.0 - slot], "object_yaw": 0.0}
+                else item
                 for item in self.pick_episode
             ]
             for slot in range(len(self.pick_distractors))
@@ -263,7 +266,7 @@ class PickEnvironment(ManipLocoIsaacLab):
             [
                 item["distractors"][slot]
                 if slot < len(item.get("distractors", []))
-                else {"object_position": [0, 0, -100.0 - slot]}
+                else item
                 for item in self.pick_episode
             ]
             for slot in range(len(self.pick_distractors))

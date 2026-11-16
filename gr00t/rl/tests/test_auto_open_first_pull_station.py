@@ -227,3 +227,37 @@ def test_retry_reuses_station_entry_preserves_other_cycles_and_passes_measured_e
     assert fsm.pull_cycle.tolist() == [0, 3]
     torch.testing.assert_close(plans[0]["arrival_xy_error"], torch.tensor([[0.02, -0.06]]))
     torch.testing.assert_close(plans[0]["arrival_yaw_error"], torch.zeros(1))
+
+
+@pytest.mark.parametrize("inverse_dtype", [torch.float32, torch.float64])
+def test_first_insertion_residuals_accept_mixed_runtime_and_inverse_precision(monkeypatch, inverse_dtype):
+    from gr00t.rl.auto_open import first_pull_station as station
+    from gr00t.rl.auto_open.panel_motion import PullPanelConfig
+    cache = SimpleNamespace(max_samples=2, _sample=None)
+    for name in ("hinge_world", "door_normal", "tangent", "panel_width", "panel_center",
+                 "panel_half_thickness", "hinge_axis_sign", "hinge_idx"):
+        setattr(cache, name, torch.zeros(1, 3))
+    roots = torch.zeros(1, 13); roots[:, 3] = 1
+    state = dict(root_states=roots, dof_pos=torch.zeros(1, 6), door_joint_position=torch.zeros(1, 1))
+    monkeypatch.setattr(station, "b2z1_gripper_pose_and_jacobian",
+                        lambda p, q, joints: (p, torch.eye(3).expand(len(p), 3, 3), None))
+    def geometry(cache, state, rows, samples, **kwargs):
+        p = torch.zeros(len(rows), 1, 2, 3)
+        q = torch.zeros(len(rows), 1, 2, 4); q[..., 0] = 1
+        return dict(feasible=torch.ones(len(rows), 1, dtype=torch.bool),
+                    lengths=torch.full((len(rows), 1), 2), positions=p, orientations=q)
+    monkeypatch.setattr(station, "plan_first_pull_entry", geometry)
+    def inverse(position, orientation, **kwargs):
+        error = torch.zeros(len(position), 3, dtype=inverse_dtype)
+        error[:, 0] = torch.tensor([.002, .001, .005, .003], dtype=inverse_dtype)
+        return SimpleNamespace(position_error=error, orientation_error=torch.zeros_like(error))
+    monkeypatch.setattr(station, "batched_steady_ee_inverse_no_gravity", inverse)
+    safe, error, angle = station.first_insertion_residuals(
+        cache, state, torch.tensor([0]), torch.zeros(1, 3, 2), torch.zeros(1, 3),
+        torch.tensor([[True, True, False]]), torch.zeros(1, 2), torch.arange(6),
+        torch.tensor([[-3., 3.]] * 6), torch.zeros(1), torch.zeros(1), torch.zeros(1, 2),
+        PullPanelConfig())
+    assert error.dtype == angle.dtype == torch.float64
+    assert safe.flatten().tolist() == [True, False, False]
+    assert error[0, :2, 0].tolist() == pytest.approx([.002, .005])
+    assert torch.isinf(error[0, 2, 0])

@@ -54,6 +54,7 @@ def test_comparison_refuses_missing_seed_set(tmp_path):
 def test_reference_diagnostic_writer_roundtrip_before_simulation(tmp_path, variant):
     root = Path(__file__).parents[3]
     path = root / f"datasets/auto_open/.cache/door_audit_{variant}"
+    # Historical reference worktrees retain their original source filename.
     path /= "gr00t/rl/data_collection/auto_open_writer.py"
     if not path.exists():
         pytest.skip("Isolated door audit worktree not present")

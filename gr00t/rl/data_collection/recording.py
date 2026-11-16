@@ -11,15 +11,16 @@ import numpy as np
 from .schema import CONTROL_HZ
 
 def _json_dump(path: Path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
+    from .episode import atomic_json
+    atomic_json(path, value)
 
 
 def _jsonl_write(path: Path, rows):
+    from .episode import json_value
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as stream:
         for row in rows:
-            stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+            stream.write(json.dumps(json_value(row), ensure_ascii=False, allow_nan=False) + "\n")
 
 
 def _fixed_list_array(values, size, value_type):
@@ -56,79 +57,38 @@ def _write_training_parquet(path, episode_index, state, action, global_start):
     pq.write_table(table, path, compression="zstd")
 
 
-_AUDIT_FIXED_LISTS = {
-    "root_position_world": 3,
-    "root_quaternion_xyzw": 4,
-    "root_linear_velocity_world": 3,
-    "root_angular_velocity_world": 3,
-    "arm_joint_position": 6,
-    "arm_joint_velocity": 6,
-    "physx_arm_joint_velocity": 6,
-    "all_joint_position": 19,
-    "all_joint_velocity": 19,
-    "gripper_ee_pose_world_xyzw": 7,
-    "handle_finger_contact_forces_world": 6,
-    "handle_finger_contact_points_world": 6,
-    "finger_contact_forces_world": 6,
-    "post_root_state": 13,
-    "post_all_joint_position": 19,
-    "post_all_joint_velocity": 19,
-    "post_gripper_ee_pose_world_xyzw": 7,
-    "post_handle_finger_contact_forces_world": 6,
-    "post_handle_finger_contact_points_world": 6,
-    "post_finger_contact_forces_world": 6,
-    "release_separating_handle_contacts": 2,
-    "b2_joint_position": 12,
-    "b2_joint_velocity": 12,
-    "foot_position_world": 12,
-    "foot_contact": 4,
-    "foot_normal_force": 4,
-    "ee_pose_world_xyzw": 7,
-    "arm_joint_position_target": 6,
-    "base_command_pre": 3,
-    "base_command_dispatched": 3,
-    "arm_joint_target_pre": 6,
-    "arm_joint_target_dispatched": 6,
-    "ee_inverse_input_world": 3,
-    "ee_inverse_output_world": 3,
-    "ee_goal_cart_world": 3,
-    "ee_goal_orn_quat_world": 4,
-    "ee_command_height_invariant": 9,
-    "ee_control_height_invariant": 9,
-}
-
-
 def _write_raw_audit(path: Path, audit: Mapping[str, Any], frames: int):
+    """Task-independent numeric channels; preserve tensor shape in Arrow metadata."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    columns = {}
+    columns, shapes = {}, {}
     for name, values in audit.items():
         values = np.asarray(values)
         if len(values) != frames:
             raise ValueError(f"raw_audit.{name} has {len(values)} rows, expected {frames}")
-        if name in (
-            "lowlevel_policy_observation", "lowlevel_policy_action",
-            "physics_substep_dof_pos", "physics_substep_dof_vel",
-            "physics_substep_torque", "physics_substep_position_target",
-        ):
-            if values.ndim != 2 or values.shape[1] < 1:
-                raise ValueError(f"raw_audit.{name} must be a nonempty vector per frame")
-            columns[name] = _fixed_list_array(values, values.shape[1], pa.float32())
-        elif name in _AUDIT_FIXED_LISTS:
-            size = _AUDIT_FIXED_LISTS[name]
-            value_type = pa.bool_() if name == "foot_contact" else pa.float32()
-            columns[name] = _fixed_list_array(values, size, value_type)
+        if values.ndim > 1:
+            shapes[name] = list(values.shape[1:])
+            width = int(np.prod(values.shape[1:]))
+            flat = values.reshape(frames * width)
+            value_type = (pa.bool_() if values.dtype.kind == "b" else
+                          pa.int64() if values.dtype.kind in "iu" else pa.float32())
+            if width:
+                columns[name] = pa.FixedSizeListArray.from_arrays(pa.array(flat, type=value_type), width)
+            else:
+                columns[name] = pa.array([[] for _ in range(frames)], type=pa.list_(value_type))
         elif values.dtype.kind == "b":
             columns[name] = pa.array(values, type=pa.bool_())
         elif values.dtype.kind in "iu":
-            columns[name] = pa.array(values.astype(np.int64), type=pa.int64())
+            columns[name] = pa.array(values, type=pa.int64())
         elif values.dtype.kind in "f":
-            columns[name] = pa.array(values.astype(np.float32), type=pa.float32())
+            columns[name] = pa.array(values, type=pa.float32())
         else:
             columns[name] = pa.array(values.astype(str), type=pa.string())
+    table = pa.table(columns)
+    table = table.replace_schema_metadata({b"tensor_shapes": json.dumps(shapes).encode()})
     path.parent.mkdir(parents=True, exist_ok=True)
-    pq.write_table(pa.table(columns), path, compression="zstd")
+    pq.write_table(table, path, compression="zstd")
 
 
 def _write_raw_contacts(path: Path, rows: Sequence[Mapping[str, Any]]):

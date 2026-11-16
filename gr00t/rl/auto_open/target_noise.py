@@ -19,7 +19,7 @@ class SemanticTargetNoiseConfig:
     grasp_handle_axis_m: float = 0.005
     grasp_closing_m: float = 0.002
     pregrasp_pitch_increment_rad: float = math.radians(3.0)
-    press_handle_latch_extra_m: float = 0.006
+    press_handle_latch_extra_m: float = 0.004
     turn_gap_overtravel_rad: float = math.radians(2.0)
     panel_vertical_m: float = 0.03
     panel_roll_rad: float = math.radians(3.0)

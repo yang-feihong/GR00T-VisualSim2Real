@@ -35,7 +35,6 @@ from gr00t.rl.apps.manipulation_cli import (  # noqa: E402
     DEFAULT_ARM_RETRACT_POSE_LOCAL,
     DEFAULT_ARM_RETRACT_POSITION_NOISE_RADIUS_M,
     DEFAULT_ARM_RETRACT_ROTATION_NOISE_DEG,
-    DEFAULT_RELEASE_HANDLE_HEIGHT_OFFSET_M,
 )
 from gr00t.rl.auto_open.geometry import _resolved_door_prim_path  # noqa: E402
 from gr00t.rl.robot_control.stages import StageSpec  # noqa: E402
@@ -251,7 +250,6 @@ class DoorController:
         arm_retract_pose_local=DEFAULT_ARM_RETRACT_POSE_LOCAL,
         arm_retract_position_noise_radius_m=DEFAULT_ARM_RETRACT_POSITION_NOISE_RADIUS_M,
         arm_retract_rotation_noise_deg=DEFAULT_ARM_RETRACT_ROTATION_NOISE_DEG,
-        release_handle_height_offset_m=DEFAULT_RELEASE_HANDLE_HEIGHT_OFFSET_M,
     ):
         self.runner = runner
         self.env = runner.env
@@ -272,9 +270,6 @@ class DoorController:
             )
         self.arm_retract_position_noise_radius_m = float(arm_retract_position_noise_radius_m)
         self.arm_retract_rotation_noise_deg = float(arm_retract_rotation_noise_deg)
-        self.release_handle_height_offset_m = float(release_handle_height_offset_m)
-        if not np.isfinite(self.release_handle_height_offset_m) or self.release_handle_height_offset_m < 0.0:
-            raise ValueError("release_handle_height_offset_m must be finite and non-negative")
         if self.arm_retract_position_noise_radius_m < 0.0:
             raise ValueError("arm retract position noise radius must be non-negative")
         if not 0.0 <= self.arm_retract_rotation_noise_deg <= 180.0:

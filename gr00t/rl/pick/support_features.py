@@ -2,7 +2,7 @@
 
 import torch
 
-from gr00t.rl.pick.support_surfaces import upward_support
+from gr00t.rl.scene.support_surfaces import upward_support
 
 
 MIN_FLAT_SUPPORT_WIDTH_M = 0.05

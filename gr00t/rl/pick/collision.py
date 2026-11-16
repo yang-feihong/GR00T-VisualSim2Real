@@ -107,7 +107,7 @@ class ArmCollisionSamples:
         clouds = []
         for index, local in self.parts:
             origin, orientation = transforms[index]
-            clouds.append(torch.einsum("bij,kj->bki", orientation, local) + origin[:, None, :])
+            clouds.append(torch.einsum("bij,kj->bki", orientation, local.to(orientation)) + origin[:, None, :])
         return torch.cat(clouds, 1)
 
     def clearance(
@@ -179,7 +179,7 @@ class ArmCollisionSamples:
         wrist_to_tcp = offsets[7] + offsets[8]
         rotation = points.new_tensor([[1, 0, 0], [0, 0, 1], [0, -1, 0]])
         self._local_gripper_surfaces = tuple(
-            torch.unique((points - wrist_to_tcp) @ rotation, dim=0)
+            torch.unique((points.to(rotation) - wrist_to_tcp) @ rotation, dim=0)
             for points in self.gripper_surface
         )
         self._combined_gripper_surface = torch.unique(

@@ -6,8 +6,8 @@ import numpy as np
 import torch
 from gr00t.rl.robot_control.precision import planning_tensor
 
-from gr00t.rl.pick.batched_geometry import BatchedCompositeGeometry, BatchedSceneGeometry
-from gr00t.rl.pick.scene_geometry import SceneGeometry
+from gr00t.rl.scene.batched_geometry import BatchedCompositeGeometry, BatchedSceneGeometry
+from gr00t.rl.scene.scene_geometry import SceneGeometry
 from gr00t.rl.third_party.visual_wholebody_lowlevel.legged_gym.utils.batch_invariant_math import (
     fixed_normalize,
 )
@@ -51,10 +51,9 @@ class SceneObjectGeometryBatch:
                 ],
                 device=device,
             )
-            self.props.append(BatchedSceneGeometry(meshes, ids, origins))
-            self.present.append(
-                torch.tensor([slot < len(row) for row in descriptors], device=device)
-            )
+            present = torch.tensor([slot < len(row) for row in descriptors], device=device)
+            self.present.append(present)
+            self.props.append(BatchedSceneGeometry(meshes, ids, origins, present=present))
         self.nonrobot_geometry = (
             BatchedCompositeGeometry((rooms, *self.props)) if self.props else rooms
         )
@@ -67,10 +66,7 @@ class SceneObjectGeometryBatch:
             raise ValueError("Scene distractor states omit a configured object slot")
         for slot, view in enumerate(self.props):
             pose = state["distractor_states"][:, slot]
-            active = self.present[slot][:, None]
-            positions = torch.where(active, pose[:, :3], pose.new_tensor([0, 0, -10000]))
-            orientations = torch.where(active, pose[:, 3:7], pose.new_tensor([1, 0, 0, 0]))
-            self._bind(view, positions, orientations)
+            self._bind(view, pose[:, :3], pose[:, 3:7])
         if self.target is not None:
             self._bind(self.target, state["object_state"][:, :3], state["object_state"][:, 3:7])
         return self.nonrobot_geometry

@@ -37,7 +37,7 @@ class InitializationDebugRecorder:
         if step % self.sampling_stride:
             return
         from gr00t.rl.data_collection.recording import StreamingVideoEncoder, compose_six_camera_mosaic
-        from gr00t.rl.pick.cameras import diagnostic_view_label
+        from gr00t.rl.data_collection.schema import diagnostic_view_label
 
         images = self.manager.render_images_batch(
             list(range(len(self.seeds))), rig_names=self.names
@@ -64,20 +64,11 @@ class InitializationDebugRecorder:
         self.frames.append({"frame_index": len(self.frames), "cohort": cohort, "cohort_step": step})
 
     def close(self):
-        import json
-
         for encoder in self.encoders.values():
             encoder.close()
-        torch.save({
-            "seeds": self.seeds,
-            "control_dt_s": 0.02,
-            "frames": [{key: value.cpu() if isinstance(value, torch.Tensor) else value
-                        for key, value in frame.items()} for frame in self.state_frames],
-        }, self.output / "initialization_states.pt")
-        (self.output / "initialization_video_frames.json").write_text(
-            json.dumps({"sampling_stride": self.sampling_stride,
-                        "playback_speed": self.sampling_stride, "frames": self.frames}) + "\n"
-        )
+        self.state_frames = [{key: value.cpu() if isinstance(value, torch.Tensor) else value
+                              for key, value in frame.items()} for frame in self.state_frames]
+
 
 
 class PickEpisodeCollector:
@@ -235,8 +226,7 @@ class PickEpisodeCollector:
         packed = self.prepare_finish()
 
         def row(values):
-            # torch.save serializes backing storage, so a CPU row view would
-            # accidentally write the whole batch into every episode shard.
+            # Materialize an independent episode row, never retain batch storage.
             return values[:count, env_id].clone(memory_format=torch.contiguous_format)
 
         if torch.is_tensor(self.stages[0]):

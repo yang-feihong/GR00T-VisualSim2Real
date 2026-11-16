@@ -51,7 +51,7 @@ def test_selection_is_independent_of_rank_order_catalog_order_and_task_rng():
 
 
 def test_preparation_reuses_gpu_geometry_without_unbounded_room_storage(monkeypatch):
-    from gr00t.rl.pick import scene_geometry
+    from gr00t.rl.scene import scene_geometry
 
     reads, builds = [], []
 

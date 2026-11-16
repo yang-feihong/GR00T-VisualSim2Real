@@ -293,6 +293,11 @@ def sample_pose_routes(checker, rows, start, sampler, *, max_attempts=50, route_
     search_goals = start[:,None].expand(-1,max_attempts,-1).clone()
     search_candidates = torch.zeros((len(rows),max_attempts),device=start.device,dtype=torch.bool)
     search_metadata = {}
+    evaluated = torch.zeros_like(search_candidates)
+    route_valid = torch.zeros_like(search_candidates)
+    fallback_valid = torch.zeros_like(search_candidates)
+    fallback_evaluated = torch.zeros_like(search_candidates)
+    selected_sample = torch.full_like(attempts, -1)
     for attempt in range(max_attempts):
         pending = torch.where(~found)[0]
         if not len(pending):
@@ -310,7 +315,10 @@ def sample_pose_routes(checker, rows, start, sampler, *, max_attempts=50, route_
                 pending[candidate_rows], goal[candidate_rows], route[candidate_rows])
         attempts[pending] += 1
         endpoint_rejections[pending] += (~detail["endpoint_clear"]).long()
+        evaluated[pending, attempt] = True
+        route_valid[pending, attempt] = valid
         accepted = pending[valid]
+        selected_sample[accepted] = attempt
         goals[accepted] = goal[valid]
         routes[accepted] = goal[valid, None]
         routes[accepted, :4] = route[valid]
@@ -327,6 +335,7 @@ def sample_pose_routes(checker, rows, start, sampler, *, max_attempts=50, route_
             search_metadata[name][pending,attempt] = value
     pending = torch.where(~found & search_candidates.any(-1))[0]
     if len(pending):
+        fallback_evaluated[pending] = search_candidates[pending]
         first = search_candidates[pending].long().argmax(-1)
         route, valid = search_pose_routes(checker, rows[pending], start[pending],search_goals[pending,first],
             goal_candidates=search_goals[pending],goal_candidate_mask=search_candidates[pending])
@@ -344,6 +353,16 @@ def sample_pose_routes(checker, rows, start, sampler, *, max_attempts=50, route_
         choice = difference.square().sum(-1).masked_fill(~search_candidates[accepted],float('inf')).argmin(-1)
         for name, value in search_metadata.items():
             selected_metadata[name][accepted] = value[accepted,choice]
+        selected_sample[accepted] = choice
+        fallback_valid[accepted, choice] = True
+    from gr00t.rl.data_collection.planning import record_search
+    record_search(rows=rows, parameters={"base_pose_world_xy_yaw_rad": search_goals,
+                  **search_metadata}, checks={"endpoint_clear": search_candidates,
+                  "direct_route_and_downstream_valid": route_valid, "fallback_route_valid": fallback_valid},
+                  evaluated={"endpoint_clear": evaluated, "direct_route_and_downstream_valid": evaluated,
+                             "fallback_route_valid": fallback_evaluated},
+                  selected_index=selected_sample,
+                  policy="first_valid_sample_then_search_route_to_sampled_endpoints")
     return (
         goals,
         routes,

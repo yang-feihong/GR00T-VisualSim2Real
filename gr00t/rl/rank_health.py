@@ -1,0 +1,104 @@
+"""Wall-clock liveness supervision, independent of simulation/task acceptance."""
+
+import math
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class RankTimeouts:
+    initialization_s: float = 1800
+    progress_s: float = 600
+    cleanup_s: float = 300
+
+    def __post_init__(self):
+        if any(not math.isfinite(value) or value <= 0 for value in (
+            self.initialization_s, self.progress_s, self.cleanup_s,
+        )):
+            raise ValueError("Rank watchdog timeouts must be finite and positive")
+
+    @classmethod
+    def from_environment(cls):
+        return cls(**{
+            name: float(os.environ.get(variable, default))
+            for name, variable, default in (
+                ("initialization_s", "AUTO_OPEN_INIT_TIMEOUT_S", 1800),
+                ("progress_s", "AUTO_OPEN_PROGRESS_TIMEOUT_S", 600),
+                ("cleanup_s", "AUTO_OPEN_CLEANUP_TIMEOUT_S", 300),
+            )
+        })
+
+
+def _signature(path):
+    try:
+        stat = path.stat()
+        return stat.st_ino, stat.st_mtime_ns, stat.st_size
+    except FileNotFoundError:
+        return None
+
+
+def progress_token(text):
+    """Only completed simulation/render work counts, not log writes or elapsed time."""
+    for key in ("episode_step", "queue_tick"):
+        match = re.search(rf"\b{key}=(\d+)", text)
+        if match:
+            return key, (int(match[1]),)
+    if "stage=CAMERA_REPLAY" in text:
+        cohort = re.search(r"\bcohort=(\d+)/", text)
+        frame = re.search(r"\bframe=(\d+)/", text)
+        if cohort and frame:
+            return "camera", (int(cohort[1]), int(frame[1]))
+    return None
+
+
+class RankHealth:
+    def __init__(self, directory, now, timeouts):
+        self.directory = Path(directory)
+        self.timeouts = timeouts
+        self.started = self.last_progress = now
+        self.cleanup_started = None
+        self.token = None
+        self.initial_summary = _signature(self.directory / "summary.json")
+        self.progress_signature = _signature(self.directory / "progress.txt")
+
+    def observe(self, now):
+        summary = _signature(self.directory / "summary.json")
+        if summary is not None and summary != self.initial_summary and self.cleanup_started is None:
+            self.cleanup_started = now
+        signature = _signature(self.directory / "progress.txt")
+        if signature is not None and signature != self.progress_signature:
+            self.progress_signature = signature
+            try:
+                text = (self.directory / "progress.txt").read_text()
+            except FileNotFoundError:
+                text = ""
+            token = progress_token(text)
+            if token is not None and (self.token is None or (
+                token[0] == self.token[0] and token[1] > self.token[1]
+            )):
+                self.token = token
+                self.last_progress = now
+        if self.cleanup_started is not None:
+            phase, since, limit = "cleanup", self.cleanup_started, self.timeouts.cleanup_s
+        elif self.token is not None:
+            phase, since, limit = "execution", self.last_progress, self.timeouts.progress_s
+        else:
+            phase, since, limit = "initialization", self.started, self.timeouts.initialization_s
+        return {
+            "phase": phase, "elapsed_s": now - self.started,
+            "inactive_s": now - since, "limit_s": limit,
+            "timed_out": now - since >= limit, "progress_token": self.token,
+        }
+
+
+def process_snapshot(pid):
+    """Best-effort Linux evidence without ptrace, GPU calls or signals to the worker."""
+    result = {}
+    for name in ("status", "wchan"):
+        try:
+            result[name] = (Path("/proc") / str(pid) / name).read_text()[:8192]
+        except OSError as error:
+            result[name] = str(error)
+    return result

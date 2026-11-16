@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from pxr import Usd, UsdGeom, UsdPhysics
 
-from gr00t.rl.pick import scene_geometry
+from gr00t.rl.scene import scene_geometry
 
 
 def arrays(marker):
@@ -145,7 +145,7 @@ def test_four_writer_processes_never_publish_a_partial_zip(tmp_path):
 import sys
 from pathlib import Path
 import numpy as np
-from gr00t.rl.pick.scene_geometry import _write_scene_cache
+from gr00t.rl.scene.scene_geometry import _write_scene_cache
 for index in range(32):
     marker = int(sys.argv[2]) * 100 + index
     _write_scene_cache(Path(sys.argv[1]),

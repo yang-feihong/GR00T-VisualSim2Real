@@ -1,4 +1,6 @@
 """Room constraints must survive native door yaw and cannot jump through walls."""
+
+from gr00t.rl.data_collection.episode import EpisodeData
 import math
 from types import SimpleNamespace
 
@@ -92,8 +94,8 @@ def test_traversal_preserves_sampled_lateral_and_only_reduces_forward_target(tmp
 
 @pytest.mark.parametrize('body,allowed',[('FL_foot',True),('link06',False),('FR_calf',False)])
 def test_native_floor_contact_retains_nonfoot_rejection(body,allowed):
-    from gr00t.rl.data_collection.auto_open_writer import AutoOpenEpisodeData,_contact_acceptance_summary
-    episode=AutoOpenEpisodeData(episode_index=0,seed=0,observation_state=np.zeros((1,58)),action=np.zeros((1,25)),images={},raw_audit={},raw_contacts=[dict(frame_index=0,body_a_path='/World/envs/env_0/Robot/'+body,body_b_path='/World/envs/env_0/VlnverseScene/Meshes/floor/floor_0000/Meshes/floor_0000/group_0000/mesh_0000',max_contact_force=20.,max_penetration_depth=.001,max_normal_impulse=.1)])
+    from gr00t.rl.data_collection.door_acceptance import _contact_acceptance_summary
+    episode=EpisodeData(episode_index=0,seed=0,observation_state=np.zeros((1,58)),action=np.zeros((1,25)),images={},raw_audit={},raw_contacts=[dict(frame_index=0,body_a_path='/World/envs/env_0/Robot/'+body,body_b_path='/World/envs/env_0/VlnverseScene/Meshes/floor/floor_0000/Meshes/floor_0000/group_0000/mesh_0000',max_contact_force=20.,max_penetration_depth=.001,max_normal_impulse=.1)])
     result=_contact_acceptance_summary(episode,np.array(['PASS_THROUGH_DOORWAY']))
     assert (not result['abnormal']) == allowed
 
@@ -165,7 +167,7 @@ def test_portable_catalog_checks_source_identity(tmp_path,monkeypatch):
     ('FR_foot',.001,[.238,0.,.971],True),('FR_foot',.001,[.57,0.,.82],False),
 ])
 def test_native_wall_ground_faces_only_allow_level_foot_support(body,z,normal,allowed):
-    from gr00t.rl.data_collection.auto_open_writer import _native_door_ground_support
+    from gr00t.rl.data_collection.door_acceptance import _native_door_ground_support
     episode=SimpleNamespace(provenance={'vlnverse_doorway':{'center':[0.,0.,.009]}})
     robot='/World/envs/env_0/Robot/'+body
     scene='/World/envs/env_0/VlnverseScene/Meshes/wall/wall_0014/Meshes/wall_0014/mesh_0000'

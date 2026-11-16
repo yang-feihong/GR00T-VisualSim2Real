@@ -263,7 +263,6 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.gripper_open_settle = torch.zeros_like(self.stage_steps)
         self.grasp_settle_steps = torch.zeros_like(self.stage_steps)
         self.grasp_bilateral_contact_seen = torch.zeros(self.num_envs, dtype=torch.bool, device=device)
-        self.grasp_preclose_height_world = torch.full((self.num_envs,), torch.nan, device=device)
         self.handle_body_idx = int(controllers[0].handle_body_idx)
         self.handle_center_local = stack("handle_collider_center_local")
         self.handle_axis_local = stack("handle_axis_local")
@@ -370,7 +369,6 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.release_return_start_quat = torch.zeros(quat_shape, device=device)
         self.release_return_angle = torch.zeros(scalar_shape, device=device)
         self.release_open_target_world = torch.zeros(vector_shape, device=device)
-        self.release_handle_height_offset_m = stack("release_handle_height_offset_m")
         self.release_stable_steps = torch.zeros_like(self.stage_steps)
         self.release_retreat_target_world = torch.zeros(vector_shape, device=device)
         self.release_endpoint_world = torch.zeros(vector_shape, device=device)
@@ -1805,10 +1803,10 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             endpoint = positions[
                 torch.arange(len(rows), device=self.device), lengths.to(torch.int64) - 1
             ]
-        self.pull_insert_goal[rows] = endpoint
-        self.pull_insert_orientation[rows] = orientation
-        self.pull_face_offset_local[rows] = face_offset_local
-        self.pull_panel_contact[rows] = contact_points
+        self.pull_insert_goal[rows] = endpoint.to(self.pull_insert_goal)
+        self.pull_insert_orientation[rows] = orientation.to(self.pull_insert_orientation)
+        self.pull_face_offset_local[rows] = face_offset_local.to(self.pull_face_offset_local)
+        self.pull_panel_contact[rows] = contact_points.to(self.pull_panel_contact)
 
     def command_insert_into_door_gap(self, state, buffers):
         if not self.pull_door:

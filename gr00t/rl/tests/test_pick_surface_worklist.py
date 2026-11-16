@@ -4,9 +4,9 @@ import pytest
 import torch
 import trimesh
 
-from gr00t.rl.pick import surface_worklist as worklist
-from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
-from gr00t.rl.pick.scene_geometry import SceneGeometry
+from gr00t.rl.scene import surface_worklist as worklist
+from gr00t.rl.scene.batched_geometry import BatchedSceneGeometry
+from gr00t.rl.scene.scene_geometry import SceneGeometry
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU BVH")
 

@@ -4,7 +4,7 @@ import torch
 
 from gr00t.rl.robot_control.precision import planning_tensor
 
-from gr00t.rl.pick.scene_geometry import SceneGeometry
+from gr00t.rl.scene.scene_geometry import SceneGeometry
 
 
 class TranslatedGeometry:
@@ -27,7 +27,7 @@ class TranslatedGeometry:
         return (hit + self.origin).to(origins.dtype), normal.to(origins.dtype), distance.to(origins.dtype)
 
     def support_rays(self, origins, targets):
-        from gr00t.rl.pick.support_surfaces import support_rays
+        from gr00t.rl.scene.support_surfaces import support_rays
 
         hit, normal, distance = support_rays(self.source, planning_tensor(origins) - self.origin, planning_tensor(targets) - self.origin)
         self.last_hit_types = self.source.last_hit_types
@@ -53,7 +53,7 @@ class TranslatedGeometry:
 
 class CompositeGeometry:
     def support_rays(self, origins, targets):
-        from gr00t.rl.pick.support_surfaces import composite_support_rays
+        from gr00t.rl.scene.support_surfaces import composite_support_rays
 
         return composite_support_rays(self, origins, targets)
 

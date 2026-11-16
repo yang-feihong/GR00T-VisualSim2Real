@@ -1,6 +1,7 @@
 """Task admission on one shared policy/physics batch, preserving physical gates."""
 
 import json
+import copy
 import math
 import time
 from types import SimpleNamespace
@@ -26,7 +27,7 @@ from gr00t.rl.pick.basket_initialization import (
     basket_object_checks_batch,
     resample_basket_payloads,
 )
-from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
+from gr00t.rl.scene.batched_geometry import BatchedSceneGeometry
 from gr00t.rl.pick.collision import ArmCollisionSamples
 from gr00t.rl.pick.external_initialization import ExternalAdmissionInputs, scene_object_checks_batch
 from gr00t.rl.pick.initialization import RobotOcclusionGeometryBatch, initial_visibility
@@ -201,6 +202,8 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
     admitted = schedule.admitted
     phase_timings = []
     history, checks, planning = [[] for _ in episodes], [None] * count, list(geometries)
+    env.pick_initialization_history = history
+    env.pick_initialization_proposals = [[copy.deepcopy(episode)] for episode in episodes]
     views = [
         EpisodeEnvironmentView(
             env, row, state, distractor_count=len(episode.get("distractors", []))
@@ -305,9 +308,7 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
                         raise replacement
                     episode.clear()
                     episode.update(replacement)
-                    target = output / f"seed_{episode['seed']}/resample_proposal.json"
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(json.dumps(episode, separators=(",", ":")) + "\n")
+                    env.pick_initialization_proposals[row].append(copy.deepcopy(episode))
                 except NoValidInitialScene as error:
                     proposed[row] = False
                     checks[row] = {
@@ -320,14 +321,6 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
                         "checks": {"nonpenetrating_resample_available": False},
                     }
                     history[row].append(checks[row])
-                    target = output / f"seed_{episode['seed']}"
-                    target.mkdir(parents=True, exist_ok=True)
-                    (target / "initial_attempts.json").write_text(
-                        json.dumps(history[row], separators=(",", ":")) + "\n"
-                    )
-                    (target / "initial_acceptance.json").write_text(
-                        json.dumps(checks[row], separators=(",", ":")) + "\n"
-                    )
             reset_rows = schedule.proposals(pending, proposed[pending])
             if not len(reset_rows) and not bool(schedule.waiting.any()):
                 continue
@@ -506,9 +499,6 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
             checks[row]["accepted"] = False
             checks[row]["reason"] = "initialization_check_budget_exhausted_after_state_change"
             checks[row]["initialization_check_limit"] = schedule.max_checks
-            target = output / f"seed_{episodes[row]['seed']}"
-            (target / "initial_acceptance.json").write_text(json.dumps(checks[row]) + "\n")
-            (target / "initial_attempts.json").write_text(json.dumps(history[row]) + "\n")
         proposed &= ~over_budget
         if not bool(proposed.any()):
             if finishing:
@@ -682,15 +672,6 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
             }
             history[row].append(checks[row])
             planning[row] = plan
-            target = output / f"seed_{episodes[row]['seed']}"
-            target.mkdir(exist_ok=True)
-            (target / "initial_acceptance.json").write_text(
-                json.dumps(checks[row], separators=(",", ":")) + "\n"
-            )
-            (target / "initial_attempts.json").write_text(
-                json.dumps(history[row], separators=(",", ":")) + "\n"
-            )
-            (target / "episode.json").write_text(json.dumps(episode, separators=(",", ":")) + "\n")
         selected_pose_fallback_active |= proposed & acceptance_tensor & ~selected_class_ok
         validated = torch.where(proposed)[0]
         schedule.finish(validated, acceptance_tensor[validated])

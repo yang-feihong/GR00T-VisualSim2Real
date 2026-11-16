@@ -5,9 +5,9 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
-from gr00t.rl.pick.geometry_views import CompositeGeometry, TranslatedGeometry
-from gr00t.rl.pick.scene_geometry import SceneGeometry
+from gr00t.rl.scene.batched_geometry import BatchedSceneGeometry
+from gr00t.rl.scene.geometry_views import CompositeGeometry, TranslatedGeometry
+from gr00t.rl.scene.scene_geometry import SceneGeometry
 from gr00t.rl.pick.scene_object_geometry import SceneObjectGeometryBatch
 from gr00t.rl.pick.tensor_planning import TensorPickPlanningCoordinator
 
@@ -40,6 +40,9 @@ def test_external_geometry_is_reused_by_stage_planning_without_host_state_reads(
     payload[1] = torch.nan
     state = dict(root_states=roots, distractor_states=payload)
     geometry = factory.update(state)
+    assert factory.props[0].present.tolist() == [1, 0]
+    # Binding must preserve source poses, even invalid padding; absence is a mask.
+    torch.testing.assert_close(factory.props[0].origins, payload[:, 0, :3].double(), equal_nan=True)
     starts = offsets[:, None] + points.new_tensor([[[0.04, -0.02, 1]]])
     ends = starts.clone()
     ends[..., 2] = -0.1

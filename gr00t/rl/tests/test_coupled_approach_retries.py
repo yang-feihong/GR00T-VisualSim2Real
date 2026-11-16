@@ -1,6 +1,7 @@
 """Offline contracts for whole-chain, bounded target resampling."""
 from types import SimpleNamespace
 import torch
+import pytest
 from gr00t.rl.auto_open import coupled_approach as coupled
 from gr00t.rl.robot_control import pose_collision as poses
 from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
@@ -93,7 +94,8 @@ def test_arm_pending_subset_maps_collision_queries_to_original_environment(monke
     assert queried and set(queried) == {1}
 
 
-def test_local_retiming_updates_both_base_and_executed_ee_clock(monkeypatch):
+@pytest.mark.parametrize('planning_dtype', [torch.float32, torch.float64])
+def test_local_retiming_updates_both_base_and_executed_ee_clock(monkeypatch, planning_dtype):
     from gr00t.rl.auto_open import coupled_timing
     roots=torch.zeros(1,13);roots[:,3]=1
     state=dict(root_states=roots,dof_pos=torch.zeros(1,6))
@@ -104,9 +106,9 @@ def test_local_retiming_updates_both_base_and_executed_ee_clock(monkeypatch):
         env.coupled_approach_ee_positions=torch.zeros(1,4096,3)
         env.coupled_approach_ee_orientations=torch.zeros(1,4096,4)
         no=torch.zeros(1,dtype=torch.bool);yes=~no
-        return timeline,torch.zeros(1,4096,6),no,dict(arm_initial_clear=yes,arm_endpoint_available=yes,
+        return timeline,torch.zeros(1,4096,6,dtype=planning_dtype),no,dict(arm_initial_clear=yes,arm_endpoint_available=yes,
             arm_graph_valid=no.clone(),arm_joint_speed_valid=yes.clone(),arm_dense_valid=no.clone(),
-            arm_retraction_m=torch.zeros(1),arm_peak_retraction_m=torch.zeros(1),base_path_frames=timeline.length)
+            arm_retraction_m=torch.zeros(1,dtype=planning_dtype),arm_peak_retraction_m=torch.zeros(1,dtype=planning_dtype),base_path_frames=timeline.length)
     base=torch.tensor([[0.,0.,0.],[.0025,0.,0.],[.005,0.,0.]])
     joints=torch.zeros(3,6);joints[:,0]=torch.tensor([0.,-.01,-.02])
     def timing(env, state, rows, poses, lengths, obstacles):

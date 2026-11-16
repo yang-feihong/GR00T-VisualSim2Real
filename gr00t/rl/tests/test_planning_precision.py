@@ -95,8 +95,8 @@ def test_pick_checks_exact_quantized_path_before_installing(monkeypatch):
 @pytest.mark.skipif(not torch.cuda.is_available(), reason='offline GPU collision backend')
 @pytest.mark.parametrize('backend', ['native', 'packet'])
 def test_collision_preserves_submillimeter_local_geometry_at_large_world_origins(backend):
-    from gr00t.rl.pick.scene_geometry import static_scene_geometry
-    from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
+    from gr00t.rl.scene.scene_geometry import static_scene_geometry
+    from gr00t.rl.scene.batched_geometry import BatchedSceneGeometry
     points = torch.tensor([[-2., -2., 0.], [2., -2., 0.], [2., 2., 0.], [-2., 2., 0.]])
     faces = torch.tensor([[0, 1, 2], [0, 2, 3]])
     scene = static_scene_geometry(points.numpy(), faces.numpy(), device='cuda', backend=backend)

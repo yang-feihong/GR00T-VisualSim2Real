@@ -49,7 +49,7 @@ def check_launch_lease():
             raise InterruptedError(f"Collection batch launcher heartbeat expired: age={age:.1f}s lease={path}")
 
 
-def rank_command(entry, arguments, root, rank, seeds):
+def rank_command(entry, arguments, root, seeds):
     return [
         sys.executable,
         str(entry),
@@ -60,11 +60,18 @@ def rank_command(entry, arguments, root, rank, seeds):
         *map(str, seeds),
         "--batched_envs",
         str(len(seeds)),
-        "--standard_dataset_dir",
-        str(root / "shards"),
         "--output_dir",
-        str(root / "logs" / f"rank{rank}-control"),
+        str(root),
     ]
+
+
+def configure_output_paths(args):
+    """Always collect both tasks under one dataset root, with separate rank logs."""
+    root = Path(args.output_dir)
+    args.dataset_dir = root / "shards"
+    args.output_dir = root / "logs" / f"rank{int(os.environ.get('AUTO_OPEN_RANK', '0'))}-control"
+    args.dataset_dir.mkdir(parents=True, exist_ok=True)
+    args.output_dir.mkdir(parents=True, exist_ok=True)
 
 
 def run_rank_batches(
@@ -79,11 +86,14 @@ def run_rank_batches(
     require_summary=True,
     max_envs_per_rank=None,
     popen=subprocess.Popen,
+    timeouts=None,
 ):
     from gr00t.rl.task_runtime import BatchIdentity
+    from gr00t.rl.rank_health import RankHealth, RankTimeouts, process_snapshot
 
     root = Path(root)
     seeds = tuple(seeds)
+    timeouts = RankTimeouts.from_environment() if timeouts is None else timeouts
     assignments = BatchIdentity.partition(seeds, gpu_ids, affinity=affinity)
     if max_envs_per_rank is not None and max_envs_per_rank < 1:
         raise ValueError("max_envs_per_rank must be positive")
@@ -125,6 +135,18 @@ def run_rank_batches(
     wave_indices = [0] * len(assignments)
     console_offsets = [0] * len(assignments)
     console_tails = [""] * len(assignments)
+    health = [None] * len(assignments)
+    last_health_write = float("-inf")
+
+    def record_fault(rank, details):
+        details = dict(details, rank=rank, gpu=assignments[rank][0],
+                       pid=processes[rank].pid, wave=wave_indices[rank] + 1,
+                       seeds=waves[rank][wave_indices[rank]], entire_batch_invalid=True,
+                       process=process_snapshot(processes[rank].pid),
+                       console_tail=console_tails[rank])
+        (root / "logs" / f"rank{rank}.watchdog_error.json").write_text(
+            json.dumps(details, indent=2) + "\n"
+        )
 
     def launch(rank):
         gpu = assignments[rank][0]
@@ -141,13 +163,16 @@ def run_rank_batches(
             (output / "progress.txt").write_text(
                 f"stage=RANK_STARTUP wave={wave_indices[rank] + 1}/{len(waves[rank])}\n"
             )
-        command = rank_command(entry, arguments, root, rank, rank_seeds)
+        command = rank_command(entry, arguments, root, rank_seeds)
+        health[rank] = RankHealth(root / "logs" / f"rank{rank}-control", time.monotonic(), timeouts)
+        console_tails[rank] = ""
         mode = "a" if wave_indices[rank] else "w"
         with (root / "logs" / f"rank{rank}.console.log").open(mode) as log:
             process = popen(
                 command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
                 env=dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu),
-                         AUTO_OPEN_MANAGED_RANK_PARENT_PID=str(os.getpid())),
+                         AUTO_OPEN_MANAGED_RANK_PARENT_PID=str(os.getpid()),
+                         AUTO_OPEN_RANK=str(rank)),
             )
         print(f"[workflow] rank={rank} gpu={gpu} pid={process.pid} "
               f"environments={len(rank_seeds)} wave={wave_indices[rank] + 1}/{len(waves[rank])}",
@@ -177,10 +202,21 @@ def run_rank_batches(
                 console = root / "logs" / f"rank{rank}.console.log"
                 with console.open(errors="replace") as stream:
                     stream.seek(console_offsets[rank])
-                    fresh = stream.read()
+                    fresh = stream.read(256 * 1024)
                     console_offsets[rank] = stream.tell()
                 chunk = console_tails[rank] + fresh
-                console_tails[rank] = chunk[-256:]
+                console_tails[rank] = chunk[-8192:]
+                fatal = next((marker for marker in (
+                    "alloc_device_async: out of memory", "CUDA_ERROR_OUT_OF_MEMORY",
+                    "CUDA out of memory", "CUDA error: out of memory",
+                    "CUDA error: an illegal memory access", "CUDA error: illegal memory access",
+                    "CUDA_ERROR_ILLEGAL_ADDRESS",
+                ) if marker in chunk), None)
+                if fatal is not None:
+                    record_fault(rank, {"reason": "fatal_gpu_error", "marker": fatal})
+                    failures.append((f"rank={rank} gpu={assignments[rank][0]}: "
+                                     f"fatal GPU error ({fatal}); see {console}", 1))
+                    continue
                 missing_geometry = any(marker in chunk for marker in (
                     "MeshCookingContext::postbuild: triangulation data request failed",
                     "Unable to create triangle mesh for:",
@@ -196,6 +232,9 @@ def run_rank_batches(
                     }, indent=2) + "\n")
                     failures.append((reason, 2))
                     continue
+                if status is not None and len(fresh) == 256 * 1024:
+                    # Drain every final log block before accepting a stopped rank.
+                    continue
                 progress = root / "logs" / f"rank{rank}-control/progress.txt"
                 if progress.is_file():
                     text = progress.read_text()
@@ -207,6 +246,12 @@ def run_rank_batches(
                         )
                         previous[rank] = text
                 if status is None:
+                    state = health[rank].observe(time.monotonic())
+                    if state["timed_out"]:
+                        record_fault(rank, dict(state, reason="rank_stalled"))
+                        failures.append((f"rank={rank} gpu={assignments[rank][0]}: "
+                                         f"{state['phase']} watchdog timeout "
+                                         f"after {state['inactive_s']:.1f}s; see {console}", 124))
                     continue
                 context = (
                     f"rank={rank} gpu={assignments[rank][0]} exit={status}; "
@@ -244,6 +289,20 @@ def run_rank_batches(
                     unfinished.remove(rank)
             if failures:
                 raise BatchRankError("\n".join(message for message, _ in failures), failures[0][1])
+            now = time.monotonic()
+            if now - last_health_write >= 5:
+                snapshot = {
+                    "updated_unix_s": time.time(),
+                    "ranks": {str(rank): dict(health[rank].observe(now),
+                               pid=processes[rank].pid, gpu=assignments[rank][0],
+                               wave=wave_indices[rank] + 1, finished=rank not in unfinished,
+                               timed_out=False if rank not in unfinished else health[rank].observe(now)["timed_out"])
+                              for rank in range(len(processes))},
+                }
+                temporary = root / "rank_health.json.tmp"
+                temporary.write_text(json.dumps(snapshot, indent=2) + "\n")
+                temporary.replace(root / "rank_health.json")
+                last_health_write = now
             if unfinished:
                 time.sleep(0.5)
         return time.monotonic() - started

@@ -2,7 +2,7 @@
 
 import torch
 
-from gr00t.rl.pick.batched_geometry import BatchedCompositeGeometry, BatchedSceneGeometry
+from gr00t.rl.scene.batched_geometry import BatchedCompositeGeometry, BatchedSceneGeometry
 from gr00t.rl.pick.scene_object_geometry import SceneObjectGeometryBatch, load_collider_mesh
 
 

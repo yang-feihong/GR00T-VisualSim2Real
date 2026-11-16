@@ -11,7 +11,7 @@ import pytest
 
 @pytest.mark.skipif(not os.environ.get("PICK_CACHE_BENCH_SCENES"), reason="Recorded rooms required")
 def test_recorded_room_cache_compression_cost(tmp_path):
-    from gr00t.rl.pick.scene_geometry import _read_scene_cache, read_scene_triangles
+    from gr00t.rl.scene.scene_geometry import _read_scene_cache, read_scene_triangles
 
     prepared = json.loads(Path(os.environ["PICK_CACHE_BENCH_SCENES"]).read_text())
     episodes = [row["episode"] for row in prepared if "episode" in row]

@@ -8,7 +8,7 @@ import torch
 import yaml
 
 from gr00t.rl.pick.approach_collision import scene_collision
-from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
+from gr00t.rl.scene.batched_geometry import BatchedSceneGeometry
 from gr00t.rl.robot_control.pose_collision import (
     RobotPoseCollision, rotate_z,
 )

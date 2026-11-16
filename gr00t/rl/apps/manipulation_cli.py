@@ -26,7 +26,6 @@ DEFAULT_ARM_RETRACT_POSE_LOCAL = (
 )
 DEFAULT_ARM_RETRACT_POSITION_NOISE_RADIUS_M = 0.01
 DEFAULT_ARM_RETRACT_ROTATION_NOISE_DEG = 1.0
-DEFAULT_RELEASE_HANDLE_HEIGHT_OFFSET_M = 0.01
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -120,21 +119,8 @@ def _parser() -> argparse.ArgumentParser:
             "for STOW_ARM_AND_CLOSE_GRIPPER and STOW_ARM_AFTER_PUSH."
         ),
     )
-    parser.add_argument(
-        "--release_handle_height_offset_m", type=float,
-        default=DEFAULT_RELEASE_HANDLE_HEIGHT_OFFSET_M,
-        help="Fixed release-height offset magnitude: H+offset for a left hinge, H-offset for a right hinge, viewed from the robot approach side.",
-    )
-    parser.add_argument("--output_dir", type=Path, required=True)
-    parser.add_argument(
-        "--standard_dataset_dir",
-        type=Path,
-        default=None,
-        help=(
-            "Opt-in DATA_STANARD.md output root. This passive collector is "
-            "disabled by default and does not alter AutoOpen control."
-        ),
-    )
+    parser.add_argument("--output_dir", type=Path, required=True,
+                        help="Dataset root; trajectories go to shards/, control logs to logs/.")
     parser.add_argument(
         "--replay_source_dataset_dir",
         type=Path,
@@ -228,11 +214,6 @@ def _parser() -> argparse.ArgumentParser:
         "--disable_rgb_cameras",
         action="store_true",
         help="Run physics-only without creating RGB sensors or render products.",
-    )
-    parser.add_argument(
-        "--summary_only",
-        action="store_true",
-        help="Write per-episode metadata without trajectories or RGB artifacts.",
     )
     parser.add_argument(
         "--debug_trace",
@@ -348,56 +329,33 @@ def _default_paths(args):
     from gr00t.rl.utils.b2z1_asset import set_robot_usd
 
     set_robot_usd(args.robot_usd_path)
-    if args.standard_dataset_dir is not None:
-        if args.collection_camera_mode == "none":
-            if not args.disable_rgb_cameras:
-                raise SystemExit("camera mode none requires --disable_rgb_cameras")
-            args.rgb_camera_config = None
-            args.camera_mount_randomization = {}
-            args.camera_mount_randomizations = {}
-            args.episode_camera_configs = {}
-            args.episode_camera_config_paths = {}
-            return
-        nominal_camera_config = Path(
-            LOWLEVEL_ROOT
-            / "legged_gym"
-            / "scripts"
-            / (
-                "rgb_cameras_dataset.json"
-                if args.collection_camera_mode == "dual"
-                else "rgb_cameras.json"
-            )
-        )
-        if getattr(args, "task_kind", "door") != "door":
-            nominal_camera_config = SCRIPT_ROOT / "pick/cameras.json"
-        _resolve_runtime_camera_config(
-            args,
-            nominal_camera_config,
-            position_radius_m=args.camera_mount_position_noise_m,
-            rotation_angle_deg=args.camera_mount_rotation_noise_deg,
-            focal_scale_fraction=args.camera_focal_scale_noise_fraction,
-            principal_point_radius_px=args.camera_principal_point_noise_px,
-            distortion_relative_fraction=args.camera_distortion_noise_fraction,
-        )
-    elif args.disable_rgb_cameras:
+    if args.collection_camera_mode == "none":
+        if not args.disable_rgb_cameras:
+            raise SystemExit("camera mode none requires --disable_rgb_cameras")
         args.rgb_camera_config = None
-    else:
-        nominal_camera_config = Path(
-            args.rgb_camera_config
-            if args.rgb_camera_config
-            else (LOWLEVEL_ROOT / "legged_gym" / "scripts" / "rgb_cameras.json")
+        args.camera_mount_randomization = {}
+        args.camera_mount_randomizations = {}
+        args.episode_camera_configs = {}
+        args.episode_camera_config_paths = {}
+        return
+    nominal_camera_config = Path(
+        LOWLEVEL_ROOT
+        / "legged_gym"
+        / "scripts"
+        / (
+            "rgb_cameras_dataset.json"
+            if args.collection_camera_mode == "dual"
+            else "rgb_cameras.json"
         )
-        _resolve_runtime_camera_config(
-            args,
-            nominal_camera_config,
-        )
-    if not hasattr(args, "nominal_rgb_camera_config"):
-        args.nominal_rgb_camera_config = args.rgb_camera_config
-    if not hasattr(args, "camera_mount_randomization"):
-        args.camera_mount_randomization = {
-            "enabled": False,
-            "position_radius_m": 0.0,
-            "rotation_angle_deg": 0.0,
-            "episode_constant": True,
-            "samples": {},
-        }
+    )
+    if getattr(args, "task_kind", "door") != "door":
+        nominal_camera_config = SCRIPT_ROOT / "pick/cameras.json"
+    _resolve_runtime_camera_config(
+        args,
+        nominal_camera_config,
+        position_radius_m=args.camera_mount_position_noise_m,
+        rotation_angle_deg=args.camera_mount_rotation_noise_deg,
+        focal_scale_fraction=args.camera_focal_scale_noise_fraction,
+        principal_point_radius_px=args.camera_principal_point_noise_px,
+        distortion_relative_fraction=args.camera_distortion_noise_fraction,
+    )

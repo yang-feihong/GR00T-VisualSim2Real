@@ -1,8 +1,8 @@
 """Root means the finite inner palm, not an infinite axial plane."""
 import pytest,torch
 from gr00t.rl.pick import root_clearance as root
-from gr00t.rl.pick.scene_geometry import SceneGeometry
-from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
+from gr00t.rl.scene.scene_geometry import SceneGeometry
+from gr00t.rl.scene.batched_geometry import BatchedSceneGeometry
 
 def box(device,center,half):
  lo=torch.tensor(center,device=device)-torch.tensor(half,device=device);hi=torch.tensor(center,device=device)+torch.tensor(half,device=device)

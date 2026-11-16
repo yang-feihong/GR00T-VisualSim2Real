@@ -174,6 +174,12 @@ def plan_reachable_lift(state, command, physical, orientation, ground_z, dt, *,
         for key, value in report.items():
             if torch.is_tensor(value) and value.ndim and value.shape[0] == len(owners):
                 diagnostics[key][accepted] = value[index]
+    from gr00t.rl.data_collection.planning import record_search
+    record_search(parameters={"offset_m": offsets[None].expand(count, -1, -1),
+                              "rotation_axis_deg": rotations[None].expand(count, -1, -1)},
+                  checks={"feasible": candidate_valid}, evaluated={"feasible": evaluated},
+                  scores={"clearance_m": gap}, selected_index=chosen,
+                  policy="first_feasible_in_ordered_batches_of_eight")
     diagnostics.update(
         required_object_height_world_m=torch.maximum(
             torch.maximum(state["object_state"][:, 2] + LIFT_TARGET_MIN_M, ground_z + LIFT_HEIGHT_TARGET_MIN_M),

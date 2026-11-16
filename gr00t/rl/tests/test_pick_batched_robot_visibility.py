@@ -9,7 +9,7 @@ from pxr import Usd, UsdGeom
 
 from gr00t.rl.robot_control.motion_math import _euler_xyz_quat, _quat_rotate
 from gr00t.rl.pick.initialization import RobotOcclusionGeometryBatch
-from gr00t.rl.pick.scene_geometry import SceneGeometry
+from gr00t.rl.scene.scene_geometry import SceneGeometry
 from gr00t.rl.utils.b2z1_asset import ROBOT_USD
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU robot visibility")

@@ -1,11 +1,12 @@
 """Open-jaw withdrawal and optional base clearance before arm reset, all batched."""
 
 import torch
+from gr00t.rl.robot_control.precision import planning_precision
 
 from gr00t.rl.robot_control.motion_math import _quat_multiply
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate, _slerp
 from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
-from gr00t.rl.pick.batched_geometry import BatchedCompositeGeometry
+from gr00t.rl.scene.batched_geometry import BatchedCompositeGeometry
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M, path_clearance_with_escape
 from gr00t.rl.pick.planning import retime_grasp_approach_batch
 from gr00t.rl.pick.scene_object_geometry import bind_rigid_frames
@@ -42,6 +43,7 @@ def reset_scene(runtime, coordinator, state, owners, roots, *, body_only=False):
     return BatchedCompositeGeometry(tuple(parts))
 
 
+@planning_precision
 def check_withdrawal_paths(runtime, coordinator, state, owners, end, orientation):
     """Same closed-loop path/clearance contracts for straight and turning retreats."""
     fsm, model = runtime.fsm, coordinator.controllers[0].collision
@@ -53,7 +55,7 @@ def check_withdrawal_paths(runtime, coordinator, state, owners, end, orientation
     local = {k: state[k][owners] for k in ("root_states", "ee_pos", "ee_orn")}
     local["arm_joint_positions"] = state["dof_pos"][owners][:, fsm.env.arm_joint_ids]
     aperture = -state["dof_pos"][owners, fsm.env.gripper_joint_ids[0]]
-    fraction = torch.linspace(0, 1, 65, device=fsm.device)
+    fraction = torch.linspace(0, 1, 65, device=fsm.device, dtype=end.dtype)
     positions = (
         local["ee_pos"][:, None] + fraction[None, :, None] * (end - local["ee_pos"])[:, None]
     )
@@ -129,6 +131,7 @@ def check_withdrawal_paths(runtime, coordinator, state, owners, end, orientation
     )
 
 
+@planning_precision
 def plan_withdrawal(runtime, coordinator, state, rows):
     """Withdraw after side placement, pooling small wrist turns when needed."""
     from gr00t.rl.robot_control.pose_planning import solve_pose_grid
@@ -155,6 +158,11 @@ def plan_withdrawal(runtime, coordinator, state, rows):
     available = okay.reshape(count, len(distances))
     valid = available.any(-1)
     best = available.long().argmax(-1)
+    from gr00t.rl.data_collection.planning import record_search
+    record_search(rows=rows, parameters={"position_world_m": end.reshape(count, len(distances), 3),
+                  "orientation_world_wxyz": orientation.reshape(count, len(distances), 4)},
+                  checks={"path_feasible": available}, selected_index=torch.where(valid, best, -1),
+                  policy="first_feasible_short_withdrawal")
     chosen = torch.arange(count, device=fsm.device) * len(distances) + best
     p[valid], q[valid], lengths[valid] = (v[chosen[valid]] for v in path)
     report = {key: value[chosen].clone() for key, value in diagnostics.items()}
@@ -199,7 +207,13 @@ def plan_withdrawal(runtime, coordinator, state, rows):
             query_mask=feasible,
             maximum_distance_m=GRASP_CLEARANCE_M + 0.0001,
         )
+        inverse_feasible = feasible.clone()
         feasible &= gap >= GRASP_CLEARANCE_M
+        record_search(rows=rows[pending], parameters={"position_world_m": positions,
+                      "orientation_world_wxyz": rotation}, checks={"inverse_feasible": inverse_feasible,
+                      "clear": gap >= GRASP_CLEARANCE_M}, evaluated={"clear": inverse_feasible},
+                      scores={"clearance_m": gap}, selected_index=torch.full_like(pending, -1),
+                      policy="screen_withdrawal_endpoints_before_top_eight_path_checks")
         cost = angles.repeat(len(distances))[None] + ds[None]
         order = (
             cost.expand(len(pending), -1)
@@ -222,6 +236,11 @@ def plan_withdrawal(runtime, coordinator, state, rows):
             passed = passed.reshape(len(active), 8)
             found = passed.any(-1)
             first = passed.long().argmax(-1)
+            record_search(rows=rows[pending[active]], parameters={
+                          "position_world_m": target[selected].reshape(len(active), 8, 3)},
+                          candidate_ids=order[active], checks={"path_feasible": passed},
+                          selected_index=torch.where(found, first, -1),
+                          policy="first_feasible_of_eight_ranked_withdrawal_paths")
             chosen = torch.arange(len(active), device=fsm.device)[found] * 8 + first[found]
             accepted = pending[active[found]]
             p[accepted], q[accepted], lengths[accepted] = (value[chosen] for value in paths)
@@ -324,6 +343,10 @@ def install_reset_clearance(runtime, coordinator, state, rows):
         feasible = reachable.reshape(len(pending), len(distances))
         found = feasible.any(-1)
         first = feasible.long().argmax(-1)
+        from gr00t.rl.data_collection.planning import record_search
+        record_search(rows=rows[pending], parameters={"root_state_world": candidate.reshape(len(pending), len(distances), -1)},
+                      checks={"feasible": feasible}, selected_index=torch.where(found, first, -1),
+                      policy="shortest_checked_reset_retreat")
         accepted = pending[found]
         selected = (
             torch.arange(len(pending), device=fsm.device)[found] * len(distances) + first[found]

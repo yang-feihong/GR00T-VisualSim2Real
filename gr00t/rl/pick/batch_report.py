@@ -42,6 +42,13 @@ def control_outcomes(root):
         stages[stage] += 1
         reasons[f"{stage}: {reason}"] += 1
         initial = path.with_name("initial_acceptance.json")
+        if stage == "INITIALIZATION":
+            from gr00t.rl.pick.dataset import episode_dataset_root
+            from gr00t.rl.data_collection.episode import EpisodeReader
+            shard = episode_dataset_root(path.parent)
+            if (shard / "episodes/episode_000000/manifest.json").exists():
+                detail = EpisodeReader(shard).records("diagnostics").get("initialization", {})
+                initial_checks.update(key for key, passed in detail.get("checks", {}).items() if not passed)
         if stage == "INITIALIZATION" and initial.exists():
             initial_checks.update(
                 key for key, passed in read_json(initial).get("checks", {}).items() if not passed

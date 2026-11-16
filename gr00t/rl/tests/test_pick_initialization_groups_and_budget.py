@@ -50,7 +50,7 @@ def test_driver_history_cannot_bypass_total_budget(monkeypatch,tmp_path,proposal
         return {0:copy.deepcopy(episode)}
     monkeypatch.setattr(initial,'resample_basket_payloads',resample)
     _,_,_,checks,_=initial.admit_pick_batch(runner,[episode],[object()],tmp_path)
-    history=json.loads((tmp_path/'seed_1700/initial_attempts.json').read_text())
+    history=runner.env.pick_initialization_history[0]
     assert len(history)==7  # One of the eight checks is reserved for final revalidation.
     assert not checks[0]['accepted']
     assert len(resets)==(7 if proposal_available else 1)

@@ -210,13 +210,15 @@ def test_pull_position_arc_holds_world_orientation_and_stops_at_workspace_bounda
 
 
 @pytest.mark.parametrize("truncate", [False, True])
-def test_complete_pose_sequences_use_one_inverse_batch_and_report_bad_env(monkeypatch, truncate):
+@pytest.mark.parametrize("inverse_dtype", [torch.float32, torch.float64])
+def test_complete_pose_sequences_use_one_inverse_batch_and_report_bad_env(monkeypatch, truncate, inverse_dtype):
     from gr00t.rl.auto_open import tensor_planning
     from gr00t.rl.robot_control import pose_planning
 
     calls = []
 
     def inverse(positions, orientations, **kwargs):
+        positions, orientations = positions.to(inverse_dtype), orientations.to(inverse_dtype)
         calls.append(len(positions))
         error = torch.zeros_like(positions)
         error[-1, 0] = 0.02

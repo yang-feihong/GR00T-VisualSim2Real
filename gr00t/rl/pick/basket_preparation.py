@@ -16,7 +16,7 @@ from gr00t.rl.pick.prepare import NoValidInitialScene
 from gr00t.rl.pick.randomization import NoSafeRobotSpawn, Occupancy, PickRandomizationConfig
 from gr00t.rl.simulator.isaacsim.vlnverse_selection import scene_selection_metadata
 from gr00t.rl.pick.scene_selection import select_pick_scene
-from gr00t.rl.pick.support_surfaces import support_rays, upward_support
+from gr00t.rl.scene.support_surfaces import support_rays, upward_support
 from gr00t.rl.simulator.isaacsim.vlnverse_scene import discover_vlnverse_scenes
 from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
 

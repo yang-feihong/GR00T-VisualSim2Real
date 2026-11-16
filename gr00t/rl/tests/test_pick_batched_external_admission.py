@@ -3,11 +3,11 @@
 import pytest
 import torch
 
-from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
+from gr00t.rl.scene.batched_geometry import BatchedSceneGeometry
 from gr00t.rl.pick.distractors import object_category
 from gr00t.rl.pick.external_initialization import ExternalAdmissionInputs, scene_object_checks_batch
-from gr00t.rl.pick.geometry_views import TranslatedGeometry
-from gr00t.rl.pick.scene_geometry import SURFACE_NAMES, SceneGeometry
+from gr00t.rl.scene.geometry_views import TranslatedGeometry
+from gr00t.rl.scene.scene_geometry import SURFACE_NAMES, SceneGeometry
 from gr00t.rl.pick.tensor_planning import episode_in_world
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU scene admission")
@@ -182,7 +182,7 @@ def test_original_support_instance_accepts_toppling_but_rejects_other_table_and_
         faces.extend([[offset,offset+1,offset+2],[offset,offset+2,offset+3]])
         labels.extend([category]*2)
         instances.extend([instance]*2)
-    from gr00t.rl.pick.scene_geometry import static_scene_geometry
+    from gr00t.rl.scene.scene_geometry import static_scene_geometry
     room = static_scene_geometry(vertices, faces, device="cuda", labels=labels,
                                  support_ids=instances, backend=backend)
     episodes = [dict(asset={"name":"block", "size_m":[0.06,0.06,0.10]},

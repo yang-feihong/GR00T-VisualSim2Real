@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 
 import numpy as np
 
@@ -17,6 +18,18 @@ def reference_asset_snapshots(row, *, path, pointer_prefix, reference_prefix=Non
 
     provenance = row.get('provenance', {})
     replacements = {}
+    def rebase(value):
+        if isinstance(value, dict):
+            key = ('snapshot_reference' if 'snapshot_reference' in value
+                   else 'asset_array' if set(value) == {'asset_array'} else None)
+            if key:
+                reference = dict(value[key])
+                reference['path'] = str(PurePosixPath(reference_prefix)/reference['path'])
+                return {**value, key: reference}
+            return {name: rebase(item) for name, item in value.items()}
+        if isinstance(value, list):
+            return [rebase(item) for item in value]
+        return value
     for key, value in provenance.items():
         if not isinstance(value, dict):
             continue
@@ -25,10 +38,8 @@ def reference_asset_snapshots(row, *, path, pointer_prefix, reference_prefix=Non
             escaped = key.replace('~', '~0').replace('/', '~1')
             descriptor['snapshot_reference'] = dict(path=path, json_pointer=pointer_prefix+'/'+escaped)
             replacements[key] = descriptor
-        elif reference_prefix is not None and 'snapshot_reference' in value:
-            reference = dict(value['snapshot_reference'])
-            reference['path'] = str(PurePosixPath(reference_prefix)/reference['path'])
-            replacements[key] = {**value, 'snapshot_reference': reference}
+        elif reference_prefix is not None:
+            replacements[key] = rebase(value)
     if not replacements:
         return row
     return {**row, 'provenance': {**provenance, **replacements}}
@@ -64,7 +75,7 @@ def usd_json_value(value):
         return str(value)
 
 
-def asset_stage_snapshot(stage, door_prim, *, attribute_cache=None):
+def asset_stage_snapshot(stage, door_prim, *, attribute_cache=None, store=None):
     """Describe and hash a composed task asset without changing its stage.
 
     An attribute cache may be shared only while authored USD data is immutable,
@@ -100,6 +111,14 @@ def asset_stage_snapshot(stage, door_prim, *, attribute_cache=None):
                     value = usd_json_value(raw)
                     if key is not None:
                         attribute_cache[key] = value
+                if store is not None and key is not None:
+                    # Shared immutable arrays are converted and written once
+                    # per batch, including when USD specs were copied per env.
+                    packed_key = ('recorded_array', key, str(store.directory.resolve()),
+                                  os.path.relpath(store.directory, store.root))
+                    if packed_key not in attribute_cache:
+                        attribute_cache[packed_key] = store.pack(value)
+                    value = attribute_cache[packed_key]
                 attributes[attribute.GetName()] = value
         relationships = {}
         for relationship in prim.GetRelationships():
@@ -119,8 +138,11 @@ def asset_stage_snapshot(stage, door_prim, *, attribute_cache=None):
         "stage_prim_path": str(door_prim.GetPath()),
         "prims": prims,
     }
+    if store is not None:
+        # Hash compact references instead of formatting every mesh scalar again.
+        payload = store.pack(payload)
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
         "utf-8"
     )
     payload["sha256"] = hashlib.sha256(encoded).hexdigest()
-    return payload
+    return store.pack(payload) if store is not None else payload

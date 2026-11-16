@@ -149,11 +149,8 @@ def completion_door_boxes(env, row, body_state):
     return torch.cat(clouds)
 
 
-def write_completion_geometry(env, fsm, seeds, output_dir, routes):
+def completion_geometry(env, fsm, routes):
     """Export the exact accepted frame, before other rows' subsequent physics."""
-    import json
-    from pathlib import Path
-
     import numpy as np
 
     roots, joints = fsm.approach_completion_roots, fsm.approach_completion_joints
@@ -174,13 +171,12 @@ def write_completion_geometry(env, fsm, seeds, output_dir, routes):
     door_corners = centers[:, :, None] + torch.einsum(
         "nbij,nbkj->nbki", door_axes, signs[None, None] * half[:, :, None]
     )
+    result = {}
     for row in torch.where(fsm.stage == int(fsm.Stage.SUCCESS))[0].cpu().tolist():
-        directory = Path(output_dir) / f"seed_{seeds[row]}"
         origin = env.scene.env_origins[row]
         root = roots[row].clone()
         root[:3] -= origin
-        np.savez_compressed(
-            directory / "approach_completion_geometry.npz",
+        result[row] = dict(
             robot_corners=(world[row] - origin).cpu().numpy(),
             door_corners=completion_door_boxes(env, row, fsm.approach_completion_door_bodies[row]).cpu().numpy(),
             door_reset_corners=door_corners[row].cpu().numpy(),
@@ -191,8 +187,4 @@ def write_completion_geometry(env, fsm, seeds, output_dir, routes):
             joints=joints[row].cpu().numpy(),
             route_scene_xy=(routes[row, :, :2] - origin[:2]).cpu().numpy(),
         )
-        records = getattr(env, "vlnverse_doorways", None)
-        if records is not None:
-            (directory / "approach_scene_record.json").write_text(
-                json.dumps(records[row], ensure_ascii=False, indent=2)
-            )
+    return result

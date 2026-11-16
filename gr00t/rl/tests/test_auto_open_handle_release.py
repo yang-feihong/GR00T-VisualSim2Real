@@ -1,4 +1,4 @@
-"""Release restores the pre-closing world height before withdrawing."""
+"""Release centers actual handle and open-jaw height intervals before withdrawing."""
 
 from types import SimpleNamespace
 
@@ -17,37 +17,42 @@ def device(request):
     return torch.device(request.param)
 
 
-def test_release_height_sign_follows_hinge_side_for_push_pull_and_rotated_doors(device):
-    forward = torch.tensor([[-1., 0.], [-1., 0.], [1., 0.], [1., 0.], [0., 1.], [0., -1.]], device=device)
-    left = torch.stack((-forward[:, 1], forward[:, 0]), -1)
-    sign = torch.tensor([1., -1., 1., -1., 1., -1.], device=device)
-    frame = torch.tensor([[2., 3.]], device=device).expand(6, -1)
-    hinge = frame + sign[:, None] * .5 * left
-    current = torch.tensor([[4., 5., .7]], device=device).expand(6, -1)
-    height = torch.full((6,), .9, device=device)
-    offset = torch.tensor([.01, .01, .02, .02, 0., 0.], device=device)
-    target = release_handle_target_gpu(current, height, hinge, frame, forward, offset)
-    torch.testing.assert_close(target[:, 2], height + sign * offset)
+def test_release_centers_full_height_intervals_without_changing_xy(device):
+    current = torch.tensor([[4., 5., .7], [8., 9., 1.3]], device=device)
+    handle = torch.tensor([[.89, .91], [1.10, 1.14]], device=device)
+    # Lower tip upper edge=-30mm, upper tip lower edge=20mm.
+    tips = torch.zeros((2, 2, 2, 3), device=device)
+    tips[:, 0, :, 2] = torch.tensor([-.04, -.03], device=device)
+    tips[:, 1, :, 2] = torch.tensor([.02, .04], device=device)
+    target = release_handle_target_gpu(current, handle, tips)
+    torch.testing.assert_close(target[:, 2], handle.mean(-1) + .005)
     torch.testing.assert_close(target[:, :2], current[:, :2])
-    order = torch.tensor([3, 0, 5], device=device)
-    sparse = release_handle_target_gpu(current[order], height[order], hinge[order], frame[order], forward[order], offset[order])
-    torch.testing.assert_close(target[order], sparse, atol=0, rtol=0)
+    lower_gap = handle[:, 0] - (target[:, 2] - .03)
+    upper_gap = target[:, 2] + .02 - handle[:, 1]
+    torch.testing.assert_close(lower_gap, upper_gap)
+    # Jaw ordering and different batch composition cannot alter the result.
+    swapped = release_handle_target_gpu(current.flip(0), handle.flip(0), tips.flip((0, 1)))
+    torch.testing.assert_close(swapped.flip(0), target, atol=0, rtol=0)
+    shift = current.new_tensor([1000., -2000., 3.])
+    shifted = release_handle_target_gpu(current + shift, handle + shift[2], tips)
+    torch.testing.assert_close(shifted, target + shift)
 
 
-def test_grasp_entry_snapshots_actual_world_height_for_selected_envs(device):
-    fsm = TensorDoorFSM.__new__(TensorDoorFSM)
-    fsm.Stage = SimpleNamespace(GRASP_HANDLE=1)
-    fsm.grasp_preclose_height_world = torch.full((3,), torch.nan, device=device)
-    fsm.grasp_settle_steps = torch.ones(3, dtype=torch.int32, device=device)
-    fsm.stage = torch.zeros(3, dtype=torch.int64, device=device)
-    fsm.transition = lambda rows, stage: fsm.stage.index_fill_(0, rows, stage)
-    state = {'ee_pos': torch.tensor([[0., 0., .8], [0., 0., .9], [0., 0., 1.]], device=device)}
-    rows = torch.tensor([2, 0], device=device)
-    fsm.begin_grasp_handle(state, rows)
-    state['ee_pos'][:, 2] -= .03
-    torch.testing.assert_close(fsm.grasp_preclose_height_world[rows], torch.tensor([1., .8], device=device))
-    assert fsm.grasp_preclose_height_world[1].isnan()
-    assert fsm.grasp_settle_steps.tolist() == [0, 1, 0]
+@pytest.mark.parametrize("device", ['cpu'])
+def test_exact_handle_height_uses_rotated_collision_vertices(device):
+    from gr00t.rl.auto_open.joint_grasp_lever import LeverSurfaces
+    from gr00t.rl.robot_control.motion_math import _axis_angle_quat
+    lever = LeverSurfaces.__new__(LeverSurfaces)
+    lever.root_target_indices = torch.tensor([1, 0], device=device)
+    lever.height_vertices = torch.tensor([[[0., 0., -.01], [.03, 0., .02]],
+                                          [[-.04, 0., -.02], [.05, 0., .01]]], device=device, dtype=torch.float64)
+    lever.height_vertex_mask = torch.ones((2, 2), device=device, dtype=torch.bool)
+    lever.pose = torch.zeros((2, 7), device=device, dtype=torch.float64)
+    lever.pose[:, 2] = torch.tensor([.9, 1.1], device=device)
+    lever.pose[:, 3:7] = _axis_angle_quat(torch.tensor([[0., 1., 0.]], device=device).double().expand(2, -1),
+                                                   torch.tensor([0., torch.pi / 2], device=device).double())
+    bounds = lever.world_height_bounds(torch.tensor([0, 1], device=device))
+    torch.testing.assert_close(bounds, torch.tensor([[.88, .91], [1.07, 1.1]], device=device, dtype=torch.float64))
 
 
 def test_release_requires_completed_path_and_ten_frames_at_restored_height(device):

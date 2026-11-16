@@ -313,7 +313,8 @@ def test_push_angle_guard_remains_active(device):
     assert opened.tolist() == [1]
 
 
-def test_insert_retains_desired_endpoint_not_inverse_command(device):
+@pytest.mark.parametrize("planning_dtype", [torch.float32, torch.float64])
+def test_insert_retains_desired_endpoint_not_inverse_command(device, planning_dtype):
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.device = device
     fsm.pull_insert_path = PaddedPathBank(4, 7, device)
@@ -329,11 +330,11 @@ def test_insert_retains_desired_endpoint_not_inverse_command(device):
     fsm.pull_insert_aligned = torch.zeros(4, device=device, dtype=torch.bool)
     fsm.pull_cycle = torch.zeros(4, device=device, dtype=torch.int64)
     rows = torch.tensor([2, 0], device=device)
-    position = torch.ones(2, 5, 3, device=device)
-    orientation = torch.tensor([[1.0, 0.0, 0.0, 0.0]], device=device).expand(2, -1)
-    endpoint = torch.full((2, 3), 2.0, device=device)
-    contact = torch.full((2, 3), 3.0, device=device)
-    face = torch.full((2, 3), 0.02, device=device)
+    position = torch.ones(2, 5, 3, device=device, dtype=planning_dtype)
+    orientation = torch.tensor([[1.0, 0.0, 0.0, 0.0]], device=device, dtype=planning_dtype).expand(2, -1)
+    endpoint = torch.full((2, 3), 2.0, device=device, dtype=planning_dtype)
+    contact = torch.full((2, 3), 3.0, device=device, dtype=planning_dtype)
+    face = torch.full((2, 3), 0.02, device=device, dtype=planning_dtype)
     fsm.install_pull_insert_tensor(
         rows,
         position,
@@ -344,9 +345,9 @@ def test_insert_retains_desired_endpoint_not_inverse_command(device):
         face,
         endpoint=endpoint,
     )
-    torch.testing.assert_close(fsm.pull_insert_goal[rows], endpoint)
-    torch.testing.assert_close(fsm.pull_panel_contact[rows], contact)
-    torch.testing.assert_close(fsm.pull_face_offset_local[rows], face)
+    torch.testing.assert_close(fsm.pull_insert_goal[rows], endpoint.to(fsm.pull_insert_goal[rows]))
+    torch.testing.assert_close(fsm.pull_panel_contact[rows], contact.to(fsm.pull_panel_contact[rows]))
+    torch.testing.assert_close(fsm.pull_face_offset_local[rows], face.to(fsm.pull_face_offset_local[rows]))
 
 
 def test_fixed_candidates_are_batch_independent_and_cover_the_grid(device):

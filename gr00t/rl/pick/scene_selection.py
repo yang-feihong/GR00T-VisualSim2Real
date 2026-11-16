@@ -19,7 +19,7 @@ class PreparationSceneCache:
         self.geometry = None
 
     def get(self, record, cache_root):
-        from gr00t.rl.pick.scene_geometry import read_scene_triangles, static_scene_geometry
+        from gr00t.rl.scene.scene_geometry import read_scene_triangles, static_scene_geometry
 
         path = str(record.usd_path)
         if path != self.path:

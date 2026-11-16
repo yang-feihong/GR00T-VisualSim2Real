@@ -18,7 +18,7 @@ from gr00t.rl.auto_open.target_noise import SemanticTargetNoiseConfig
 
 
 def main():
-    from gr00t.rl.batch_workflow import bind_rank_parent_lifetime
+    from gr00t.rl.batch_workflow import bind_rank_parent_lifetime, configure_output_paths
 
     bind_rank_parent_lifetime()
     args = _parser().parse_args()
@@ -30,6 +30,7 @@ def main():
         raise SystemExit("--max_steps must be positive")
     if args.task_kind != "door":
         args.enable_doorman_scene = False
+    configure_output_paths(args)
     _default_paths(args)
     for label, path in (
         ("checkpoint", args.ckpt_path),
@@ -51,8 +52,6 @@ def main():
         if len(set(args.episode_seeds)) != len(args.episode_seeds):
             raise SystemExit("--episode_seeds must not contain duplicates")
     if args.replay_source_dataset_dir is not None:
-        if args.standard_dataset_dir is None:
-            raise SystemExit("trajectory replay requires --standard_dataset_dir")
         if args.collection_camera_mode != "dual" or args.disable_rgb_cameras:
             raise SystemExit("trajectory replay requires dual camera mode")
         if not (args.replay_source_dataset_dir / "manifest.json").is_file():
@@ -60,25 +59,6 @@ def main():
                 "trajectory replay source must contain manifest.json: "
                 f"{args.replay_source_dataset_dir}"
             )
-    camera_mount_noise_enabled = bool(
-        args.camera_mount_position_noise_m > 0.0
-        or args.camera_mount_rotation_noise_deg > 0.0
-        or args.camera_focal_scale_noise_fraction > 0.0
-        or args.camera_principal_point_noise_px > 0.0
-        or args.camera_distortion_noise_fraction > 0.0
-    )
-    if camera_mount_noise_enabled and args.standard_dataset_dir is None:
-        raise SystemExit(
-            "camera mount randomization is only supported for standard data collection"
-        )
-    try:
-        args.output_dir.mkdir(parents=True, exist_ok=True)
-    except PermissionError as exc:
-        suggested = Path.cwd() / "doorman_dataset"
-        raise SystemExit(
-            f"Cannot write output directory {args.output_dir}: permission denied. "
-            f"Use a writable path such as {suggested} or /tmp/doorman_dataset."
-        ) from exc
     if args.task_kind != "door":
         from gr00t.rl.pick.scene import prepare_shared_rank
 

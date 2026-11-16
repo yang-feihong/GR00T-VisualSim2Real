@@ -306,6 +306,22 @@ def search_pregrasp(state, points, mask, ground, nominal_q, profile, limits, col
     found = valid.any(-1)
     flat = torch.arange(len(points), device=points.device)*ROUTE_CHOICES+selected
     chosen = choice.gather(1, selected[:, None])[:, 0]
+    from gr00t.rl.data_collection.planning import record_search
+    record_search(parameters={"position_world_m": candidates, "orientation_world_wxyz": orientations},
+                  checks={"allowed": allowed, "reachable": feasible},
+                  constraints={"position_error_m": {"op": "<=", "value": PLANNING_POSITION_TOLERANCE_M},
+                               "orientation_error": {"op": "<=", "value": 1e-4},
+                               "joint_margin_rad": {"op": ">=", "value": 0.0},
+                               "clearance_m": {"op": ">=", "value": GRASP_CLEARANCE_M}},
+                  scores={"selection_cost": cost, "position_error_m": error, "orientation_error": angle,
+                          "joint_margin_rad": margin, "clearance_m": clearance},
+                  selected_index=torch.where(found, chosen, -1),
+                  policy="contact_region_support_intersection_bank_135")
+    record_search(parameters={"position_world_m": end.reshape(len(points), ROUTE_CHOICES, 3)},
+                  candidate_ids=choice, checks={"route_valid": valid},
+                  evaluated={"route_valid": torch.isfinite(rank_cost)},
+                  scores={"selection_cost": rank_cost}, selected_index=torch.where(found, selected, -1),
+                  policy="four_orientation_diverse_plus_two_lowest_cost_then_minimum_valid_cost")
     endpoint = candidates[torch.arange(len(points),device=points.device), chosen]
     endpoint_q = orientations[torch.arange(len(points),device=points.device), chosen]
     selected_path = tuple(value[flat] for value in path)

@@ -1,5 +1,8 @@
 """Restore batched canonical pick states for camera-only official collection."""
 
+from gr00t.rl.pick.dataset import scene_descriptor_path
+
+from gr00t.rl.pick.dataset import load_control_record
 from gr00t.rl.data_collection.replay import render_frame_batches
 
 import json
@@ -105,12 +108,10 @@ def render_shared_rank(args, runner, episodes):
             raise ValueError(f"Canonical scene is not unique for seed {seed}")
         source = matches[0]
         sources.append(source)
-        descriptor = json.loads((source / "episode.json").read_text())
+        descriptor = json.loads(scene_descriptor_path(source).read_text())
         source_origins.append(descriptor.get("batch_scene_origin_m", [0.0, 0.0, 0.0]))
         fingerprints.append(validate_canonical_source(source))
-        record = torch.load(
-            source / "control_record.pt", map_location=env.device, weights_only=False
-        )
+        record = load_control_record(source, map_location=env.device)
         records.append(record)
         lengths.append(len(record["observation_state"]))
     layout = camera_streams_for_mode("dual")
@@ -146,7 +147,9 @@ def render_shared_rank(args, runner, episodes):
                         f"Canonical replay state mismatch: frame={frame} error={error} "
                         f"excess={validation['excess_error']}"
                     )
-                (args.output_dir / "progress.txt").write_text(
+                from gr00t.rl.data_collection.progress import write_progress_text
+
+                write_progress_text(args.output_dir,
                     f"stage=CAMERA_REPLAY cohort={cohort + 1}/{(len(episodes) + pool_size - 1) // pool_size} "
                     f"frame={frame}/{cohort_length}\n"
                 )
@@ -173,8 +176,12 @@ def render_shared_rank(args, runner, episodes):
             if validate_canonical_source(source) != fingerprints[row]:
                 raise RuntimeError("Canonical source changed during camera replay")
             source_dataset = episode_dataset_root(source)
-            shard = args.standard_dataset_dir / f"episode-seed{seed}"
+            shard = args.dataset_dir / f"episode-seed{seed}"
             shutil.copytree(source_dataset, shard)
+            from gr00t.rl.data_collection.provenance import copy_provenance_files
+            from gr00t.rl.data_collection.episode import EpisodeReader
+            copy_provenance_files(source_dataset, shard,
+                                  EpisodeReader(source_dataset).manifest['provenance'])
             from gr00t.rl.data_collection.recording import _jsonl_write
             from gr00t.rl.data_collection.timing import TIMING_SEMANTICS
             _jsonl_write(shard / "camera_timing/chunk-000/episode_000000.jsonl", capture_timings[row])

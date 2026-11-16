@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import math
 from collections import defaultdict
-from pathlib import Path
 
 import numpy as np
 
@@ -134,24 +132,6 @@ def summarize_acceptance_trace(rows):
             for (stage, visit), conditions in sorted(visits.items())
         ],
     }
-
-
-def write_debug_trace(root: Path, acceptance_rows, event_rows):
-    root = Path(root)
-    root.mkdir(parents=True, exist_ok=True)
-    with (root / "acceptance_trace.jsonl").open("w", encoding="utf-8") as stream:
-        for row in acceptance_rows:
-            stream.write(json.dumps(row, ensure_ascii=False) + "\n")
-    with (root / "fsm_events.jsonl").open("w", encoding="utf-8") as stream:
-        for row in event_rows:
-            stream.write(json.dumps(row, ensure_ascii=False) + "\n")
-    summary = summarize_acceptance_trace(acceptance_rows)
-    summary["event_rows"] = len(event_rows)
-    (root / "acceptance_summary.json").write_text(
-        json.dumps(summary, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-    return summary
 
 
 def apply_pregrasp_metadata(self, candidate):

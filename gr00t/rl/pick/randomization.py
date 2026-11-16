@@ -11,7 +11,7 @@ from PIL import Image
 
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.grasp_rules import asset_rule_support, mode_rules, placement_profile
-from gr00t.rl.pick.scene_geometry import SURFACE_NAMES
+from gr00t.rl.scene.scene_geometry import SURFACE_NAMES
 from gr00t.rl.pick.support_features import (
     MIN_FLAT_SUPPORT_WIDTH_M,
     asset_support_features,
@@ -19,7 +19,7 @@ from gr00t.rl.pick.support_features import (
     flat_support_probe_origins,
     supported_contact_margin,
 )
-from gr00t.rl.pick.support_surfaces import native_support_rays, support_geometry, support_rays, upward_support
+from gr00t.rl.scene.support_surfaces import native_support_rays, support_geometry, support_rays, upward_support
 from gr00t.rl.simulator.isaacsim.vlnverse_scene import _clearance_mask, read_occupancy_metadata
 
 

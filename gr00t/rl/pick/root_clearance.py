@@ -141,8 +141,8 @@ def root_surface_clearance(target,positions,orientations,*,maximum_distance_m=.0
 
 def object_geometry(vertices,faces,orientations=None):
     """Asset preprocessing: build once per actual collider/scale, not per pose."""
-    from gr00t.rl.pick.scene_geometry import SceneGeometry
-    from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
+    from gr00t.rl.scene.scene_geometry import SceneGeometry
+    from gr00t.rl.scene.batched_geometry import BatchedSceneGeometry
     mesh=SceneGeometry(vertices,faces,device=str(vertices.device))
     count=1 if orientations is None else len(orientations)
     return BatchedSceneGeometry([mesh],torch.zeros(count,device=vertices.device,dtype=torch.long),vertices.new_zeros(count,3),orientations)

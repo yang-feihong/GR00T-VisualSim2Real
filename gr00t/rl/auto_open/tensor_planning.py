@@ -14,6 +14,7 @@ from gr00t.rl.auto_open.first_pull_station import (
     station_clearances,
 )
 from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
+from gr00t.rl.robot_control.precision import planning_tensor
 from gr00t.rl.auto_open.panel_motion import PullPanelConfig
 from gr00t.rl.robot_control.pose_planning import PosePlanningMixin, best_feasible, first_feasible
 from gr00t.rl.auto_open.pull_entry_gpu import PullEntryGPU, quat_rotate
@@ -92,8 +93,8 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         result, owner, sample = self._inverse_pose_bank(
             fsm, device_state, rows, desired_positions, desired_orientations, lengths
         )
-        bank.positions[rows[owner], sample] = result.command_position_world
-        bank.orientations[rows[owner], sample] = result.command_orientation_world_wxyz
+        bank.positions[rows[owner], sample] = result.command_position_world.to(bank.positions)
+        bank.orientations[rows[owner], sample] = result.command_orientation_world_wxyz.to(bank.orientations)
         if prediction_tolerance is not None:
             error = torch.linalg.vector_norm(result.position_error, dim=-1)
             angle = 2.0 * torch.asin(
@@ -190,6 +191,10 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
                 )
             )
             self.stats["errors"] = self.stats["errors"] + rejected.sum()
+        from gr00t.rl.data_collection.planning import record_trajectory
+        record_trajectory(rows=rows, label=label, channels={"ee_position_world_m": bank.positions[rows],
+                          "ee_orientation_world_wxyz": bank.orientations[rows]}, lengths=bank.length[rows],
+                          accepted=fsm.stage[rows] != int(self.Stage.FAILURE))
         self._record_stats(label, len(rows))
 
     def plan_pull_open(self, fsm, device_state, rows):
@@ -306,6 +311,12 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         feasible = clearance_safe & inverse_safe.any(-1)
         accepted = feasible.any(-1)
         selected, _ = best_feasible(feasible, forecast_score)
+        from gr00t.rl.data_collection.planning import record_search
+        record_search(rows=rows, parameters={"station_xy_world_m": xy, "station_yaw_rad": yaw},
+                      checks={"clearance_safe": clearance_safe, "inverse_safe": inverse_safe.any(-1),
+                              "feasible": feasible}, scores={"forecast_score": forecast_score,
+                              "wall_clearance_m": wall, "frame_clearance_m": frame},
+                      selected_index=torch.where(accepted, selected, -1), policy="minimum_forecast_score_feasible_station")
         owners = torch.arange(len(rows), device=fsm.device)
         chosen_owner = owners[accepted]
         chosen = selected[accepted]
@@ -429,6 +440,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
                 )
             else:
                 result = self.pull_geometry.plan(device_state, group, group_samples, **kwargs)
+            result = planning_tensor(result)
             radius = insertion_endpoint_radius(
                 result["endpoint"], device_state["root_states"][group], reference
             )
@@ -445,14 +457,14 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         positions = geometry["positions"][candidate_owner, attempt]
         orientations = geometry["orientations"][candidate_owner, attempt]
         lengths = geometry["lengths"][candidate_owner, attempt]
-        max_position = torch.full(feasible_geometry.shape, torch.inf, device=fsm.device)
+        max_position = positions.new_full(feasible_geometry.shape, torch.inf)
         max_orientation = torch.full_like(max_position, torch.inf)
         face_gap = torch.full_like(max_position, torch.inf)
         worst_sample = torch.full(feasible_geometry.shape, -1, device=fsm.device, dtype=torch.int64)
-        worst_desired = torch.full((*feasible_geometry.shape, 3), torch.nan, device=fsm.device)
+        worst_desired = positions.new_full((*feasible_geometry.shape, 3), torch.nan)
         worst_predicted = torch.full_like(worst_desired, torch.nan)
         worst_command = torch.full_like(worst_desired, torch.nan)
-        worst_joints = torch.full((*feasible_geometry.shape, 6), torch.nan, device=fsm.device)
+        worst_joints = positions.new_full((*feasible_geometry.shape, 6), torch.nan)
         # Only measured-start paths inherit the measured-state allowance.
         # A candidate-only bank (without the actual prefix) remains strict.
         measured_start = ((positions[:, 0] - device_state["ee_pos"][rows[candidate_owner]])
@@ -470,7 +482,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
             )
             solved_positions[owner, sample] = result.command_position_world
             solved_orientations[owner, sample] = result.command_orientation_world_wxyz
-            solved_joints[owner, sample] = result.arm_joint_positions
+            solved_joints[owner, sample] = result.arm_joint_positions.to(solved_joints)
             initial_points = torch.where(first_entry[candidate_owner[owner]])[0]
             if len(initial_points):
                 from gr00t.rl.auto_open.first_pull_wall import FirstPullArmWallGPU
@@ -498,11 +510,9 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
                     owner[initial_points], sample[initial_points], lower=True, start_mask=measured_start)
                 accepted_per_candidate_gap = per_candidate_gap.clone()
                 accepted_per_candidate_gap.scatter_reduce_(0, owner[initial_points], accepted_gap, reduce="amin")
-                accepted_wall_clearance[candidate_owner, attempt] = accepted_per_candidate_gap.to(wall_clearance)
+                accepted_wall_clearance[candidate_owner, attempt] = accepted_per_candidate_gap.to(accepted_wall_clearance)
                 per_candidate_gap.scatter_reduce_(0, owner[initial_points], gap, reduce="amin")
-                wall_clearance[candidate_owner, attempt] = per_candidate_gap.to(
-                    wall_clearance.dtype
-                )
+                wall_clearance[candidate_owner, attempt] = per_candidate_gap.to(wall_clearance)
             error = torch.linalg.vector_norm(result.position_error, dim=-1)
             angle = 2.0 * torch.asin(
                 torch.linalg.vector_norm(result.orientation_error, dim=-1).clamp(0.0, 1.0)
@@ -516,13 +526,13 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
             accepted_angle = (angle - packed_prefix_allowance(
                 angle, math.radians(1.0), positions, orientations, owner, sample, start_mask=measured_start)).clamp_min(0)
             accepted_max_position[candidate_owner, attempt] = torch.zeros(
-                len(candidate_owner), device=fsm.device).scatter_reduce_(
+                len(candidate_owner), device=fsm.device, dtype=positions.dtype).scatter_reduce_(
                     0, owner, torch.nan_to_num(accepted_error, nan=torch.inf), reduce="amax")
             accepted_max_orientation[candidate_owner, attempt] = torch.zeros(
-                len(candidate_owner), device=fsm.device).scatter_reduce_(
+                len(candidate_owner), device=fsm.device, dtype=positions.dtype).scatter_reduce_(
                     0, owner, torch.nan_to_num(accepted_angle, nan=torch.inf), reduce="amax")
             per_candidate_position = torch.zeros(
-                len(candidate_owner), device=fsm.device
+                len(candidate_owner), device=fsm.device, dtype=positions.dtype
             ).scatter_reduce_(0, owner, torch.nan_to_num(error, nan=torch.inf), reduce="amax")
             per_candidate_orientation = torch.zeros_like(per_candidate_position).scatter_reduce_(
                 0, owner, torch.nan_to_num(angle, nan=torch.inf), reduce="amax"
@@ -578,6 +588,13 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         feasible[candidate_owner, attempt] &= ~first_entry[candidate_owner] | path_safe
         selected, _ = first_feasible(feasible)
         accepted = feasible.any(1)
+        from gr00t.rl.data_collection.planning import record_search
+        record_search(rows=rows, parameters={key: value for key, value in geometry.items()
+                      if torch.is_tensor(value) and value.ndim >= 2 and value.shape[:2] == feasible.shape},
+                      checks={"geometry_feasible": feasible_geometry, "feasible": feasible},
+                      scores={"position_error_m": max_position, "orientation_error_rad": max_orientation,
+                              "wall_clearance_m": wall_clearance},
+                      selected_index=torch.where(accepted, selected, -1), policy="first_feasible_insertion")
         best_score = torch.maximum(max_position / tolerance, max_orientation / math.radians(1.0))
         diagnostic_attempt = torch.where(accepted, selected, best_score.argmin(1))
         local_rows = torch.arange(len(rows), device=fsm.device)
@@ -633,6 +650,10 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
             )
             final_positions[initial_chosen], final_orientations[initial_chosen] = timed_p, timed_q
             final_lengths[initial_chosen] = timed_n
+        from gr00t.rl.data_collection.planning import record_trajectory
+        record_trajectory(rows=accepted_rows, label="pull_insert", channels={"ee_position_world_m": final_positions,
+                          "ee_orientation_world_wxyz": final_orientations}, lengths=final_lengths,
+                          accepted=torch.ones(len(accepted_rows), device=rows.device, dtype=torch.bool))
         fsm.install_pull_insert_tensor(
             accepted_rows,
             final_positions,

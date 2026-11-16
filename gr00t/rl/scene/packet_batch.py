@@ -7,8 +7,8 @@ import warp as wp
 
 from gr00t.rl.robot_control.precision import planning_tensor
 
-from gr00t.rl.pick import batched_geometry as native
-from gr00t.rl.pick.packet_geometry import packet_distance, packet_ray, packet_signed_distance
+from gr00t.rl.scene import batched_geometry as native
+from gr00t.rl.scene.packet_geometry import packet_distance, packet_ray, packet_signed_distance
 
 
 @wp.struct
@@ -108,8 +108,9 @@ def batched_ray(
     offsets: wp.array(dtype=wp.vec3),
     frames: wp.array(dtype=wp.vec4),
     stride: int,
+    present: wp.array(dtype=wp.int32),
     origins: wp.array(dtype=wp.vec3),
-    targets: wp.array(dtype=wp.vec3),
+    deltas: wp.array(dtype=wp.vec3),
     hits: wp.array(dtype=wp.vec3),
     normals: wp.array(dtype=wp.vec3),
     distances: wp.array(dtype=float),
@@ -122,11 +123,19 @@ def batched_ray(
 ):
     i = wp.tid()
     row = i // stride
+    if present[row] == 0:
+        hits[i] = origins[i] + deltas[i]
+        normals[i] = wp.vec3(0.0, 0.0, 0.0)
+        distances[i] = wp.length(deltas[i])
+        hit_types[i] = wp.int64(5)
+        hit_support_ids[i] = wp.int64(-1)
+        faces[i] = -1
+        return
     scene = scenes[ids[row]]
     frame = frames[row]
     rotation = wp.quat(frame[1], frame[2], frame[3], frame[0])
     origin = wp.quat_rotate_inv(rotation, origins[i] - offsets[row])
-    world_delta = targets[i] - origins[i]
+    world_delta = deltas[i]
     delta = wp.quat_rotate_inv(rotation, world_delta)
     length = wp.length(delta)
     ray = scene_ray(scene, origin, wp.normalize(delta), length, faces, i)
@@ -136,7 +145,7 @@ def batched_ray(
     hit_types[i] = wp.int64(5)
     hit_support_ids[i] = wp.int64(-1)
     if faces[i] < 0:
-        hits[i] = targets[i]
+        hits[i] = origins[i] + world_delta
     else:
         hit_support_ids[i] = wp.int64(scene.support_ids[faces[i]])
         if scene.has_labels != 0:
@@ -150,11 +159,15 @@ def batched_distance(
     offsets: wp.array(dtype=wp.vec3),
     frames: wp.array(dtype=wp.vec4),
     stride: int,
+    present: wp.array(dtype=wp.int32),
     points: wp.array(dtype=wp.vec3),
     distances: wp.array(dtype=float),
 ):
     i = wp.tid()
     row = i // stride
+    if present[row] == 0:
+        distances[i] = 2.0
+        return
     frame = frames[row]
     rotation = wp.quat(frame[1], frame[2], frame[3], frame[0])
     local = wp.quat_rotate_inv(rotation, points[i] - offsets[row])
@@ -168,6 +181,7 @@ def batched_surface(
     offsets: wp.array(dtype=wp.vec3),
     frames: wp.array(dtype=wp.vec4),
     stride: int,
+    present: wp.array(dtype=wp.int32),
     positions: wp.array(dtype=wp.vec3),
     orientations: wp.array(dtype=wp.vec4),
     local_points: wp.array(dtype=wp.vec3),
@@ -193,6 +207,8 @@ def batched_surface(
     if active[pose] == 0 or (signed == 0 and minima[pose] < 0.0):
         return
     row = pose // stride
+    if present[row] == 0:
+        return
     local_index = row * local_stride + sample
     if point_active[local_index] == 0:
         return
@@ -216,13 +232,14 @@ def batched_surface(
 
 
 class BatchedPacketGeometry(native.BatchedSceneGeometry):
-    def __init__(self, geometries, scene_indices, origins, orientations=None):
+    def __init__(self, geometries, scene_indices, origins, orientations=None, *, present=None):
         # Keep public query, mask, shape, frame-normalization and allocation semantics.
         # Native initialization is deliberately not used: it duplicates all face labels.
         if not geometries or origins.ndim != 2 or origins.shape[1] != 3:
             raise ValueError("Scene batch requires BVHs and (environments, 3) origins")
         self.geometries = tuple(geometries)
         self.device = origins.device
+        self._set_present(present, len(origins))
         self.scene_indices = torch.arange(len(geometries), device=self.device, dtype=torch.int32)[
             scene_indices.long()
         ].contiguous()
@@ -289,6 +306,7 @@ class BatchedPacketGeometry(native.BatchedSceneGeometry):
         selected.scene_indices = self.scene_indices[rows].contiguous()
         selected.mesh_ids = selected.scene_indices
         selected.origins = self.origins[rows].contiguous()
+        selected.present = self.present[rows].contiguous()
         selected.orientations = self.orientations[rows].contiguous()
         selected.label_offsets = self.label_offsets[rows].contiguous()
         selected.support_offsets = selected.label_offsets
@@ -304,6 +322,7 @@ class BatchedPacketGeometry(native.BatchedSceneGeometry):
             wp.from_torch(origin, dtype=wp.vec3),
             wp.from_torch(orientation, dtype=wp.vec4),
             math.prod(shape[1:]),
+            wp.from_torch(self.present),
         ]
 
     def _launch(self, kernel, dim, inputs):

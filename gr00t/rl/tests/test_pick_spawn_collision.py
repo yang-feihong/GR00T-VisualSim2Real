@@ -7,7 +7,7 @@ import torch
 
 from gr00t.rl.pick import spawn_collision as sc
 from gr00t.rl.pick.randomization import PickRandomizationConfig, initial_arm_joints
-from gr00t.rl.pick.scene_geometry import SceneGeometry
+from gr00t.rl.scene.scene_geometry import SceneGeometry
 
 DEVICES = ['cpu'] + (['cuda'] if torch.cuda.is_available() else [])
 

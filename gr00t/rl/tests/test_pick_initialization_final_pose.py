@@ -13,7 +13,7 @@ def test_wrong_group_uses_final_pose_only_if_other_conditions_pass(monkeypatch,t
  monkeypatch.setattr(initial,'SelectedSettledClasses',DifferentGroup)
  monkeypatch.setattr(initial,'resample_basket_payloads',lambda *a,**kw:{0:copy.deepcopy(episode)})
  _,_,_,checks,_=initial.admit_pick_batch(runner,[episode],[object()],tmp_path,attempts=3)
- history=json.loads((tmp_path/'seed_1700/initial_attempts.json').read_text())
+ history=runner.env.pick_initialization_history[0]
  assert len(history)==3
  assert not history[0]['accepted'] and not history[1]['accepted']
  assert checks[0]['accepted'] is physical_valid

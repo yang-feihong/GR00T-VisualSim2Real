@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from gr00t.rl.data_collection.episode import EpisodeData
+
 
 from collections import defaultdict
 from pathlib import Path
@@ -37,7 +39,6 @@ from gr00t.rl.data_collection.auto_open_standard import (
     TERMINAL_ARM_JOINT_SPEED_RAD_S,
     physical_phase_for_autoopen_stage,
 )
-from gr00t.rl.data_collection.auto_open_writer import AutoOpenEpisodeData
 from gr00t.rl.data_collection.recording import StreamingVideoEncoder
 from .ee_commands import ACTION_SEMANTICS_VERSION
 from .contact_audit import SubstepContactAudit
@@ -78,7 +79,6 @@ class AutoOpenStandardEpisodeCollector:
         camera_mode: str = "dual",
         env_id: int = 0,
         contact_audit=None,
-        debug_diagnostics: bool = False,
         ee_recording_mode: str = DEFAULT_EE_RECORDING_MODE,
     ):
         self.runner = runner
@@ -90,7 +90,6 @@ class AutoOpenStandardEpisodeCollector:
         self.episode_index = int(episode_index)
         self.seed = int(seed)
         self.contact_audit = contact_audit or SubstepContactAudit.create(self.env)
-        self.debug_diagnostics = bool(debug_diagnostics)
         self.ee_recording_mode = validate_ee_recording_mode(ee_recording_mode)
         self._owns_contact_audit = contact_audit is None
         if self._owns_contact_audit:
@@ -355,8 +354,7 @@ class AutoOpenStandardEpisodeCollector:
         self.audit["doorway_projection_gap_m"].append(
             float(_numpy(post_state.get("doorway_projection_gap_m", np.full(1, np.nan)))[0])
         )
-        if self.debug_diagnostics:
-            self._append_debug_post_state_audit(post_state, pending["frame_index"] + 1)
+        self._append_post_state_audit(post_state, pending["frame_index"] + 1)
         for row in contacts:
             self.contacts.append(
                 {
@@ -382,7 +380,7 @@ class AutoOpenStandardEpisodeCollector:
             raise ValueError('Initial diagnostic root must include pose and velocities (13 values)')
         return initial_full_root.copy(),0,'initial_before_control'
 
-    def _append_debug_post_state_audit(self, state, state_frame_index):
+    def _append_post_state_audit(self, state, state_frame_index):
         """Record the exact t[k+1] state used by FSM acceptance after action k."""
         for key in (
             "lowlevel_policy_observation", "lowlevel_policy_action",
@@ -461,7 +459,7 @@ class AutoOpenStandardEpisodeCollector:
         ]
         self.timing["video_encode_worker_s_sum"] = sum(encode_times)
         self.timing["video_encode_worker_s_max"] = max(encode_times, default=0.0)
-        return AutoOpenEpisodeData(
+        return EpisodeData(
             episode_index=self.episode_index,
             seed=self.seed,
             observation_state=np.asarray(self.states, dtype=np.float32).reshape(-1, 58),
@@ -580,26 +578,25 @@ class AutoOpenStandardEpisodeCollector:
             value["dof_vel"][self.arm_indices]
         )
         self.audit["gripper_feedback"].append(value["dof_pos"][self.gripper_index])
-        if self.debug_diagnostics:
-            self.audit["all_joint_position"].append(value["dof_pos"])
-            self.audit["all_joint_velocity"].append(value["dof_vel"])
-            self.audit["gripper_joint_velocity"].append(
-                value["dof_vel"][self.gripper_index]
+        self.audit["all_joint_position"].append(value["dof_pos"])
+        self.audit["all_joint_velocity"].append(value["dof_vel"])
+        self.audit["gripper_joint_velocity"].append(
+            value["dof_vel"][self.gripper_index]
+        )
+        self.audit["gripper_ee_pose_world_xyzw"].append(
+            np.concatenate(
+                (value["ee_position"], value["ee_quaternion"][[1, 2, 3, 0]])
             )
-            self.audit["gripper_ee_pose_world_xyzw"].append(
-                np.concatenate(
-                    (value["ee_position"], value["ee_quaternion"][[1, 2, 3, 0]])
-                )
-            )
-            self.audit["handle_finger_contact_forces_world"].append(
-                value["handle_finger_contact_forces"].reshape(-1)
-            )
-            self.audit["handle_finger_contact_points_world"].append(
-                value["handle_finger_contact_points"].reshape(-1)
-            )
-            self.audit["finger_contact_forces_world"].append(
-                value["finger_contact_forces"].reshape(-1)
-            )
+        )
+        self.audit["handle_finger_contact_forces_world"].append(
+            value["handle_finger_contact_forces"].reshape(-1)
+        )
+        self.audit["handle_finger_contact_points_world"].append(
+            value["handle_finger_contact_points"].reshape(-1)
+        )
+        self.audit["finger_contact_forces_world"].append(
+            value["finger_contact_forces"].reshape(-1)
+        )
         self.audit["b2_joint_position"].append(value["dof_pos"][self.b2_indices])
         self.audit["b2_joint_velocity"].append(value["dof_vel"][self.b2_indices])
         self.audit["foot_position_world"].append(

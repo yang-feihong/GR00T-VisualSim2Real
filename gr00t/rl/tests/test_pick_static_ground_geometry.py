@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from gr00t.rl.pick.scene_geometry import SceneGeometry, static_scene_geometry
+from gr00t.rl.scene.scene_geometry import SceneGeometry, static_scene_geometry
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU collision queries")

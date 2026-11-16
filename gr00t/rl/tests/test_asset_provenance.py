@@ -152,3 +152,24 @@ def test_snapshot_cache_handles_empty_and_quaternion_arrays():
     root.CreateAttribute('empty',Sdf.ValueTypeNames.Float3Array).Set(Vt.Vec3fArray())
     root.CreateAttribute('quats',Sdf.ValueTypeNames.QuatfArray).Set(Vt.QuatfArray([Gf.Quatf(1,Gf.Vec3f(0,1,0))]))
     assert asset_stage_snapshot(stage,root,attribute_cache={})==asset_stage_snapshot(stage,root)
+
+
+def test_recorded_snapshot_restores_authored_geometry_without_large_json(tmp_path, monkeypatch):
+    from gr00t.rl.data_collection.provenance import ProvenanceStore, resolve_provenance
+    stage=Usd.Stage.CreateInMemory();root=UsdGeom.Xform.Define(stage,'/root').GetPrim()
+    mesh=UsdGeom.Mesh.Define(stage,'/root/mesh')
+    mesh.CreatePointsAttr(Vt.Vec3fArray.FromNumpy(np.arange(3000,dtype=np.float32).reshape(-1,3)))
+    legacy=asset_stage_snapshot(stage,root)
+    store=ProvenanceStore(tmp_path);cache={};converted=[];pack=store.pack
+    def counted(value):
+        if isinstance(value,list) and len(value)==1000:converted.append(1)
+        return pack(value)
+    monkeypatch.setattr(store,'pack',counted)
+    packed=asset_stage_snapshot(stage,root,store=store,attribute_cache=cache)
+    assert asset_stage_snapshot(stage,root,store=store,attribute_cache=cache)==packed
+    assert len(converted)==1
+    restored=resolve_provenance(tmp_path,packed)
+    # Hashes identify their respective inline/compact encodings; authored inputs are exact.
+    legacy.pop('sha256');restored.pop('sha256')
+    assert restored==legacy
+    assert len(json.dumps(packed))<1000

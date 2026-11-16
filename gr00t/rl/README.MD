@@ -164,7 +164,7 @@ VLNVerse的资源策略独立于上述执行模型：`simulator/isaacsim/vlnvers
 |Parquet、接触／审计写入、视频编码与拼图、校验和|`data_collection/recording.py`|
 |原子进度记录|`data_collection/progress.py`|
 |状态回写及刷新、相机帧分批|`data_collection/replay.py`|
-|门阶段标注、门专属接触验收和数据适配|`auto_open_standard.py`、`auto_open_collector.py`、`auto_open_writer.py`|
+|门阶段标注、门专属接触验收和数据适配|`auto_open_standard.py`、`auto_open_collector.py`、`door_acceptance.py`；共享保存接口见 `data_collection/dataset.py` 与 `episode.py`|
 |物体／干扰物状态、抓取阶段和物体接触验收|`pick/collection.py`、`pick/dataset.py`、`pick/replay.py`|
 
 公共层不决定哪一轮被接受。记录器不发布动作；回放只写录制状态、刷新缓冲并渲染，不调用策略、不推进物理。机器人状态由公共接口恢复，门关节、目标物体和干扰物由各任务适配器恢复。两种既有根状态格式都保留，避免改写历史数据。序列化版本字符串`b2_z1_sim_door_v1`虽然含旧任务名，本轮仍保持，字段、列类型、压缩方式、视频编码参数和历史数据解释均不变。
@@ -252,3 +252,5 @@ rewards.reward_penalty_curriculum=True \
 rewards.reward_initial_penalty_scale=0.2 \
 rewards.reward_penalty_degree=0.00002 +opt=wandb
 ```
+
+开门和抓取的正常运行始终采集标准实验数据。`--output_dir` 指定数据集根目录，逐帧状态、动作与审计数据保存到 `shards/episode-seedN/`，各 GPU rank 的控制日志保存到 `logs/rankN-control/`。无渲染运行使用 `--collection_camera_mode none --disable_rgb_cameras`，仍保存轨迹、实际及目标 EE 位姿、关节状态和接触数据。

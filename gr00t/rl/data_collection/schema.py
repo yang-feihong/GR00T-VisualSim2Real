@@ -1,11 +1,13 @@
-"""Shared physical state/action and camera contract (serialized v1 unchanged)."""
+"""Shared manipulation episode, training state/action and camera contract."""
 from __future__ import annotations
 from dataclasses import dataclass
 import math
 from typing import Mapping
 import numpy as np
 
-SCHEMA_VERSION = "b2_z1_sim_door_v1"
+SCHEMA_VERSION = "b2_z1_manipulation_v2"
+EPISODE_SCHEMA_VERSION = "manipulation_episode_v1"
+SUPPORTED_SCHEMA_VERSIONS = ("b2_z1_sim_door_v1", SCHEMA_VERSION)
 
 
 EE_RECORDING_MODES = ("legacy", "physical")
@@ -25,8 +27,6 @@ PHYSICS_SUBSTEPS = 4
 
 CONTROL_DT = 1.0 / CONTROL_HZ
 
-
-TASK_PLACEHOLDER = "__unannotated_physical_episode__"
 
 
 ARM_JOINT_NAMES = tuple(f"joint{i}" for i in range(1, 7))
@@ -436,3 +436,21 @@ class BoundaryResult:
     boundaries: Mapping[str, StageBoundary]
     physical_phase: tuple[str, ...]
     quarantine_reasons: tuple[str, ...]
+
+
+def diagnostic_view_label(name, task_kind):
+    labels = {
+        "pick_external": {
+            "robot_rear_diagnostic": "robot_side_arm_mount",
+            "robot_top_diagnostic": "robot_top_arm_mount",
+            "object_side_diagnostic": "object_side_close",
+            "object_top_diagnostic": "object_top_close",
+        },
+        "pick_basket": {
+            "robot_rear_diagnostic": "basket_side",
+            "robot_top_diagnostic": "basket_top",
+            "object_side_diagnostic": "basket_side_upper",
+            "object_top_diagnostic": "basket_rear_upper",
+        },
+    }
+    return labels.get(task_kind, {}).get(name, name)

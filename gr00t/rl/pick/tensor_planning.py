@@ -12,7 +12,7 @@ from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.robot_control.stages import StagePlanningEvents
 from gr00t.rl.pick.approach_collision import plan_pick_approach
 from gr00t.rl.pick.basket_geometry import BasketGeometryBatch
-from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
+from gr00t.rl.scene.batched_geometry import BatchedSceneGeometry
 from gr00t.rl.pick.gaze import plan_approach_gaze_batch
 from gr00t.rl.pick.grasp_rules import placement_profile
 from gr00t.rl.pick.rule_grasp import plan_rule_grasp
@@ -200,6 +200,10 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             ),
             **feedback_options,
         )
+        from gr00t.rl.data_collection.planning import record_trajectory
+        record_trajectory(rows=selected, label=label, channels={
+            "ee_position_world_m": positions[live], "ee_orientation_world_wxyz": orientations[live]},
+            lengths=lengths[live], accepted=valid)
         fsm.fail(selected[~valid], 17)
         fsm.arm_path.install_tensor(
             selected[valid], positions[live][valid], orientations[live][valid], lengths[live][valid]
@@ -260,6 +264,10 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
                 physical_limits=runtime.physical_limits,
                 allow_goal_adjustment=carrying,
             )
+            from gr00t.rl.data_collection.planning import record_trajectory
+            record_trajectory(rows=selected, label=stage.name, channels={"arm_joints_rad": commands,
+                              "ee_position_world_m": path[0], "ee_orientation_world_wxyz": path[1]},
+                              lengths=path[2], accepted=valid)
             fsm.fail(selected[~valid], 21)
             accepted = selected[valid]
             fsm.arm_path.install_tensor(accepted, path[0][valid], path[1][valid], path[2][valid])
@@ -336,21 +344,23 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             fsm.support_z[rows] = (profile['object_top_above_ground_m']
                                   - profile['object_height_m'] + ground)
             local['support_z'] = fsm.support_z[rows]
-        path, diagnostics = plan_rule_grasp(
-            local,
-            hulls[rows],
-            hull_mask[rows],
-            ground,
-            self.controllers[0].limits,
-            self.controllers[0].collision,
-            self.carry_geometry.select(rows),
-            float(fsm.env.dt),
-            capacity=fsm.arm_path.capacity,
-            force_top_down=fsm.basket is not None,
-            target_geometry=target_geometry,
-            pregrasp_standoff_m=0.04 if fsm.basket is not None else 0.08,
-            **({"transit_geometry": transit_geometry} if transit_geometry is not None else {}),
-        )
+        from gr00t.rl.data_collection.planning import recording_rows
+        with recording_rows(rows):
+            path, diagnostics = plan_rule_grasp(
+                local,
+                hulls[rows],
+                hull_mask[rows],
+                ground,
+                self.controllers[0].limits,
+                self.controllers[0].collision,
+                self.carry_geometry.select(rows),
+                float(fsm.env.dt),
+                capacity=fsm.arm_path.capacity,
+                force_top_down=fsm.basket is not None,
+                target_geometry=target_geometry,
+                pregrasp_standoff_m=0.04 if fsm.basket is not None else 0.08,
+                **({"transit_geometry": transit_geometry} if transit_geometry is not None else {}),
+            )
         diagnostics.update(
             execution_entry_is_retry=retry,
             entry_previous_goal_error_m=previous_error,
@@ -663,7 +673,8 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         if not len(rows):
             return
         fsm.base_path.install(rows, start_pose[route_valid], routes, float(fsm.env.dt))
-        fsm.hold_xy[rows], fsm.hold_yaw[rows] = destination[:, :2], destination[:, 2]
+        fsm.hold_xy[rows] = destination[:, :2].to(fsm.hold_xy)
+        fsm.hold_yaw[rows] = destination[:, 2].to(fsm.hold_yaw)
         fsm.approach_entry_pending[rows] = True
         fsm.begin_approach_arrival(state, rows)
         held = rows[fsm.approach_keep_arm[rows]]
@@ -675,6 +686,9 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         )
         count = int(fsm.base_path.length[rows].max())
         poses = fsm.base_path.poses[rows, :count]
+        from gr00t.rl.data_collection.planning import record_trajectory
+        record_trajectory(rows=rows, label="base_approach", channels={"base_pose_world_xy_yaw_rad": poses},
+                          lengths=fsm.base_path.length[rows], accepted=torch.ones(len(rows), device=rows.device, dtype=torch.bool))
         root_path = roots[:, None].expand(-1, count, -1).clone()
         root_path[..., :2] = poses[..., :2]
         delta = poses[..., 2] - yaw[:, None]
@@ -686,17 +700,19 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         if bool(moving.any()):
             active = rows[moving]
             self._external_scene_geometry(state)
-            positions, orientations, gaze = plan_approach_gaze_batch(
-                root_path[moving],
-                state["dof_pos"][active][:, fsm.env.arm_joint_ids],
-                target[moving],
-                self.controllers[0].limits,
-                float(fsm.env.dt),
-                self.controllers[0].collision,
-                self.carry_geometry.select(active),
-                fsm.gaze_offsets[active],
-                lengths=fsm.base_path.length[active],
-            )
+            from gr00t.rl.data_collection.planning import recording_rows
+            with recording_rows(active):
+                positions, orientations, gaze = plan_approach_gaze_batch(
+                    root_path[moving],
+                    state["dof_pos"][active][:, fsm.env.arm_joint_ids],
+                    target[moving],
+                    self.controllers[0].limits,
+                    float(fsm.env.dt),
+                    self.controllers[0].collision,
+                    self.carry_geometry.select(active),
+                    fsm.gaze_offsets[active],
+                    lengths=fsm.base_path.length[active],
+                )
             if "sampled_heading_offset_rad" in diagnostics:
                 gaze["random_offsets_rad.base_heading"] = diagnostics["sampled_heading_offset_rad"][moving]
             for index, name in enumerate(("optical_yaw", "optical_pitch", "optical_roll")):
@@ -719,7 +735,8 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             valid[moving] = gaze["valid"] & reachable
         fsm.target[rows] = target
         fsm.approach_target[rows] = target
-        fsm.hold_xy[rows], fsm.hold_yaw[rows] = destination[:, :2], destination[:, 2]
+        fsm.hold_xy[rows] = destination[:, :2].to(fsm.hold_xy)
+        fsm.hold_yaw[rows] = destination[:, 2].to(fsm.hold_yaw)
         fsm.initial_object_z[rows] = state["object_state"][rows, 2]
         fsm.grasp_retries[rows] = 0
         fsm.awaiting_axial_open[rows] = False

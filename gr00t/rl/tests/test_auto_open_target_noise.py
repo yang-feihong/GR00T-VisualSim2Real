@@ -98,7 +98,7 @@ def test_positive_gap_margin_is_cached_and_never_reduces_nominal_motion():
 def test_latch_extra_replaces_handle_angle_overtravel():
     config = SemanticTargetNoiseConfig.from_assignments(["press_handle_latch_extra_m=0.001"])
     assert config.press_handle_latch_extra_m == 0.001
-    assert SemanticTargetNoiseConfig().press_handle_latch_extra_m == 0.006
+    assert SemanticTargetNoiseConfig().press_handle_latch_extra_m == 0.004
     with pytest.raises(ValueError, match="unknown target-noise variable"):
         SemanticTargetNoiseConfig.from_assignments(["turn_handle_overtravel_rad=0.1"])
     with pytest.raises(ValueError, match="non-negative"):

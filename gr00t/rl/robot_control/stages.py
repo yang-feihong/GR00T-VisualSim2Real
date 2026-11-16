@@ -81,4 +81,39 @@ class StagePlanningEvents:
         for label, method in self.planning_events.items():
             rows = events.get(label)
             if rows is not None and len(rows) and method is not None:
-                getattr(self, method)(fsm, state, rows)
+                self.execute_plan(method, fsm, state, rows, label=label)
+
+    def execute_plan(self, method, fsm, state, rows, *, label=None):
+        """The common recording boundary for every stage-entry planning request."""
+        from gr00t.rl.data_collection.planning import PlanningJournal
+        if not len(rows):
+            return
+        if not hasattr(self, "planning_journal"):
+            self.planning_journal = PlanningJournal()
+        logs = [(name, len(getattr(self, name, ())))
+                for name in ("carry_diagnostics", "path_diagnostics")]
+        inputs = {key: value[rows] for key, value in state.items()
+                  if value is not None and key in ("root_states", "dof_pos", "ee_pos", "ee_orn",
+                             "object_state", "distractor_states", "door_joint_position")}
+        with self.planning_journal.decision(
+            rows=rows, stage=fsm.stage[rows], stage_names={int(s): s.name for s in fsm.Stage},
+            frame_index=getattr(fsm, "recording_frame", 0), label=label or method, inputs=inputs,
+            sim_time_s=state.get("sim_time"),
+        ):
+            result = getattr(self, method)(fsm, state, rows)
+            for name, start in logs:
+                for item in getattr(self, name, ())[start:]:
+                    if name == "carry_diagnostics":
+                        owners, diagnostic_label, accepted, values = item
+                        values = {**values, "accepted": accepted}
+                    else:
+                        diagnostic_label, owners, values = item
+                    self.planning_journal.diagnostics(owners, diagnostic_label, values)
+        return result
+
+    def finish_recording(self):
+        """Materialize the append-only trace once, independently of summary policy."""
+        if hasattr(self, "planning_journal"):
+            for controller, records in zip(self.controllers,
+                    self.planning_journal.episodes(len(self.controllers)), strict=True):
+                controller.planning_records = records

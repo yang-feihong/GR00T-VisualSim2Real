@@ -1,6 +1,6 @@
 # AutoOpen 站位表维护
 
-本目录和相邻 `stance_distribution.npz`、`stance_distribution.manifest.json` 是一组主流程依赖。运行时 `JointStanceDistribution` 使用此表；源码/输入与清单不符时拒绝静默加载。表、输入、分片结果和源码指纹一起维护；依赖变化后须重算并成组更新。
+本目录和相邻 `stance_distribution.npz`、`stance_distribution.manifest.json` 是一组主流程依赖。运行时 `JointStanceDistribution` 沿用已发布的表，仅校验表文件与发布清单的SHA256是否一致。源码和输入指纹记录生成时的来源，不作为当前工作区的加载条件。源码、参数或资产发生变化时不自动重算、不阻止沿用；只有用户明确要求重新计算时，才执行建表并发布新表。
 
 ## 文件与口径
 
@@ -8,7 +8,7 @@
 - `build.py`：复用当前 `pregrasp_pitch_constants`、`solve_grasp_endpoints`、`grasp_followup_pose_family`、共享 IK；执行完整站位网格，逐门分片并汇总。
 - `inputs.zip`：集中保存55份原始NPZ/JSON成员，包括25 个门、每个推拉各一例的输入、CAD、机器人模板及来源。主流程不依赖外部实验目录或历史数据集；正常复算直接使用这些维护的输入。`source_metadata` 和原资产路径是来源记录，只有重建输入时才用到原资产。
 - `results.zip`：集中保存50门侧 × 9高度的450份NPZ计算分片，以及50份连续高度复核JSON和1份汇总。归档内部保留原成员名、数组类型和全部字段，可审计到每一个站位。
-- `validation.py`：检查发布表和维护输入/源码的指纹。
+- `validation.py`：检查发布表文件完整性；不检查当前源码或输入是否与生成时一致。
 - `visualize.py`：静态图和无需联网的 HTML 联合分布浏览器。
 
 X 为从把手中心沿门法向指向机器人，Y 为沿门板且按门轴侧镜像归一化，yaw 为相对正对门板的角度（度），取与线上相同的映射：`base_y = hinge_side*y`，`base_yaw = pi - hinge_side*radians(yaw)`。Z 向上，距离单位米。
@@ -42,7 +42,7 @@ python -m gr00t.rl.auto_open.stance_table.prepare \
   --model-snapshot /path/to/recorded/static_context.pt
 ```
 
-`--model-snapshot` 提供运行时保存的测量夹爪CAD标定，**只在重建输入时需要**，正常复算不读取该实验文件。`prepare.py` 按`inputs.zip` 中维护的 `sources.json` 选择同一门集，用当前机器人USD和 runtime reset 中的纯几何语句建立输入；没有第二份腕部符号规则或 VLNVerse 专用反号。若 reset 结构变化，AST边界检查会明确报错，需审核输入生成适配，不会自动猜测。更新机器人时需要同步重新导出静态标定，更新指纹及可视化报告。
+`--model-snapshot` 提供运行时保存的测量夹爪CAD标定，**只在重建输入时需要**，正常复算不读取该实验文件。`prepare.py` 按`inputs.zip` 中维护的 `sources.json` 选择同一门集，用当前机器人USD和 runtime reset 中的纯几何语句建立输入；没有第二份腕部符号规则或 VLNVerse 专用反号。若 reset 结构变化，AST边界检查会明确报错，需审核输入生成适配，不会自动猜测。用户明确要求按新机器人重算时，需要同步重新导出静态标定，再更新发布表、来源记录及可视化报告。
 
 连续高度的独立复核可以执行 `python -m gr00t.rl.auto_open.stance_table.check_interpolation --part 0 --parts 1`，完成后执行同模块的 `--assemble`。它在每两个高度节点中间重新调用IK，结果保存在 `results.zip` 内的 `interpolation/`，不会用插值值冒充实算值。
 

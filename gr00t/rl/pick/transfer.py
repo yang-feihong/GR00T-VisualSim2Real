@@ -6,7 +6,7 @@ from gr00t.rl.robot_control.precision import planning_precision
 
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.basket import BasketGeometry
-from gr00t.rl.pick.batched_geometry import BatchedCompositeGeometry, BatchedSceneGeometry
+from gr00t.rl.scene.batched_geometry import BatchedCompositeGeometry, BatchedSceneGeometry
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M
 from gr00t.rl.pick.grasp_rules import asset_rule_support, grasp_orientation, placement_profile
 from gr00t.rl.pick.scene_object_geometry import bind_rigid_frames
@@ -220,7 +220,8 @@ class TransferRuntime:
             return inside & (normal > 0.97) & ((lo[:, 2] - height).abs() < 0.015)
         if self.geometry is None:
             return torch.zeros(fsm.num_envs, device=fsm.device, dtype=torch.bool)
-        from gr00t.rl.pick.support_surfaces import same_support_instance, support_rays
+        from gr00t.rl.pick.admission_policy import same_support_instance
+        from gr00t.rl.scene.support_surfaces import support_rays
 
         bottom = world[..., 2].masked_fill(~self.point_mask, torch.inf).amin(-1)
         start = pose[:, :3].clone()
@@ -295,7 +296,7 @@ def plan_place_batch(runtime, coordinator, state, rows):
     # Placement does not require the object's footprint axes to align to jaws.
     profile["direction_sensitive"] = torch.zeros_like(top)
     orientation, _ = grasp_orientation(state, profile, top)
-    runtime.place_goal[rows] = destination[rows]
+    runtime.place_goal[rows] = destination[rows].to(runtime.place_goal)
     from gr00t.rl.pick.place_routes import plan_release_search
 
     local = {key: state[key][rows] for key in ("root_states", "ee_pos", "ee_orn", "object_state")}

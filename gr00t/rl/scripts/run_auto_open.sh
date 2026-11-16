@@ -48,7 +48,7 @@ if [[ ! -d /workspace/isaaclab ]]; then
     HEARTBEAT_PID="$!"
     docker_args=(exec -e "AUTO_OPEN_LAUNCH_LEASE=${CONTAINER_LEASE}")
     for name in DAGGER_ENDPOINT DAGGER_MODE DAGGER_MODEL_SECONDS DAGGER_INSTRUCTION DAGGER_TIMEOUT_SECONDS DAGGER_IMAGE_HZ DAGGER_TARGET_REALTIME_FACTOR SEED_START SEED_END DEBUG_SEEDS AUTO_OPEN_MODE AUTO_OPEN_TASK AUTO_OPEN_ENTRY_STARTED_NS DOOR_MOTION GPU_IDS EE_RECORDING_MODE \
-        STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE RELEASE_HANDLE_HEIGHT_OFFSET_M \
+        STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE \
         DOOR_SCENE DOORWAY_CATALOG DOORWAY_ID DOOR_SCENE_ID VLNVERSE_SCENES_ROOT \
         RANK_AFFINITY_MANIFEST PICK_EPISODE_MANIFEST PICK_OPERATION \
         OPENBLAS_NUM_THREADS OMP_NUM_THREADS MKL_NUM_THREADS PICK_GEOMETRY_BACKEND USDC_USE_PREAD AUTO_OPEN_DERIVED_CACHE_ROOT BASKET_APPEARANCE_RANDOMIZATION ARM_COLOR_RANDOMIZATION; do
@@ -134,6 +134,8 @@ source_fingerprint() {
         "${REPO_ROOT}/gr00t/rl/data/tasks/door/scenario_cfg/isaacsim.py" \
         "${REPO_ROOT}/gr00t/rl/task_runtime.py" \
         "${REPO_ROOT}/gr00t/rl/batch_workflow.py" \
+        "${REPO_ROOT}/gr00t/rl/rank_health.py" \
+        "${REPO_ROOT}/gr00t/rl/scene" \
         "${REPO_ROOT}/gr00t/rl/pick" \
         "${REPO_ROOT}/gr00t/rl/data_collection" \
         "${REPO_ROOT}/gr00t/rl/isaac_utils/playground/env_rand/door.py" \
@@ -345,13 +347,11 @@ run_phase() {
         --headless
         --device cuda:0
         --max_steps "${MAX_STEPS}"
-        --summary_only
         --collection_camera_mode "${camera_mode}"
         --basket_appearance_randomization "${BASKET_APPEARANCE_RANDOMIZATION:-on}"
         --arm_color_randomization "${ARM_COLOR_RANDOMIZATION:-on}"
         --ee_recording_mode "${EE_RECORDING_MODE}"
         --task_kind "${AUTO_OPEN_TASK}"
-        --release_handle_height_offset_m "${RELEASE_HANDLE_HEIGHT_OFFSET_M:-0.01}"
         --doorman_door_open_io "${DOOR_OPEN_IO}"
         --door_scene "${DOOR_SCENE:-doorman}"
         --door_motion "${DOOR_MOTION}"
@@ -429,7 +429,7 @@ run_phase() {
     COLLECTION_WALL_TIME_S="${elapsed}" python - <<'PY' || return "$?"
 import os
 from pathlib import Path
-from gr00t.rl.data_collection.auto_open_writer import aggregate_standard_shards
+from gr00t.rl.data_collection.dataset_review import aggregate_standard_shards
 
 mode = os.environ["PHASE_CAMERAS"]
 enabled = mode != "none"
@@ -556,7 +556,7 @@ PY
 import sys
 from pathlib import Path
 
-from gr00t.rl.data_collection.auto_open_writer import write_six_camera_mosaics
+from gr00t.rl.data_collection.dataset_review import write_six_camera_mosaics
 
 manifest = write_six_camera_mosaics(Path(sys.argv[1]))
 print(f"[workflow] six-camera mosaics completed: {len(manifest)} episodes")

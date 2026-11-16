@@ -206,7 +206,7 @@ def test_pick_writer_uses_shared_parquet_contract_without_door_fields(tmp_path):
     import pyarrow.parquet as pq
 
     from gr00t.rl.data_collection.schema import ACTION_NAMES, OBSERVATION_STATE_NAMES
-    from gr00t.rl.pick.dataset import write_pick_dataset
+    from gr00t.rl.tests.episode_fixtures import export_pick_episode
 
     episode = {
         "seed": 1701,
@@ -215,7 +215,7 @@ def test_pick_writer_uses_shared_parquet_contract_without_door_fields(tmp_path):
         "distractors": [],
     }
     summary = {"success": True, "mode": "canonical", "acceptance_diagnostics": {}}
-    report = write_pick_dataset(tmp_path, episode, dataset_record(), summary, {"accepted": True})
+    report = export_pick_episode(tmp_path, episode, dataset_record(), summary, {"accepted": True})
     assert report["accepted_episodes"] == 1
     table = pq.read_table(tmp_path / "data/chunk-000/episode_000000.parquet")
     assert table.num_rows == 60
@@ -234,11 +234,11 @@ def test_pick_writer_uses_shared_parquet_contract_without_door_fields(tmp_path):
 
 
 def test_pick_writer_quarantines_false_lift_even_when_controller_reports_success(tmp_path):
-    from gr00t.rl.pick.dataset import write_pick_dataset
+    from gr00t.rl.tests.episode_fixtures import export_pick_episode
 
     record = dataset_record()
     record["post"]["object_state"][:, 2] = 0.2
-    report = write_pick_dataset(
+    report = export_pick_episode(
         tmp_path,
         {
             "seed": 1700,
@@ -328,11 +328,11 @@ def test_collector_preserves_pre_control_states_and_dispatched_actions(debug):
 
 
 def test_initialization_rejection_is_an_aggregatable_zero_frame_shard(tmp_path):
-    from gr00t.rl.data_collection.auto_open_writer import aggregate_standard_shards
-    from gr00t.rl.pick.dataset import write_initialization_rejection
+    from gr00t.rl.data_collection.dataset_review import aggregate_standard_shards
+    from gr00t.rl.tests.episode_fixtures import export_rejection
 
     for seed in [3, 4]:
-        write_initialization_rejection(
+        export_rejection(
             tmp_path / "shards" / f"episode-seed{seed}",
             seed=seed,
             task_type="pick_basket",
@@ -351,7 +351,8 @@ def test_initialization_rejection_is_an_aggregatable_zero_frame_shard(tmp_path):
     assert report["quarantined_episodes"] == 2
     assert report["delivery_metrics"]["total_frames"] == 0
     assert report["reason_distribution"] == {"no_valid_basket_layout": 2}
-    assert not list(tmp_path.rglob("*.parquet"))
+    import pyarrow.parquet as pq
+    assert all(pq.read_metadata(path).num_rows == 0 for path in tmp_path.rglob("*.parquet"))
 
 
 def test_batch_finalization_packs_once_and_shards_do_not_share_storage(monkeypatch):

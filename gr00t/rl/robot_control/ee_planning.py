@@ -16,6 +16,8 @@ from gr00t.rl.robot_control.ee_pose_nodes import sample_pose_nodes, refine_pose_
 from gr00t.rl.robot_control.planning_geometry import _nlerp, _slerp
 from gr00t.rl.robot_control.path_acceptance import lower_bound_path
 
+EDGE_QUERY_BATCH_SIZE = 128
+
 
 def select_geometry(geometry, rows):
     return geometry.select(rows) if hasattr(geometry, "select") else geometry
@@ -42,6 +44,20 @@ def check_edges(
     A screen checks a subset of the same reference samples without IK. Passing
     a screen never certifies an edge: full collision and IK checks are required.
     """
+    if len(p0) > EDGE_QUERY_BATCH_SIZE:
+        results = []
+        for begin in range(0, len(p0), EDGE_QUERY_BATCH_SIZE):
+            rows = torch.arange(begin, min(begin + EDGE_QUERY_BATCH_SIZE, len(p0)), device=p0.device)
+            results.append(check_edges(
+                {key: value[rows] for key, value in state.items()},
+                p0[rows], q0[rows], p1[rows], q1[rows], limits, collision,
+                select_geometry(geometry, rows), clearance_m=clearance_m,
+                translation_step_m=translation_step_m, rotation_step_rad=rotation_step_rad,
+                normalized_linear=normalized_linear, max_samples=max_samples,
+                inverse_probe=inverse_probe, screen_only=screen_only,
+                known_endpoints=None if known_endpoints is None else known_endpoints[rows],
+            ))
+        return torch.cat(results)
     distance = (p1 - p0).norm(dim=-1)
     angle = 2 * (q0 * q1).sum(-1).abs().clamp_max(1).acos()
     steps = torch.maximum((distance / translation_step_m).ceil(), (angle / rotation_step_rad).ceil()).long().clamp_min(1)
@@ -64,12 +80,20 @@ def check_edges(
         probes = torch.stack((torch.zeros_like(steps),torch.ones_like(steps),steps//2,
                               (steps-1).clamp_min(0),steps),-1).clamp_max(max_samples-1)
         collision_mask = torch.zeros_like(active).scatter_(1,probes,True) & active
-    options = {"query_mask": collision_mask} if getattr(geometry, "supports_query_mask", False) else {}
+    query_p, query_q, query_mask = p, q, collision_mask
+    if screen_only:
+        # Keep the dense reference for the inherited-clearance calculation, but
+        # send only the five requested samples to the collision backend.
+        query_p = p.gather(1, probes[..., None].expand(-1, -1, 3))
+        query_q = q.gather(1, probes[..., None].expand(-1, -1, 4))
+        query_mask = collision_mask.gather(1, probes)
+    options = {"query_mask": query_mask} if getattr(geometry, "supports_query_mask", False) else {}
     gap = collision.gripper_clearance(
-        geometry, p, q, maximum_distance_m=clearance_m + 0.0001, **options
+        geometry, query_p, query_q, maximum_distance_m=clearance_m + 0.0001, **options
     )
     if screen_only:
         # Unknown gaps contribute neither a clearance claim nor a gained prefix.
+        gap = gap.new_full(active.shape, -torch.inf).scatter_(1, probes, gap)
         gap = torch.where(collision_mask,gap,-torch.inf)
     valid = (steps < max_samples) & lower_bound_path(
         gap, clearance_m, p, collision_mask, allow_escape=original_start, orientations=q, distance_m=.03
@@ -304,8 +328,8 @@ def _lazy_pose_roadmap(state, end, end_q, limits, collision, geometry, node_samp
             take=(survivors.cumsum(-1)[owner,slot] <= 8) & screened
             owner,a,b=owner[take],a[take],b[take]
         if len(owner):
-            for begin in range(0,len(owner),128):
-                sl=slice(begin,begin+128);oo,aa,bb=owner[sl],a[sl],b[sl]
+            for begin in range(0,len(owner),EDGE_QUERY_BATCH_SIZE):
+                sl=slice(begin,begin+EDGE_QUERY_BATCH_SIZE);oo,aa,bb=owner[sl],a[sl],b[sl]
                 clear=check_edges({key:value[oo] for key,value in local.items()},
                     p[oo,aa],q[oo,aa],p[oo,bb],q[oo,bb],limits,collision,select_geometry(scene,oo),
                     clearance_m=clearance_m, translation_step_m=.002,rotation_step_rad=.025,

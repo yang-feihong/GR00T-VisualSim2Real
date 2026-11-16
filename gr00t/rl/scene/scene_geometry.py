@@ -1,4 +1,4 @@
-"""Static USD preprocessing and GPU BVH queries for grasp randomization/planning."""
+"""Shared static USD preprocessing and GPU BVH queries for task planning."""
 
 from __future__ import annotations
 
@@ -14,6 +14,8 @@ from pathlib import Path
 import numpy as np
 import torch
 import warp as wp
+
+from gr00t.rl.scene.resources import release_idle_torch_cache
 
 
 @wp.kernel
@@ -291,7 +293,7 @@ def static_scene_geometry(
     if backend == "native":
         geometry = SceneGeometry(points, faces, device, labels=labels)
     elif backend == "packet":
-        from gr00t.rl.pick.packet_geometry import PacketGeometry
+        from gr00t.rl.scene.packet_geometry import PacketGeometry
 
         geometry = PacketGeometry(points, faces, device, packet_size=64, labels=labels)
     else:
@@ -310,7 +312,7 @@ class SceneGeometry:
     supports_query_mask = True
 
     def support_rays(self, origins, targets):
-        from gr00t.rl.pick.support_surfaces import support_geometry
+        from gr00t.rl.scene.support_surfaces import support_geometry
 
         geometry = support_geometry(self)
         result = geometry.rays(origins, targets)
@@ -325,6 +327,7 @@ class SceneGeometry:
         self.faces = torch.as_tensor(faces, device=self.device, dtype=torch.int32).reshape(-1)
         self.labels = None if labels is None else torch.as_tensor(labels, device=self.device)
         self.support_ids = torch.zeros(len(self.faces) // 3, device=self.device, dtype=torch.int32)
+        release_idle_torch_cache(self.device)
         self.mesh = wp.Mesh(
             points=wp.from_torch(self.points, dtype=wp.vec3),
             indices=wp.from_torch(self.faces, dtype=wp.int32),
@@ -407,7 +410,7 @@ class SceneGeometry:
         )
         if not len(positions) or not len(local_points):
             return minima.reshape(shape).to(dtype)
-        from gr00t.rl.pick.surface_worklist import SURFACE_BLOCK_SIZE, surface_worklist
+        from gr00t.rl.scene.surface_worklist import SURFACE_BLOCK_SIZE, surface_worklist
 
         if not hasattr(self, "_surface_scene_inputs"):
             self._surface_scene_inputs = (

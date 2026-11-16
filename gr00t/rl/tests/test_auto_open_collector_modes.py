@@ -95,7 +95,8 @@ def test_last_recorded_root_keeps_each_terminal_time_and_does_not_alias_later_st
         collector._mode_flags=lambda *args,**kwargs:(True,False)
         collector._record_events=lambda *args:None
         collector.actions=[];collector.contacts=[];collector.audit=defaultdict(list)
-        collector.timing=defaultdict(float);collector.debug_diagnostics=False
+        collector.timing=defaultdict(float)
+        collector._append_post_state_audit=lambda *args:None
         state=dict(root_states=post[None],arm_position_target=np.zeros((1,6)),
             arm_raw_position_target=np.zeros((1,6)),base_command=np.zeros((1,3)),
             gripper_command=np.zeros((1,1)),gripper_actuator_target=np.zeros((1,1)),

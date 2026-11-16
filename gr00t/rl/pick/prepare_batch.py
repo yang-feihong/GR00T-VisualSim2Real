@@ -83,7 +83,7 @@ def main():
         else {}
     )
     for seed in args.seeds:
-        output = args.output.parent / f"seed_{seed}/episode.json"
+        output = args.output.parent / f"seed_{seed}/scene.json"
         output.parent.mkdir(parents=True, exist_ok=True)
         try:
             if str(seed) in supplied:

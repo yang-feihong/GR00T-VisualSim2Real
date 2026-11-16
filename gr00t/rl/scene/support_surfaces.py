@@ -1,32 +1,34 @@
-"""Upward support queries, separate from two-sided collision and visibility queries."""
+"""Shared upward support queries, separate from collision and visibility queries."""
 
 import torch
 
 MIN_SUPPORT_NORMAL_Z = 0.97
+SUPPORT_FACE_CHUNK_SIZE = 10_000
 
 
 def upward_support(normals):
     return torch.isfinite(normals).all(-1) & (normals[..., 2] > MIN_SUPPORT_NORMAL_Z)
 
 
-def same_support_instance(actual_ids, expected_ids, actual_labels, expected_labels,
-                          actual_hits, expected_hits, actual_normals, expected_normals):
-    """Preserve furniture identity while treating overlapping floors as one support."""
-    from gr00t.rl.pick.admission_policy import SUPPORT_TOLERANCE_M
-
-    actual_labels = torch.where(
-        (actual_labels == 5) & (actual_hits[..., 2] < 0.12), 0, actual_labels
-    )
-    expected_labels = torch.where(
-        (expected_labels == 5) & (expected_hits[..., 2] < 0.12), 0, expected_labels
-    )
-    same_floor = ((actual_labels == 0) & (expected_labels == 0)
-                  & ((actual_hits[..., 2] - expected_hits[..., 2]).abs() < SUPPORT_TOLERANCE_M))
-    return (
-        ((actual_ids == expected_ids) | same_floor)
-        & (actual_ids >= 0) & (expected_ids >= 0)
-        & upward_support(actual_normals) & upward_support(expected_normals)
-    )
+def _upward_face_mask(points, faces, native_face_mask=None):
+    """Bound temporary vertex/normal storage independently of room triangle count."""
+    keep = torch.empty(len(faces), device=faces.device, dtype=torch.bool)
+    for start in range(0, len(faces), SUPPORT_FACE_CHUNK_SIZE):
+        end = min(start + SUPPORT_FACE_CHUNK_SIZE, len(faces))
+        chunk = faces[start:end]
+        a = points[chunk[:, 0].long()]
+        normals = torch.cross(
+            points[chunk[:, 1].long()] - a,
+            points[chunk[:, 2].long()] - a,
+            dim=-1,
+        )
+        lengths = normals.norm(dim=-1)
+        valid = torch.isfinite(normals).all(-1) & (lengths > 0)
+        valid &= normals[:, 2] > MIN_SUPPORT_NORMAL_Z * lengths
+        if native_face_mask is not None:
+            valid &= native_face_mask[start:end]
+        keep[start:end] = valid
+    return keep
 
 
 def support_rays(geometry, origins, targets):
@@ -68,24 +70,16 @@ def support_geometry(geometry, *, native_only=False):
     cached = getattr(geometry, cache_name, None)
     if cached is not None:
         return cached
-    from gr00t.rl.pick.scene_geometry import SceneGeometry
+    from gr00t.rl.scene.scene_geometry import SceneGeometry
 
     faces = geometry.faces.reshape(-1, 3)
-    # Avoid materializing every triangle's three vertices at once for large rooms.
-    a = geometry.points[faces[:, 0].long()]
-    normals = torch.cross(
-        geometry.points[faces[:, 1].long()] - a,
-        geometry.points[faces[:, 2].long()] - a,
-        dim=-1,
+    keep = _upward_face_mask(
+        geometry.points, faces, geometry.native_face_mask if native_only else None,
     )
-    lengths = normals.norm(dim=-1)
-    keep = torch.isfinite(normals).all(-1) & (lengths > 0)
-    keep &= normals[:, 2] > MIN_SUPPORT_NORMAL_Z * lengths
-    if native_only:
-        keep &= geometry.native_face_mask
     selected = faces[keep]
     labels = None if geometry.labels is None else geometry.labels[keep]
     ids = geometry.support_ids[keep]
+    del keep
     if not len(selected):
         # Warp accepts a degenerate sentinel; it can never provide a ray hit.
         selected = faces.new_zeros((1, 3))

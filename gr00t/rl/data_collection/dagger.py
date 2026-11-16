@@ -54,7 +54,7 @@ def create_dagger(args, runner, seeds):
         instruction=args.dagger_instruction,
         hooks=getattr(args, "dagger_hooks", None),
         target_factor=args.dagger_target_realtime_factor,
-        dataset_root=getattr(args, "standard_dataset_dir", None),
+        dataset_root=args.dataset_dir,
     )
 
 

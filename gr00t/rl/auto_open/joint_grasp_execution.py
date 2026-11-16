@@ -79,6 +79,5 @@ def advance(fsm,state):
     count=consecutive_steps(ready,fsm.grasp_settle_steps[rows]);fsm.grasp_settle_steps[rows]=count
     complete=rows[count>=10]
     fsm.grasp_bilateral_contact_seen[complete]=True
-    fsm.grasp_preclose_height_world[complete]=state['ee_pos'][complete,2]
     fsm.stage_steps[rows]+=1
     return complete

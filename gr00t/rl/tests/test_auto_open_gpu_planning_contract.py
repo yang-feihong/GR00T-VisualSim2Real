@@ -105,7 +105,7 @@ def test_pull_candidates_share_one_inverse_and_rejections_never_install(
             command_orientation_world_wxyz=orientation,
             position_error=error,
             orientation_error=torch.zeros_like(error),
-            arm_joint_positions=torch.zeros(len(position), 6),
+            arm_joint_positions=position.new_zeros(len(position), 6),
         )
 
     monkeypatch.setattr(pose_planning, "solve_pose_targets", inverse)

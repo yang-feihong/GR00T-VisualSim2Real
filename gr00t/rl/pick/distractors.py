@@ -4,9 +4,9 @@ import math
 
 import torch
 
-from gr00t.rl.pick.scene_geometry import SURFACE_NAMES
+from gr00t.rl.scene.scene_geometry import SURFACE_NAMES
 from gr00t.rl.pick.support_features import flat_support_probe_mask, flat_support_probe_origins
-from gr00t.rl.pick.support_surfaces import native_support_rays as support_rays, upward_support
+from gr00t.rl.scene.support_surfaces import native_support_rays as support_rays, upward_support
 
 
 def object_category(asset):
@@ -238,7 +238,7 @@ def main():
     from pathlib import Path
 
     from gr00t.rl.pick.asset_library import episode_asset_pool, materialize_variant
-    from gr00t.rl.pick.scene_geometry import SceneGeometry, read_scene_triangles
+    from gr00t.rl.scene.scene_geometry import SceneGeometry, read_scene_triangles
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--episode", type=Path, required=True)

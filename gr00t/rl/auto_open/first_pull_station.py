@@ -13,6 +13,7 @@ from gr00t.rl.auto_open.first_pull_entry import plan_first_pull_entry
 from gr00t.rl.auto_open.pull_entry_gpu import _matrix_quat
 from gr00t.rl.auto_open.pull_station import robot_motion_envelope
 from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
+from gr00t.rl.robot_control.precision import PLANNING_DTYPE
 
 
 def station_candidates(hinge, normal, tangent, frame_edge, wall_front, uniform, config):
@@ -65,8 +66,8 @@ def first_insertion_residuals(
 ):
     """Check all safe stations and 27 poses; chunk only to bound device memory."""
     shape = (*clearance_safe.shape, len(pose_grid))
-    position_error = xy.new_full(shape, torch.inf)
-    orientation_error = xy.new_full(shape, torch.inf)
+    position_error = xy.new_full(shape, torch.inf, dtype=PLANNING_DTYPE)
+    orientation_error = torch.full_like(position_error, torch.inf)
     owner, station = torch.where(clearance_safe)
     for begin in range(0, len(owner), 32):
         group = owner[begin : begin + 32]
@@ -140,14 +141,14 @@ def first_insertion_residuals(
         angle = 2 * torch.asin(
             torch.linalg.vector_norm(result.orientation_error, dim=-1).clamp(0.0, 1.0)
         )
-        maximum = xy.new_zeros(len(station_owner)).scatter_reduce_(
+        maximum = error.new_zeros(len(station_owner)).scatter_reduce_(
             0, path_owner, torch.nan_to_num(error, nan=torch.inf), reduce="amax"
         )
-        angular = xy.new_zeros(len(station_owner)).scatter_reduce_(
+        angular = angle.new_zeros(len(station_owner)).scatter_reduce_(
             0, path_owner, torch.nan_to_num(angle, nan=torch.inf), reduce="amax"
         )
-        position_error[group[station_owner], candidate[station_owner], attempt] = maximum
-        orientation_error[group[station_owner], candidate[station_owner], attempt] = angular
+        position_error[group[station_owner], candidate[station_owner], attempt] = maximum.to(position_error)
+        orientation_error[group[station_owner], candidate[station_owner], attempt] = angular.to(orientation_error)
     feasible = (position_error <= config.position_tolerance_m) & (
         orientation_error <= math.radians(1.0)
     )

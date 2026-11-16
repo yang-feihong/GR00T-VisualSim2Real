@@ -3,10 +3,10 @@
 import pytest
 import torch
 
-from gr00t.rl.pick.batched_geometry import BatchedSceneGeometry
-from gr00t.rl.pick.geometry_views import CompositeGeometry, TranslatedGeometry
-from gr00t.rl.pick.scene_geometry import static_scene_geometry
-from gr00t.rl.pick.support_surfaces import support_geometry, support_rays
+from gr00t.rl.scene.batched_geometry import BatchedSceneGeometry
+from gr00t.rl.scene.geometry_views import CompositeGeometry, TranslatedGeometry
+from gr00t.rl.scene.scene_geometry import static_scene_geometry
+from gr00t.rl.scene.support_surfaces import support_geometry, support_rays
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU support queries")
 

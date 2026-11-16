@@ -1,4 +1,6 @@
 """Independent CPU audit/scoring of actual records produced by the current controller."""
+
+from gr00t.rl.pick.dataset import scene_descriptor_path
 import json
 import hashlib
 from pathlib import Path
@@ -33,7 +35,7 @@ def extract_job(job_path, outfile=None):
         s = json.loads(sf.read_text())
         assert s['seed'] == case['seed']
         assert not s.get('full_workflow_success')
-        e = json.loads((p / 'episode.json').read_text())
+        e = json.loads(scene_descriptor_path(p).read_text())
         assert e['asset'].get('source_instance_id', e['asset']['name']) == case['asset']
         assert not e.get('distractors')
         assert e['asset']['randomization']['scale_xyz'] == [1.0, 1.0, 1.0]
@@ -49,8 +51,9 @@ def extract_job(job_path, outfile=None):
         for phase in ['MOVE_TO_GRASP', 'AXIAL_INSERT', 'GRASP_OBJECT', 'LIFT_OBJECT', 'TRANSFER_PRESET']:
             r[phase] = {'frames': 0, 'executed': False}
         rec = p / 'control_record.pt'
-        if rec.exists():
-            c = torch.load(rec, map_location='cpu', weights_only=False)
+        from gr00t.rl.pick.dataset import episode_dataset_root, load_control_record
+        if rec.exists() or (episode_dataset_root(p) / 'episodes/episode_000000/manifest.json').exists():
+            c = load_control_record(p)
             stages = np.array(c['stages'])
             post = c['post']
             n = len(stages)

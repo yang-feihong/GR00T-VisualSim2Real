@@ -210,7 +210,8 @@ def test_auxiliary_ground_hiding_preserves_physics_and_scene_floor():
 @pytest.mark.parametrize("yaw", [0.0, 1.5707963267948966])
 def test_pick_diagnostic_views_look_at_their_subjects(task_kind, yaw):
     from gr00t.rl.robot_control.planning_geometry import _quat_rotate
-    from gr00t.rl.pick.cameras import DIAGNOSTIC_VIEWS, diagnostic_pose, diagnostic_view_label
+    from gr00t.rl.pick.cameras import DIAGNOSTIC_VIEWS, diagnostic_pose
+    from gr00t.rl.data_collection.schema import diagnostic_view_label
 
     root = torch.tensor(
         [
@@ -788,7 +789,7 @@ def test_natural_grasp_bank_is_equivariant_under_world_yaw():
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
 def test_arm_clearance_matches_point_cloud_and_has_bounded_batch_memory():
     from gr00t.rl.pick.collision import ArmCollisionSamples
-    from gr00t.rl.pick.scene_geometry import SceneGeometry
+    from gr00t.rl.scene.scene_geometry import SceneGeometry
 
     vertices = np.array([[-2, -2, 0], [2, -2, 0], [2, 2, 0], [-2, 2, 0]], dtype=np.float32)
     geometry = SceneGeometry(vertices, np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int32))
@@ -825,7 +826,7 @@ def test_arm_clearance_matches_point_cloud_and_has_bounded_batch_memory():
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU geometry query")
 def test_fused_rigid_clearance_matches_expanded_point_queries():
     from gr00t.rl.robot_control.planning_geometry import _quat_rotate
-    from gr00t.rl.pick.scene_geometry import SceneGeometry
+    from gr00t.rl.scene.scene_geometry import SceneGeometry
 
     points = np.array([[-2, -2, 0], [2, -2, 0], [2, 2, 0], [-2, 2, 0]], dtype=np.float32)
     geometry = SceneGeometry(points, np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int32))

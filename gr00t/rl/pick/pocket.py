@@ -52,7 +52,7 @@ class ContactProfiles:
     """GPU ray-derived inner surfaces, preserving the actual pocket curvature."""
 
     def __init__(self, device):
-        from gr00t.rl.pick.scene_geometry import SceneGeometry
+        from gr00t.rl.scene.scene_geometry import SceneGeometry
 
         self.maps = {}
         self.meshes = []

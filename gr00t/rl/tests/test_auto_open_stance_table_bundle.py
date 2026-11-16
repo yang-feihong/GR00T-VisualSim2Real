@@ -11,7 +11,7 @@ from gr00t.rl.auto_open.stance_table.input_storage import read_input
 HERE=Path(__file__).resolve().parents[1]/'auto_open'
 
 
-def test_bundle_matches_sources_and_embedded_provenance():
+def test_bundle_integrity_and_embedded_build_provenance():
     manifest=validate_bundle()
     with np.load(HERE/'stance_distribution.npz') as data:
         assert json.loads(str(data['provenance']))['fingerprint']==manifest['fingerprint']
@@ -42,18 +42,21 @@ def test_corrupted_table_is_rejected(tmp_path):
     table=tmp_path/'stance_distribution.npz'
     table.write_bytes(b'corrupt')
     table.with_suffix('.manifest.json').write_bytes((HERE/'stance_distribution.manifest.json').read_bytes())
-    with pytest.raises(RuntimeError,match='dependencies changed'):
+    with pytest.raises(RuntimeError,match='integrity check failed'):
         validate_bundle(table)
 
 
-def test_changed_source_fingerprint_is_rejected(tmp_path):
+def test_source_changes_do_not_invalidate_or_rewrite_published_table(tmp_path):
     table=tmp_path/'stance_distribution.npz'
     table.write_bytes((HERE/'stance_distribution.npz').read_bytes())
     manifest=json.loads((HERE/'stance_distribution.manifest.json').read_text())
     manifest['hashes']['gr00t/rl/auto_open/lifecycle.py']='0'*64
     table.with_suffix('.manifest.json').write_text(json.dumps(manifest))
-    with pytest.raises(RuntimeError,match='lifecycle.py'):
-        validate_bundle(table)
+    original_table = table.read_bytes()
+    original_manifest = table.with_suffix('.manifest.json').read_bytes()
+    assert validate_bundle(table) == manifest
+    assert table.read_bytes() == original_table
+    assert table.with_suffix('.manifest.json').read_bytes() == original_manifest
 
 
 def test_archive_contains_every_shard_and_interpolation_record():

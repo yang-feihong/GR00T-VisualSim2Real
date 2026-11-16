@@ -50,7 +50,7 @@ def test_acceptance_checks_post_physics_pose(monkeypatch):
         grasp_path=SimpleNamespace(complete=lambda rows:torch.ones(len(rows),dtype=torch.bool)),
         joint_grasp_scene=scene,grasp_scene_clear=torch.ones(1,dtype=torch.bool),
         record_acceptance=lambda *args,**kwargs:None,grasp_settle_steps=torch.tensor([9]),
-        grasp_bilateral_contact_seen=torch.zeros(1,dtype=torch.bool),grasp_preclose_height_world=torch.zeros(1))
+        grasp_bilateral_contact_seen=torch.zeros(1,dtype=torch.bool))
     state=dict(ee_pos=torch.tensor([[1.,0.,0.]]),ee_orn=torch.tensor([[1.,0.,0.,0.]]),gripper_position=torch.zeros(1,1))
     # A clear previous command frame must not admit a colliding post-physics frame.
     assert not len(execution.advance(fsm,state))

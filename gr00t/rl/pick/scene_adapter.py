@@ -282,7 +282,7 @@ def main():
                         [
                             item["distractors"][slot]
                             if slot < len(item.get("distractors", []))
-                            else {"object_position": [0, 0, -100.0 - slot]}
+                            else item
                             for item in env.pick_episode
                         ]
                         for slot in range(len(env.pick_distractors))

@@ -11,8 +11,14 @@ from pathlib import Path
 
 def _load(root: Path):
     episodes = {}
-    for path in root.rglob("metadata.json"):
-        data = json.loads(path.read_text())
+    records = [json.loads(path.read_text()) for path in root.rglob("metadata.json")]
+    from gr00t.rl.data_collection.episode import EpisodeReader
+    for manifest in root.glob("shards/episode-seed*/episodes/episode_*/manifest.json"):
+        reader = EpisodeReader(manifest.parents[2])
+        data = reader.records("diagnostics").get("runtime")
+        if data:
+            records.append(data)
+    for data in records:
         seed = int(data["seed"])
         if seed in episodes:
             raise ValueError(f"duplicate seed {seed} below {root}")
@@ -31,7 +37,7 @@ def _load(root: Path):
             "target_noise": data.get("target_noise", {}),
         }
     if not episodes:
-        raise ValueError(f"no metadata.json files below {root}")
+        raise ValueError(f"no recorded episodes below {root}")
     return episodes
 
 

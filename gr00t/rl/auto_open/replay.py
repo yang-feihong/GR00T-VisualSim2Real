@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from gr00t.rl.data_collection.episode import EpisodeData
+
 import hashlib
 import json
 import os
@@ -21,7 +23,7 @@ from gr00t.rl.auto_open.io import (
     standard_simulation_provenance,
 )
 from gr00t.rl.data_collection.schema import B2_JOINT_NAMES, camera_streams_for_mode, transform_collection_images
-from gr00t.rl.data_collection.auto_open_writer import AutoOpenDatasetWriter, AutoOpenEpisodeData
+from gr00t.rl.data_collection.dataset import DatasetWriter
 from gr00t.rl.data_collection.recording import StreamingVideoEncoder
 
 
@@ -86,6 +88,8 @@ def _load_source_episode(source_root: Path, seed: int):
     ]
     if len(episodes) != 1 or int(episodes[0]["seed"]) != seed:
         raise ValueError(f"source shard does not uniquely describe seed {seed}: {root}")
+    from gr00t.rl.data_collection.provenance import resolve_provenance
+    episodes[0]['provenance'] = resolve_provenance(root, episodes[0]['provenance'])
     report = json.loads((root / "meta/acceptance_report.json").read_text(encoding="utf-8"))
     if report.get("accepted_episodes") != 1 or report.get("quarantined_episodes") != 0:
         raise ValueError(f"replay source seed {seed} is not accepted")
@@ -211,6 +215,8 @@ def _write_replayed_episode(
 
     data = _table_mapping(source_tables["data"])
     audit = _table_mapping(source_tables["audit"])
+    if "task_stage" in audit:
+        audit["autoopen_stage"] = audit["task_stage"]
     provenance = dict(source_episode.get("provenance", {}))
     from gr00t.rl.data_collection.schema import ee_recording_metadata, read_ee_recording_mode
 
@@ -243,20 +249,26 @@ def _write_replayed_episode(
             "control_invocations_during_replay": 0,
         }
     )
-    shard = Path(args.standard_dataset_dir) / f"episode-seed{seed}"
-    writer = AutoOpenDatasetWriter(
+    shard = Path(args.dataset_dir) / f"episode-seed{seed}"
+    from gr00t.rl.data_collection.door_acceptance import evaluate_door_episode
+
+    writer = DatasetWriter(
         shard,
+        acceptance=evaluate_door_episode,
         camera_calibration=args.episode_camera_configs[int(seed)],
         simulation_provenance=simulation,
     )
     accepted = writer.write_episode(
-        AutoOpenEpisodeData(
+        EpisodeData(
             episode_index=0,
             seed=seed,
             observation_state=np.asarray(data["observation.state"], dtype=np.float32),
             action=np.asarray(data["action"], dtype=np.float32),
             images={},
             raw_audit=audit,
+            task={"kind": "door_open", "variant": getattr(args, "door_motion", "push"), "operation": "open"},
+            outcome={"execution_status": "finished", "task_success": True, "terminal_success": True,
+                     "requested_terminal_stage": "SUCCESS"},
             staged_videos={key: encoder.path for key, encoder in encoders.items()},
             image_frame_counts={key: encoder.frame_count for key, encoder in encoders.items()},
             raw_contacts=_contacts_from_table(source_tables["contacts"]),
@@ -533,6 +545,9 @@ def run_trajectory_replay(args):
                 finish_env(slot, env_id)
 
             if queue_tick % 250 == 0:
+                from gr00t.rl.data_collection.progress import write_progress_text
+
+                write_progress_text(args.output_dir, f"stage=CAMERA_REPLAY queue_tick={queue_tick}\n")
                 print(
                     f"[replay] queue_tick={queue_tick} "
                     f"active_seeds={[seeds[env_id] for env_id in active_by_slot.values()]}",

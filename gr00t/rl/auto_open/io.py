@@ -1,11 +1,10 @@
-"""AutoOpen provenance snapshots and RGB artifact writers."""
+"""AutoOpen simulation provenance snapshots."""
 
 import json
 import subprocess
 import sys
 from pathlib import Path
 
-import numpy as np
 import torch
 
 from gr00t.rl.simulator.isaacsim.asset_provenance import (
@@ -179,111 +178,3 @@ def standard_simulation_provenance(args, runner, base_seed):
             else "RTX headless, two DATA_STANARD.md RGB sensors at 50 Hz"
         ),
     }
-
-
-def rgb_array(frame):
-    if frame is None:
-        return None
-    array = frame.detach().cpu().numpy() if torch.is_tensor(frame) else np.asarray(frame)
-    if array.ndim == 4:
-        array = array[0]
-    if array.shape[-1] == 4:
-        array = array[..., :3]
-    if np.issubdtype(array.dtype, np.floating):
-        array = np.clip(array * (255.0 if array.max(initial=0.0) <= 1.0 else 1.0), 0, 255).astype(
-            np.uint8
-        )
-    else:
-        array = np.clip(array, 0, 255).astype(np.uint8)
-    return array
-
-
-def save_rgb_video(frames, timestamps, path: Path):
-    if not frames:
-        return False
-    import imageio.v2 as imageio
-
-    if len(timestamps) >= 2:
-        intervals = np.diff(np.asarray(timestamps, dtype=np.float64))
-        intervals = intervals[intervals > 0.0]
-        fps = 1.0 / float(np.median(intervals)) if len(intervals) else 4.0
-    else:
-        fps = 4.0
-    writer = imageio.get_writer(str(path), fps=fps, codec="libx264", quality=8, macro_block_size=1)
-    try:
-        for frame in frames:
-            writer.append_data(rgb_array(frame))
-    finally:
-        writer.close()
-    return True
-
-
-def save_rgb_mosaic_video(camera_frames, camera_timestamps, path: Path):
-    preferred_order = (
-        "wrist",
-        "trunk_front",
-        "robot_top_diagnostic",
-        "door_world_diagnostic",
-        "door_panel_diagnostic",
-        "door_panel_top_diagnostic",
-    )
-    camera_names = [name for name in preferred_order if camera_frames.get(name)]
-    camera_names.extend(
-        sorted(
-            name for name, frames in camera_frames.items() if frames and name not in camera_names
-        )
-    )
-    if not camera_names:
-        return False
-
-    reference_name = max(camera_names, key=lambda name: len(camera_frames[name]))
-    timeline = np.asarray(camera_timestamps[reference_name], dtype=np.float64)
-    if timeline.size == 0:
-        return False
-    if timeline.size >= 2:
-        intervals = np.diff(timeline)
-        intervals = intervals[intervals > 0.0]
-        fps = 1.0 / float(np.median(intervals)) if len(intervals) else 4.0
-    else:
-        fps = 4.0
-
-    import imageio.v2 as imageio
-    from PIL import Image, ImageDraw
-
-    tile_width, tile_height = 480, 360
-    canvas_width, canvas_height = 3 * tile_width, 2 * tile_height
-    timestamp_arrays = {
-        name: np.asarray(camera_timestamps[name], dtype=np.float64) for name in camera_names
-    }
-
-    def nearest_frame(name, timestamp):
-        timestamps = timestamp_arrays[name]
-        index = int(np.searchsorted(timestamps, timestamp, side="left"))
-        if index >= len(timestamps):
-            index = len(timestamps) - 1
-        elif index > 0 and timestamp - timestamps[index - 1] <= timestamps[index] - timestamp:
-            index -= 1
-        return camera_frames[name][index]
-
-    writer = imageio.get_writer(str(path), fps=fps, codec="libx264", quality=8, macro_block_size=1)
-    try:
-        for timestamp in timeline:
-            canvas = Image.new("RGB", (canvas_width, canvas_height), color=(0, 0, 0))
-            for tile_index, camera_name in enumerate(camera_names[:6]):
-                frame = rgb_array(nearest_frame(camera_name, timestamp))
-                tile = Image.fromarray(frame, mode="RGB")
-                if tile.size != (tile_width, tile_height):
-                    tile = tile.resize((tile_width, tile_height), Image.Resampling.BILINEAR)
-                draw = ImageDraw.Draw(tile)
-                label_box = draw.textbbox((0, 0), camera_name)
-                label_width = label_box[2] - label_box[0]
-                label_height = label_box[3] - label_box[1]
-                draw.rectangle((8, 8, 20 + label_width, 18 + label_height), fill=(0, 0, 0))
-                draw.text((14, 12), camera_name, fill=(255, 255, 255))
-                x = (tile_index % 3) * tile_width
-                y = (tile_index // 3) * tile_height
-                canvas.paste(tile, (x, y))
-            writer.append_data(np.asarray(canvas, dtype=np.uint8))
-    finally:
-        writer.close()
-    return True
