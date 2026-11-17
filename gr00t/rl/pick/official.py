@@ -10,9 +10,9 @@ from gr00t.rl.pick.dataset import episode_dataset_root
 
 
 def validate_canonical_source(source):
-    source = Path(source)
+    source = Path(source).resolve()
     summary = json.loads((source / "summary.json").read_text())
-    dataset = episode_dataset_root(source)
+    dataset = episode_dataset_root(source).resolve()
     report = json.loads((dataset / "meta/acceptance_report.json").read_text())
     if (
         summary["mode"] != "canonical"

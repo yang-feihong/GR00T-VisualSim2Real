@@ -20,7 +20,7 @@ def main():
         import isaaclab.sim as sim_utils
         from isaaclab.assets import Articulation,ArticulationCfg
         from gr00t.rl.vlnverse_doors.native_articulation import build_native_articulation
-        from gr00t.rl.vlnverse_doors.native_latch import NativeLatch
+        from gr00t.rl.scene.door_physics import NativeLatch
         binding=json.loads(Path(args.native_binding).read_text())
         scene=binding['asset_id'].split(':')[0]
         manifest=Path('datasets/auto_open/vlnverse/source_geometry_v1')/scene/'manifest.json'

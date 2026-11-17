@@ -140,7 +140,7 @@ def generate_one(item):
             if proposal.get('handle_face_partitions'):
                 binding['mesh_face_partitions']={meshes[int(i)]['source_prim']:parts for i,parts in proposal['handle_face_partitions'].items()}
             result['binding']=binding
-            result['latch_candidate']=dict(implementation='gr00t.rl.vlnverse_doors.native_latch.NativeLatch',
+            result['latch_candidate']=dict(implementation='gr00t.rl.scene.door_physics.NativeLatch',
                                           config=latch,bindings=dict(hinge_joint='/World/NativeDoor/root/hinge_joint',handle_joint='/World/NativeDoor/door_panel/handle_joint'),
                                           kind='virtual_bolt_no_source_frame_cut',physics_validation='not_run')
             auxiliary=[r.get('source_prim',r.get('path')) for r in record['meshes']+record.get('nonmesh_geometry',[]) if r['role']=='unassigned_auxiliary']
@@ -176,7 +176,7 @@ def generate_one(item):
 
 def main():
     from dataclasses import asdict
-    from gr00t.rl.vlnverse_doors.native_latch import NativeLatchCfg
+    from gr00t.rl.scene.door_physics import NativeLatchCfg
     from gr00t.rl.vlnverse_doors.asset_bank import ASSET_ROOT
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--recover-selection',type=Path,help='Rebuild the exact accepted roster from current source CAD; does not publish runtime assets.')

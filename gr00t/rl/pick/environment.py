@@ -180,7 +180,7 @@ class PickEnvironment(ManipLocoIsaacLab):
                         prim_path=f"/World/envs/env_.*/{name}",
                         update_period=0.0,
                         history_length=0,
-                        filter_prim_paths_expr=["/World/envs/env_.*/Robot/base_link"],
+                        filter_prim_paths_expr=["/World/envs/env_.*/RobotBasket"],
                         track_friction_forces=True,
                         max_contact_data_count_per_prim=128,
                     )
@@ -239,6 +239,8 @@ class PickEnvironment(ManipLocoIsaacLab):
             descriptors,
         )
         self.robot.write_root_state_to_sim(root[env_ids], env_ids=env_ids)
+        if getattr(self, "robot_basket", None) is not None:
+            self.robot_basket.write_root_state_to_sim(root[env_ids], env_ids=env_ids)
         self.robot.write_joint_state_to_sim(
             joints[env_ids], torch.zeros_like(joints[env_ids]), env_ids=env_ids
         )

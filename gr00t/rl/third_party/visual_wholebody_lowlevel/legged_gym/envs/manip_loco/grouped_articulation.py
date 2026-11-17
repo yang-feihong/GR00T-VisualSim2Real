@@ -33,12 +33,15 @@ class _GroupedArticulationData:
 class GroupedArticulation:
     """Present homogeneous articulation groups as one global env-indexed asset."""
 
-    def __init__(self, assets, expected_group_env_ids, num_instances, *, initial_root_states=None):
+    def __init__(self, assets, expected_group_env_ids, num_instances, *, initial_root_states=None, entity_paths=None):
         if not assets:
             raise ValueError("GroupedArticulation requires at least one asset")
         self.assets = list(assets)
         self._expected_group_env_ids = [tuple(map(int, ids)) for ids in expected_group_env_ids]
         self.num_instances = int(num_instances)
+        if entity_paths is not None and len(entity_paths) != self.num_instances:
+            raise ValueError('Entity root paths must match articulation instances')
+        self._entity_paths = None if entity_paths is None else tuple(entity_paths)
         if initial_root_states is not None and len(initial_root_states) != self.num_instances:
             raise ValueError("Initial root state count must match articulation instances")
         self._initial_root_states = initial_root_states
@@ -134,6 +137,8 @@ class GroupedArticulation:
 
     def prim_path_for_env(self, env_id):
         env_id = int(env_id)
+        if self._entity_paths is not None:
+            return self._entity_paths[env_id]
         for asset, env_ids in zip(self.assets, self.group_env_ids, strict=True):
             matches = torch.nonzero(env_ids == env_id, as_tuple=False).flatten()
             if matches.numel() == 1:

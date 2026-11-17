@@ -24,7 +24,7 @@ from gr00t.rl.auto_open.geometry import _matrix_to_quat_np
 from gr00t.rl.robot_control.geometry import (
     ColliderGeometry, _read_collider_points,
 )
-from gr00t.rl.vlnverse_doors.catalog import mesh_triangles
+from gr00t.rl.scene.collision_grid import mesh_triangles
 
 
 

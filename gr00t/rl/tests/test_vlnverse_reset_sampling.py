@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from gr00t.rl.envs.door.reset_sampling import camera_candidates, reset_uniform, sample_door_resets
-from gr00t.rl.vlnverse_doors.catalog import CollisionGrid
+from gr00t.rl.scene.collision_grid import CollisionGrid
 from gr00t.rl.vlnverse_doors.reset_sampling import sample_room_reset, sample_grouped_room_resets, scene_pose_transform
 
 

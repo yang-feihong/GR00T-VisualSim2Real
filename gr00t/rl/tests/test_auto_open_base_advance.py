@@ -155,9 +155,9 @@ def test_first_panel_station_is_one_path_with_only_final_acceptance():
     fsm.panel_station_trajectory = BasePoseTrajectory(1, fsm.device)
     fsm.dt = .02
     fsm.turn_release_max_hinge_speed = torch.tensor([.05])
-    for name in ('pending_station_distance', 'pending_yaw_error', 'base_hold_target_yaw', 'base_hold_nominal_yaw'):
+    for name in ('pending_station_distance', 'pending_yaw_error', 'base_hold_nominal_yaw'):
         setattr(fsm, name, torch.zeros(1))
-    for name in ('base_hold_target_xy', 'base_hold_nominal_xy', 'ee_command_world'):
+    for name in ('base_hold_nominal_xy', 'ee_command_world'):
         setattr(fsm, name, torch.zeros(1, 3 if name == 'ee_command_world' else 2))
     fsm.ee_orientation_command = torch.zeros(1, 4)
     fsm.ee_command_valid = torch.zeros(1, dtype=torch.bool)
@@ -238,8 +238,6 @@ def test_closest_station_stops_and_can_replan_without_old_point_being_reachable(
     fsm.turn_release_max_hinge_speed = torch.tensor([.035])
     fsm.pending_station_distance = torch.zeros(1)
     fsm.pending_yaw_error = torch.zeros(1)
-    fsm.base_hold_target_xy = torch.zeros(1, 2)
-    fsm.base_hold_target_yaw = torch.zeros(1)
     fsm.base_hold_nominal_xy = torch.zeros(1, 2)
     fsm.base_hold_nominal_yaw = torch.zeros(1)
     fsm.base_advance_arm_joint_target = torch.zeros(1, 6)

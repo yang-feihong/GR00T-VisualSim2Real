@@ -34,8 +34,9 @@ def planar_profiles(monkeypatch, device="cpu"):
 
 
 
-def test_first_contact_relief_moves_toward_contacted_jaw_and_pauses_closure(monkeypatch):
+def test_first_contact_relief_keeps_far_finger_closing(monkeypatch):
     from gr00t.rl.pick import closing
+    monkeypatch.setattr(closing,"moving_gap_rates",lambda s,p,m,a:(torch.full_like(a,.04),torch.ones_like(a)))
 
     monkeypatch.setattr(closing, "jaw_gaps", lambda *a: torch.tensor([[0.0, 0.015], [0.015, 0.0]]))
     f = BilateralClosingFeedback(2, "cpu")
@@ -52,8 +53,8 @@ def test_first_contact_relief_moves_toward_contacted_jaw_and_pauses_closure(monk
     offset, command = f.update(
         rows, s, None, None, torch.tensor([0.5, 0.5]), 0.02
     )
-    assert offset[0, 2] < 0 and offset[1, 2] > 0
-    torch.testing.assert_close(command, torch.tensor([-0.5, -0.5]))
+    assert offset[0, 2].abs() < 1e-7 and offset[1, 2] > 0
+    assert (command > -.5).all()
 
 
 def test_below_30cm_feedback_accepts_persistent_height_error_and_translated_ground():
@@ -87,8 +88,12 @@ def test_debug_grasp_terminal_keeps_normal_lift_graph_outside_debug(monkeypatch)
 
 def test_measured_position_limits_lateral_command_lead(monkeypatch):
     from gr00t.rl.pick import closing
+    monkeypatch.setattr(closing,"moving_gap_rates",lambda s,p,m,a:(torch.full_like(a,.04),torch.ones_like(a)))
 
-    monkeypatch.setattr(closing, "jaw_gaps", lambda *a: torch.tensor([[0.03, 0.001]]))
+    def gaps(local, points, mask, angle):
+        x=local['ee_pos'][:,2]
+        return torch.stack((.03-x, .001+.04*(angle-.5)+x),-1)
+    monkeypatch.setattr(closing, "jaw_gaps", gaps)
     feedback = BilateralClosingFeedback(1, "cpu")
     rows = torch.tensor([0])
     feedback.begin(rows, torch.tensor([0.5]))
@@ -115,6 +120,7 @@ def test_measured_position_limits_lateral_command_lead(monkeypatch):
 
 def test_bilateral_1N_touch_holds_without_mass_dependent_force_target(monkeypatch):
     from gr00t.rl.pick import closing
+    monkeypatch.setattr(closing,"moving_gap_rates",lambda s,p,m,a:(torch.full_like(a,.04),torch.ones_like(a)))
 
     monkeypatch.setattr(closing, "jaw_gaps", lambda *a: torch.zeros(1, 2))
     feedback = BilateralClosingFeedback(1, "cpu")

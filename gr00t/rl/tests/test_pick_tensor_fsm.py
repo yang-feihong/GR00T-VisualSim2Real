@@ -589,14 +589,21 @@ def test_nonzero_base_command_during_insertion_fails_before_publication(monkeypa
     before_arm = buffers.ee_cart[0].clone()
     before_index = fsm.arm_path.index[0].clone()
 
-    def base_target(state, rows, xy, yaw, buffers, **kwargs):
-        buffers.base[rows] = 0
-        # Tiny nonzero translation or yaw is sufficient; no deadband.
+    stop_base = fsm.stop_base
+    injected = False
+    def faulty_stop(rows, buffers):
+        nonlocal injected
+        stop_base(rows, buffers)
+        if injected or not (rows == 0).any():
+            return
+        injected = True
+        # Inject a dispatch fault after stopping; position control is no longer
+        # called in insertion or any other arm-only stage.
         buffers.base[rows[rows == 0],component] = -1e-8
-        # Motion in another stage must not trip the insertion guard.
         buffers.base[rows[rows == 2],component] = .1
-    monkeypatch.setattr(fsm,'base_target',base_target)
+    monkeypatch.setattr(fsm,'stop_base',faulty_stop)
     fsm.command(state,buffers)
+    monkeypatch.setattr(fsm,'stop_base',stop_base)
     assert fsm.stage.tolist() == [int(PickStage.FAILURE),int(PickStage.AXIAL_INSERT),int(PickStage.MOVE_TO_GRASP)]
     assert fsm.failure_code.tolist() == [26,0,0]
     assert fsm.failure_from_stage[0] == int(PickStage.AXIAL_INSERT)
@@ -610,3 +617,32 @@ def test_nonzero_base_command_during_insertion_fails_before_publication(monkeypa
     fsm.command(state,buffers)
     assert fsm.stage[0] == int(PickStage.FAILURE)
     assert (buffers.base[0] == 0).all()
+
+
+@pytest.mark.parametrize("stage", [s for s in PickStage if s not in (
+    PickStage.APPROACH_OBJECT, PickStage.CLEAR_FOR_RESET)])
+def test_arm_and_terminal_stages_stop_base_even_after_large_pose_drift(monkeypatch, stage):
+    env, controllers, state = batch(monkeypatch)
+    fsm = TensorPickFSM(env, controllers)
+    fsm.stage.fill_(int(stage))
+    fsm.arm_path.install_tensor(fsm.rows, state["ee_pos"][:, None],
+                               state["ee_orn"][:, None], torch.ones(2, dtype=torch.long))
+    fsm.transfer = SimpleNamespace(joint_paths=state["dof_pos"][:, None, env.arm_joint_ids])
+    fsm.closing_hulls = torch.zeros(2, 1, 3)
+    fsm.closing_hull_mask = torch.ones(2, 1, dtype=torch.bool)
+    monkeypatch.setattr(fsm.closing_feedback, "update",
+                        lambda rows, *a, **kw: (torch.zeros(len(rows), 3), None))
+    state["root_states"][:, 0] += 0.5
+    for name in ("base_command_previous", "base_reversal_pending_sign",
+                 "base_reversal_pending_steps", "base_reversal_lock_steps"):
+        getattr(fsm, name).fill_(1)
+    def no_position_control(*args, **kwargs):
+        pytest.fail("Arm-only stages must use stop_base")
+    monkeypatch.setattr(fsm, "base_target", no_position_control)
+    buffers = TensorCommandBuffers.from_env(env)
+    buffers.base.fill_(1)
+    fsm.command(state, buffers)
+    assert buffers.base.eq(0).all()
+    for name in ("base_command_previous", "base_reversal_pending_sign",
+                 "base_reversal_pending_steps", "base_reversal_lock_steps"):
+        assert getattr(fsm, name).eq(0).all()

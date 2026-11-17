@@ -52,7 +52,7 @@ def door_obstacles(count, device):
 
 
 def test_room_reset_accepts_float32_proposals_with_real_float64_robot_boxes(model):
-    from gr00t.rl.vlnverse_doors.catalog import CollisionGrid
+    from gr00t.rl.scene.collision_grid import CollisionGrid
     from gr00t.rl.vlnverse_doors.reset_sampling import sample_room_reset
 
     geometry, _ = model

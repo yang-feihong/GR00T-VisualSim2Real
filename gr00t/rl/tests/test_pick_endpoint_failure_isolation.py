@@ -39,8 +39,6 @@ def test_failed_preview_is_removed_while_other_candidates_continue_centering(mon
     s['root_states']=points.new_zeros(3,13);s['root_states'][:,3]=1
     q=points.new_tensor([math.cos(.1),0,math.sin(.1),0]).expand(3,-1)
     monkeypatch.setattr(line,'gripper_pocket_geometry',lambda *a:{'front_x':.1})
-    monkeypatch.setattr(line,'gripper_contact_profiles',lambda *a:None)
-    monkeypatch.setattr(line,'balanced_placement',lambda local,center,*args:center)
     class Target:
         def __init__(self,ids):self.ids=ids
         def select(self,rows):return Target(self.ids[rows])
@@ -130,8 +128,6 @@ def test_side_seed_preview_is_deferred_until_positions_are_constructed(monkeypat
     s['root_states']=torch.zeros(1,13);s['root_states'][:,3]=1
     q=torch.tensor([[math.cos(.1),0.,math.sin(.1),0.]])
     monkeypatch.setattr(line,'gripper_pocket_geometry',lambda *a:{'front_x':.1})
-    monkeypatch.setattr(line,'gripper_contact_profiles',lambda *a:None)
-    monkeypatch.setattr(line,'balanced_placement',lambda local,center,*args:center)
     def premature(*args,**kwargs):raise AssertionError('A side seed is not the constructed capture line')
     monkeypatch.setattr(line,'insertion_endpoint',premature)
     start,report=line.insertion_start(s,points,mask,q,.08,object(),target_geometry=object(),preview_mask=torch.tensor([False]))

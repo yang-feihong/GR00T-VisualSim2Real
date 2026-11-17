@@ -93,3 +93,27 @@ def nominal_insertion_direction(orientation):
     down = torch.zeros_like(tool_axis)
     down[:, 2] = -1
     return torch.where((tool_axis[:, 2] < -0.7)[:, None], down, horizontal)
+
+
+def moving_gap_rates(state, points, mask, aperture):
+    """Local jaw-angle/EE sensitivities at the same active contact witness.
+
+    Different valid texels can become the minimum after a finite EE probe. Their
+    distance jump is not a surface derivative; use the witness face normal.
+    """
+    local, relative = tool_cloud(state, points, mask)
+    p = local + relative[:, None]
+    c, s = aperture.cos()[:, None], aperture.sin()[:, None]
+    x = p[..., 0] * c + p[..., 2] * s
+    z = -p[..., 0] * s + p[..., 2] * c
+    profiles = gripper_contact_profiles(str(points.device))
+    height, normal, valid = profiles.sample('moving', torch.stack((x,p[..., 1]),-1))
+    gap = (height-z).masked_fill(~valid | ~mask, torch.inf)
+    witness = gap.argmin(-1)
+    row = torch.arange(len(points), device=points.device)
+    n = normal[row,witness]
+    slope = -n[:,0] / torch.where(n[:,2].abs()>.001,n[:,2],torch.ones_like(n[:,2]))
+    angle_rate = slope*z[row,witness]+x[row,witness]
+    ee_rate = aperture.cos()-slope*aperture.sin()
+    known = torch.isfinite(gap[row,witness]) & (n[:,2].abs()>.001)
+    return angle_rate.masked_fill(~known,torch.nan), ee_rate.masked_fill(~known,torch.nan)

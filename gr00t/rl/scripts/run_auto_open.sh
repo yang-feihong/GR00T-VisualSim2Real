@@ -47,10 +47,10 @@ if [[ ! -d /workspace/isaaclab ]]; then
     ) &
     HEARTBEAT_PID="$!"
     docker_args=(exec -e "AUTO_OPEN_LAUNCH_LEASE=${CONTAINER_LEASE}")
-    for name in DAGGER_ENDPOINT DAGGER_MODE DAGGER_MODEL_SECONDS DAGGER_INSTRUCTION DAGGER_TIMEOUT_SECONDS DAGGER_IMAGE_HZ DAGGER_TARGET_REALTIME_FACTOR SEED_START SEED_END DEBUG_SEEDS AUTO_OPEN_MODE AUTO_OPEN_TASK AUTO_OPEN_ENTRY_STARTED_NS DOOR_MOTION GPU_IDS EE_RECORDING_MODE \
+    for name in DAGGER_ENDPOINT DAGGER_MODE DAGGER_MODEL_SECONDS DAGGER_INSTRUCTION DAGGER_TIMEOUT_SECONDS DAGGER_IMAGE_HZ DAGGER_TARGET_REALTIME_FACTOR SEED_START SEED_END DEBUG_SEEDS EPISODE_SEEDS AUTO_OPEN_MODE AUTO_OPEN_TASK AUTO_OPEN_ENTRY_STARTED_NS DOOR_MOTION GPU_IDS EE_RECORDING_MODE \
         STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE \
         DOOR_SCENE DOORWAY_CATALOG DOORWAY_ID DOOR_SCENE_ID VLNVERSE_SCENES_ROOT \
-        RANK_AFFINITY_MANIFEST PICK_EPISODE_MANIFEST PICK_OPERATION \
+        RANK_AFFINITY_MANIFEST MAX_ENVS_PER_RANK PICK_EPISODE_MANIFEST PICK_OPERATION REUSE_CANONICAL_ROOT \
         OPENBLAS_NUM_THREADS OMP_NUM_THREADS MKL_NUM_THREADS PICK_GEOMETRY_BACKEND USDC_USE_PREAD AUTO_OPEN_DERIVED_CACHE_ROOT BASKET_APPEARANCE_RANDOMIZATION ARM_COLOR_RANDOMIZATION; do
         if [[ -v "${name}" ]]; then
             docker_args+=(-e "${name}=${!name}")
@@ -231,7 +231,23 @@ done
 
 declare -a ALL_SEEDS=()
 range_tag="seeds${SEED_START}-${SEED_END}"
-if [[ -n "${DEBUG_SEEDS:-}" ]]; then
+if [[ -n "${EPISODE_SEEDS:-}" ]]; then
+    if [[ -n "${DEBUG_SEEDS:-}" || ! "${EPISODE_SEEDS}" =~ ^[0-9]+(,[0-9]+)*$ ]]; then
+        echo "EPISODE_SEEDS must be comma-separated non-negative integers and cannot combine with DEBUG_SEEDS." >&2
+        exit 2
+    fi
+    IFS=',' read -r -a ALL_SEEDS <<< "${EPISODE_SEEDS}"
+    declare -A seen_episode_seeds=()
+    for seed in "${ALL_SEEDS[@]}"; do
+        seed=$((10#${seed}))
+        if (( seed < SEED_START || seed > SEED_END )) || [[ -v "seen_episode_seeds[${seed}]" ]]; then
+            echo "EPISODE_SEEDS must be unique and within SEED_START..SEED_END." >&2
+            exit 2
+        fi
+        seen_episode_seeds[${seed}]=1
+    done
+    range_tag+="_selected${#ALL_SEEDS[@]}"
+elif [[ -n "${DEBUG_SEEDS:-}" ]]; then
     if [[ "${AUTO_OPEN_MODE}" != debug || ! "${DEBUG_SEEDS}" =~ ^[0-9]+(,[0-9]+)*$ ]]; then
         echo "DEBUG_SEEDS requires debug mode and comma-separated non-negative integers." >&2
         exit 2
@@ -402,6 +418,9 @@ run_phase() {
 
     phase_start="$(date +%s)"
     local -a supervisor_args=()
+    if [[ -n "${MAX_ENVS_PER_RANK:-}" ]]; then
+        supervisor_args+=(--max-envs-per-rank "${MAX_ENVS_PER_RANK}")
+    fi
     if [[ "${camera_mode}" == dual && -n "${replay_source}" ]]; then supervisor_args+=(--replay); fi
     if [[ "${camera_mode}" == dual && -n "${replay_source}" && "${AUTO_OPEN_TASK}" != door ]]; then
         supervisor_args+=(--max-envs-per-rank "${REPLAY_RENDER_BATCH_SIZE}")
@@ -575,6 +594,39 @@ if [[ "${AUTO_OPEN_TASK}" != door ]]; then
     canonical_name="auto_open_${TASK_LABEL}_${RELEASE_VERSION}_${range_tag}_canonical_no_camera_${RELEASE_STAMP}"
 fi
 canonical_root="${FORMAL_DATA_ROOT}/canonical/${canonical_name}"
+reuse_canonical=0
+if [[ -n "${REUSE_CANONICAL_ROOT:-}" ]]; then
+    [[ "${AUTO_OPEN_MODE}" == official && "${STOP_AFTER_STAGE}" == "${FULL_TERMINAL_STAGE}" ]] || {
+        echo 'REUSE_CANONICAL_ROOT requires the full official workflow' >&2; exit 2;
+    }
+    canonical_root="$(realpath -e "${REUSE_CANONICAL_ROOT}")"
+    REUSE_ROOT="$canonical_root" REQUESTED_SEEDS="$(IFS=,; echo "${ALL_SEEDS[*]}")" \
+    EXPECTED_TASK="$AUTO_OPEN_TASK" EXPECTED_MOTION="$DOOR_MOTION" EXPECTED_EE_MODE="$EE_RECORDING_MODE" python - <<'PY'
+import json, os
+from pathlib import Path
+root = Path(os.environ['REUSE_ROOT'])
+report = json.loads((root/'acceptance_report.json').read_text())
+requested = [int(s) for s in os.environ['REQUESTED_SEEDS'].split(',')]
+if sorted(report['requested_seeds']) != sorted(requested) or report['total_episodes'] != len(requested):
+    raise SystemExit('canonical reuse seed range does not match the request')
+if report.get('ee_recording_mode') != os.environ['EXPECTED_EE_MODE'] or report.get('exceptions'):
+    raise SystemExit('canonical reuse recording mode differs or worker exceptions exist')
+accepted = [row['seed'] for row in report['episodes'] if row['accepted']]
+if len(accepted) != report['accepted_episodes'] or not accepted:
+    raise SystemExit('canonical reuse acceptance report is inconsistent or empty')
+for seed in accepted:
+    manifest = json.loads((root/'shards'/f'episode-seed{seed}'/'episodes/episode_000000/manifest.json').read_text())
+    task = manifest['task']
+    expected = os.environ['EXPECTED_TASK']
+    variant = expected.removeprefix('pick_') if expected != 'door' else os.environ['EXPECTED_MOTION']
+    if task['variant'] != variant or manifest['status'] != 'complete' or not manifest['acceptance']['accepted']:
+        raise SystemExit(f'canonical reuse task or episode status mismatch: {seed}')
+if not (root/'workflow_source.json').is_file():
+    raise SystemExit('canonical reuse requires an immutable source workflow descriptor')
+print(f'[workflow] verified existing canonical: {len(accepted)}/{len(requested)}; no physics rerun')
+PY
+    reuse_canonical=1
+fi
 work_root="${FORMAL_DATA_ROOT}/work/${range_tag}_${RELEASE_STAMP}_attempt_$$"
 accepted_seed_file="${work_root}/accepted_seeds.txt"
 if [[ -e "${work_root}" ]]; then
@@ -588,7 +640,11 @@ if [[ "${AUTO_OPEN_MODE}" == canonical ]]; then
 else
     echo "[workflow] phase 1/2: canonical no-camera collection (${#ALL_SEEDS[@]} seeds)"
 fi
-run_phase "${canonical_root}" none "" ALL_SEEDS
+if (( reuse_canonical )); then
+    echo "[workflow] canonical reused without physics: ${canonical_root}"
+else
+    run_phase "${canonical_root}" none "" ALL_SEEDS
+fi
 if [[ "${STOP_AFTER_STAGE}" != "${FULL_TERMINAL_STAGE}" ]]; then
     python - "${canonical_root}" "${STOP_AFTER_STAGE}" <<'PY'
 import json
@@ -609,6 +665,7 @@ PY
     echo "[workflow] partial canonical validation completed: ${canonical_root}"
     exit 0
 fi
+if (( ! reuse_canonical )); then
 SOURCE_FINGERPRINT="${SOURCE_FINGERPRINT}" SEED_START="${SEED_START}" \
 SEED_END="${SEED_END}" python - "${canonical_root}/workflow_source.json" <<'PY'
 import json
@@ -638,6 +695,7 @@ source_path.write_text(
     encoding="utf-8",
 )
 PY
+fi
 
 AUTO_OPEN_MODE="${AUTO_OPEN_MODE}" python - "${canonical_root}/acceptance_report.json" "${accepted_seed_file}" <<'PY'
 import json
@@ -700,6 +758,8 @@ workflow = {
     "seed_range": {"start": int(sys.argv[4]), "end": int(sys.argv[5]), "inclusive": True},
     "canonical_source": sys.argv[6],
     "source_fingerprint_sha256": sys.argv[7],
+    "canonical_source_fingerprint_sha256": json.loads((Path(sys.argv[6])/'workflow_source.json').read_text()).get('source_fingerprint_sha256'),
+    "canonical_reused": bool(__import__('os').environ.get('REUSE_CANONICAL_ROOT')),
     "canonical_requested_episodes": int(canonical_report["total_episodes"]),
     "canonical_accepted_episodes": int(canonical_report["accepted_episodes"]),
     "released_episodes": expected,

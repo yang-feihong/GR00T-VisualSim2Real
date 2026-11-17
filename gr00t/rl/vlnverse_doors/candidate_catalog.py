@@ -11,7 +11,8 @@ DIMENSION_POLICY='native_candidate_frame_and_leaf_v2'
 
 def measure_candidate(candidate,result_path,grid_path):
     from pxr import Usd,UsdGeom
-    from .catalog import mesh_triangles,rectangle
+    from .catalog import rectangle
+    from gr00t.rl.scene.collision_grid import mesh_triangles
     source=json.loads(Path(candidate['source_checkpoint']).read_text())
     stage=Usd.Stage.Open(candidate['generated_usd']);cache=UsdGeom.XformCache()
     clouds=[];paths=[];frame=[]
@@ -68,32 +69,24 @@ def measure_candidate(candidate,result_path,grid_path):
         source_root_sha256=hashlib.sha256(Path(source_usd).read_bytes()).hexdigest(),
         robot_workflow_validated=False,geometry_transfer_only=False)
 
-
 def build_candidate_grid(record):
-    """Build a scene-obstacle grid; never generate robot positions or routes."""
-    from .catalog import CollisionGrid
+    """Door adapter for the shared scene projection; preserve historical grids."""
+    from gr00t.rl.scene.collision_grid import project_collision_grid
     from .room_geometry import room_triangles
-    # Offline grid generation consumes each door/scene variant once. Keep the
-    # reusable triangle cache for live queries, not this one-shot compilation.
-    triangles=room_triangles(record,cache=False)
-    xy=triangles[:,:,:2].reshape(-1,2)
-    bounds=record.get('collision_grid_bounds_xy_m')
-    lower,upper=xy.min(0)-.5,xy.max(0)+.5
-    if np.prod(np.ceil((upper-lower)/record['resolution_m'])+1)>16000000:
+
+    def fallback():
+        bounds = record.get('collision_grid_bounds_xy_m')
         if bounds is None:
             from gr00t.rl.simulator.isaacsim.scene_assets import vlnverse_map_bounds
-            arch_low,arch_high=vlnverse_map_bounds(record['source_usd'])
-            corners=np.asarray(record['panel_corners_xy'])
-            lower=np.minimum(arch_low-1.,corners.min(0)-1.)
-            upper=np.maximum(arch_high+1.,corners.max(0)+1.)
-            bounds=[lower.tolist(),upper.tolist()]
-            record['collision_grid_bounds_xy_m']=bounds
-        else:
-            lower,upper=bounds
-        if np.prod(np.ceil((np.asarray(upper)-lower)/record['resolution_m'])+1)>16000000:
-            raise ValueError('Architectural collision grid still exceeds safe cell limit')
-    grid=CollisionGrid(lower,upper,record['resolution_m'])
-    floor=float(record['center'][2])
-    grid.paint(triangles,lower_z=floor+.015,upper_z=floor+1.60)
+            low, high = vlnverse_map_bounds(record['source_usd'])
+            corners = np.asarray(record['panel_corners_xy'])
+            bounds = [np.minimum(low - 1., corners.min(0) - 1.).tolist(),
+                      np.maximum(high + 1., corners.max(0) + 1.).tolist()]
+            record['collision_grid_bounds_xy_m'] = bounds
+        return bounds
+
+    grid = project_collision_grid(room_triangles(record, cache=False),
+        resolution=record['resolution_m'], ground_z=float(record['center'][2]),
+        fallback_bounds=fallback)
     grid.save(record['collision_grid'])
     return grid

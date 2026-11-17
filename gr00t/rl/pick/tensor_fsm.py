@@ -304,9 +304,7 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                 toward_target_only=True,
             )
             stopped = approach[~moving]
-            self.base_command_previous[stopped] = 0
-            for name in ("pending_sign", "pending_steps", "lock_steps"):
-                getattr(self, "base_reversal_" + name)[stopped] = 0
+            self.stop_base(stopped, buffers)
             p, q = self.arm_path.current(approach, advance=True)
             blend = (
                 (self.stage_steps[approach] - self.base_path.length[approach]) * self.env.dt / 0.5
@@ -356,21 +354,10 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             & ~self.mask(self.Stage.RECOVER_DROPPED_OBJECT)
         )[0]
         if len(normal):
-            if self.basket is not None:
-                self.stop_base(normal, buffers)
-            else:
-                self.base_target(
-                    state,
-                    normal,
-                    self.hold_xy[normal],
-                    self.hold_yaw[normal],
-                    buffers,
-                    arrival=True,
-                )
+            self.stop_base(normal, buffers)
         recovery = torch.where(self.mask(self.Stage.RECOVER_DROPPED_OBJECT))[0]
         if len(recovery):
             self.stop_base(recovery, buffers)
-            self.base_command_previous[recovery] = 0
             roots = state['root_states'][recovery]
             w, x, y, z = roots[:, 3:7].unbind(-1)
             yaw = torch.atan2(2 * (w*z+x*y), 1-2*(y*y+z*z))
@@ -386,7 +373,6 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         if len(failed):
             self.fail(failed, 26)
             self.stop_base(failed, buffers)
-            self.base_command_previous[failed] = 0
         for stage_enum in self.Stage:
             if stage_enum in (self.Stage.APPROACH_OBJECT, self.Stage.SUCCESS, self.Stage.FAILURE):
                 continue

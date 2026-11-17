@@ -117,3 +117,283 @@
 `MOVE_TO_PREGRASP` 接入验证：相关105项离线回归通过，包含原终点选择与阶段IK验收、共享EE绕障、无路不下发、重采样后碰撞不下发、起始接触退出、稀疏行几何对应，以及CPU／CUDA房间三角网格查询。固定竖直分离／法向后撤函数及其测试引用已删除。未运行新的仿真实验，未修改其他阶段的策略。
 
 预抓接入后的四卡400 seed闭环结果见[独立实验报告](vlnverse_pregrasp_preferred540_closedloop_zh.md)：推门107/200，拉门158/200，累计265/400；运行止于预抓验收，不代表完整开门成功。
+
+## 六类任务的当前状态转移图
+
+追加日期：2026-11-17。以下按当前工作区的完整任务流程绘制，区别于前文较早的阶段核查快照；不绘制 `FAILURE` 及通往失败的边，也不绘制 debug 提前结束分支。阶段内的持续执行、等待和判稳不重复画自环。中文为动作说明，英文保留代码中的状态名。
+
+### 统一配色与读图方式
+
+| 状态框颜色 | 行为类别 | 含义 |
+|---|---|---|
+| 🔵 蓝色 | 机器狗行为 | 阶段主动安排底盘行走、转向或必要的后退；机械臂保持已有姿态／关节 |
+| 🟠 橙色 | 机械臂行为 | 阶段主动安排 EE／关节运动或夹爪开合；不安排底盘行走 |
+| 🟣 紫色 | 混合行为 | 阶段同时安排底盘运动与机械臂对准／复位 |
+| ⚪ 灰色 | 无行为 | 无新的任务动作，仅保持终态 |
+
+颜色表示**阶段安排的任务动作**，不表示物理上另一部分绝对不动：无底盘运动意图的阶段统一发布零速度静止指令；低层平衡调节及接触载荷引起的身体变化不单独改色。`RECOVER_DROPPED_OBJECT` 包含闭爪后固定关节等待，因此归机械臂类，**没有撤离轨迹**；`CLEAR_FOR_RESET` 只有需要腾出空间时才后退，否则原地判稳。
+
+实线表示正常推进或条件分流，虚线表示恢复／重试。各图主流程自上而下排列，连线采用 ELK 正交布局与 `rounded` 圆角折线，恢复／重试通过虚线区分。六张图直接以内嵌 Mermaid 定义维护，不依赖独立图片附件。字体设置为宋体，兼容思源宋体；实际字体由 Markdown 阅读器及本机已安装字体决定。
+
+### 1. 推门
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "SimSun, Songti SC, Noto Serif CJK SC, serif", "fontSize": "16px"}, "layout": "elk", "flowchart": {"curve": "rounded", "nodeSpacing": 40, "rankSpacing": 35, "htmlLabels": true}}}%%
+flowchart TB
+    APPROACH_HANDLE["靠近把手、狗臂协同到位<br/>APPROACH_HANDLE"]:::mixed
+    MOVE_TO_PREGRASP["移到预抓位<br/>MOVE_TO_PREGRASP"]:::arm
+    OPEN_GRIPPER["张开夹爪<br/>OPEN_GRIPPER"]:::arm
+    GRASP_HANDLE["前伸并握住把手<br/>GRASP_HANDLE"]:::arm
+    PRESS_HANDLE["压下把手、解锁<br/>PRESS_HANDLE"]:::arm
+    OPEN_DOOR_WITH_HANDLE["持把手推开门<br/>OPEN_DOOR_WITH_HANDLE"]:::arm
+    RESET_HANDLE["复位把手<br/>RESET_HANDLE"]:::arm
+    RELEASE_HANDLE["松开把手<br/>RELEASE_HANDLE"]:::arm
+    WITHDRAW_FROM_HANDLE["撤离把手<br/>WITHDRAW_FROM_HANDLE"]:::arm
+    STOW_ARM_AND_CLOSE_GRIPPER["收臂并闭爪<br/>STOW_ARM_AND_CLOSE_GRIPPER"]:::arm
+    MOVE_TO_PANEL_STATION["移到推门站位<br/>MOVE_TO_PANEL_STATION"]:::base
+    MOVE_TO_PANEL_STANDOFF["机械臂移到门板前<br/>MOVE_TO_PANEL_STANDOFF"]:::arm
+    STOW_ARM_AFTER_PUSH["推门后收臂<br/>STOW_ARM_AFTER_PUSH"]:::arm
+    PUSH_PANEL_OPEN["推开门板<br/>PUSH_PANEL_OPEN"]:::arm
+    ADVANCE_TO_NEXT_PUSH_STATION["移到下一推门站位<br/>ADVANCE_TO_NEXT_PUSH_STATION"]:::base
+    PASS_THROUGH_DOORWAY["机器狗穿门、机械臂复位<br/>PASS_THROUGH_DOORWAY"]:::mixed
+    SUCCESS["成功；保持终态<br/>SUCCESS"]:::none
+
+    APPROACH_HANDLE --> MOVE_TO_PREGRASP
+    MOVE_TO_PREGRASP --> OPEN_GRIPPER
+    OPEN_GRIPPER --> GRASP_HANDLE
+    GRASP_HANDLE --> PRESS_HANDLE
+    PRESS_HANDLE --> OPEN_DOOR_WITH_HANDLE
+    OPEN_DOOR_WITH_HANDLE --> RESET_HANDLE
+    RESET_HANDLE --> RELEASE_HANDLE
+    RELEASE_HANDLE --> WITHDRAW_FROM_HANDLE
+    WITHDRAW_FROM_HANDLE --> STOW_ARM_AND_CLOSE_GRIPPER
+    STOW_ARM_AND_CLOSE_GRIPPER --> MOVE_TO_PANEL_STATION
+    MOVE_TO_PANEL_STATION --> MOVE_TO_PANEL_STANDOFF
+    MOVE_TO_PANEL_STANDOFF --> PUSH_PANEL_OPEN
+    PUSH_PANEL_OPEN -->|"需换站位"| STOW_ARM_AFTER_PUSH
+    STOW_ARM_AFTER_PUSH --> ADVANCE_TO_NEXT_PUSH_STATION
+    ADVANCE_TO_NEXT_PUSH_STATION -.->|"重新接触"| MOVE_TO_PANEL_STANDOFF
+    PUSH_PANEL_OPEN -->|"门洞已可通过"| PASS_THROUGH_DOORWAY
+    STOW_ARM_AFTER_PUSH -->|"门洞已可通过"| PASS_THROUGH_DOORWAY
+    ADVANCE_TO_NEXT_PUSH_STATION -->|"门洞已可通过"| PASS_THROUGH_DOORWAY
+    PASS_THROUGH_DOORWAY --> SUCCESS
+
+    classDef base fill:#DBEAFE,stroke:#2563EB,stroke-width:1.5px,color:#0F172A;
+    classDef arm fill:#FFEDD5,stroke:#C2410C,stroke-width:1.5px,color:#0F172A;
+    classDef mixed fill:#EDE9FE,stroke:#7C3AED,stroke-width:1.5px,color:#0F172A;
+    classDef none fill:#F1F5F9,stroke:#64748B,stroke-width:1.5px,color:#0F172A;
+```
+
+持把手开门并释放后，进入门板推开流程。门洞已经满足通过条件时，可以从推门、推门后收臂、下一推门站位三个状态转入穿门；否则收臂、换站位，再次接近门板。门板操作有次数限制，耗尽后的失败边按要求省略。
+
+### 2. 拉门
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "SimSun, Songti SC, Noto Serif CJK SC, serif", "fontSize": "16px"}, "layout": "elk", "flowchart": {"curve": "rounded", "nodeSpacing": 40, "rankSpacing": 35, "htmlLabels": true}}}%%
+flowchart TB
+    APPROACH_HANDLE["靠近把手、狗臂协同到位<br/>APPROACH_HANDLE"]:::mixed
+    MOVE_TO_PREGRASP["移到预抓位<br/>MOVE_TO_PREGRASP"]:::arm
+    OPEN_GRIPPER["张开夹爪<br/>OPEN_GRIPPER"]:::arm
+    GRASP_HANDLE["前伸并握住把手<br/>GRASP_HANDLE"]:::arm
+    PRESS_HANDLE["压下把手、解锁<br/>PRESS_HANDLE"]:::arm
+    OPEN_DOOR_WITH_HANDLE["持把手拉开门<br/>OPEN_DOOR_WITH_HANDLE"]:::arm
+    RESET_HANDLE["复位把手<br/>RESET_HANDLE"]:::arm
+    RELEASE_HANDLE["松开把手<br/>RELEASE_HANDLE"]:::arm
+    WITHDRAW_FROM_HANDLE["撤离把手<br/>WITHDRAW_FROM_HANDLE"]:::arm
+    STOW_ARM_AND_CLOSE_GRIPPER["收臂并闭爪<br/>STOW_ARM_AND_CLOSE_GRIPPER"]:::arm
+    MOVE_TO_GAP_STATION["后退并移到插缝站位<br/>MOVE_TO_GAP_STATION"]:::base
+    INSERT_INTO_DOOR_GAP["闭爪伸入门缝<br/>INSERT_INTO_DOOR_GAP"]:::arm
+    STOW_ARM_AFTER_PULL["拉／推门后收臂<br/>STOW_ARM_AFTER_PULL"]:::arm
+    PRY_DOOR_OPEN["从内侧拉／撬门板<br/>PRY_DOOR_OPEN"]:::arm
+    FOLLOW_WALL_TO_PANEL["沿墙移向门板<br/>FOLLOW_WALL_TO_PANEL"]:::base
+    MOVE_TO_PANEL_STANDOFF["机械臂移到门板前<br/>MOVE_TO_PANEL_STANDOFF"]:::arm
+    PASS_THROUGH_DOORWAY["机器狗穿门、机械臂复位<br/>PASS_THROUGH_DOORWAY"]:::mixed
+    PUSH_PANEL_OPEN["推开门板<br/>PUSH_PANEL_OPEN"]:::arm
+    SUCCESS["成功；保持终态<br/>SUCCESS"]:::none
+
+    APPROACH_HANDLE --> MOVE_TO_PREGRASP
+    MOVE_TO_PREGRASP --> OPEN_GRIPPER
+    OPEN_GRIPPER --> GRASP_HANDLE
+    GRASP_HANDLE --> PRESS_HANDLE
+    PRESS_HANDLE --> OPEN_DOOR_WITH_HANDLE
+    OPEN_DOOR_WITH_HANDLE --> RESET_HANDLE
+    RESET_HANDLE --> RELEASE_HANDLE
+    RELEASE_HANDLE --> WITHDRAW_FROM_HANDLE
+    WITHDRAW_FROM_HANDLE --> STOW_ARM_AND_CLOSE_GRIPPER
+    STOW_ARM_AND_CLOSE_GRIPPER --> MOVE_TO_GAP_STATION
+    MOVE_TO_GAP_STATION --> INSERT_INTO_DOOR_GAP
+    INSERT_INTO_DOOR_GAP -->|"门尚未开足"| PRY_DOOR_OPEN
+    INSERT_INTO_DOOR_GAP -->|"插缝时门已开足"| STOW_ARM_AFTER_PULL
+    INSERT_INTO_DOOR_GAP -.->|"首轮插缝无解；次数未耗尽"| MOVE_TO_GAP_STATION
+    PRY_DOOR_OPEN -->|"开足或需换姿态"| STOW_ARM_AFTER_PULL
+    STOW_ARM_AFTER_PULL -->|"门未开足"| FOLLOW_WALL_TO_PANEL
+    STOW_ARM_AFTER_PULL -->|"门洞已可通过"| PASS_THROUGH_DOORWAY
+    FOLLOW_WALL_TO_PANEL -->|"门洞已可通过"| PASS_THROUGH_DOORWAY
+    FOLLOW_WALL_TO_PANEL -->|"沿墙到位、判稳"| MOVE_TO_PANEL_STANDOFF
+    MOVE_TO_PANEL_STANDOFF --> PUSH_PANEL_OPEN
+    PUSH_PANEL_OPEN -.->|"推门结束／需换姿态"| STOW_ARM_AFTER_PULL
+    PASS_THROUGH_DOORWAY --> SUCCESS
+
+    classDef base fill:#DBEAFE,stroke:#2563EB,stroke-width:1.5px,color:#0F172A;
+    classDef arm fill:#FFEDD5,stroke:#C2410C,stroke-width:1.5px,color:#0F172A;
+    classDef mixed fill:#EDE9FE,stroke:#7C3AED,stroke-width:1.5px,color:#0F172A;
+    classDef none fill:#F1F5F9,stroke:#64748B,stroke-width:1.5px,color:#0F172A;
+```
+
+首次插缝规划无可用路径且仍有重选次数时，返回插缝站位重选；插缝过程中门若已经开足，先收臂。拉门后未开足时，收臂、沿墙移动、再从门板接触前位姿进入推门，之后仍复用拉门后收臂状态。**这条后半程循环不重新进入首次插缝**。拉门后收臂或沿墙过程中，门洞满足通过条件时转入穿门。
+
+### 3. 筐内抓取
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "SimSun, Songti SC, Noto Serif CJK SC, serif", "fontSize": "16px"}, "layout": "elk", "flowchart": {"curve": "rounded", "nodeSpacing": 40, "rankSpacing": 35, "htmlLabels": true}}}%%
+flowchart TB
+    MOVE_TO_GRASP["移到预抓位<br/>MOVE_TO_GRASP"]:::arm
+    AXIAL_INSERT["张爪、沿固定轴伸入<br/>AXIAL_INSERT"]:::arm
+    GRASP_OBJECT["闭爪抓取<br/>GRASP_OBJECT"]:::arm
+    LIFT_OBJECT["抬升、抓稳验收<br/>LIFT_OBJECT"]:::arm
+    SUCCESS["成功；保持终态<br/>SUCCESS"]:::none
+    RECOVER_DROPPED_OBJECT["闭爪、固定关节后原地等稳<br/>RECOVER_DROPPED_OBJECT"]:::arm
+
+    MOVE_TO_GRASP --> AXIAL_INSERT
+    AXIAL_INSERT --> GRASP_OBJECT
+    GRASP_OBJECT --> LIFT_OBJECT
+    LIFT_OBJECT --> SUCCESS
+    LIFT_OBJECT -.->|"掉落；仅允许重试一次"| RECOVER_DROPPED_OBJECT
+    RECOVER_DROPPED_OBJECT -.->|"物体稳定；直接重抓"| MOVE_TO_GRASP
+
+    classDef base fill:#DBEAFE,stroke:#2563EB,stroke-width:1.5px,color:#0F172A;
+    classDef arm fill:#FFEDD5,stroke:#C2410C,stroke-width:1.5px,color:#0F172A;
+    classDef mixed fill:#EDE9FE,stroke:#7C3AED,stroke-width:1.5px,color:#0F172A;
+    classDef none fill:#F1F5F9,stroke:#64748B,stroke-width:1.5px,color:#0F172A;
+```
+
+纯筐内抓取初始化后**直接进入 `MOVE_TO_GRASP`**，不经过靠近与筐侧预设阶段。抬升包含抓稳验收，通过后成功；允许的一次掉落恢复在物体稳定后直接返回预抓。
+
+### 4. 外部抓取
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "SimSun, Songti SC, Noto Serif CJK SC, serif", "fontSize": "16px"}, "layout": "elk", "flowchart": {"curve": "rounded", "nodeSpacing": 40, "rankSpacing": 35, "htmlLabels": true}}}%%
+flowchart TB
+    APPROACH_OBJECT["靠近物体、相机／机械臂对准<br/>APPROACH_OBJECT"]:::mixed
+    MOVE_TO_GRASP["移到预抓位<br/>MOVE_TO_GRASP"]:::arm
+    AXIAL_INSERT["张爪、沿固定轴伸入<br/>AXIAL_INSERT"]:::arm
+    GRASP_OBJECT["闭爪抓取<br/>GRASP_OBJECT"]:::arm
+    LIFT_OBJECT["抬升、抓稳验收<br/>LIFT_OBJECT"]:::arm
+    SUCCESS["成功；保持终态<br/>SUCCESS"]:::none
+    RECOVER_DROPPED_OBJECT["闭爪、固定关节后原地等稳<br/>RECOVER_DROPPED_OBJECT"]:::arm
+
+    APPROACH_OBJECT --> MOVE_TO_GRASP
+    MOVE_TO_GRASP --> AXIAL_INSERT
+    AXIAL_INSERT --> GRASP_OBJECT
+    GRASP_OBJECT --> LIFT_OBJECT
+    LIFT_OBJECT --> SUCCESS
+    LIFT_OBJECT -.->|"掉落；仅允许重试一次"| RECOVER_DROPPED_OBJECT
+    RECOVER_DROPPED_OBJECT -.->|"物体稳定；已到位且底盘稳定"| MOVE_TO_GRASP
+    RECOVER_DROPPED_OBJECT -.->|"站位未到或未稳定"| APPROACH_OBJECT
+
+    classDef base fill:#DBEAFE,stroke:#2563EB,stroke-width:1.5px,color:#0F172A;
+    classDef arm fill:#FFEDD5,stroke:#C2410C,stroke-width:1.5px,color:#0F172A;
+    classDef mixed fill:#EDE9FE,stroke:#7C3AED,stroke-width:1.5px,color:#0F172A;
+    classDef none fill:#F1F5F9,stroke:#64748B,stroke-width:1.5px,color:#0F172A;
+```
+
+先靠近并对准，再预抓、沿轴伸入、闭爪和抬升。掉落恢复后，若按当前物体位置计算的站位已经到达且底盘稳定，直接预抓；否则重新靠近。掉落恢复最多一次。
+
+### 5. 筐内抓取，放置于外部
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "SimSun, Songti SC, Noto Serif CJK SC, serif", "fontSize": "16px"}, "layout": "elk", "flowchart": {"curve": "rounded", "nodeSpacing": 40, "rankSpacing": 35, "htmlLabels": true}}}%%
+flowchart TB
+    APPROACH_OBJECT["靠近物体、相机／机械臂对准<br/>APPROACH_OBJECT"]:::mixed
+    PREPARE_BASKET["转到筐侧预设姿态<br/>PREPARE_BASKET"]:::arm
+    AXIAL_INSERT["张爪、沿固定轴伸入<br/>AXIAL_INSERT"]:::arm
+    MOVE_TO_GRASP["移到预抓位<br/>MOVE_TO_GRASP"]:::arm
+    GRASP_OBJECT["闭爪抓取<br/>GRASP_OBJECT"]:::arm
+    LIFT_OBJECT["抬升、抓稳验收<br/>LIFT_OBJECT"]:::arm
+    TRANSFER_PRESET["持物转到搬运预设位<br/>TRANSFER_PRESET"]:::arm
+    RELEASE_OBJECT["张爪、等待物体受支撑<br/>RELEASE_OBJECT"]:::arm
+    MOVE_TO_PLACE["持物移到释放位<br/>MOVE_TO_PLACE"]:::arm
+    RETRACT_AFTER_PLACE["张爪撤离放置物<br/>RETRACT_AFTER_PLACE"]:::arm
+    CLOSE_AFTER_PLACE["空夹爪闭合<br/>CLOSE_AFTER_PLACE"]:::arm
+    CLEAR_FOR_RESET["必要时底盘后退腾出空间<br/>CLEAR_FOR_RESET"]:::base
+    SUCCESS["成功；保持终态<br/>SUCCESS"]:::none
+    RETURN_MIDDLE["机械臂回到中间预设位<br/>RETURN_MIDDLE"]:::arm
+    RECOVER_DROPPED_OBJECT["闭爪、固定关节后原地等稳<br/>RECOVER_DROPPED_OBJECT"]:::arm
+
+    APPROACH_OBJECT --> PREPARE_BASKET
+    PREPARE_BASKET --> MOVE_TO_GRASP
+    MOVE_TO_GRASP --> AXIAL_INSERT
+    AXIAL_INSERT --> GRASP_OBJECT
+    GRASP_OBJECT --> LIFT_OBJECT
+    LIFT_OBJECT --> TRANSFER_PRESET
+    TRANSFER_PRESET --> MOVE_TO_PLACE
+    MOVE_TO_PLACE --> RELEASE_OBJECT
+    RELEASE_OBJECT -->|"侧向放置"| RETRACT_AFTER_PLACE
+    RETRACT_AFTER_PLACE --> CLOSE_AFTER_PLACE
+    CLOSE_AFTER_PLACE --> CLEAR_FOR_RESET
+    CLEAR_FOR_RESET --> RETURN_MIDDLE
+    RETURN_MIDDLE --> SUCCESS
+    RELEASE_OBJECT -->|"从上方放置：跳过撤离"| CLOSE_AFTER_PLACE
+    LIFT_OBJECT -.->|"掉落；仅重试一次"| RECOVER_DROPPED_OBJECT
+    TRANSFER_PRESET -.->|"掉落；仅重试一次"| RECOVER_DROPPED_OBJECT
+    MOVE_TO_PLACE -.->|"掉落；仅重试一次"| RECOVER_DROPPED_OBJECT
+    RECOVER_DROPPED_OBJECT -.->|"物体稳定；直接重抓"| MOVE_TO_GRASP
+
+    classDef base fill:#DBEAFE,stroke:#2563EB,stroke-width:1.5px,color:#0F172A;
+    classDef arm fill:#FFEDD5,stroke:#C2410C,stroke-width:1.5px,color:#0F172A;
+    classDef mixed fill:#EDE9FE,stroke:#7C3AED,stroke-width:1.5px,color:#0F172A;
+    classDef none fill:#F1F5F9,stroke:#64748B,stroke-width:1.5px,color:#0F172A;
+```
+
+这条放置流程保留 `APPROACH_OBJECT`，随后通过 `PREPARE_BASKET` 转到筐侧预设位。抓稳后持物转移、到达外部释放位并释放：**从上方放置直接闭爪，侧向放置先张爪撤离再闭爪**。然后检查复位空间，必要时底盘后退，最后回到中间预设位。抬升、持物转移或到达释放位途中掉落，均可使用同一份一次重试额度；恢复后直接预抓，不重复靠近或筐侧准备。
+
+### 6. 外部抓取，放置于筐内
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "SimSun, Songti SC, Noto Serif CJK SC, serif", "fontSize": "16px"}, "layout": "elk", "flowchart": {"curve": "rounded", "nodeSpacing": 40, "rankSpacing": 35, "htmlLabels": true}}}%%
+flowchart TB
+    APPROACH_OBJECT["靠近物体、相机／机械臂对准<br/>APPROACH_OBJECT"]:::mixed
+    MOVE_TO_GRASP["移到预抓位<br/>MOVE_TO_GRASP"]:::arm
+    GRASP_OBJECT["闭爪抓取<br/>GRASP_OBJECT"]:::arm
+    AXIAL_INSERT["张爪、沿固定轴伸入<br/>AXIAL_INSERT"]:::arm
+    LIFT_OBJECT["抬升、抓稳验收<br/>LIFT_OBJECT"]:::arm
+    TRANSFER_PRESET["持物转到搬运预设位<br/>TRANSFER_PRESET"]:::arm
+    RELEASE_OBJECT["张爪、等待物体受支撑<br/>RELEASE_OBJECT"]:::arm
+    MOVE_TO_PLACE["持物移到释放位<br/>MOVE_TO_PLACE"]:::arm
+    CLOSE_AFTER_PLACE["空夹爪闭合<br/>CLOSE_AFTER_PLACE"]:::arm
+    CLEAR_FOR_RESET["必要时底盘后退腾出空间<br/>CLEAR_FOR_RESET"]:::base
+    SUCCESS["成功；保持终态<br/>SUCCESS"]:::none
+    RETURN_MIDDLE["机械臂回到中间预设位<br/>RETURN_MIDDLE"]:::arm
+    RECOVER_DROPPED_OBJECT["闭爪、固定关节后原地等稳<br/>RECOVER_DROPPED_OBJECT"]:::arm
+
+    APPROACH_OBJECT --> MOVE_TO_GRASP
+    MOVE_TO_GRASP --> AXIAL_INSERT
+    AXIAL_INSERT --> GRASP_OBJECT
+    GRASP_OBJECT --> LIFT_OBJECT
+    LIFT_OBJECT --> TRANSFER_PRESET
+    TRANSFER_PRESET --> MOVE_TO_PLACE
+    MOVE_TO_PLACE --> RELEASE_OBJECT
+    RELEASE_OBJECT --> CLOSE_AFTER_PLACE
+    CLOSE_AFTER_PLACE --> CLEAR_FOR_RESET
+    CLEAR_FOR_RESET --> RETURN_MIDDLE
+    RETURN_MIDDLE --> SUCCESS
+    LIFT_OBJECT -.->|"掉落；仅重试一次"| RECOVER_DROPPED_OBJECT
+    TRANSFER_PRESET -.->|"掉落；仅重试一次"| RECOVER_DROPPED_OBJECT
+    MOVE_TO_PLACE -.->|"掉落；仅重试一次"| RECOVER_DROPPED_OBJECT
+    RECOVER_DROPPED_OBJECT -.->|"物体稳定；站位已到且稳定"| MOVE_TO_GRASP
+    RECOVER_DROPPED_OBJECT -.->|"站位未到或未稳定"| APPROACH_OBJECT
+
+    classDef base fill:#DBEAFE,stroke:#2563EB,stroke-width:1.5px,color:#0F172A;
+    classDef arm fill:#FFEDD5,stroke:#C2410C,stroke-width:1.5px,color:#0F172A;
+    classDef mixed fill:#EDE9FE,stroke:#7C3AED,stroke-width:1.5px,color:#0F172A;
+    classDef none fill:#F1F5F9,stroke:#64748B,stroke-width:1.5px,color:#0F172A;
+```
+
+外部抓稳后转到筐侧搬运预设位，再到达筐内释放位。**放入筐内后直接进入 `CLOSE_AFTER_PLACE`，不经过 `RETRACT_AFTER_PLACE`**。闭爪后仍检查复位空间，必要时底盘后退，再回中间预设位。掉落重试额度跨抬升、持物转移和到达释放位三个状态共用；恢复后的靠近／直接预抓分流与外部抓取一致。
+
+### 状态图的代码依据
+
+- 开门状态定义：[doorman_auto_open.py](../gr00t/rl/scripts/doorman_auto_open.py) 的 `Stage`、`STAGE_SPECS`；实际推／拉分流与条件转移：[tensor_fsm.py](../gr00t/rl/auto_open/tensor_fsm.py) 的 `advance`、`push_retract_requests`、`begin_follow_wall_to_panel`，以及 [tensor_stage_planning.py](../gr00t/rl/auto_open/tensor_stage_planning.py) 的 `plan_push_retract`。
+- 首轮插缝重选：[tensor_planning.py](../gr00t/rl/auto_open/tensor_planning.py) 的 `plan_pull_insert`、`retry_first_pull_station`。
+- 抓取与放置状态定义：[stages.py](../gr00t/rl/pick/stages.py) 的 `stage_definitions(basket, place)`；纯筐内抓取入口：[scene.py](../gr00t/rl/pick/scene.py) 的 `MOVE_TO_GRASP` 初始化分支。
+- 掉落与释放后分流：[tensor_fsm.py](../gr00t/rl/pick/tensor_fsm.py) 的 `advance`；掉落后站位判定：[tensor_planning.py](../gr00t/rl/pick/tensor_planning.py) 的 `finish_drop_recovery`；搬运预设和放置方向：[transfer.py](../gr00t/rl/pick/transfer.py)。

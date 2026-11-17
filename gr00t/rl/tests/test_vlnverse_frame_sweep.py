@@ -4,7 +4,7 @@ from shapely.geometry import Point
 from pxr import Usd,UsdGeom
 
 from gr00t.rl.tests.test_vlnverse_dimensions import box
-from gr00t.rl.vlnverse_doors.catalog import mesh_triangles
+from gr00t.rl.scene.collision_grid import mesh_triangles
 from gr00t.rl.vlnverse_doors.frame_sweep import section_geometry,probe_sections
 
 

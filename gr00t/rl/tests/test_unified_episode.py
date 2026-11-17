@@ -23,6 +23,38 @@ def episode(kind):
     )
 
 
+def test_replay_cameras_register_without_rewriting_canonical_payload(tmp_path):
+    from gr00t.rl.data_collection.recording import StreamingVideoEncoder, file_sha256
+    data = episode('object_pick')
+    writer = EpisodeWriter(tmp_path)
+    writer.write(data)
+    before = EpisodeReader(tmp_path)
+    hashes = {key: file_sha256(tmp_path/name) for key, name in before.manifest['files'].items()}
+    videos = {}
+    for key in ('base', 'wrist'):
+        path = tmp_path/'videos'/key/'episode.mp4'
+        encoder = StreamingVideoEncoder(path, (16,16,3))
+        for frame in range(3):
+            encoder.append(np.full((16,16,3), 30+frame, dtype=np.uint8))
+        encoder.close()
+        videos[key] = str(path.relative_to(tmp_path))
+    timing = [{'frame_index': frame, 'camera': key, 'source_sim_time_ns': frame*20_000_000}
+              for frame in range(3) for key in videos]
+    writer.attach_replay_cameras(videos=videos, camera_shapes={k:(16,16,3) for k in videos},
+                               camera_timing=timing, provenance={'camera_mode':'dual'})
+    after = EpisodeReader(tmp_path)
+    assert after.manifest['videos'] == videos
+    assert after.manifest['episode_id'] == before.manifest['episode_id']
+    assert after.provenance()['images_enabled'] is True
+    assert json.loads((tmp_path/after.manifest['files']['camera_timing']).read_text()) == timing
+    assert hashes == {key: file_sha256(tmp_path/after.manifest['files'][key]) for key in hashes}
+    manifest = (after.directory/'manifest.json').read_bytes()
+    with pytest.raises(ValueError, match='timing count'):
+        writer.attach_replay_cameras(videos=videos, camera_shapes={k:(16,16,3) for k in videos},
+                                   camera_timing=timing[:-1], provenance={})
+    assert (after.directory/'manifest.json').read_bytes() == manifest
+
+
 def test_tasks_use_identical_schema_and_keep_failed_attempts(tmp_path):
     journal = PlanningJournal()
     rows = torch.tensor([0, 1])

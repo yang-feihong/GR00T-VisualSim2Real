@@ -34,9 +34,11 @@ def _make_scene(root, scene_id, *, with_navigation=True):
     return scene_dir
 
 
-def test_discovery_filters_incomplete_scenes(tmp_path):
+def test_discovery_does_not_require_navigation_sidecars(tmp_path):
     _make_scene(tmp_path, "kujiale_0002", with_navigation=False)
     _make_scene(tmp_path, "kujiale_0001")
     records = discover_vlnverse_scenes(tmp_path)
+    assert [record.scene_id for record in records] == ['kujiale_0001', 'kujiale_0002']
+    records = discover_vlnverse_scenes(tmp_path, require_navigation_metadata=True)
     assert [record.scene_id for record in records] == ["kujiale_0001"]
     assert records[0].has_navigation_metadata

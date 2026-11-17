@@ -286,8 +286,6 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             dtype=torch.float32,
             device=device,
         )
-        self.base_hold_target_xy = self.station_xy.clone()
-        self.base_hold_target_yaw = self.station_yaw.clone()
         self.base_hold_nominal_xy = self.station_xy.clone()
         self.base_hold_nominal_yaw = self.station_yaw.clone()
         self.pending_station_distance = torch.full(
@@ -738,7 +736,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         if not torch.any(mask):
             return
         rows = torch.where(mask)[0]
-        command, _, _ = self._base_hold_command(state, rows, buffers)
+        self._base_hold_command(state, rows, buffers)
         self.arm_trajectory(rows, self.arm_align_path, buffers)
         pregrasp = self.stage[rows] == int(self.Stage.MOVE_TO_PREGRASP)
         self.gripper_target(
@@ -1036,7 +1034,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         rows = torch.where(self.mask(self.Stage.PRESS_HANDLE))[0]
         if not len(rows):
             return
-        command, _, _ = self._base_hold_command(state, rows, buffers)
+        self._base_hold_command(state, rows, buffers)
         self.arm_trajectory(rows, self.turn_path, buffers)
         self.gripper_target(rows, self.q_closed[rows], buffers)
 
@@ -1078,7 +1076,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         rows = torch.where(self.mask(self.Stage.OPEN_DOOR_WITH_HANDLE))[0]
         if not len(rows):
             return
-        command, _, _ = self._base_hold_command(state, rows, buffers)
+        self._base_hold_command(state, rows, buffers)
         self.arm_trajectory(rows, self.turn_path, buffers)
         self.gripper_target(rows, self.q_closed[rows], buffers)
 
@@ -1167,7 +1165,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         rows = torch.where(self.mask(self.Stage.RESET_HANDLE))[0]
         if not len(rows):
             return
-        command, _, _ = self._base_hold_command(state, rows, buffers)
+        self._base_hold_command(state, rows, buffers)
         self.arm_trajectory(rows, self.turn_path, buffers)
         self.gripper_target(rows, self.q_closed[rows], buffers)
 
@@ -1199,7 +1197,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         rows = torch.where(self.mask(self.Stage.RELEASE_HANDLE))[0]
         if not len(rows):
             return
-        command, _, _ = self._base_hold_command(state, rows, buffers)
+        self._base_hold_command(state, rows, buffers)
         self.arm_trajectory(rows, self.release_open_path, buffers)
         fraction = (self.stage_steps[rows].to(torch.float32) / 35.0).clamp(0.0, 1.0)
         self.gripper_target(
@@ -1277,7 +1275,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         rows = torch.where(self.mask(self.Stage.WITHDRAW_FROM_HANDLE))[0]
         if not len(rows):
             return
-        command, _, _ = self._base_hold_command(state, rows, buffers)
+        self._base_hold_command(state, rows, buffers)
         self.arm_trajectory(rows, self.release_retreat_path, buffers)
         self.gripper_target(rows, self.q_open[rows], buffers)
 
@@ -1314,7 +1312,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         )[0]
         if not len(rows):
             return
-        command, _, _ = self._base_hold_command(state, rows, buffers)
+        self._base_hold_command(state, rows, buffers)
         self.arm_trajectory(rows, self.release_restore_path, buffers)
         fraction = (self.stage_steps[rows].to(torch.float32) / 50.0).clamp(0.0, 1.0)
         self.gripper_target(
@@ -1480,8 +1478,8 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         )
         self.pending_station_distance[rows] = distance
         self.pending_yaw_error[rows] = yaw_error
-        self.base_hold_target_xy[rows], self.base_hold_nominal_xy[rows] = xy, xy
-        self.base_hold_target_yaw[rows], self.base_hold_nominal_yaw[rows] = yaw, yaw
+        self.base_hold_nominal_xy[rows] = xy
+        self.base_hold_nominal_yaw[rows] = yaw
         self.arm_joint_target(rows, self.align_panel_arm_joint_target[rows], buffers)
         self.gripper_target(rows, self.q_closed[rows], buffers)
 
@@ -2120,7 +2118,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         )[0]
         if not len(rows):
             return
-        command, _, _ = self._base_hold_command(state, rows, buffers)
+        self._base_hold_command(state, rows, buffers)
         if not self.pull_door:
             position, orientation = self.panel_arrival_path.current(rows, advance=True)
             self.ee_command_world[rows] = position
@@ -2302,7 +2300,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         rows = torch.where(self.mask(self.Stage.PUSH_PANEL_OPEN))[0]
         if not len(rows):
             return
-        command, _, _ = self._base_hold_command(state, rows, buffers)
+        self._base_hold_command(state, rows, buffers)
         hinge = state["door_joint_position"][rows, self.hinge_idx]
         hinge_velocity = state["door_joint_velocity"][rows, self.hinge_idx]
         target_hinge = panel_push_speed_target(
@@ -2335,7 +2333,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         rows = torch.where(self.mask(self.Stage.STOW_ARM_AFTER_PUSH))[0]
         if not len(rows):
             return
-        command, _, _ = self._base_hold_command(state, rows, buffers)
+        self._base_hold_command(state, rows, buffers)
         delta = (
             self.active_arm_retract_pose_local[rows, :3] - self.push_detached_ee_goal_local[rows]
         )
@@ -2714,8 +2712,6 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         )
         self.pending_station_distance[rows] = distance
         self.pending_yaw_error[rows] = yaw_error
-        self.base_hold_target_xy[rows] = target_xy
-        self.base_hold_target_yaw[rows] = target_yaw
         self.base_hold_nominal_xy[rows] = target_xy
         self.base_hold_nominal_yaw[rows] = target_yaw
         arm_target = self.align_panel_arm_joint_target if first else self.base_advance_arm_joint_target

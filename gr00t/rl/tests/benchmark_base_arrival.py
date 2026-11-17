@@ -413,8 +413,8 @@ def worker(args):
     fsm.base_reversal_pending_sign = torch.zeros(n, 3, dtype=torch.int8, device=device)
     fsm.base_reversal_pending_steps = torch.zeros(n, 3, dtype=torch.int32, device=device)
     fsm.base_reversal_lock_steps = torch.zeros(n, 3, dtype=torch.int32, device=device)
-    fsm.base_hold_target_xy = fsm.base_hold_nominal_xy = target
-    fsm.base_hold_target_yaw = fsm.base_hold_nominal_yaw = yaw
+    fsm.base_hold_nominal_xy = target
+    fsm.base_hold_nominal_yaw = yaw
     fsm.pending_station_distance = torch.zeros(n, device=device)
     fsm.pending_yaw_error = torch.zeros(n, device=device)
     hold_controller = torch.tensor(

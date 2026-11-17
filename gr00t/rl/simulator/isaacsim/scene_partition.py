@@ -53,7 +53,7 @@ def partition_static_scene_roots(stage, scene_roots):
     twice. Dynamic rooms keep their existing eligibility checks and are unsplit.
     """
     from pxr import Sdf, Usd, UsdPhysics
-    from .vlnverse_corrections import _canonical_scene_source
+    from .scene_sources import _canonical_scene_source
 
     families, unchanged = {}, []
     for root, identity in scene_roots:
@@ -84,7 +84,11 @@ def partition_static_scene_roots(stage, scene_roots):
             changes = _layer_changes(asset, base, source_root)
             overlay_changes.update(changes)
             affected.update(changes)
-            affected.update(replacements or ())
+            for change in replacements or ():
+                if isinstance(change, tuple) and len(change) == 2 and change[0] == 'dynamic_mechanisms':
+                    affected.update(change[1])
+                else:
+                    affected.add(change)
         # Do not split a compound/merged collider or inherit a dynamic body from
         # outside a replication unit. Cache enabled collider ancestor paths for
         # each existing variant while checking its eligibility exactly once.

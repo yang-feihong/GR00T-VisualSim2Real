@@ -60,7 +60,7 @@ def test_any_uncleared_door_prevents_live_catalog_admission(final_catalog, clear
 def test_chunked_room_projection_keeps_identical_occupancy_pixels():
     import cv2
     import numpy as np
-    from gr00t.rl.vlnverse_doors.catalog import CollisionGrid, clip_height
+    from gr00t.rl.scene.collision_grid import CollisionGrid, clip_height
     rng = np.random.default_rng(7)
     center = rng.uniform([-1.8, -1.8, -.1], [1.8, 1.8, 1.8], (43000, 1, 3))
     triangles = center + rng.uniform(-.008, .008, (43000, 3, 3))

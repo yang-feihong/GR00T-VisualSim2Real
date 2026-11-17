@@ -13,12 +13,12 @@ from collections import defaultdict
 def build_scene(task):
     import numpy as np
     from pxr import Usd,UsdGeom,UsdPhysics
-    from gr00t.rl.vlnverse_doors.catalog import mesh_triangles
-    from gr00t.rl.simulator.isaacsim.vlnverse_corrections import corrected_scene_path
+    from gr00t.rl.scene.collision_grid import mesh_triangles
+    from gr00t.rl.simulator.isaacsim.scene_assets import resolved_vlnverse_scene_path
     scene,entries,output=task;output=Path(output)/scene;output.mkdir(parents=True,exist_ok=True)
     records=[json.loads(Path(e['result_path']).read_text()) for e in entries]
     original_source=records[0]['source_structure']['source_usd']
-    source=str(corrected_scene_path(original_source));stage=Usd.Stage.Open(source);cache=UsdGeom.XformCache();parts=[]
+    source=str(resolved_vlnverse_scene_path(original_source));stage=Usd.Stage.Open(source);cache=UsdGeom.XformCache();parts=[]
     for prim in Usd.PrimRange(stage.GetPseudoRoot(),Usd.TraverseInstanceProxies()):
         if not prim.IsA(UsdGeom.Mesh):continue
         collider=prim

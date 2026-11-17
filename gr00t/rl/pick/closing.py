@@ -1,10 +1,12 @@
-"""EE lateral relief and gradual jaw closure from measured gaps and contacts."""
+"""Coordinated jaw/EE closure: hold the near side until the far side catches up."""
 
 import torch
 
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
-from gr00t.rl.pick.insertion import jaw_gaps
+from gr00t.rl.pick.insertion import jaw_gaps, moving_gap_rates
 from gr00t.rl.robot_control.acceptance import BILATERAL_CONTACT_FORCE_N
+
+GAP_BALANCE_TOLERANCE_M = .001
 
 
 class BilateralClosingFeedback:
@@ -13,10 +15,16 @@ class BilateralClosingFeedback:
         self.aperture = torch.zeros_like(self.offset)
         self.gaps = torch.full((count, 2), torch.inf, device=device)
         self.initialized = torch.zeros(count, dtype=torch.bool, device=device)
+        # 0: awaiting reliable geometry, 1: fixed side held, 2: moving side held,
+        # 3: both sides approach together. These are feedback modes, not FSM stages.
+        self.phase = torch.zeros(count, dtype=torch.long, device=device)
+        self.held_gap = torch.zeros_like(self.offset)
 
     def begin(self, rows, aperture):
         self.offset[rows] = 0
         self.aperture[rows] = aperture
+        self.phase[rows] = 0
+        self.held_gap[rows] = 0
         self.initialized[rows] = True
 
     def update(
@@ -31,36 +39,67 @@ class BilateralClosingFeedback:
         reliable = torch.isfinite(gaps).all(-1)
         difference = torch.where(reliable, gaps[:, 0] - gaps[:, 1], 0)
         single = contact[:, 0] ^ contact[:, 1]
-        both = contact.all(-1)
         axis = _quat_rotate(local["ee_orn"], local["ee_orn"].new_tensor([0, 0, 1]))
         measured = self.offset[rows]
         if reference_position is not None:
             measured = ((local["ee_pos"] - reference_position) * axis).sum(-1)
-        # Accumulate relief until the measured EE actually responds. Bound
-        # command lead to 12mm, preventing windup without erasing the policy's
-        # steady position bias at every frame.
-        single_direction = torch.where(contact[:, 0], -1.0, 1.0)
-        correction = (0.3 * difference).clamp(-0.012 * dt, 0.012 * dt)
-        correction = torch.where(single, single_direction * 0.004 * dt, correction)
-        force_relief = ((force[:, 1] - force[:, 0]) * 0.0004 * dt).clamp(-0.002 * dt, 0.002 * dt)
-        correction = torch.where(both, force_relief, correction)
-        correction = torch.where(reliable | contact.any(-1), correction, 0)
+
+        phase = self.phase[rows]
+        first = (phase == 0) & reliable
+        near = torch.where(difference <= 0, 1, 2)
+        phase = torch.where(first, near, phase)
+        held = torch.where(first, gaps.amin(-1).clamp_min(0), self.held_gap[rows])
+        phase = torch.where(reliable & (difference.abs() <= GAP_BALANCE_TOLERANCE_M), 3, phase)
+        separated = reliable & (phase == 3) & (difference.abs() > GAP_BALANCE_TOLERANCE_M)
+        held = torch.where(separated, gaps.amin(-1).clamp_min(0), held)
+        phase = torch.where(separated, near, phase)
+        # If one finger touches first, hold that side at touch while the other
+        # approaches. A single contact must not stop the far finger's closure.
+        touching_side = torch.where(contact[:, 0], 1, 2)
+        changed_touch = single & (phase != touching_side)
+        held = torch.where(changed_touch, torch.zeros_like(held), held)
+        phase = torch.where(single, touching_side, phase)
+        self.phase[rows], self.held_gap[rows] = phase, held
+
+        # Measure local geometric derivatives from the same collision surfaces.
+        # EE +z reduces the fixed gap and increases the moving gap by k_move.
+        # Decreasing jaw angle reduces only the moving gap by k_angle * da.
+        k_angle, k_move = moving_gap_rates(local, points, mask, actual_aperture)
+        model_valid = (reliable & torch.isfinite(k_angle) & torch.isfinite(k_move)
+                       & (k_angle >= 0) & (k_move > .1))
+        k_angle = torch.where(model_valid, k_angle, 0)
+        k_move = torch.where(model_valid, k_move, 1)
+        ratio = torch.where(phase == 2, k_angle / k_move,
+                            torch.where(phase == 3, k_angle / (1 + k_move), 0))
+        # Reserve 4 mm/s of the existing 12 mm/s EE budget for measured-error
+        # correction. Slow the jaw when holding the moving side needs more EE.
+        speed = torch.minimum(torch.full_like(ratio, .18), .008 / ratio.clamp_min(1e-6))
+        speed = torch.where(model_valid, speed, torch.full_like(speed, .08))
+        # Let measured EE feedback restore the held gap before spending more
+        # jaw travel when a new contact witness or actuator lag changes it.
+        near_error = torch.where(phase == 1, gaps[:,0]-held, gaps[:,1]-held)
+        catching_up = reliable & ((phase == 1) | (phase == 2)) & (near_error.abs() > .001)
+        speed = torch.where(catching_up, torch.zeros_like(speed), speed)
+        desired = torch.maximum(self.aperture[rows] - speed * dt, actual_aperture - .012).clamp_min(0)
+        desired = torch.where(~qualified, desired, self.aperture[rows])
+        # Retain the existing excessive-force opening relief.
+        desired = torch.where(force.amax(-1) > 8.0,
+                              torch.maximum(desired, actual_aperture + .001), desired)
+        desired = desired.clamp(0, torch.pi / 3)
+        feedforward = ratio * (self.aperture[rows] - desired)
+        fixed_error = gaps[:, 0] - held
+        moving_error = (held - gaps[:, 1]) / k_move
+        error = torch.where(phase == 1, fixed_error,
+                            torch.where(phase == 2, moving_error, difference / (1 + k_move)))
+        correction = feedforward + (2.0 * error).clamp(-.004, .004) * dt
+        correction = torch.where(model_valid, correction, 0)
+        # Force feedback remains available when surface queries are unavailable.
+        fallback = torch.where(contact[:, 0], -.004 * dt, .004 * dt)
+        correction = torch.where(single & ~model_valid, fallback, correction)
+        force_relief = ((force[:, 1] - force[:, 0]) * .0004 * dt).clamp(-.002 * dt, .002 * dt)
+        correction = torch.where(qualified, force_relief, correction).clamp(-.012 * dt, .012 * dt)
         next_offset = self.offset[rows] + correction
-        next_offset = torch.maximum(torch.minimum(next_offset, measured + 0.012), measured - 0.012)
-        self.offset[rows] = next_offset.clamp(-0.06, 0.06)
-        # A few millimetres of estimated imbalance must not prevent all
-        # closure. Continue slowly while recentering, pause on first contact.
-        permitted = ~single
-        speed = torch.where(difference.abs() < 0.006, 0.18, 0.08)
-        speed = torch.where(both, 0.015, speed)
-        desired = torch.maximum(
-            self.aperture[rows] - speed * dt, actual_aperture - 0.012
-        ).clamp_min(0)
-        desired = torch.where(permitted & ~qualified, desired, self.aperture[rows])
-        # Hold on bilateral touch, matching the shared low-level jaw controller.
-        soft_limit = 8.0
-        desired = torch.where(
-            force.amax(-1) > soft_limit, torch.maximum(desired, actual_aperture + 0.001), desired
-        )
-        self.aperture[rows] = desired.clamp(0, torch.pi / 3)
+        next_offset = torch.maximum(torch.minimum(next_offset, measured + .012), measured - .012)
+        self.offset[rows] = next_offset.clamp(-.06, .06)
+        self.aperture[rows] = desired
         return self.offset[rows, None] * axis, -self.aperture[rows]

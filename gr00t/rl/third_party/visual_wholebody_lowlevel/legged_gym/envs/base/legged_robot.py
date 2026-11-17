@@ -361,11 +361,14 @@ class LeggedRobotIsaacLab(DirectRLEnv):
 
         generated_door_paths = {}
         reset_obstacle_records = [None] * self.scene.cfg.num_envs
+        existing_door_targets = getattr(self.cfg, 'scene_mechanism_targets', None)
 
         self.robot = Articulation(self.cfg.robot)
         self.scene.articulations["robot"] = self.robot
 
-        if self.cfg.enable_doorman_scene:
+        self.robot_basket = None
+
+        if self.cfg.enable_doorman_scene and existing_door_targets is None:
             if self.cfg.doorman_door_groups:
                 from legged_gym.envs.manip_loco.grouped_articulation import (
                     GroupedArticulation,
@@ -464,6 +467,8 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             # DoorMan controller then accepts only contact points lying on the
             # measured handle_outside capsule.
             handle_filter = [
+                existing_door_targets[0] + "/door_handle"
+                if existing_door_targets is not None else
                 "/World/envs/env_.*/door_(left|right)/door_handle"
                 if self.cfg.doorman_door_groups
                 else "/World/envs/env_.*/door/door_handle"
@@ -483,7 +488,11 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                     max_contact_data_count_per_prim=128,
                     filter_prim_paths_expr=handle_filter,
                 )
-                sensor = ContactSensor(sensor_cfg)
+                if existing_door_targets is not None:
+                    from gr00t.rl.robot_control.paired_contact_sensor import PairedTargetContactSensor
+                    sensor = PairedTargetContactSensor(sensor_cfg, existing_door_targets)
+                else:
+                    sensor = ContactSensor(sensor_cfg)
                 self.scene.sensors[sensor_name] = sensor
                 self.handle_contact_sensors.append(sensor)
         self._setup_rgb_cameras()
@@ -497,7 +506,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         def clone_episode_environments():
             return self.scene.clone_environments(copy_from_source=self.copy_environment_source)
 
-        if self.cfg.doorman_door_groups:
+        if self.cfg.doorman_door_groups and existing_door_targets is None:
             from gr00t.rl.simulator.isaacsim.scene_physics import clone_preserving_asset_specs
 
             if set(generated_door_paths) != set(range(self.num_envs)):
@@ -511,7 +520,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             )
         else:
             clone_episode_environments()
-        if self.cfg.doorman_door_groups:
+        if self.cfg.doorman_door_groups and existing_door_targets is None:
             grouped_stage = sim_utils.get_current_stage()
             expected_side_by_env = {}
             for door_cfg, env_ids in self.cfg.doorman_door_groups:
@@ -538,6 +547,21 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                 expected = f"/World/envs/env_{env_id}/door_{expected_side}"
                 if selected != [expected]:
                     raise RuntimeError(f"Expected only selected door {expected}; got {selected}")
+        if existing_door_targets is not None:
+            self._bind_existing_scene_articulations()
+        from gr00t.rl.robot_control.basket_physics import install_basket_body
+        basket_installed = [install_basket_body(sim_utils.get_current_stage(),
+                            f"/World/envs/env_{i}/Robot") for i in range(self.num_envs)]
+        self.robot_basket = None
+        if any(basket_installed):
+            if not all(basket_installed):
+                raise ValueError("Mixed robot basket topology in one batch")
+            from isaaclab.assets import RigidObject, RigidObjectCfg
+            self.robot_basket = RigidObject(RigidObjectCfg(
+                prim_path="/World/envs/env_.*/RobotBasket", spawn=None))
+            self.scene.rigid_objects["robot_basket"] = self.robot_basket
+
+
         global_prim_paths = [self.cfg.terrain.prim_path]
         self.scene.filter_collisions(global_prim_paths=global_prim_paths)
         self.sim.set_camera_view((4.0, 0.0, 2.0), (0.0, 0.0, 0.5))
@@ -571,6 +595,10 @@ class LeggedRobotIsaacLab(DirectRLEnv):
     def _prepare_task_scene(self):
         """Task metadata only; room import belongs to SceneAssembly."""
         pass
+
+    def _bind_existing_scene_articulations(self):
+        """Imported scene environments bind their selected, already-authored assets."""
+        raise RuntimeError('Existing mechanism targets require a shared scene assembly')
 
     @staticmethod
     def _euler_xyz_to_quat_tuple(roll: float, pitch: float, yaw: float):
@@ -2161,6 +2189,10 @@ class LeggedRobotIsaacLab(DirectRLEnv):
 
         self.robot.set_joint_position_target(pos_targets)
 
+        assembly = getattr(self, "scene_assembly", None)
+        if assembly is not None:
+            assembly.apply_physics()
+
     def _compute_torques(self, actions: torch.Tensor) -> torch.Tensor:
         """Compute sim-order effort targets from policy-order actions.
 
@@ -3254,6 +3286,8 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             root_state[:, :2] += torch_rand_float(-0.5, 0.5, (len(env_ids), 2), self.device)
         self.robot.write_root_pose_to_sim(root_state[:, :7], env_ids=env_ids)
         self.robot.write_root_velocity_to_sim(root_state[:, 7:], env_ids=env_ids)
+        if getattr(self, "robot_basket", None) is not None:
+            self.robot_basket.write_root_state_to_sim(root_state, env_ids=env_ids)
         self._reset_doorman_door_states(env_ids)
         self._reset_task_specific_buffers_on_reset(env_ids)
         self._resample_commands(env_ids)

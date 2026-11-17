@@ -195,7 +195,14 @@ def test_distractor_batch_mixed_counts_assets_and_permutations(device):
     assert reordered == [combined[i] for i in order]
 
 
-def test_basket_layout_mixed_counts_preserve_seed_results(device):
+@pytest.fixture
+def eligible_synthetic_assets(monkeypatch):
+    from gr00t.rl.pick import basket_layout, basket_preparation
+    monkeypatch.setattr(basket_layout, 'target_asset_eligible', lambda asset: True)
+    monkeypatch.setattr(basket_preparation, 'target_asset_eligible', lambda asset: True)
+
+
+def test_basket_layout_mixed_counts_preserve_seed_results(device, eligible_synthetic_assets):
     basket = BasketGeometry.from_robot_usd(device=str(device))
     assets = [{"name": f"object_{i}", "size_m": [0.035] * 3} for i in range(4)]
     asset_rows = [assets[:1], assets[:2], assets]
@@ -223,7 +230,7 @@ def test_basket_layout_mixed_counts_preserve_seed_results(device):
     assert reordered == [combined[i] for i in order]
 
 
-def test_basket_resampling_preserves_slots_and_local_origins(device):
+def test_basket_resampling_preserves_slots_and_local_origins(device, eligible_synthetic_assets):
     basket = BasketGeometry.from_robot_usd(device=str(device))
     assets = [{"name": f"object_{i}", "size_m": [0.035] * 3} for i in range(4)]
     episodes = []
@@ -374,7 +381,7 @@ def test_initial_external_preparation_uses_one_spatial_batch_for_one_hundred_see
         assert single[row] == combined[row]
 
 
-def test_initial_basket_preparation_is_batch_independent(monkeypatch, device):
+def test_initial_basket_preparation_is_batch_independent(monkeypatch, device, eligible_synthetic_assets):
     from gr00t.rl.pick import basket_preparation
 
     record, geometry = proposal_fixture(monkeypatch, device)
@@ -403,21 +410,21 @@ def test_initial_basket_preparation_is_batch_independent(monkeypatch, device):
 
 
 def test_basket_prepares_small_and_large_seeds_in_room_with_shared_spawn_clearance(
-    monkeypatch, device, tmp_path
+    monkeypatch, device, tmp_path, eligible_synthetic_assets
 ):
-    from PIL import Image
+    from pxr import Usd
+    from gr00t.rl.tests.test_scene_occupancy import quad
 
     from gr00t.rl.pick import basket_preparation
     from gr00t.rl.pick.randomization import NoSafeRobotSpawn, Occupancy
 
     _, geometry = proposal_fixture(monkeypatch, device)
-    occupancy_path = tmp_path / "occupancy.png"
-    metadata_path = tmp_path / "occupancy.json"
-    Image.fromarray(np.full((24, 40), 255, dtype=np.uint8)).save(occupancy_path)
-    metadata_path.write_text(json.dumps({"scale": 0.05, "upper": [2.0, 1.2], "lower": [0, 0]}))
+    source = tmp_path / 'room.usda'
+    stage = Usd.Stage.CreateNew(str(source))
+    quad(stage, '/Root/floor', [(0,0,0), (2,0,0), (2,1.2,0), (0,1.2,0)])
+    stage.GetRootLayer().Save()
     record = SimpleNamespace(
-        scene_id="narrow_room", usd_path=tmp_path / "room.usd",
-        occupancy_path=occupancy_path, occupancy_metadata_path=metadata_path,
+        scene_id="narrow_room", usd_path=source,
     )
     with pytest.raises(NoSafeRobotSpawn):
         Occupancy(record, device, randomization.PickRandomizationConfig(spawn_clearance_m=0.75))

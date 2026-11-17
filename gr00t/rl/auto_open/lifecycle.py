@@ -23,8 +23,6 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
         self.runner.obs = self.env.get_observations()
     self.stage = type(self.stage).APPROACH_HANDLE
     self.stage_steps = 0
-    self.base_hold_target_xy = None
-    self.base_hold_target_yaw = None
     self.base_hold_nominal_xy = None
     self.base_hold_nominal_yaw = None
     self.base_command_previous = np.zeros(3, dtype=np.float32)

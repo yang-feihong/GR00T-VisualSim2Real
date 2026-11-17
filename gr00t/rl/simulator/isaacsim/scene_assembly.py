@@ -12,8 +12,8 @@ from .scene_physics import disable_embedded_physics_scenes
 class SceneAssembly:
     """Resolve/spawn a provider's rooms, then finalize after task assets exist.
 
-    Tasks own their objects, door mechanisms and reset/control rules. They pass
-    only scene roots and asset paths here; this layer never imports a task.
+    Tasks own their objects and reset/control rules. The scene owns compiled
+    mechanisms and their physics; this layer never imports a task.
     """
 
     def __init__(self, scene_roots, *, provider):
@@ -28,10 +28,35 @@ class SceneAssembly:
         self._static_room_replication = None
         self._resolved_assets = ()
         self.initialization_trace = []
+        self._door_physics = None
+
+    def bind_door_articulations(self, assets, *, stage=None):
+        """Reuse existing SDK views; scene physics must not duplicate task views."""
+        if not self.spawned:
+            raise RuntimeError('Load scene assets before binding mechanism physics')
+        if self._door_physics is not None:
+            raise RuntimeError('Door scene physics is already bound')
+        from gr00t.rl.scene.door_physics import DoorPhysics
+
+        parameters = None
+        if stage is not None:
+            import json
+            from gr00t.rl.scene.mechanism_assets import PHYSICS_VARIANT
+            parameters = {}
+            for root, _ in self.roots:
+                for relative in stage.GetPrimAtPath(root).GetCustomDataByKey('scene_mechanism_paths') or ():
+                    prim = stage.GetPrimAtPath(root + relative)
+                    if prim.GetVariantSet(PHYSICS_VARIANT).GetVariantSelection() == 'dynamic':
+                        parameters[root + relative] = json.loads(prim.GetCustomDataByKey('scene_passive_physics'))
+        self._door_physics = DoorPhysics(assets, parameters)
+
+    def apply_physics(self):
+        if self._door_physics is not None:
+            self._door_physics.step()
 
     def initialize(self, sim_utils, scene, terrain_prim_path, *,
                    replaced_prims=None, install_task_assets=None,
-                   explicit_renderables=False):
+                   explicit_renderables=False, dynamic_mechanisms=None, episode_seeds=None):
         """The task-independent room lifecycle used by all manipulation tasks.
 
         Replacement paths are relative to each room root. They are also the
@@ -45,7 +70,16 @@ class SceneAssembly:
                         tuple(tuple(paths) for paths in replaced_prims))
         if len(replacements) != len(self.roots):
             raise ValueError("Room replacements must match environment count")
-        for paths in replacements:
+        selections = (((),) * len(self.roots) if dynamic_mechanisms is None else
+                      tuple((row,) if isinstance(row, str) else tuple(row) for row in dynamic_mechanisms))
+        if len(selections) != len(self.roots):
+            raise ValueError('Mechanism selections must match environment count')
+        if any(len(set(row)) != len(row) for row in selections):
+            raise ValueError('Mechanism selections must be unique')
+        seeds = (None,) * len(self.roots) if episode_seeds is None else tuple(episode_seeds)
+        if len(seeds) != len(self.roots):
+            raise ValueError('Episode seeds must match scene count')
+        for paths in (*replacements, *selections):
             if any(not path.startswith("/") or ".." in path.split("/") for path in paths):
                 raise ValueError("Replacement paths must be relative to the room root")
         started = time.perf_counter()
@@ -69,12 +103,20 @@ class SceneAssembly:
                         raise RuntimeError("Missing replaced scene asset: " + root + relative)
                     prim.SetActive(False)
             record("source_replacements")
+            if dynamic_mechanisms is not None:
+                from gr00t.rl.scene.mechanism_assets import activate_scene_mechanisms
+                for (root, _), row, seed in zip(self.roots, selections, seeds, strict=True):
+                    activate_scene_mechanisms(stage, root, row, episode_seed=seed)
+                record('mechanism_physics')
             if install_task_assets is not None:
                 install_task_assets()
             record("task_assets")
             scene.filter_collisions(global_prim_paths=[terrain_prim_path])
             record("collision_filter")
-            self._enable_static_replication(stage, variants=replacements)
+            variants = tuple(paths + (('dynamic_mechanisms', tuple(sorted(row))),)
+                             if dynamic_mechanisms is not None else paths
+                             for paths, row in zip(replacements, selections, strict=True))
+            self._enable_static_replication(stage, variants=variants)
             record("physics_reuse")
             self._finalize_rendering(stage, terrain_prim_path,
                                     explicit_renderables=explicit_renderables)
@@ -86,6 +128,7 @@ class SceneAssembly:
                 "rooms": len(self.roots),
                 "unique_room_assets": len(set(self._resolved_assets)),
                 "source_replacements": sum(map(len, replacements)),
+                "selected_scene_mechanisms": sum(map(len, selections)),
                 "physics_sources": getattr(self._static_room_replication, "parsed_source_units", len(self.roots) - copies),
                 "physics_partition_units": getattr(self._static_room_replication, "total_units", len(self.roots)),
                 "physics_unit_type": "static_subtree",
@@ -153,6 +196,7 @@ class SceneAssembly:
         return self._static_room_replication
 
     def close(self):
+        self._door_physics = None
         if self._static_room_replication is not None:
             self._static_room_replication.close()
             self._static_room_replication = None

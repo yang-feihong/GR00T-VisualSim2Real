@@ -206,6 +206,9 @@ def _native_door_ground_support(episode,row,path_a,path_b):
         return False
     if '/VlnverseScene/' not in scene:
         return False
+    target=(provenance.get('door_asset') or {}).get('stage_prim_path')
+    if target and (scene==target or scene.startswith(target+'/')):
+        return False
     point=row.get('contact_point_world');normal=row.get('contact_normal_world')
     if point is None or normal is None:
         return False

@@ -6,7 +6,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
-from gr00t.rl.vlnverse_doors.catalog import CollisionGrid
+from gr00t.rl.scene.collision_grid import CollisionGrid
 
 
 def main():

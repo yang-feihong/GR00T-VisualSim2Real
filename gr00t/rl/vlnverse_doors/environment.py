@@ -1,33 +1,15 @@
 """Doorman locomotion in unrotated VLNVerse rooms with connected-side resets."""
-import torch
+import json
+
 import isaaclab.sim as sim_utils
 from legged_gym.envs.manip_loco.manip_loco import ManipLocoIsaacLab
 
-from gr00t.rl.vlnverse_doors.catalog import CollisionGrid
+from gr00t.rl.scene.collision_grid import CollisionGrid
 from gr00t.rl.vlnverse_doors.runtime import robot_side
 
 
 class VlnverseDoorEnvironment(ManipLocoIsaacLab):
     copy_environment_source=True
-
-    def _apply_action(self):
-        super()._apply_action()
-        if not hasattr(self,'_native_latch_groups'):
-            from .native_latch import NativeLatch,NativeLatchCfg
-            self._native_latch_groups=[]
-            for asset,env_ids in zip(self.door.assets,self.door.group_env_ids):
-                native=[bool(self.vlnverse_doorways[i].get('native_geometry_binding')) for i in env_ids.detach().cpu().tolist()]
-                if not any(native):continue
-                if not all(native):raise RuntimeError('Native latch groups must have homogeneous bindings')
-                # The existing Doorman hinge drive already supplies passive
-                # resistance. Add only the bolt's locking relationship here.
-                latch=NativeLatch(NativeLatchCfg(unlocked_damping_nm_s_per_rad=0.))
-                self._native_latch_groups.append((asset,latch,asset.joint_names.index('hinge_joint'),asset.joint_names.index('handle_joint')))
-        for asset,latch,hinge,handle in self._native_latch_groups:
-            state=latch.step(asset.data.joint_pos[:,hinge],asset.data.joint_vel[:,hinge],asset.data.joint_pos[:,handle])
-            effort=torch.zeros_like(asset.data.joint_pos)
-            effort[:,hinge]=state['hinge_effort_nm']
-            asset.set_joint_effort_target(effort)
 
     def _prepare_task_scene(self):
         self.vlnverse_doorways=self.cfg.vlnverse_doorways
@@ -45,21 +27,63 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
 
         self.scene_assembly = SceneAssembly(
             [(f'/World/envs/env_{i}/VlnverseScene',
-              r.get('collision_scene_usd', r['source_usd']))
+              r.get('scene_usd_path', r.get('collision_scene_usd', r['source_usd'])))
              for i, r in enumerate(self.vlnverse_doorways)],
             provider='vlnverse',
         )
+        compiled = getattr(self.cfg, 'scene_mechanism_targets', None) is not None
         self.scene_assembly.initialize(
             sim_utils, self.scene, self.cfg.terrain.prim_path,
-            replaced_prims=[(record['source_prim'].removeprefix('/Root'),)
-                            for record in self.vlnverse_doorways],
+            replaced_prims=(None if compiled else
+                [(record['source_prim'].removeprefix('/Root'),) for record in self.vlnverse_doorways]),
+            dynamic_mechanisms=([[record['scene_mechanism_path']] for record in self.vlnverse_doorways]
+                                if compiled else None),
+            episode_seeds=self.cfg.vlnverse_episode_seeds if compiled else None,
+            install_task_assets=self._attach_existing_doors if compiled else None,
             explicit_renderables=bool(self._rgb_camera_rigs),
         )
+        self.scene_assembly.bind_door_articulations(self.door.assets,
+            stage=sim_utils.get_current_stage() if compiled else None)
+
+    def _bind_existing_scene_articulations(self):
+        self._install_room_scene()
+
+    def _attach_existing_doors(self):
+        from isaaclab.assets import Articulation
+        from legged_gym.envs.manip_loco.grouped_articulation import GroupedArticulation
+        from gr00t.rl.envs.door.reset_sampling import pack_door_reset_obstacles
+
+        stage = sim_utils.get_current_stage()
+        snapshots = self.cfg.scene_mechanism_snapshots
+        if snapshots is not None:
+            from gr00t.rl.simulator.isaacsim.asset_snapshot_restore import restore_asset_snapshot
+            for path, snapshot in zip(self.cfg.scene_mechanism_targets, snapshots, strict=True):
+                restore_asset_snapshot(stage, path, snapshot)
+        assets, groups = [], []
+        for config, rows in self.cfg.doorman_door_groups:
+            if config.spawn is not None:
+                raise ValueError('Compiled scene doors must not use a geometry spawner')
+            assets.append(Articulation(config))
+            groups.append(rows)
+        self.door = GroupedArticulation(assets, groups, self.num_envs,
+            initial_root_states=self.cfg.doorman_initial_root_states,
+            entity_paths=self.cfg.scene_mechanism_targets)
+        self.scene.articulations['door'] = self.door
+        cache, obstacles = {}, []
+        for path, record in zip(self.cfg.scene_mechanism_targets, self.vlnverse_doorways, strict=True):
+            key = (record['scene_usd_path'], record['scene_mechanism_path'])
+            if key not in cache:
+                prim = stage.GetPrimAtPath(path)
+                cache[key] = (json.loads(prim.GetCustomDataByKey('scene_reset_obstacles')),
+                              float(prim.GetCustomDataByKey('doorWidth')))
+            obstacles.append(cache[key])
+        self._door_reset_obstacles, self._door_reset_widths = pack_door_reset_obstacles(obstacles, self.device)
 
     def _setup_scene(self):
         # Rooms never participate in robot/task-asset cloning in either task.
         super()._setup_scene()
-        self._install_room_scene()
+        if getattr(self.cfg, 'scene_mechanism_targets', None) is None:
+            self._install_room_scene()
         from gr00t.rl.vlnverse_doors.scene_queries import RoomClearance
         self.vlnverse_clearance=RoomClearance(self.vlnverse_doorways,self.scene.env_origins,self.device)
 

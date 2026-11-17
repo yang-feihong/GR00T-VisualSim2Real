@@ -4,64 +4,23 @@ The source door is omitted, but all other enabled scene collision meshes remain.
 Floor contacts are evaluated by the task acceptance rather than this route query.
 """
 import hashlib
-from pathlib import Path
 
 import numpy as np
 import torch
 from gr00t.rl.robot_control.triangle_collision import TriangleCollision as RoomGeometry
+from .runtime import scene_door_exclusions
 
 
 def room_triangles(record, *, cache=True):
-    """Cache only enabled static colliders, using original scene coordinates."""
-    from pxr import Usd, UsdGeom, UsdPhysics
-    from gr00t.rl.vlnverse_doors.catalog import mesh_triangles
+    """Door adapter: exclusion policy stays here; scene extraction is shared."""
+    from gr00t.rl.scene.collision_grid import collision_triangles
     from gr00t.rl.simulator.isaacsim.scene_assets import resolved_vlnverse_scene_path
-    from gr00t.rl.simulator.isaacsim.scene_semantics import is_walkable_ground_path
 
-    source = resolved_vlnverse_scene_path(record.get('collision_scene_usd',record['source_usd']))
-    identity = f"{source}:{source.stat().st_mtime_ns}:{record['source_prim']}:enabled-room-v4-ground-support"
-    from gr00t.rl.apps.runtime_cache import derived_cache_directory
-    path = derived_cache_directory('room_triangles') / ('room_'+hashlib.sha256(identity.encode()).hexdigest()[:20]+'.npz')
-    if cache and path.is_file():
-        with np.load(path) as values:
-            return values['triangles']
-    stage = Usd.Stage.Open(str(source))
-    original = stage.GetPrimAtPath(record['source_prim'])
-    if not original:
-        raise ValueError('Missing source door: '+record['source_prim'])
-    stage.SetEditTarget(stage.GetSessionLayer())
-    original.SetActive(False)
-    transforms = UsdGeom.XformCache()
-    triangles = []
-    for prim in Usd.PrimRange(stage.GetPseudoRoot(), Usd.TraverseInstanceProxies()):
-        if not prim.IsA(UsdGeom.Mesh) or is_walkable_ground_path(str(prim.GetPath())):
-            continue
-        collider = prim
-        while collider and not collider.HasAPI(UsdPhysics.CollisionAPI):
-            collider = collider.GetParent()
-        if not collider or UsdPhysics.CollisionAPI(collider).GetCollisionEnabledAttr().Get() is False:
-            continue
-        part = mesh_triangles(prim, transforms)
-        if len(part):
-            # Some native wall meshes include ground support faces. These are
-            # floor for route checking, while their vertical wall faces remain.
-            normal=np.cross(part[:,1]-part[:,0],part[:,2]-part[:,0])
-            horizontal=np.abs(normal[:,2])>=.99*np.linalg.norm(normal,axis=-1)
-            ground=((part[:,:,2]>=-.005)&(part[:,:,2]<=max(.005,record['center'][2]+.002))).all(-1)
-            part=part[~(horizontal&ground)]
-        if len(part):
-            triangles.append(part)
-    if not triangles:
+    source = resolved_vlnverse_scene_path(record.get('collision_scene_usd', record['source_usd']))
+    values = collision_triangles(source, excluded_prims=scene_door_exclusions(record),
+                                 ground_z=record['center'][2], cache=cache)
+    if not len(values):
         raise ValueError('No enabled room collision meshes')
-    values = np.concatenate(triangles).astype(np.float32)
-    if not cache:
-        return values
-    import os, tempfile
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent,suffix='.npz',delete=False) as temporary:
-        temporary_path=Path(temporary.name)
-        np.savez_compressed(temporary,triangles=values)
-    os.replace(temporary_path,path)
     return values
 
 
@@ -151,18 +110,18 @@ def grouped_room_geometries(records, device):
     for scene_rows in scenes.values():
         variants = {}
         for row, record in scene_rows:
-            key = (record.get('collision_scene_usd', record['source_usd']),
-                   record['source_prim'], max(.005, record['center'][2]+.002))
+            key = room_variant_key(record)
             variants.setdefault(key, [record, []])[1].append(row)
         raw, filtered, parts, memberships = {}, {}, {}, []
         for record, owners in variants.values():
             source = resolved_vlnverse_scene_path(record.get('collision_scene_usd', record['source_usd']))
             stage = Usd.Stage.Open(str(source))
             stage.SetEditTarget(stage.GetSessionLayer())
-            original = stage.GetPrimAtPath(record['source_prim'])
-            if not original:
-                raise ValueError('Missing source door: ' + record['source_prim'])
-            original.SetActive(False)
+            for excluded_path in scene_door_exclusions(record):
+                original = stage.GetPrimAtPath(excluded_path)
+                if not original:
+                    raise ValueError('Missing source door: ' + excluded_path)
+                original.SetActive(False)
             transforms = UsdGeom.XformCache()
             keys = set()
             ceiling = max(.005, record['center'][2]+.002)
@@ -204,7 +163,7 @@ _prepared_rooms = {}
 
 def room_variant_key(record):
     return (record.get('collision_scene_usd', record['source_usd']),
-            record['source_prim'], max(.005, record['center'][2]+.002))
+            scene_door_exclusions(record), max(.005, record['center'][2]+.002))
 
 
 def retain_prepared_rooms(records, groups, device):

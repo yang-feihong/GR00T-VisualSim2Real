@@ -96,6 +96,40 @@ class EpisodeWriter:
     def __init__(self, root):
         self.root = Path(root)
 
+    def attach_replay_cameras(self, *, videos, camera_shapes, camera_timing,
+                              provenance, episode_index=0):
+        """Register validated replay outputs without rewriting canonical traces."""
+        reader = EpisodeReader(self.root, episode_index)
+        manifest = dict(reader.manifest)
+        if not manifest['acceptance']['accepted']:
+            raise ValueError('camera replay requires an accepted canonical episode')
+        if set(videos) != set(camera_shapes) or not videos:
+            raise ValueError('replay videos must cover every configured camera')
+        registered = {}
+        for key, name in videos.items():
+            path = (self.root / name).resolve()
+            relative = path.relative_to(self.root.resolve())
+            from .recording import _verify_video
+            _verify_video(path, camera_shapes[key], manifest['frames'])
+            registered[key] = str(relative)
+        # Publish the updated manifest only after all videos and timing validate.
+        for key in videos:
+            rows = [row for row in camera_timing if row.get('camera') == key]
+            if len(rows) != manifest['frames']:
+                raise ValueError(f'replay camera timing count differs from frames: {key}')
+            if [int(row['frame_index']) for row in rows] != list(range(manifest['frames'])):
+                raise ValueError(f'replay camera timing indices are not aligned: {key}')
+        timing_path = reader.directory / 'camera_timing.json'
+        atomic_json(timing_path, camera_timing)
+        manifest['files'] = {**manifest['files'], 'camera_timing': str(timing_path.relative_to(self.root))}
+        manifest['videos'] = registered
+        from .provenance import ProvenanceStore
+        manifest['provenance'] = ProvenanceStore(self.root).pack({
+            **manifest['provenance'], **provenance, 'images_enabled': True,
+        })
+        atomic_json(reader.directory / 'manifest.json', manifest)
+        return reader.directory / 'manifest.json'
+
     def write(self, episode: EpisodeData, *, reasons=None, global_start=0,
               camera_shapes=None):
         from .provenance import ProvenanceStore

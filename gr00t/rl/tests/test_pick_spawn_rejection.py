@@ -11,6 +11,7 @@ from gr00t.rl.pick.scene_selection import select_pick_scene
 
 
 def test_external_rejects_selected_group_scene_without_switching_rooms(monkeypatch, tmp_path):
+    monkeypatch.setattr(external_preparation, 'target_asset_eligible', lambda asset: True)
     records = [SimpleNamespace(scene_id=name, usd_path=tmp_path / name) for name in ("a", "b")]
     monkeypatch.setattr(external_preparation, "discover_vlnverse_scenes", lambda *a, **kw: records)
     monkeypatch.setattr(

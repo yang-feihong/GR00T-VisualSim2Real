@@ -218,6 +218,15 @@ def test_official_rank_replays_unequal_lengths_and_repartitioned_scenes_without_
             {"pre": pre, "observation_state": torch.zeros(length, 58), "sim_times": torch.arange(length) * 0.02},
             source / "control_record.pt",
         )
+        from gr00t.rl.data_collection.episode import EpisodeData, EpisodeWriter
+        EpisodeWriter(dataset).write(EpisodeData(
+            episode_index=0, seed=episode['seed'],
+            observation_state=np.zeros((length, 58), dtype=np.float32),
+            action=np.zeros((length, 25), dtype=np.float32),
+            raw_audit={'frame_index': np.arange(length),
+                       'sim_time_ns': np.arange(length)*20_000_000,
+                       'task_stage': ['LIFT_OBJECT']*length},
+        ))
 
     encoded, renders, forwards = {}, [], []
 
@@ -237,6 +246,13 @@ def test_official_rank_replays_unequal_lengths_and_repartitioned_scenes_without_
                 self.closed = True
 
     monkeypatch.setattr(replay, "StreamingVideoEncoder", Encoder)
+    # State restoration is isolated from the separately tested canonical reader;
+    # only the encoder is fake here, while the shared episode manifest is real.
+    monkeypatch.setattr(replay, 'load_control_record',
+                        lambda source, **kwargs: torch.load(source/'control_record.pt', weights_only=False))
+    verified = []
+    monkeypatch.setattr('gr00t.rl.data_collection.recording._verify_video',
+                        lambda path, shape, frames: verified.append((path, frames)))
     monkeypatch.setattr(
         replay,
         "transform_collection_images",
@@ -290,3 +306,17 @@ def test_official_rank_replays_unequal_lengths_and_repartitioned_scenes_without_
         summary = json.loads((args.output_dir / f"seed_{episode['seed']}/summary.json").read_text())
         assert summary["success"] and summary["frames"] == length
         assert summary["maximum_state_restore_error"] == 0
+        from gr00t.rl.data_collection.episode import EpisodeReader
+        reader = EpisodeReader(args.dataset_dir/f"episode-seed{episode['seed']}")
+        assert set(reader.manifest['videos']) == {stream['key'] for stream in layout.values()}
+        assert reader.provenance()['images_enabled'] is True
+        calibration = json.loads((reader.root/'meta/camera_calibration.json').read_text())
+        assert set(calibration['dataset_image_transforms']) == {stream['key'] for stream in layout.values()}
+        assert calibration['calibration_id'] == reader.provenance()['camera_calibration_id']
+        assert calibration['calibration_id'] == json.loads((reader.root/'meta/info.json').read_text())['camera_calibration_id']
+        assert calibration['calibration_id'] == json.loads((reader.root/'meta/acceptance_report.json').read_text())['camera_calibration_id']
+        assert {key:row['dataset_shape_hwc'] for key,row in calibration['dataset_image_transforms'].items()} == {
+            stream['key']:list(stream['shape']) for stream in layout.values()}
+        timing = json.loads((reader.root/reader.manifest['files']['camera_timing']).read_text())
+        assert len(timing) == length*2
+    assert sorted(frames for _, frames in verified) == [1, 1, 3, 3]

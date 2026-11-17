@@ -125,8 +125,11 @@ def pose_candidates(state, points, mask, ground, nominal_q, profile, collision, 
     allowed[:,2:6] |= fill[:,None]
     owner = torch.arange(n, device=points.device).repeat_interleave(ORIENTATION_CHOICES)
     flat_state = select_state(state, owner)
+    from gr00t.rl.pick.reference_placement import target_volume_centers
+    target_centers = target_volume_centers(points, mask, state['object_state'])
     p, placement = insertion_start(flat_state, points[owner], mask[owner], q.flatten(0, 1),
-                            standoff, collision, preview_mask=top[owner],
+                            standoff, collision, preview_mask=top[owner], target_center=target_centers[owner],
+                            obstacle_geometry=geometry.select(owner) if hasattr(geometry, 'rays') else None,
                             basket=getattr(geometry, 'basket_model', None) if basket else None,
                             target_geometry=target_geometry.select(owner) if target_geometry is not None else None)
     preview_found = placement.get('endpoint_preview_found',
@@ -138,11 +141,17 @@ def pose_candidates(state, points, mask, ground, nominal_q, profile, collision, 
             .expand(-1, -1, PLACEMENT_CHOICES).flatten(1, 2))
     p = p.reshape(n, ORIENTATION_CHOICES, 3)
     p[..., 2] = torch.maximum(p[..., 2], ground[:, None] + .30)
-    from gr00t.rl.pick.reference_placement import target_volume_centers, center_reference_position
-    target_centers = target_volume_centers(points, mask, state['object_state'])
-    p, reference_shift = center_reference_position(p, q, target_centers[:, None])
     if diagnostics is not None:
-        diagnostics['pregrasp_reference_centering_shift_world_m'] = reference_shift
+        for source_key, target_key in (
+            ('reference_centering_shift_world_m', 'pregrasp_reference_centering_shift_world_m'),
+            ('start_wall_adjustment_world_m', 'pregrasp_start_wall_adjustment_world_m')):
+            if source_key in placement:
+                diagnostics[target_key] = placement[source_key].reshape(n, ORIENTATION_CHOICES, 3)
+        for key in ('start_plane_side_gaps_m', 'start_prism_normal_interval_m', 'start_plane_shift_interval_m',
+                    'start_plane_side_conflict'):
+            if key in placement:
+                value = placement[key]
+                diagnostics['pregrasp_' + key] = value.reshape(n, ORIENTATION_CHOICES, *value.shape[1:])
     from gr00t.rl.pick.insertion import nominal_insertion_direction
     axis = nominal_insertion_direction(q.flatten(0, 1)).reshape(n, ORIENTATION_CHOICES, 3)
     # Put the axial budget where the arm is mounted, rather than applying
@@ -184,18 +193,12 @@ def pose_candidates(state, points, mask, ground, nominal_q, profile, collision, 
     candidates = torch.stack((centered,centered_middle,centered_far,
                               middle+width*lo[...,None],middle+width*hi[...,None]),2)
     candidates[...,2] = torch.maximum(candidates[...,2],ground[:,None,None]+.30)
-    # Width offsets and the height clamp can disturb C-to-G' alignment.
-    # Recenter EVERY completed placement, before any endpoint/IK/collision query.
-    candidate_q = q[:, :, None].expand(-1, -1, PLACEMENT_CHOICES, -1)
-    candidates, final_centering_shift = center_reference_position(
-        candidates, candidate_q, target_centers[:, None, None])
-    # Preserve the exact alignment: a conflicting height/support limit rejects
-    # the adjusted pose rather than clamping its coordinates again.
+    # Preserve the nominal placement and its wall adjustment. Width/height
+    # variants do not acquire a new mandatory C-to-G' centering constraint.
     final_height_allowed = candidates[..., 2] >= ground[:, None, None] + .30 - 1e-6
     if not basket and collision is not None and bool((~top).any()):
         final_height_allowed &= top[:, None, None] | (candidates[..., 2] >= required[..., None] - 1e-6)
     if diagnostics is not None:
-        diagnostics['pregrasp_candidate_centering_shift_world_m'] = final_centering_shift.flatten(1, 2)
         diagnostics['pregrasp_candidate_final_height_allowed'] = final_height_allowed.flatten(1, 2)
     # Each constructed side line gets its own endpoint check after its
     # transverse position has been chosen from the feasible interval.

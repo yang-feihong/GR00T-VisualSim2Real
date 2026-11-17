@@ -11,7 +11,7 @@ class GraspScene:
         from pxr import Usd,UsdGeom,UsdPhysics
         from gr00t.rl.auto_open.geometry import _resolved_door_prim_path
         from gr00t.rl.vlnverse_doors.native_measurements import native_handle_measurements
-        from gr00t.rl.vlnverse_doors.catalog import mesh_triangles
+        from gr00t.rl.scene.collision_grid import mesh_triangles
         from gr00t.rl.simulator.isaacsim.collision_mesh import enabled_collision_meshes
         from gr00t.rl.robot_control.robot_collision_model import collider_boxes
         from gr00t.rl.robot_control.triangle_collision import TriangleCollision

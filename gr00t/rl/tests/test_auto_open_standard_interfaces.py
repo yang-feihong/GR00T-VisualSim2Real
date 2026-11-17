@@ -184,3 +184,62 @@ def test_one_solver_submission_for_ragged_candidate_and_trajectory_bank(monkeypa
     assert len(calls) == 1
     assert owner.tolist() == [0, 1, 1, 1]
     assert sample.tolist() == [0, 0, 1, 2]
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_station_hold_stays_zero_outside_arrival_region_and_clears_history(device):
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    control = controller(3, device)
+    for name in ("base_command_previous", "base_reversal_pending_sign",
+                 "base_reversal_pending_steps", "base_reversal_lock_steps"):
+        getattr(control, name).fill_(1)
+    control.base_hold_nominal_xy = torch.zeros(3, 2, device=device)
+    control.base_hold_nominal_yaw = torch.zeros(3, device=device)
+    control.pending_station_distance = torch.zeros(3, device=device)
+    control.pending_yaw_error = torch.zeros(3, device=device)
+    roots = torch.zeros(3, 13, device=device)
+    roots[:, 0] = 0.5  # Far outside arrival tolerance.
+    roots[:, 3] = roots[:, 6] = 2 ** -0.5  # 90 degree yaw error.
+    observed = {}
+    def observe(state, rows, distance, yaw_error):
+        observed.update(distance=distance, yaw_error=yaw_error)
+    control._update_base_arrival = observe
+    def no_position_control(*args, **kwargs):
+        pytest.fail("Stationary stages must not call position control")
+    control.base_target = no_position_control
+    rows = torch.tensor([0, 2], device=device)
+    buffers = SimpleNamespace(base=torch.ones(3, 3, device=device))
+    command, distance, yaw_error = control._base_hold_command(
+        {"root_states": roots}, rows, buffers)
+    assert command.eq(0).all() and buffers.base[rows].eq(0).all()
+    assert buffers.base[1].eq(1).all()  # Other environments keep their command.
+    torch.testing.assert_close(distance, roots.new_full((2,), 0.5))
+    torch.testing.assert_close(yaw_error, roots.new_full((2,), -torch.pi / 2))
+    torch.testing.assert_close(observed["distance"], distance)
+    torch.testing.assert_close(observed["yaw_error"], yaw_error)
+    for name in ("base_command_previous", "base_reversal_pending_sign",
+                 "base_reversal_pending_steps", "base_reversal_lock_steps"):
+        assert getattr(control, name)[rows].eq(0).all()
+        assert getattr(control, name)[1].eq(1).all()
+
+
+@pytest.mark.parametrize("pull", [False, True])
+def test_door_only_travel_stages_have_movement_contracts(pull):
+    travel = {"APPROACH_HANDLE", "MOVE_TO_GAP_STATION", "FOLLOW_WALL_TO_PANEL",
+              "MOVE_TO_PANEL_STATION", "ADVANCE_TO_NEXT_PUSH_STATION",
+              "PASS_THROUGH_DOORWAY"}
+    for stage, interface in stage_interfaces(Stage, pull=pull).items():
+        assert (interface.base != BaseMode.STOP) == (stage.name in travel)
+
+
+@pytest.mark.parametrize("basket", [False, True])
+@pytest.mark.parametrize("place", [False, True])
+def test_pick_only_travel_stages_have_movement_contracts(basket, place):
+    from gr00t.rl.pick.stages import stage_definitions
+    _, _, interfaces = stage_definitions(basket=basket, place=place)
+    travel = {"CLEAR_FOR_RESET"}
+    if not basket or place:
+        travel.add("APPROACH_OBJECT")
+    for stage, interface in interfaces.items():
+        assert (interface.base != BaseMode.STOP) == (stage.name in travel)

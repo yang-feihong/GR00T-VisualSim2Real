@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 import torch
 
-from gr00t.rl.vlnverse_doors.catalog import CollisionGrid, rectangle, sweep_limit
+from gr00t.rl.vlnverse_doors.catalog import rectangle, sweep_limit
+from gr00t.rl.scene.collision_grid import CollisionGrid
 from gr00t.rl.vlnverse_doors.runtime import robot_side
 from gr00t.rl.vlnverse_doors.scene_queries import RoomClearance
 
@@ -103,6 +104,23 @@ def test_native_floor_contact_retains_nonfoot_rejection(body,allowed):
 def test_floor_lamp_is_not_ground():
     from gr00t.rl.simulator.isaacsim.scene_semantics import is_walkable_ground_path
     assert not is_walkable_ground_path('/World/envs/env_0/VlnverseScene/Meshes/other/floor_lamp_0000')
+
+
+@pytest.mark.parametrize('root', ['/World/envs/env_0/door_left',
+    '/World/envs/env_0/VlnverseScene/InteractiveDoors/Door_test'])
+def test_selected_door_frame_cannot_be_reclassified_as_native_ground(root):
+    from gr00t.rl.data_collection.door_acceptance import _contact_acceptance_summary
+    row=dict(frame_index=0,body_a_path='/World/envs/env_0/Robot/FL_foot',
+        body_b_path=root+'/source_frame/native_cad/source_0000',max_contact_force=20.,
+        max_penetration_depth=.001,max_normal_impulse=.1,
+        contact_point_world=[0.,0.,0.],contact_normal_world=[0.,0.,1.])
+    episode=EpisodeData(episode_index=0,seed=0,observation_state=np.zeros((1,58)),
+        action=np.zeros((1,25)),images={},raw_audit={},raw_contacts=[row],
+        provenance=dict(vlnverse_doorway=dict(center=[0.,0.,0.]),
+                        door_asset=dict(stage_prim_path=root)))
+    result=_contact_acceptance_summary(episode,np.array(['PASS_THROUGH_DOORWAY']))
+    assert result['abnormal'][0]['reason']=='unclassified_robot_environment_contact'
+    assert result['class_maxima']['foot_ground']['rows']==0
 
 
 @pytest.mark.parametrize('yaw',[0.,.37,1.91])

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 class BaseMode(str, Enum):
+    STOP = "stop"
     TARGET = "target"
     TRAJECTORY = "trajectory"
 

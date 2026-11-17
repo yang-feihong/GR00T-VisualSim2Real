@@ -100,6 +100,7 @@ def plan_rule_grasp(
         pregrasp_standoff_m,
         collision,
         basket=getattr(geometry, "basket_model", None) if force_top_down else None,
+        obstacle_geometry=geometry if hasattr(geometry, "rays") else None,
     )
     # Pregrasp is a staging pose, not the final low capture pose. Keep ground
     # top-grasps above the standing policy's low-height saturation; insertion
@@ -107,12 +108,8 @@ def plan_rule_grasp(
     extra_standoff = torch.where(
         profile["top_allowed"], (ground_z + 0.30 - pregrasp[:, 2]).clamp_min(0), 0
     )
-    from gr00t.rl.pick.reference_placement import target_volume_centers, center_reference_position
     pregrasp[:, 2] = torch.maximum(pregrasp[:, 2], ground_z + .30)
-    pregrasp, reference_shift = center_reference_position(
-        pregrasp, q, target_volume_centers(points, mask, state['object_state']))
     start_detail['lateral_placement_world_m'] = pregrasp
-    start_detail['reference_centering_shift_world_m'] = reference_shift
     transit_scene = geometry if transit_geometry is None else transit_geometry
 
     path, searched = search_pregrasp(

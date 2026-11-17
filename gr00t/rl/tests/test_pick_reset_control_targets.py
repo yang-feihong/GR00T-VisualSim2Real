@@ -51,6 +51,8 @@ def test_episode_reset_does_not_command_a_stale_arm_or_gripper_pose(device, task
         calls["physical_joints"] = positions.clone()
 
     env = SimpleNamespace(
+        robot_basket=SimpleNamespace(write_root_state_to_sim=
+            lambda values, **kw: calls.update(basket=values.clone(), basket_rows=kw["env_ids"].clone())),
         pick_episode=episodes,
         pick_distractors=[],
         scene=SimpleNamespace(env_origins=torch.zeros(3, 3, device=device)),
@@ -58,7 +60,7 @@ def test_episode_reset_does_not_command_a_stale_arm_or_gripper_pose(device, task
         arm_joint_ids=torch.arange(6, device=device),
         gripper_joint_ids=torch.tensor([6], device=device),
         robot=SimpleNamespace(
-            write_root_state_to_sim=lambda *a, **kw: None,
+            write_root_state_to_sim=lambda values, **kw: calls.update(root=values.clone()),
             write_joint_state_to_sim=write_joints,
             set_joint_position_target=lambda *a, **kw: None,
         ),
@@ -75,6 +77,8 @@ def test_episode_reset_does_not_command_a_stale_arm_or_gripper_pose(device, task
     rows = torch.tensor([0, 2], device=device)
     scope["_reset_batch"](env, rows)
     expected = torch.tensor(presets, device=device)[rows]
+    torch.testing.assert_close(calls["basket"], calls["root"])
+    torch.testing.assert_close(calls["basket_rows"], rows)
     torch.testing.assert_close(calls["physical_joints"][:, :6], expected)
     for name in (
         "teleop_arm_joint_pos_targets",

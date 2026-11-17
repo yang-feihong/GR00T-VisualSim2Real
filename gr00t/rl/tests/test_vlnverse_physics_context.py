@@ -42,7 +42,7 @@ def test_full_swing_context_preserves_floor_wall_and_neighbor_door(tmp_path,monk
     overlay.subLayerPaths=[str(tmp_path/'scene.usda')]
     canonical=Usd.Stage.Open(overlay);canonical.GetPrimAtPath('/Wall').SetActive(False)
     canonical_path=tmp_path/'canonical.usda';overlay.Export(str(canonical_path))
-    monkeypatch.setattr('gr00t.rl.simulator.isaacsim.vlnverse_corrections.corrected_scene_path',lambda _:canonical_path)
+    monkeypatch.setattr('gr00t.rl.simulator.isaacsim.scene_assets.resolved_vlnverse_scene_path',lambda _:canonical_path)
     build_scene(('fixture',[dict(result_path=str(result))],str(tmp_path/'canonical_contexts')))
     revised=json.loads((tmp_path/'canonical_contexts/fixture/native.json').read_text())
     assert revised['mandatory_scene_corrections'] is True

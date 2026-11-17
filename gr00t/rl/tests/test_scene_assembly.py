@@ -90,13 +90,40 @@ def test_scene_and_task_assets_compose_independently(tmp_path, monkeypatch, prov
 
 def test_common_scene_layer_cannot_import_task_implementations():
     directory = Path(__file__).resolve().parents[1] / "simulator/isaacsim"
-    files = list(directory.glob("scene_*.py")) + [directory / "vlnverse_corrections.py"]
+    files = list(directory.glob("scene_*.py"))
     for path in files:
         for node in ast.walk(ast.parse(path.read_text())):
             modules = ([node.module or ""] if isinstance(node, ast.ImportFrom) else
                        [item.name for item in node.names] if isinstance(node, ast.Import) else [])
             assert not any(module.startswith(("gr00t.rl.pick", "gr00t.rl.auto_open",
                                                "gr00t.rl.vlnverse_doors")) for module in modules), path
+
+
+def test_common_physics_binding_is_optional_single_owner_and_closed():
+    assembly = SceneAssembly([('/Room', 'unused.usda')], provider='vlnverse')
+    assembly.apply_physics()
+    with pytest.raises(RuntimeError, match='Load scene assets'):
+        assembly.bind_door_articulations([])
+    assembly.spawned = True
+    assembly.bind_door_articulations([])
+    assembly.apply_physics()
+    assert assembly._door_physics.groups == []
+    with pytest.raises(RuntimeError, match='already bound'):
+        assembly.bind_door_articulations([])
+    assembly.close()
+    assert assembly._door_physics is None
+
+
+def test_shared_scene_physics_runs_in_common_action_path_not_door_override():
+    root = Path(__file__).resolve().parents[1]
+    base = root / 'third_party/visual_wholebody_lowlevel/legged_gym/envs/base/legged_robot.py'
+    tree = ast.parse(base.read_text())
+    method = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == '_apply_action')
+    source = ast.get_source_segment(base.read_text(), method)
+    assert source.index('set_joint_position_target') < source.index('assembly.apply_physics()')
+    door = ast.parse((root / 'vlnverse_doors/environment.py').read_text())
+    assert not any(isinstance(node, ast.FunctionDef) and node.name == '_apply_action' for node in ast.walk(door))
+    assert not (root / 'vlnverse_doors/native_latch.py').exists()
 
 
 def test_100_room_rows_preserve_asset_mapping_and_independent_overrides(tmp_path):
@@ -189,3 +216,59 @@ def test_initialize_derives_physics_variants_from_actual_replacements(tmp_path, 
     # One lifecycle per assembly; a second call cannot load the rooms again.
     with pytest.raises(RuntimeError, match="already spawned"):
         assembly.initialize(None, None, "/World/ground")
+
+
+def test_scene_layer_selects_physics_before_task_assets_and_reuse(tmp_path, monkeypatch):
+    from pxr import Vt
+    from gr00t.rl.scene.mechanism_assets import author_mechanism_reference, export_mechanism_definition
+    from gr00t.rl.simulator.isaacsim import scene_replication
+    definition = Usd.Stage.CreateInMemory()
+    root = UsdGeom.Xform.Define(definition, '/Door').GetPrim()
+    panel = UsdGeom.Cube.Define(definition, '/Door/panel').GetPrim()
+    UsdPhysics.RigidBodyAPI.Apply(panel)
+    UsdPhysics.CollisionAPI.Apply(panel)
+    asset = tmp_path / 'door.usdc'
+    export_mechanism_definition(definition, '/Door', asset)
+    room_path = tmp_path / 'room.usda'
+    room = Usd.Stage.CreateNew(str(room_path))
+    room.SetDefaultPrim(UsdGeom.Xform.Define(room, '/Root').GetPrim())
+    for name in ('A', 'B'):
+        author_mechanism_reference(room, '/Root/' + name, asset, asset_id=name, source_prim='/Old/' + name)
+    room.GetDefaultPrim().SetCustomDataByKey('compiled_scene_mechanisms', 'v1')
+    room.GetDefaultPrim().SetCustomDataByKey('scene_mechanism_paths', Vt.StringArray(['/A', '/B']))
+    room.GetRootLayer().Save()
+    original = room_path.read_bytes()
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.Mesh.Define(stage, '/World/ground/terrain/Environment/Geometry')
+    def config(**kwargs):
+        def spawn(path, cfg):
+            stage.DefinePrim(path, 'Xform').GetReferences().AddReference(cfg.usd_path)
+        return SimpleNamespace(**kwargs, func=spawn)
+    captured = []
+    monkeypatch.setattr(scene_replication, 'register_static_room_replication',
+                        lambda stage, roots: captured.extend(roots))
+    checks = []
+    def check_modes():
+        for i, selected in enumerate(('A', 'B', 'A')):
+            for name in ('A', 'B'):
+                prim = stage.GetPrimAtPath(f'/Room{i}/{name}/panel')
+                assert prim.HasAPI(UsdPhysics.RigidBodyAPI) == (name == selected)
+                assert prim.HasAPI(UsdPhysics.CollisionAPI)
+        checks.append(True)
+    assembly = SceneAssembly([(f'/Room{i}', room_path) for i in range(3)], provider='vlnverse')
+    assembly.initialize(SimpleNamespace(UsdFileCfg=config, get_current_stage=lambda: stage),
+        SimpleNamespace(filter_collisions=lambda **kwargs: check_modes()), '/World/ground',
+        install_task_assets=check_modes,
+        dynamic_mechanisms=[['/A'], ['/B'], ['/A']])
+    assert len(checks) == 2
+    assert captured[0][1] == captured[2][1] != captured[1][1]
+    assert assembly.initialization_summary['selected_scene_mechanisms'] == 3
+    assert room_path.read_bytes() == original
+
+
+@pytest.mark.parametrize('selections', [[], [['/A', '/A']], [['../A']]])
+def test_invalid_scene_physics_selection_fails_before_loading(selections):
+    assembly = SceneAssembly([('/Room', 'not_loaded.usda')], provider='vlnverse')
+    with pytest.raises(ValueError):
+        assembly.initialize(None, None, '/Ground', dynamic_mechanisms=selections)
+    assert not assembly.spawned

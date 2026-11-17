@@ -192,7 +192,7 @@ def test_point_target_stages_use_the_shared_arrival_interface():
     for method_name in ("command_approach_handle",):
         source = inspect.getsource(getattr(TensorDoorFSM, method_name))
         assert "_track_station" in source
-    for method_name in ("_track_station", "_base_hold_command"):
+    for method_name in ("_track_station",):
         source = inspect.getsource(getattr(TensorDoorFSM, method_name))
         assert "self.base_target(" in source
         assert "arrival=True" in source

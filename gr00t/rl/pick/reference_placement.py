@@ -31,6 +31,14 @@ def _open_fingertips():
     return torch.stack(tips)
 
 
+@lru_cache(maxsize=1)
+def _open_gripper_points():
+    """Full fixed jaw/palm and open moving jaw, in the placement tool frame."""
+    from gr00t.rl.pick.collision import ArmCollisionSamples
+    model = ArmCollisionSamples.from_robot_usd(device='cpu')
+    return torch.cat(model._gripper_local_surfaces(torch.zeros(1, 3))).double()
+
+
 @lru_cache(maxsize=512)
 def _volume_center(shape, data):
     from scipy.spatial import ConvexHull, QhullError

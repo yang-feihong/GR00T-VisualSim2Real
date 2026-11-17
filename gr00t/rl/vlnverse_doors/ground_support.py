@@ -18,7 +18,7 @@ def support_hits(triangles,xy):
 def native_ground_surfaces(stage,levels_m=(0.,),tolerance_m=.10):
     """Read active source geometry near floor level, keeping physics/render apart."""
     from pxr import Usd,UsdGeom,UsdPhysics
-    from .catalog import mesh_triangles
+    from gr00t.rl.scene.collision_grid import mesh_triangles
     cache=UsdGeom.XformCache();rows=[]
     for prim in Usd.PrimRange(stage.GetPseudoRoot(),Usd.TraverseInstanceProxies()):
         if not prim.IsA(UsdGeom.Mesh):continue

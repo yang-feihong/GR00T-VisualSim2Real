@@ -137,3 +137,23 @@ def test_official_source_fingerprint_covers_shared_inputs(tmp_path):
     values[0] = 42
     np.save(path, values, allow_pickle=False)
     assert validate_canonical_source(tmp_path)[name] != before[name]
+
+
+def test_copy_shared_provenance_through_dataset_symlink(tmp_path):
+    from gr00t.rl.data_collection.provenance import copy_provenance_files
+    data = episode('object_pick')
+    expected = np.arange(900).reshape(300,3)
+    data.provenance = {'scene_points': expected.copy()}
+    physical = tmp_path/'physical'
+    source = physical/'canonical/shards/episode-seed12'
+    EpisodeWriter(source).write(data)
+    alias = tmp_path/'release_source/datasets'
+    alias.parent.mkdir()
+    alias.symlink_to(physical, target_is_directory=True)
+    logical_source = alias/'canonical/shards/episode-seed12'
+    target = alias/'replay/shards/episode-seed12'
+    shutil.copytree(logical_source, target)
+    original = EpisodeReader(logical_source)
+    copy_provenance_files(logical_source, target, original.manifest['provenance'])
+    np.testing.assert_array_equal(EpisodeReader(target).provenance()['scene_points'], expected)
+    assert not (alias.parent/'source').exists()

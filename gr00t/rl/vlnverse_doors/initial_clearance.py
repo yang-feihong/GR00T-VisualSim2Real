@@ -10,7 +10,7 @@ import numpy as np
 def collision_triangles(prim, cache):
     """Use exact mesh or box surfaces; never substitute an object's AABB."""
     from pxr import UsdGeom
-    from .catalog import mesh_triangles
+    from gr00t.rl.scene.collision_grid import mesh_triangles
 
     if prim.IsA(UsdGeom.Mesh):
         return mesh_triangles(prim, cache)

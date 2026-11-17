@@ -121,10 +121,9 @@ def derive_candidate(candidate, destination, floor_top_m, *, max_intrusion_m=FLO
     return dict(status='derived_collision_candidate', result_path=str(result), edits=edits)
 
 
-def derive_ceiling_scene(source, destination, ceiling_paths, door_top_m):
-    """Lift lower ceiling collision vertices; retain original visible meshes."""
+def author_ceiling_clearance(stage, ceiling_paths, minimum_z):
+    """Author the already selected ceiling owners into an offline edit layer."""
     from pxr import Usd, UsdGeom, UsdPhysics
-    layer, stage = _overlay(source)
     edits = []
     for path in sorted(set(ceiling_paths)):
         root = stage.GetPrimAtPath(path)
@@ -134,7 +133,7 @@ def derive_ceiling_scene(source, destination, ceiling_paths, door_top_m):
         if not meshes:
             raise ValueError('ceiling_collider_has_no_mesh:'+path)
         for prim in meshes:
-            edit = _collision_clone(stage, prim, str(prim.GetPath())+'_clearance_collision', door_top_m+CLEARANCE_M)
+            edit = _collision_clone(stage, prim, str(prim.GetPath())+'_clearance_collision', minimum_z)
             if edit:
                 edits.append(edit)
         # Source CAD can put the collider and merge collection on an Xform.
@@ -142,6 +141,13 @@ def derive_ceiling_scene(source, destination, ceiling_paths, door_top_m):
         # original merged collision active alongside the derived collision.
         if root.HasAPI(UsdPhysics.CollisionAPI) and not root.IsA(UsdGeom.Mesh):
             UsdPhysics.CollisionAPI(root).CreateCollisionEnabledAttr(False)
+    return edits
+
+
+def derive_ceiling_scene(source, destination, ceiling_paths, door_top_m):
+    """Lift lower ceiling collision vertices; retain original visible meshes."""
+    layer, stage = _overlay(source)
+    edits = author_ceiling_clearance(stage, ceiling_paths, door_top_m + CLEARANCE_M)
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     layer.Export(str(destination))

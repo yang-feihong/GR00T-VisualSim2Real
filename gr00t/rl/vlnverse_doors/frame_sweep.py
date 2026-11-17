@@ -87,7 +87,7 @@ def probe_sections(frame_triangles,leaf_triangles,hinge_xy,heights,
 
 def probe_checkpoint(stage,record):
     from pxr import UsdGeom
-    from .catalog import mesh_triangles
+    from gr00t.rl.scene.collision_grid import mesh_triangles
     cache=UsdGeom.XformCache();frame=[];leaf=[]
     for row in record['meshes']:
         triangles=mesh_triangles(stage.GetPrimAtPath(row['destination_prim']),cache)

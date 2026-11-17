@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
 import numpy as np
-
-from gr00t.rl.simulator.isaacsim.vlnverse_corrections import corrected_scene_path
 
 
 @dataclass(frozen=True)
@@ -44,7 +42,7 @@ def read_occupancy_metadata(path):
 def discover_vlnverse_scenes(
     root_dir: str | Path,
     *,
-    require_navigation_metadata: bool = True,
+    require_navigation_metadata: bool = False,
     scene_ids: Sequence[str] | None = None,
 ) -> list[VlnverseSceneRecord]:
     """Return sorted, loadable scene records under a VLNVerse asset root."""
@@ -75,7 +73,6 @@ def discover_vlnverse_scenes(
         )
         if require_navigation_metadata and not record.has_navigation_metadata:
             continue
-        record = replace(record, usd_path=corrected_scene_path(record.usd_path))
         records.append(record)
 
     if not records:
@@ -85,19 +82,3 @@ def discover_vlnverse_scenes(
     if missing:
         raise ValueError(f"Requested VLNVerse scenes are unavailable: {sorted(missing)}")
     return records
-
-
-def _clearance_mask(free_mask: np.ndarray, radius_pixels: int) -> np.ndarray:
-    if radius_pixels <= 0:
-        return free_mask.copy()
-    blocked = (~free_mask).astype(np.int32)
-    padded = np.pad(blocked, radius_pixels, constant_values=1)
-    integral = np.pad(padded, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
-    width = 2 * radius_pixels + 1
-    window_sum = (
-        integral[width:, width:]
-        - integral[:-width, width:]
-        - integral[width:, :-width]
-        + integral[:-width, :-width]
-    )
-    return free_mask & (window_sum == 0)

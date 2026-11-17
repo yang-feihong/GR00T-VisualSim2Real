@@ -12,7 +12,7 @@ def vlnverse_map_bounds(usd_path):
     """Use native navigation bounds; recover architecture only when absent."""
     import numpy as np
     from .vlnverse_scene import read_occupancy_metadata
-    from .vlnverse_corrections import _canonical_scene_source
+    from .scene_sources import _canonical_scene_source
 
     source = _canonical_scene_source(usd_path) or Path(usd_path).resolve()
     metadata_path = source.parent / 'occupancy.json'
@@ -27,7 +27,7 @@ def _vlnverse_architectural_bounds(usd_path):
     import re
     import numpy as np
     from pxr import Usd, UsdGeom, UsdPhysics
-    from .vlnverse_corrections import _canonical_scene_source
+    from .scene_sources import _canonical_scene_source
 
     source = Path(usd_path).resolve()
     stage = Usd.Stage.Open(str(resolved_vlnverse_scene_path(source)))
@@ -73,16 +73,14 @@ def resolve_scene_asset(usd_path, *, provider):
 
 
 def resolved_vlnverse_scene_path(usd_path):
-    """Keep mandatory corrections and repair exact scene-relative stale paths.
+    """Resolve repaired source assets and exact scene-relative stale paths.
 
     Only nonexistent references with an existing, exact scene-relative identity
     are replaced. Valid references, prim paths, offsets and scene opinions stay
     unchanged. This scene-level wrapper is shared by every VLNVerse task.
     """
     from pxr import Sdf
-    from gr00t.rl.simulator.isaacsim.vlnverse_corrections import corrected_scene_path
-
-    source = Path(corrected_scene_path(usd_path)).resolve()
+    source = Path(usd_path).resolve()
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
     from gr00t.rl.apps.runtime_cache import derived_cache_directory
     cache = derived_cache_directory('portable_scenes')

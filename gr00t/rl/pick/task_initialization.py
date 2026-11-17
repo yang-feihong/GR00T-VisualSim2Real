@@ -98,7 +98,7 @@ def _external_resample_proposals(episodes, rows, cache, attempt):
         grouped.setdefault(episode["scene_usd_path"], []).append(row)
     for path, group in grouped.items():
         episode = episodes[group[0]]
-        from gr00t.rl.simulator.isaacsim.vlnverse_corrections import original_scene_path
+        from gr00t.rl.simulator.isaacsim.scene_sources import original_scene_path
 
         record = discover_vlnverse_scenes(
             original_scene_path(path).parents[1], scene_ids=[episode["scene_id"]]

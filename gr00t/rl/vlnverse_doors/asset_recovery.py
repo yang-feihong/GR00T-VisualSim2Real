@@ -106,7 +106,7 @@ def _generate(task):
 
     from gr00t.rl.scripts.generate_vlnverse_selected_mechanisms import generate_one
     from gr00t.rl.vlnverse_doors.inventory import inventory_asset
-    from gr00t.rl.vlnverse_doors.native_latch import NativeLatchCfg
+    from gr00t.rl.scene.door_physics import NativeLatchCfg
 
     row, output, source_root = task
     recovered = _recover_existing(row, output)

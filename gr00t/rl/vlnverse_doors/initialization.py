@@ -10,7 +10,7 @@ from gr00t.rl.robot_control.initialization import sample_initial_joint_positions
 from gr00t.rl.robot_control.robot_collision_model import RobotCollisionModel, collider_boxes
 from gr00t.rl.envs.door.reset_sampling import pack_door_reset_obstacles, reset_uniform, MIN_DOOR_RESET_SIDE_DISTANCE_M, NoCollisionFreeDoorReset
 from gr00t.rl.robot_control.pose_collision import pose_collision_margin, ROUTE_SAMPLING_RESOLUTION_M
-from .catalog import CollisionGrid
+from gr00t.rl.scene.collision_grid import CollisionGrid
 from .reset_sampling import sample_room_reset
 from .room_geometry import grouped_room_geometries, retain_prepared_rooms, room_variant_key
 

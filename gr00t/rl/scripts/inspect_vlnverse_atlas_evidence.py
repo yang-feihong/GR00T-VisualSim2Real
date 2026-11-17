@@ -34,7 +34,7 @@ def inspect_scene(item):
     from shapely.geometry import Polygon,Point,box as shapely_box
     from shapely.strtree import STRtree
     from gr00t.rl.vlnverse_doors.ground_support import native_ground_surfaces,support_hits
-    from gr00t.rl.vlnverse_doors.catalog import mesh_triangles
+    from gr00t.rl.scene.collision_grid import mesh_triangles
     from gr00t.rl.vlnverse_doors.frame_sweep import horizontal_segments
     path,root,out,scopes=item;root=Path(root);out=Path(out)
     inventory=json.loads(Path(path).read_text());scene=inventory['scene_id'];assets=inventory['assets']

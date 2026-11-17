@@ -2,7 +2,7 @@
 import math
 import torch
 
-from gr00t.rl.vlnverse_doors.native_latch import NativeLatch
+from gr00t.rl.scene.door_physics import NativeLatch
 
 
 def test_handle_release_does_not_relock_an_already_open_door():

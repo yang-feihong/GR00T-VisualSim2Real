@@ -1,12 +1,9 @@
 """Object placement precedes robot approaches and cannot use fictitious ground."""
-import json
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import torch
-from PIL import Image
 
 from gr00t.rl.pick import randomization
 from gr00t.rl.scene.scene_geometry import static_scene_geometry
@@ -56,12 +53,15 @@ def test_any_support_selects_available_candidates_instead_of_binding_seed(monkey
 
 
 def test_real_occupancy_bounds_are_distinct_from_robot_clearance(tmp_path):
-    Image.fromarray(np.full((80,80),255,np.uint8)).save(tmp_path/'occupancy.png')
-    (tmp_path/'occupancy.json').write_text(json.dumps({'scale':.05,'upper':[2,2,1],'lower':[-2,-2,.1]}))
-    record=SimpleNamespace(scene_id='room',occupancy_path=tmp_path/'occupancy.png',
-        occupancy_metadata_path=tmp_path/'occupancy.json')
+    from pxr import Usd
+    from gr00t.rl.tests.test_scene_occupancy import quad
+    source = tmp_path / 'room.usda'
+    stage = Usd.Stage.CreateNew(str(source))
+    quad(stage, '/Root/floor', [(-2,-2,0), (2,-2,0), (2,2,0), (-2,2,0)])
+    stage.GetRootLayer().Save()
+    record=SimpleNamespace(scene_id='room', usd_path=source)
     occ=randomization.Occupancy(record,'cpu',randomization.PickRandomizationConfig())
-    points=torch.tensor([[1.9,0.],[2.01,0.],[0.,2.01],[float('nan'),0.]])
+    points=torch.tensor([[1.9,0.],[2.51,0.],[0.,2.51],[float('nan'),0.]])
     assert occ.contains(points).tolist()==[True,False,False,False]
     assert not occ.free(points).any()
     assert len(occ.floor_positions)>len(occ.positions)

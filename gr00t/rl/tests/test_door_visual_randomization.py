@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, Vt
+from pxr import Gf, Usd, UsdGeom, UsdLux
 
 from gr00t.rl.auto_open.io import door_asset_stage_snapshot, usd_json_value
 
@@ -81,14 +81,11 @@ def test_usd_nested_light_metadata_is_json_serializable_without_losing_keys():
 
 
 def test_light_snapshot_replays_under_a_different_environment_index():
+    from gr00t.rl.simulator.isaacsim.asset_snapshot_restore import restore_asset_snapshot
     stage, parent, _ = light_fixture()
     snapshot = json.loads(json.dumps(door_asset_stage_snapshot(stage, stage.GetPrimAtPath(parent))))
     replay, destination, _ = light_fixture(18, 7)
-    helpers = [n for n in TREE.body if isinstance(n, ast.FunctionDef)
-               and n.name in {"_source_usd_type", "_source_usd_attribute_value", "_restore_source_asset_snapshot"}]
-    namespace = dict(Gf=Gf, Sdf=Sdf, Vt=Vt, Usd=Usd)
-    exec(compile(ast.Module(body=helpers, type_ignores=[]), str(SOURCE), "exec"), namespace)
-    namespace["_restore_source_asset_snapshot"](replay, destination, snapshot)
+    restore_asset_snapshot(replay, destination, snapshot)
     replay_source = SOURCE.parents[3] / "auto_open/replay.py"
     replay_helpers = [n for n in ast.parse(replay_source.read_text()).body
                       if isinstance(n, ast.FunctionDef) and n.name in {

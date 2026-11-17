@@ -1,11 +1,12 @@
 """A fixed insertion line, followed by Cartesian feedback; no feasibility gate."""
 import torch
+from gr00t.rl.scene.prism_clearance import prism_clearance
 
 from gr00t.rl.robot_control.precision import planning_precision
 from gr00t.rl.robot_control.motion_math import _quat_distance
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
-from gr00t.rl.pick.insertion import balanced_placement, tool_cloud, nominal_insertion_direction
-from gr00t.rl.pick.pocket import gripper_pocket_geometry, gripper_contact_profiles
+from gr00t.rl.pick.insertion import tool_cloud, nominal_insertion_direction
+from gr00t.rl.pick.pocket import gripper_pocket_geometry
 from gr00t.rl.pick.root_clearance import root_surface_clearance
 from gr00t.rl.pick.planning import retime_grasp_approach_batch
 
@@ -21,7 +22,7 @@ def finger_surfaces(collision, reference):
 
 
 @planning_precision
-def insertion_start(state, points, mask, q, standoff, collision, *, basket=None, target_geometry=None, preview_mask=None):
+def insertion_start(state, points, mask, q, standoff, collision, *, basket=None, target_geometry=None, preview_mask=None, target_center=None, obstacle_geometry=None):
     """Choose lateral placement ONCE, before approaching the line's start."""
     local_state = dict(state, ee_orn=q)
     # This is solely a geometric centering seed, never a minimum-entry rule.
@@ -32,13 +33,19 @@ def insertion_start(state, points, mask, q, standoff, collision, *, basket=None,
     center = points.new_zeros(len(points), 1, 1, 3)
     center[:, 0, 0, 0] = pocket['front_x'] - (hi[:, 0]-lo[:, 0])/2
     center[:, 0, 0, 1] = -(lo[:, 1]+hi[:, 1])/2
-    placed = balanced_placement(local, center, gripper_contact_profiles(str(points.device)))
-    capture = state['object_state'][:, :3] - _quat_rotate(q, placed[:, 0, 0])
+    from gr00t.rl.pick.reference_placement import target_volume_centers, center_reference_position
+    if target_center is None:
+        target_center = target_volume_centers(points, mask, state['object_state'])
+    capture = state['object_state'][:, :3] - _quat_rotate(q, center[:, 0, 0])
     axis = nominal_insertion_direction(q)
     # Same axial standoff as pregrasp; only its transverse placement changes.
-    relative = placed[:, 0, 0].clone()
+    relative = center[:, 0, 0].clone()
     relative[:, 0] = pocket['front_x'] + standoff - lo[:, 0]
     start = state['object_state'][:, :3] - _quat_rotate(q, relative)
+    # CG' alignment replaces equal jaw margins as the nominal placement.
+    # It is a baseline, not a constraint to reapply after wall accommodation.
+    start, reference_shift = center_reference_position(start, q, target_center)
+    capture = capture + reference_shift
     preview_found = torch.ones(len(points), device=points.device, dtype=torch.bool)
     diagnostic = {}
     if target_geometry is not None:
@@ -94,50 +101,111 @@ def insertion_start(state, points, mask, q, standoff, collision, *, basket=None,
                 if bool((delta.norm(dim=-1) < 1e-5).all()):
                     break
             diagnostic['endpoint_centering_iterations'] = iteration+1
-    if basket is not None:
-        roots = state['root_states']
-        inverse = roots[:, 3:7].clone(); inverse[:, 1:] *= -1
-        world = _quat_rotate(state['object_state'][:, None, 3:7], points)+state['object_state'][:, None, :3]
-        body = _quat_rotate(inverse[:, None], world-roots[:, None, :3])
-        low = body.masked_fill(~mask[..., None], torch.inf).amin(1)
-        high = body.masked_fill(~mask[..., None], -torch.inf).amax(1)
-        mid = (low+high)/2
-        directions = points.new_tensor([[-1,0,0],[1,0,0],[0,-1,0],[0,1,0]])
-        probes = mid[:, None, None].expand(-1,4,3,-1).clone()
-        probes[:,:,:,2] = torch.stack((low[:,2],mid[:,2],high[:,2]),-1)[:,None]
-        _, normals, distances = basket.geometry.rays(probes, probes+directions[None,:,None]*.6)
-        halfwidth = torch.stack((high[:,0]-low[:,0],high[:,0]-low[:,0],high[:,1]-low[:,1],high[:,1]-low[:,1]),-1)/2
-        gaps = (distances-halfwidth[:,:,None]).masked_fill(normals[...,:2].norm(dim=-1)<.8, torch.inf).amin(-1)
-        gap, side = gaps.min(-1)
-        inward = _quat_rotate(roots[:,3:7],-directions[side])
-        fixed, moving = finger_surfaces(collision, start)
-        clouds = [fixed,moving]
-        centers=[]
-        # Two physical jaws, not per-environment iteration.
-        for cloud in clouds:
-            section = (cloud[None,:,0]>=lo[:,0:1]+center[:,0,:,0]-1e-6) & (cloud[None,:,0]<=hi[:,0:1]+center[:,0,:,0]+1e-6)
-            section = torch.where(section.any(-1)[:,None],section,torch.ones_like(section))
-            cloud_world = _quat_rotate(q[:,None], cloud[None])+capture[:,None]-state['object_state'][:,None,:3]
-            projection = (cloud_world*inward[:,None]).sum(-1)
-            lower = projection.masked_fill(~section, torch.inf).amin(-1)
-            upper = projection.masked_fill(~section,-torch.inf).amax(-1)
-            centers.append((lower+upper)/2)
-        jaw_center = torch.stack(centers,-1).amin(-1)
-        obj_proj = ((world-state['object_state'][:,None,:3])*inward[:,None]).sum(-1)
-        object_near = obj_proj.masked_fill(~mask,torch.inf).amin(-1)
-        # If the nominal equal-margin pose does not fit, place the wall jaw
-        # toward the middle of the actual gap. Intersections are permitted.
-        desired_center = object_near-gap/2
-        move = (desired_center-jaw_center).clamp_min(0)
-        move = torch.where(torch.isfinite(gap),move,0)
-        transverse = inward-(inward*axis).sum(-1,keepdim=True)*axis
-        shift = transverse*move[:,None]/transverse.square().sum(-1,keepdim=True).clamp_min(1e-8)
-        start = start+shift
-        diagnostic.update(start_wall_gap_m=gap,start_wall_side=side,start_wall_adjustment_world_m=shift,
-                          start_wall_finger_center_target_m=desired_center)
+    # Endpoint previews can change transverse placement. Complete the nominal
+    # reference before applying the wall exception; never recenter after it.
+    start, preview_shift = center_reference_position(start, q, target_center)
+    capture = capture + preview_shift
+    diagnostic['reference_centering_shift_world_m'] = reference_shift + preview_shift
+    if basket is not None or obstacle_geometry is not None:
+        start, wall_detail = plane_side_placement(
+            state, world_points=None, points=points, mask=mask, q=q,
+            start=start, axis=axis, basket=basket, obstacle_geometry=obstacle_geometry)
+        diagnostic.update(wall_detail)
     diagnostic['endpoint_preview_found'] = preview_found
     diagnostic['lateral_placement_world_m'] = start
     return start, diagnostic
+
+
+def plane_side_placement(state, *, world_points, points, mask, q, start, axis,
+                         basket=None, obstacle_geometry=None):
+    """Expand the target's projection along both transverse sides of AFC.
+
+    Query the full gripper-width prism, not isolated planes. Retain both side bounds;
+    a closer wall outside this plane cannot suppress a constraining side.
+    This is an ideal fingertip placement, not a full-gripper collision proof.
+    """
+    from gr00t.rl.pick.reference_placement import _open_fingertips
+    tips = _open_fingertips().to(start)
+    fingers = start[:, None] + _quat_rotate(q[:, None], tips[None])
+    c = fingers.mean(1)
+    af = fingers[:, 1] - fingers[:, 0]
+    transverse = af - (af * axis).sum(-1, keepdim=True) * axis
+    transverse = transverse / transverse.norm(dim=-1, keepdim=True).clamp_min(1e-8)
+    normal = torch.linalg.cross(axis, transverse)
+    normal = normal / normal.norm(dim=-1, keepdim=True).clamp_min(1e-8)
+    world = world_points
+    if world is None:
+        world = (_quat_rotate(state['object_state'][:, None, 3:7], points)
+                 + state['object_state'][:, None, :3])
+    projected = world - ((world-c[:, None])*normal[:, None]).sum(-1, keepdim=True)*normal[:, None]
+    projected = torch.where(mask[..., None], projected, c[:, None])
+    directions = transverse[:, None] * start.new_tensor([-1., 1.])[None, :, None]
+    # Conservative rectangular base enclosing the entire target projection.
+    # Each side is one continuous prism, including the initial target body;
+    # there are no empty axial bands or unsampled width planes.
+    coordinate = ((projected-c[:, None])*transverse[:, None]).sum(-1)
+    axial = ((projected-c[:, None])*axis[:, None]).sum(-1)
+    low = axial.masked_fill(~mask, torch.inf).amin(-1, keepdim=True)
+    high = axial.masked_fill(~mask, -torch.inf).amax(-1, keepdim=True)
+    edge = torch.stack((coordinate.masked_fill(~mask, torch.inf).amin(-1),
+                        coordinate.masked_fill(~mask, -torch.inf).amax(-1)), -1)
+    origins = (c[:, None]+edge[:, :, None]*transverse[:, None]
+               + ((low+high)/2)[:, :, None]*axis[:, None])[:, :, None]
+    from gr00t.rl.pick.reference_placement import _open_gripper_points
+    inverse_q = q.clone(); inverse_q[:, 1:] *= -1
+    local_normal = _quat_rotate(inverse_q, normal)
+    local_gripper = _open_gripper_points().to(start)-tips.mean(0)
+    width_projection = (local_gripper[None]*local_normal[:, None]).sum(-1)
+    width_bounds = torch.stack((width_projection.amin(-1), width_projection.amax(-1)), -1)
+    # Exclude pure support-plane tangency at the target's outer axial ends.
+    axial_half = ((high-low)/2-1e-6).clamp_min(0)[:, :, None].expand(-1, 2, 1)
+    body_span = (edge[:, 1]-edge[:, 0])[:, None, None].expand(-1, 2, 1)
+    lower = torch.stack((-axial_half, -body_span-1e-6,
+                         width_bounds[:, None, None, 0].expand(-1, 2, 1)), -1)
+    upper = torch.stack((axial_half, start.new_full((len(start), 2, 1), .6),
+                         width_bounds[:, None, None, 1].expand(-1, 2, 1)), -1)
+    query_axis = axis[:, None, None].expand_as(origins)
+    query_side = directions[:, :, None].expand_as(origins)
+    query_normal = normal[:, None, None].expand_as(origins)
+    geometry = obstacle_geometry
+    if basket is not None:
+        roots = state['root_states']
+        inverse = roots[:, 3:7].clone(); inverse[:, 1:] *= -1
+        origins_local = _quat_rotate(inverse[:, None, None], origins-roots[:, None, None, :3])
+        query_axis = _quat_rotate(inverse[:, None, None], query_axis)
+        query_side = _quat_rotate(inverse[:, None, None], query_side)
+        query_normal = _quat_rotate(inverse[:, None, None], query_normal)
+        geometry = basket.geometry
+    else:
+        origins_local = origins
+    distances = prism_clearance(geometry, origins_local, query_axis, query_side,
+                               query_normal, lower, upper)
+    gaps = distances.squeeze(-1)
+    tip_coordinate = ((fingers-c[:, None])*transverse[:, None]).sum(-1)
+    desired = edge + start.new_tensor([-1., 1.])[None]*gaps/2
+    lower = desired[:, 0]-tip_coordinate.amin(-1)
+    upper = desired[:, 1]-tip_coordinate.amax(-1)
+    lower = torch.where(torch.isfinite(gaps[:, 0]), lower, -torch.inf)
+    upper = torch.where(torch.isfinite(gaps[:, 1]), upper, torch.inf)
+    conflict = lower > upper
+    shift_amount = torch.maximum(lower, torch.minimum(torch.zeros_like(lower), upper))
+    # A narrow channel may have no displacement satisfying both ideal bounds.
+    # Balance their violations; expose the conflict without rejecting the line.
+    shift_amount = torch.where(conflict, (lower+upper)/2, shift_amount)
+    shift = shift_amount[:, None]*transverse
+    selected_gap, selected_side = gaps.min(-1)  # diagnostics only, never selection logic
+    selected_desired = desired.gather(1, selected_side[:, None]).squeeze(-1)
+    selected_finger = torch.where(selected_side == 0, tip_coordinate.argmin(-1), tip_coordinate.argmax(-1))
+    return start+shift, dict(
+        start_plane_side_gaps_m=gaps, start_plane_transverse_world=transverse,
+        start_prism_normal_interval_m=width_bounds,
+        start_plane_side_object_edge_m=edge, start_plane_tip_coordinates_m=tip_coordinate,
+        start_plane_shift_interval_m=torch.stack((lower, upper), -1),
+        start_plane_side_conflict=conflict,
+        start_wall_gap_m=selected_gap, start_wall_side=selected_side,
+        start_wall_adjustment_world_m=shift,
+        start_wall_finger_center_target_m=selected_desired,
+        start_wall_finger=selected_finger)
 
 
 @planning_precision

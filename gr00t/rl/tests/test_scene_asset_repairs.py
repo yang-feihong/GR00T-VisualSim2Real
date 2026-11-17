@@ -6,12 +6,23 @@ from pxr import Gf, Usd, UsdGeom, UsdLux, UsdPhysics
 from gr00t.rl.simulator.isaacsim.scene_lighting import scope_scene_lights
 
 from gr00t.rl.scene_layout import DOOR_ENV_SPACING_M, PICK_ENV_SPACING_M
-from gr00t.rl.simulator.isaacsim.vlnverse_corrections import (
-    REMOVED_PRIMS, corrected_scene_path, original_scene_path,
-)
+from gr00t.rl.simulator.isaacsim.scene_assets import resolved_vlnverse_scene_path
+from gr00t.rl.simulator.isaacsim.scene_sources import original_scene_path, _canonical_scene_source
 from gr00t.rl.third_party.visual_wholebody_lowlevel.legged_gym.utils.episode_rng import (
     canonical_env_origins_for_seeds,
 )
+
+
+INACTIVE_OBJECTS = (
+    "/Root/Meshes/other/wine_set_0002",
+    "/Root/Meshes/other/kitchenware_0000",
+    "/Root/Meshes/other/kitchenware_0001",
+)
+
+
+@pytest.fixture(autouse=True)
+def private_cache(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTO_OPEN_DERIVED_CACHE_ROOT", str(tmp_path / "cache"))
 
 
 def make_scene(tmp_path, name):
@@ -23,11 +34,12 @@ def make_scene(tmp_path, name):
     stage.SetDefaultPrim(root.GetPrim())
     normal = UsdGeom.Cube.Define(stage, "/Root/Meshes/normal")
     UsdPhysics.CollisionAPI.Apply(normal.GetPrim())
-    if name in REMOVED_PRIMS:
-        for path in REMOVED_PRIMS[name]:
+    if name == "kujiale_0100":
+        for path in INACTIVE_OBJECTS:
             cube = UsdGeom.Cube.Define(stage, path)
             cube.AddTranslateOp().Set(Gf.Vec3d(10000, 10000, 0))
             UsdPhysics.CollisionAPI.Apply(cube.GetPrim())
+            cube.GetPrim().SetActive(False)
     else:
         for name, width in (("RectLight", 2.), ("RectLight_01", 1.)):
             light = UsdLux.RectLight.Define(stage, "/Root/Rendering/Lights/" + name)
@@ -35,27 +47,26 @@ def make_scene(tmp_path, name):
             light.CreateHeightAttr(1.)
             light.CreateIntensityAttr(1000.)
             light.GetPrim().CreateAttribute("extent", pxr.Sdf.ValueTypeNames.Float3Array).Set([
-                Gf.Vec3f(-50, -50, 0), Gf.Vec3f(50, 50, 0),
+                Gf.Vec3f(-width / 2, -.5, 0), Gf.Vec3f(width / 2, .5, 0),
             ])
     stage.GetRootLayer().Save()
     return source
 
 
 @pytest.mark.parametrize("name", ["kujiale_0100", "kujiale_0024"])
-def test_overlay_preserves_source_and_removes_bad_bounds(tmp_path, name):
+def test_repaired_asset_loads_directly_without_runtime_patch(tmp_path, name):
     source = make_scene(tmp_path, name)
     original = source.read_bytes()
-    corrected = corrected_scene_path(source)
-    assert corrected != source
-    assert original_scene_path(corrected) == source.resolve()
-    assert corrected_scene_path(corrected) == corrected
+    corrected = resolved_vlnverse_scene_path(source)
+    assert corrected == source.resolve()
     assert original_scene_path(source) == source.resolve()
     stage = Usd.Stage.Open(str(corrected))
     assert stage.GetDefaultPrim().GetPath() == "/Root"
-    for path in REMOVED_PRIMS.get(name, ()):
+    inactive = INACTIVE_OBJECTS if name == "kujiale_0100" else ()
+    for path in inactive:
         assert not stage.GetPrimAtPath(path).IsActive()
     active = {str(p.GetPath()) for p in stage.Traverse()}
-    assert not active.intersection(REMOVED_PRIMS.get(name, ()))
+    assert not active.intersection(inactive)
     assert stage.GetPrimAtPath("/Root/Meshes/normal").HasAPI(UsdPhysics.CollisionAPI)
     bounds = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default", "render"]).ComputeWorldBound(
         stage.GetPseudoRoot()
@@ -66,13 +77,13 @@ def test_overlay_preserves_source_and_removes_bad_bounds(tmp_path, name):
         assert light.GetWidthAttr().Get() == 2.
         assert light.GetIntensityAttr().Get() == 1000.
     stamp = corrected.stat().st_mtime_ns
-    assert corrected_scene_path(source) == corrected
+    assert resolved_vlnverse_scene_path(source) == corrected
     assert corrected.stat().st_mtime_ns == stamp
     assert source.read_bytes() == original
 
 
 def test_scene_light_and_shadow_links_exclude_neighbor_environment(tmp_path):
-    source = corrected_scene_path(make_scene(tmp_path, "kujiale_0024"))
+    source = make_scene(tmp_path, "kujiale_0024")
     stage = Usd.Stage.CreateInMemory()
     roots = []
     for i in range(2):
@@ -91,7 +102,7 @@ def test_scene_light_and_shadow_links_exclude_neighbor_environment(tmp_path):
 
 
 @pytest.mark.parametrize('name', ['kujiale_0100', 'kujiale_0024'])
-def test_provider_corrections_follow_derived_collision_layers(tmp_path, name):
+def test_repaired_assets_remain_repaired_through_collision_layers(tmp_path, name):
     source = make_scene(tmp_path, name)
     layer = pxr.Sdf.Layer.CreateAnonymous('derived_collision.usda')
     layer.subLayerPaths = [str(source)]
@@ -100,12 +111,12 @@ def test_provider_corrections_follow_derived_collision_layers(tmp_path, name):
     UsdPhysics.CollisionAPI(stage.GetPrimAtPath('/Root/Meshes/normal')).CreateCollisionEnabledAttr(False)
     derived = tmp_path / 'derived_collision.usda'
     layer.Export(str(derived))
-    resolved = corrected_scene_path(derived)
-    assert resolved != derived
-    assert original_scene_path(resolved) == source.resolve()
+    resolved = resolved_vlnverse_scene_path(derived)
+    assert resolved == derived.resolve()
+    assert _canonical_scene_source(resolved) == source.resolve()
     actual = Usd.Stage.Open(str(resolved))
     assert UsdPhysics.CollisionAPI(actual.GetPrimAtPath('/Root/Meshes/normal')).GetCollisionEnabledAttr().Get() is False
-    for path in REMOVED_PRIMS.get(name, ()):
+    for path in INACTIVE_OBJECTS if name == "kujiale_0100" else ():
         assert not actual.GetPrimAtPath(path).IsActive()
     if name == 'kujiale_0024':
         light = actual.GetPrimAtPath('/Root/Rendering/Lights/RectLight')
@@ -113,7 +124,7 @@ def test_provider_corrections_follow_derived_collision_layers(tmp_path, name):
 
 
 def test_explicit_light_links_preserve_geometry_and_instance_membership(tmp_path):
-    source = corrected_scene_path(make_scene(tmp_path, "kujiale_0024"))
+    source = make_scene(tmp_path, "kujiale_0024")
     stage = Usd.Stage.CreateInMemory()
     UsdGeom.Cube.Define(stage, "/Prototype/mesh")
     roots = []
@@ -153,6 +164,29 @@ def test_explicit_light_links_preserve_geometry_and_instance_membership(tmp_path
             assert [query.IsPathIncluded(path) for path in renderables] == before
             assert not query.IsPathIncluded("/Prototype/mesh")
     assert stage.GetPrimAtPath("/World/envs/env_0/PickDistractor_0/mesh").IsInstanceProxy()
+
+
+def test_loader_does_not_repair_an_unpublished_asset_implicitly(tmp_path):
+    source = make_scene(tmp_path, "kujiale_0100")
+    stage = Usd.Stage.Open(str(source))
+    stage.GetPrimAtPath(INACTIVE_OBJECTS[0]).SetActive(True)
+    stage.GetRootLayer().Save()
+    before = source.read_bytes()
+    resolved = resolved_vlnverse_scene_path(source)
+    assert resolved == source.resolve()
+    assert Usd.Stage.Open(str(resolved)).GetPrimAtPath(INACTIVE_OBJECTS[0]).IsActive()
+    assert source.read_bytes() == before
+    assert not list(tmp_path.rglob("start_result_navigation.autocollect_v1.usda"))
+
+
+def test_historical_correction_records_remain_readable_without_generating_patches(tmp_path):
+    source = make_scene(tmp_path, "kujiale_0024")
+    layer = pxr.Sdf.Layer.CreateAnonymous("historical.usda")
+    layer.subLayerPaths = [str(source)]
+    layer.customLayerData = {"source_scene_path": str(source)}
+    old = tmp_path / "start_result_navigation.autocollect_v1.usda"
+    layer.Export(str(old))
+    assert original_scene_path(old) == source.resolve()
 
 
 @pytest.mark.parametrize("spacing", [DOOR_ENV_SPACING_M, PICK_ENV_SPACING_M])

@@ -17,7 +17,7 @@ def main():
     from gr00t.rl.data_collection.schema import B2_JOINT_NAMES, ARM_JOINT_NAMES
     from gr00t.rl.envs.door.reset_sampling import RobotResetGeometry
     from gr00t.rl.vlnverse_doors.native_approach import robot_corners
-    from gr00t.rl.vlnverse_doors.catalog import mesh_triangles
+    from gr00t.rl.scene.collision_grid import mesh_triangles
     base=Path('datasets/auto_open/canonical/auto_open_v1_seeds1700-1700_canonical_no_camera_20261109T124909/shards/episode-seed1700/quarantine')
     contacts=pq.read_table(base/'raw_contacts/chunk-000/episode_000000.parquet').to_pylist()
     contact=max((c for c in contacts if '/Robot/link06' in c['body_a_path'] and '/door_right/' in c['body_b_path']),key=lambda c:c['max_contact_force'])

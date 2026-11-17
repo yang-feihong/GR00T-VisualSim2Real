@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade, Vt
+from pxr import Gf, Usd, UsdGeom, UsdPhysics, UsdShade
 
 from gr00t.rl.auto_open.io import door_asset_stage_snapshot
 
@@ -113,6 +113,7 @@ def test_visual_regions_are_repeatable_and_can_be_mixed():
 
 @pytest.mark.parametrize("count,replay_count", [(0, 4), (4, 0), (4, 2), (2, 4), (0, 0)])
 def test_official_snapshot_restores_the_original_region_visibility(count, replay_count):
+    from gr00t.rl.simulator.isaacsim.asset_snapshot_restore import restore_asset_snapshot
     source_stage, build = build_fixture()
     with patch.object(np.random, "randint", return_value=count):
         build(source_stage, "/Door/Panel", "/Door/Panel/panel", 1., 2., .02, .01,
@@ -124,13 +125,7 @@ def test_official_snapshot_restores_the_original_region_visibility(count, replay
     with patch.object(np.random, "randint", return_value=replay_count):
         build(replay_stage, "/Door/Panel", "/Door/Panel/panel", 1., 2., .02, .01,
               visual_rng=np.random.RandomState(17))
-    source = Path(__file__).parents[1] / "isaac_utils/playground/env_rand/door.py"
-    helpers = [n for n in ast.parse(source.read_text()).body if isinstance(n, ast.FunctionDef)
-               and n.name in {"_source_usd_attribute_value", "_source_usd_type",
-                              "_restore_source_asset_snapshot"}]
-    namespace = dict(Gf=Gf, Sdf=Sdf, Usd=Usd, UsdGeom=UsdGeom, Vt=Vt)
-    exec(compile(ast.Module(body=helpers, type_ignores=[]), str(source), "exec"), namespace)
-    namespace["_restore_source_asset_snapshot"](replay_stage, "/Door", snapshot)
+    restore_asset_snapshot(replay_stage, "/Door", snapshot)
     for prim in Usd.PrimRange(source_stage.GetPrimAtPath("/Door")):
         if prim.IsA(UsdGeom.Imageable):
             expected = UsdGeom.Imageable(prim)

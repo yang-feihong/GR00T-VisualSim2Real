@@ -80,7 +80,7 @@ def prepare_catalog(selection_path, root, *, workers=8):
     pending = dict(schema='vlnverse_doorways_v1', selection_contract='user_final_1187_v1',
                    selection_sha256=FINAL_SELECTION_SHA256, initial_clearance_rule=INITIAL_CLEARANCE_RULE,
                    doors=len(records), scenes=len({r['scene_id'] for r in records}),
-                   geometry_policy='adapted_native_candidate_required', scene_corrections='mandatory',
+                   geometry_policy='adapted_native_candidate_required', scene_corrections='baked_into_source_assets',
                    initial_connectivity='root_position_to_door_center_segment_no_inflation',
                    doorways=records)
     (root / 'runtime_doorways.pending.json').write_text(json.dumps(pending, indent=2) + '\n')
@@ -89,15 +89,13 @@ def prepare_catalog(selection_path, root, *, workers=8):
 
 def _build_grid(record):
     from .candidate_catalog import build_candidate_grid
-    from .catalog import CollisionGrid
+    from gr00t.rl.scene.collision_grid import CollisionGrid
     path = Path(record['collision_grid'])
     receipt = path.with_suffix('.json')
     identity = dict(asset_id=record['asset_id'], geometry=record['runtime_geometry_sha256'],
                     candidate=record['native_candidate_sha256'], collision_scene=record['collision_scene_usd'],
-                    resolution=record['resolution_m'], center=record['center'])
-    from gr00t.rl.simulator.isaacsim.vlnverse_corrections import REMOVED_PRIMS
-    if record['scene_id'] in (*REMOVED_PRIMS, 'kujiale_0024'):
-        identity['provider_corrections_revision'] = 2
+                    resolution=record['resolution_m'], center=record['center'],
+                    source_root_sha256=record.get('source_root_sha256'))
     if path.is_file() and receipt.is_file() and json.loads(receipt.read_text()).get('identity') == identity:
         saved = json.loads(receipt.read_text())
         grid = CollisionGrid.load(path)

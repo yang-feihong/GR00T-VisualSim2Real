@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, Vt
+from pxr import Gf, Usd, UsdGeom, UsdPhysics
 
 from gr00t.rl.isaac_utils.playground.env_rand.latch_geometry import (
     build_latch_bolt,
@@ -80,16 +80,7 @@ def test_sibling_joint_frames_remain_coincident_after_parent_translation_and_rot
 
 
 def test_old_snapshot_restores_original_prim_types_after_latch_model_change():
-    source = Path(__file__).parents[1] / "isaac_utils/playground/env_rand/door.py"
-    functions = [
-        n
-        for n in ast.parse(source.read_text()).body
-        if isinstance(n, ast.FunctionDef)
-        and n.name
-        in {"_source_usd_attribute_value", "_source_usd_type", "_restore_source_asset_snapshot"}
-    ]
-    namespace = {"Usd": Usd, "Gf": Gf, "Sdf": Sdf, "Vt": Vt}
-    exec(compile(ast.Module(body=functions, type_ignores=[]), str(source), "exec"), namespace)
+    from gr00t.rl.simulator.isaacsim.asset_snapshot_restore import restore_asset_snapshot
     stage = Usd.Stage.CreateInMemory()
     UsdGeom.Xform.Define(stage, "/Door")
     UsdGeom.Mesh.Define(stage, "/Door/bolt")
@@ -106,23 +97,14 @@ def test_old_snapshot_restores_original_prim_types_after_latch_model_change():
             )
         ],
     }
-    namespace["_restore_source_asset_snapshot"](stage, "/Door", snapshot)
+    restore_asset_snapshot(stage, "/Door", snapshot)
     assert stage.GetPrimAtPath("/Door/bolt").GetTypeName() == "Cone"
     assert stage.GetPrimAtPath("/Door/frame").GetTypeName() == "Cube"
     assert not stage.GetPrimAtPath("/Door/frame/pocket_back").IsActive()
 
 
 def test_strike_matrix_snapshot_round_trip_and_missing_attribute_inference():
-    source = Path(__file__).parents[1] / "isaac_utils/playground/env_rand/door.py"
-    functions = [
-        n
-        for n in ast.parse(source.read_text()).body
-        if isinstance(n, ast.FunctionDef)
-        and n.name
-        in {"_source_usd_attribute_value", "_source_usd_type", "_restore_source_asset_snapshot"}
-    ]
-    namespace = {"Usd": Usd, "Gf": Gf, "Sdf": Sdf, "Vt": Vt}
-    exec(compile(ast.Module(body=functions, type_ignores=[]), str(source), "exec"), namespace)
+    from gr00t.rl.simulator.isaacsim.asset_snapshot_restore import restore_asset_snapshot
     stage = Usd.Stage.CreateInMemory()
     frame = UsdGeom.Cube.Define(stage, "/Door/frame")
     UsdPhysics.CollisionAPI.Apply(frame.GetPrim())
@@ -143,8 +125,8 @@ def test_strike_matrix_snapshot_round_trip_and_missing_attribute_inference():
     }
     UsdGeom.Xform.Define(stage, "/Copy")
     UsdGeom.Xform.Define(stage, "/Copy/frame")
-    namespace["_restore_source_asset_snapshot"](stage, "/Copy", snapshot)
+    restore_asset_snapshot(stage, "/Copy", snapshot)
     restored = UsdGeom.Xformable(stage.GetPrimAtPath("/Copy/frame")).GetLocalTransformation()
     np.testing.assert_allclose(np.array(restored), np.array(original))
-    namespace["_restore_source_asset_snapshot"](stage, "/Door", snapshot)
+    restore_asset_snapshot(stage, "/Door", snapshot)
     assert stage.GetPrimAtPath("/Door/frame").GetAttribute("xformOp:transform").Get() == original

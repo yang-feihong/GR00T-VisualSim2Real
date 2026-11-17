@@ -59,6 +59,8 @@ def restore_frame(env, pre, index):
     from gr00t.rl.data_collection.replay import restore_robot_state, refresh_restored_scene
 
     restore_robot_state(env.robot, at("dof_pos"), at("dof_vel"), root_state=at("root_states"))
+    if getattr(env, "robot_basket", None) is not None:
+        env.robot_basket.write_root_state_to_sim(at("root_states"))
     env.pick_object.write_root_state_to_sim(at("object_state"))
     for slot, obj in enumerate(env.pick_distractors):
         obj.write_root_state_to_sim(at("distractor_states")[:, slot])
@@ -209,9 +211,32 @@ def render_shared_rank(args, runner, episodes):
                 physics_steps_during_replay=0,
                 canonical_sha256=fingerprints[row],
             )
+            # Use the same calibration/pixel-transform contract as ordinary
+            # shared dataset exports, while retaining canonical table bytes.
+            from gr00t.rl.data_collection.dataset import DatasetWriter
+            camera_provenance = dict(provenance)
+            camera_provenance.pop('camera_calibration_id', None)
+            projection = DatasetWriter(
+                shard, camera_calibration=args.camera_mount_randomizations[seed],
+                simulation_provenance=camera_provenance,
+            )
+            calibration = projection.camera_calibration
+            provenance['camera_calibration_id'] = calibration['calibration_id']
+            info['camera_calibration_id'] = calibration['calibration_id']
+            source_report['camera_calibration_id'] = calibration['calibration_id']
+            _json_dump(shard / 'meta/info.json', info)
+            _json_dump(report_path, source_report)
             _json_dump(shard / "meta/simulation_provenance.json", provenance)
             _json_dump(
-                shard / "meta/camera_calibration.json", args.camera_mount_randomizations[seed]
+                shard / "meta/camera_calibration.json", calibration
+            )
+            from gr00t.rl.data_collection.episode import EpisodeWriter
+            EpisodeWriter(shard).attach_replay_cameras(
+                videos={stream['key']: f"videos/{stream['key']}/chunk-000/episode_000000.mp4"
+                        for stream in layout.values()},
+                camera_shapes={stream['key']: tuple(stream['shape']) for stream in layout.values()},
+                camera_timing=capture_timings[row],
+                provenance={**provenance, 'camera_calibration': calibration},
             )
             for relative in ("data", "raw_audit", "raw_contacts"):
                 file = f"{relative}/chunk-000/episode_000000.parquet"

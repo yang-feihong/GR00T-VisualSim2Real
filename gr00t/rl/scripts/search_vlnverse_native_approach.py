@@ -12,7 +12,7 @@ def main():
     from gr00t.rl.envs.door.reset_sampling import RobotResetGeometry
     from gr00t.rl.vlnverse_doors.native_approach import route_clear
     from gr00t.rl.vlnverse_doors.room_geometry import RoomGeometry,room_triangles
-    from gr00t.rl.vlnverse_doors.catalog import mesh_triangles
+    from gr00t.rl.scene.collision_grid import mesh_triangles
     from gr00t.rl.vlnverse_doors.runtime import resolve_records
     from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
     from legged_gym.utils.ee_steady_inverse_gpu import batched_steady_ee_inverse_no_gravity

@@ -66,17 +66,16 @@ def test_wall_changes_start_only_and_accepts_intersecting_ideal_line(monkeypatch
     s['root_states']=torch.zeros(1,13,device=device);s['root_states'][:,3]=1
     s['object_state'][:,:3]=0
     monkeypatch.setattr(line,'gripper_pocket_geometry',lambda *a:{'front_x':.1})
-    monkeypatch.setattr(line,'gripper_contact_profiles',lambda *a:None)
-    def placement(local,center,*a):
-        placed=center.clone();placed[...,2]=0
-        return placed
-    monkeypatch.setattr(line,'balanced_placement',placement)
+    from gr00t.rl.pick import reference_placement
+    monkeypatch.setattr(reference_placement, '_open_fingertips',
+        lambda: p.new_tensor([[.1,0,-.04],[.1,0,.04]]))
     fixed=p.new_tensor([[.06,0,-.05],[.10,0,-.03]])
     moving=p.new_tensor([[.06,0,.03],[.10,0,.05]])
     monkeypatch.setattr(line,'finger_surfaces',lambda *a:(fixed,moving))
+    monkeypatch.setattr(line, 'prism_clearance', lambda g, c, a, d, n, lo, hi: g.rays(c,c+.6*d)[2])
     def rays(start,end):
         normal=torch.zeros_like(start);normal[...,0]=1
-        distances=start.new_full(start.shape[:-1],.25);distances[:,0]=gap+.02
+        distances=start.new_full(start.shape[:-1],.6);distances[:,0]=start[:,0,:,0]+gap+.02
         return start,normal,distances
     start,d=line.insertion_start(s,p,m,s['ee_orn'],.04,NS(),basket=NS(geometry=NS(rays=rays)))
     torch.testing.assert_close(d['start_wall_adjustment_world_m'][0],planning_tensor(p.new_tensor([expected_shift,0,0])),atol=1e-6,rtol=0)

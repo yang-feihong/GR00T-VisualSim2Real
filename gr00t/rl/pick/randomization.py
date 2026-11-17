@@ -7,7 +7,6 @@ from dataclasses import dataclass
 
 import numpy as np
 import torch
-from PIL import Image
 
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.grasp_rules import asset_rule_support, mode_rules, placement_profile
@@ -20,7 +19,7 @@ from gr00t.rl.pick.support_features import (
     supported_contact_margin,
 )
 from gr00t.rl.scene.support_surfaces import native_support_rays, support_geometry, support_rays, upward_support
-from gr00t.rl.simulator.isaacsim.vlnverse_scene import _clearance_mask, read_occupancy_metadata
+from gr00t.rl.scene.occupancy import NoSafeRobotSpawn, Occupancy
 
 
 @dataclass(frozen=True)
@@ -38,10 +37,6 @@ class PickRandomizationConfig:
     candidates: int = 1000
 
 
-class NoSafeRobotSpawn(ValueError):
-    """A scene has no occupancy cell meeting the requested body clearance."""
-
-
 def initial_arm_joints(seeds, device, config):
     """One unchanged per-seed pose for spawn prediction and reset serialization."""
     from gr00t.rl.robot_control.tensor_random import episode_uniform
@@ -50,52 +45,6 @@ def initial_arm_joints(seeds, device, config):
     return seeds.new_tensor([-1.57, 2.6, -1.5, .4, 0., 0.], dtype=torch.float32) + (
         episode_uniform(seeds, 0x41524D, 1, 6)[:, 0] * 2 - 1
     ) * config.arm_joint_noise_rad
-
-
-class Occupancy:
-    def __init__(self, record, device, config):
-        metadata = read_occupancy_metadata(record.occupancy_metadata_path)
-        self.scale = float(metadata["scale"])
-        self.upper_x = float(metadata["upper"][0])
-        self.lower_y = float(metadata["lower"][1])
-        free = np.asarray(Image.open(record.occupancy_path).convert("L")) == 255
-        self.shape = free.shape
-        row, col = np.where(free)
-        self.floor_positions = torch.as_tensor(
-            np.stack((self.upper_x - (col + 0.5) * self.scale,
-                      self.lower_y + (row + 0.5) * self.scale), -1),
-            device=device, dtype=torch.float32,
-        )
-        self.spawn = torch.as_tensor(
-            _clearance_mask(free, math.ceil(config.spawn_clearance_m / self.scale)), device=device
-        )
-        self.station = torch.as_tensor(
-            _clearance_mask(free, math.ceil(config.station_clearance_m / self.scale)), device=device
-        )
-        row, col = torch.where(self.spawn)
-        self.positions = torch.stack(
-            (self.upper_x - (col + 0.5) * self.scale, self.lower_y + (row + 0.5) * self.scale), -1
-        )
-        if not len(self.positions):
-            raise NoSafeRobotSpawn(f"No safe robot spawn: {record.scene_id}")
-        row, col = torch.where(self.station)
-        self.station_positions = torch.stack(
-            (self.upper_x - (col + 0.5) * self.scale, self.lower_y + (row + 0.5) * self.scale), -1
-        )
-
-    def contains(self, xy):
-        """Map bounds only: furniture need not occupy navigable white pixels."""
-        col = torch.floor((self.upper_x - xy[..., 0]) / self.scale).long()
-        row = torch.floor((xy[..., 1] - self.lower_y) / self.scale).long()
-        return (torch.isfinite(xy).all(-1) & (row >= 0) & (col >= 0)
-                & (row < self.shape[0]) & (col < self.shape[1]))
-
-    def free(self, xy, *, station=False):
-        mask = self.station if station else self.spawn
-        col = torch.floor((self.upper_x - xy[..., 0]) / self.scale).long()
-        row = torch.floor((xy[..., 1] - self.lower_y) / self.scale).long()
-        valid = self.contains(xy)
-        return valid & mask[row.clamp(0, mask.shape[0] - 1), col.clamp(0, mask.shape[1] - 1)]
 
 
 def _proposal_inputs(record, geometry, config):

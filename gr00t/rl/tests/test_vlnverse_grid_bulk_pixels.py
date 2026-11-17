@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 import itertools
 
-from gr00t.rl.vlnverse_doors.catalog import CollisionGrid, clip_height
+from gr00t.rl.scene.collision_grid import CollisionGrid, clip_height
 
 
 @pytest.mark.parametrize('separate_canvas', [False, True])

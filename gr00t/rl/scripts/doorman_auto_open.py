@@ -208,8 +208,8 @@ STAGE_SPECS = {
     Stage.FAILURE: StageSpec("hold failure commands", "terminal failure", None, ()),
 }
 
-# These stages do not prescribe base travel.  They inherit and hold the last
-# target owned by the preceding movement stage.
+# These stages publish zero base velocity. The preceding station is retained
+# only for arrival/stability diagnostics, never for position correction.
 BASE_HOLD_STAGES = frozenset(
     {
         Stage.MOVE_TO_PREGRASP,
@@ -324,8 +324,6 @@ class DoorController:
         self.panel_contact_command_target_world = None
         self.panel_contact_settle_steps = 0
         self.panel_station_xy = None
-        self.base_hold_target_xy = None
-        self.base_hold_target_yaw = None
         self.base_hold_nominal_xy = None
         self.base_hold_nominal_yaw = None
         self.base_command_previous = np.zeros(3, dtype=np.float32)

@@ -14,7 +14,7 @@ from gr00t.rl.vlnverse_doors.atlas_rules import passage_structure,resolve_exteri
 def refine_scene(item):
     from pxr import Usd,UsdGeom
     import numpy as np
-    from gr00t.rl.vlnverse_doors.catalog import mesh_triangles
+    from gr00t.rl.scene.collision_grid import mesh_triangles
     from gr00t.rl.vlnverse_doors.dimensions import activate_descendants
     from gr00t.rl.vlnverse_doors.frame_sweep import probe_sections
     from gr00t.rl.scripts.inspect_vlnverse_atlas_evidence import measure_asset

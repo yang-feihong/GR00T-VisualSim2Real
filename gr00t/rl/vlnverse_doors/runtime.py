@@ -6,6 +6,13 @@ from pathlib import Path
 from gr00t.rl.vlnverse_doors.catalog import SCHEMA
 
 
+def scene_door_exclusions(record):
+    paths = [record['source_prim']]
+    if record.get('scene_mechanism_path'):
+        paths.append('/Root' + record['scene_mechanism_path'])
+    return tuple(paths)
+
+
 def grouped_doorway_records(candidates, seeds):
     """Choose the grouped scene first, then its target door per episode seed."""
     from legged_gym.utils.episode_rng import stream_seed
@@ -86,6 +93,12 @@ def resolve_records(records):
             if source_hashes[source] != expected:
                 raise ValueError('Source USD changed; remeasure doorway catalog: '+str(source))
         record['source_usd']=str(source)
+        if record.get('scene_usd_path'):
+            scene = Path(record['scene_usd_path'])
+            record['scene_usd_path'] = str(scene if scene.is_absolute() else source_root / scene)
+            if not Path(record['scene_usd_path']).is_file():
+                raise FileNotFoundError(record['scene_usd_path'])
+            record['collision_scene_usd'] = record['scene_usd_path']
         grid=Path(record['collision_grid'])
         if not grid.is_absolute():
             grid=repository/grid
@@ -126,6 +139,9 @@ def configure_scene(cfg,args):
             records = prepare_initialized_records(records, candidates, seeds, cfg, motion)
     groups_by_side={}
     initial_root_states=[]
+    compiled = any(r.get('scene_mechanism_path') for r in records)
+    if compiled and not all(r.get('scene_mechanism_path') for r in records):
+        raise ValueError('A batch cannot mix legacy generated and compiled scene doors')
     for row,(seed,r) in enumerate(zip(seeds,records)):
         yaw=r['yaw_rad']; q=(math.cos(yaw/2),0.,0.,math.sin(yaw/2))
         door=build_training_doorman_door_cfg(1,r['hinge_side'],physics_only=bool(args.disable_rgb_cameras),door_open_io=r['door_open_io'])
@@ -144,7 +160,7 @@ def configure_scene(cfg,args):
         from .native_install import configure_native_asset,load_native_binding
         binding,checkpoint=load_native_binding(r)
         configure_native_asset(asset,r,binding,checkpoint)
-        if snapshots is not None:
+        if snapshots is not None and not compiled:
             asset.source_asset_snapshot=copy.deepcopy(snapshots[row])
         door.spawn.assets_cfg=[asset]
         door.init_state.pos=tuple(r['center']); door.init_state.rot=q
@@ -160,11 +176,24 @@ def configure_scene(cfg,args):
     # opposite-side doors from SDK template discovery and PhysX view creation.
     for side, (door, env_ids) in groups_by_side.items():
         env_pattern="|".join(map(str,env_ids))
-        door.prim_path=f"/World/envs/env_({env_pattern})/door_{side}"
+        if compiled:
+            parents = {str(Path(records[row]['scene_mechanism_path']).parent) for row in env_ids}
+            roots = {records[row]['scene_articulation_root'] for row in env_ids}
+            if len(parents) != 1 or len(roots) != 1:
+                raise ValueError('Compiled articulation groups require compatible asset hierarchies')
+            door.prim_path=f"/World/envs/env_({env_pattern})/VlnverseScene{parents.pop()}/.*"
+            door.articulation_root_prim_path = roots.pop()
+            door.spawn = None
+        else:
+            door.prim_path=f"/World/envs/env_({env_pattern})/door_{side}"
     cfg.doorman_door_groups=list(groups_by_side.values())
     cfg.doorman_initial_root_states=initial_root_states
     cfg.vlnverse_doorways=records
     cfg.vlnverse_episode_seeds=seeds
+    if compiled:
+        cfg.scene_mechanism_snapshots = snapshots
+        cfg.scene_mechanism_targets = [f'/World/envs/env_{row}/VlnverseScene' + r['scene_mechanism_path']
+                                       for row, r in enumerate(records)]
     cfg.vlnverse_door_motion=args.door_motion or ('pull' if args.doorman_door_open_io=='out' else 'push')
     for record in records:
         record['task_motion']=cfg.vlnverse_door_motion

@@ -9,7 +9,7 @@ def stage_interfaces(stage_enum, *, pull):
     """Fail at construction when a new task stage lacks a standard contract."""
     base_paths = {
         "APPROACH_HANDLE", "MOVE_TO_GAP_STATION", "FOLLOW_WALL_TO_PANEL",
-        "PASS_THROUGH_DOORWAY", "SUCCESS",
+        "PASS_THROUGH_DOORWAY",
     }
     joint = {
         "APPROACH_HANDLE",
@@ -58,7 +58,11 @@ def stage_interfaces(stage_enum, *, pull):
         if name not in joint | arm_paths | arm_targets:
             raise ValueError(f"No standard execution contract for {name}")
         result[stage] = StageInterface(
-            BaseMode.TRAJECTORY if name in base_paths else BaseMode.TARGET,
+            BaseMode.TRAJECTORY if name in base_paths else (
+                BaseMode.TARGET
+                if name in {"MOVE_TO_PANEL_STATION", "ADVANCE_TO_NEXT_PUSH_STATION"}
+                else BaseMode.STOP
+            ),
             None
             if name == "FAILURE"
             else (

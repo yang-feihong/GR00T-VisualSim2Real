@@ -2,7 +2,7 @@
 import numpy as np
 import torch
 from scipy.ndimage import distance_transform_edt
-from gr00t.rl.vlnverse_doors.catalog import CollisionGrid
+from gr00t.rl.scene.collision_grid import CollisionGrid
 
 
 class RoomClearance:

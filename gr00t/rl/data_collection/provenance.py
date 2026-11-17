@@ -181,9 +181,11 @@ def provenance_files(root, value):
 
 
 def copy_provenance_files(source, destination, value):
-    Path(destination).mkdir(parents=True, exist_ok=True)
+    source = Path(source).resolve()
+    destination = Path(destination).resolve()
+    destination.mkdir(parents=True, exist_ok=True)
     for path in provenance_files(source, value):
-        target = Path(destination) / os.path.relpath(path, source)
+        target = destination / os.path.relpath(path, source)
         target.parent.mkdir(parents=True, exist_ok=True)
         if not target.exists():
             with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as stream:

@@ -135,7 +135,7 @@ def stage_definitions(*, basket, place=False):
         stage: StageInterface(
             BaseMode.TRAJECTORY
             if (stage == S.APPROACH_OBJECT and (not basket or place)) or stage == S.CLEAR_FOR_RESET
-            else BaseMode.TARGET,
+            else BaseMode.STOP,
             None
             if stage == S.FAILURE
             else ArmMode.JOINT

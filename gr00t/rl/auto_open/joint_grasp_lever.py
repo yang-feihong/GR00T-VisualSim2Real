@@ -117,7 +117,7 @@ class LeverSurfaces:
         from pxr import UsdGeom
         from gr00t.rl.auto_open.geometry import _resolved_door_prim_path
         from gr00t.rl.vlnverse_doors.native_measurements import native_handle_measurements
-        from gr00t.rl.vlnverse_doors.catalog import mesh_triangles
+        from gr00t.rl.scene.collision_grid import mesh_triangles
         stage=env.sim.stage;cache=UsdGeom.XformCache();clouds=[];lookup={};surfaces=[]
         for row,c in enumerate(controllers):
             root=_resolved_door_prim_path(env,row)

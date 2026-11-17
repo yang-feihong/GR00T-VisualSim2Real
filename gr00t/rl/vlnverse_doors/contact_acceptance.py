@@ -64,7 +64,7 @@ def main():
         from pxr import Gf,UsdGeom,UsdPhysics
         import isaaclab.sim as sim_utils
         from isaaclab.assets import Articulation,ArticulationCfg
-        from gr00t.rl.vlnverse_doors.native_latch import NativeLatch,NativeLatchCfg
+        from gr00t.rl.scene.door_physics import NativeLatch,NativeLatchCfg
         source=json.loads((args.root/'summary.json').read_text())
         entries=[r for r in source['results'] if r['status'] in ('source_preserving_mechanism_proposal_generated','articulation_candidate_generated')]
         if args.asset_ids:entries=[r for r in entries if r['asset_id'] in set(args.asset_ids)]
