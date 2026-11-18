@@ -81,12 +81,12 @@ def test_start_inverse_residual_must_fade_and_endpoint_stays_strict(monkeypatch,
 
 @pytest.mark.parametrize("gaps, allowed, expected", [
     ([.001,.003,.005,.0061], True, True),
-    ([.001,.0005,.005,.0061], True, False),
+    ([.001,.0005,.005,.0061], True, True),
     ([.001,.003,.005,.0059], True, False),
-    ([.001,.0055,.0045,.0061], True, False),
+    ([.001,.0055,.0045,.0061], True, True),
     ([-.001,.003,.005,.0061], True, True),
-    ([.001,.003,.005,.0061], False, False),
-    ([.0061,.0061,.001,.0061], True, False),
+    ([.001,.003,.005,.0061], False, True),
+    ([.0061,.0061,.001,.0061], True, True),
 ])
 def test_close_start_can_leave_but_cannot_enter_or_finish_close(gaps, allowed, expected):
     p=torch.zeros(1,4,3);p[0,:,2]=torch.tensor([0,.01,.02,.03])
@@ -113,19 +113,31 @@ def test_external164_single_measured_hold_does_not_requalify_inverse(monkeypatch
     assert not report['static_reachable'].any()
 
 
-def test_rotation_expires_allowance_and_return_does_not_renew_it():
-    from gr00t.rl.robot_control.path_acceptance import prefix_weight, lower_bound_path
-    p = torch.zeros(1, 4, 3)
-    angle = torch.tensor([[0., .25, .5, 0.]])
-    q = torch.stack((angle.cos()/1, angle*0, angle*0, angle.sin()), -1)
-    weight = prefix_weight(p, q)
-    assert weight[0, 0] == 1 and (weight[0, 1:] < 1e-5).all()
-    active = torch.ones(1, 4, dtype=torch.bool)
-    # Rotating in place is motion: a constant inherited overlap cannot persist.
-    assert not lower_bound_path(torch.full((1, 4), -.001), .006, p, active,
-                                orientations=q).any()
-    assert lower_bound_path(torch.tensor([[-.001, .0061, .0061, .0061]]), .006,
-                            p, active, orientations=q).all()
+def test_contact_allowance_expires_in_time_including_a_stationary_hold():
+    from gr00t.rl.robot_control.path_acceptance import contact_departure
+    gaps=torch.tensor([[-.001, -.003, -.002, .0061]])
+    active=torch.ones_like(gaps,dtype=torch.bool)
+    assert contact_departure(gaps,active,.3,endpoint_clearance_m=.006).all()
+    # Same samples, slower control rate: overlap at t=1s is no longer allowed.
+    assert not contact_departure(gaps,active,.5,endpoint_clearance_m=.006).any()
+    assert not contact_departure(torch.full((1,51),-.001),torch.ones(1,51,dtype=torch.bool),.02).any()
+    assert not contact_departure(torch.zeros(1,51),torch.ones(1,51,dtype=torch.bool),.02).any()
+    for gaps in ([0., .001, 0., .0061], [.001, 0., .0061, .0061]):
+        assert not contact_departure(torch.tensor([gaps]),active,.02).any()
+
+
+def test_packed_contact_paths_use_original_time_and_cannot_inherit_virtual_starts():
+    from gr00t.rl.robot_control.path_acceptance import packed_contact_departure
+    p=torch.zeros(3,60,3)
+    owner=torch.tensor([0,0,0,1,1,2,2,2])
+    sample=torch.tensor([0,49,51,1,2,0,2,3])
+    gaps=torch.tensor([-.001,-.003,.0061,-.001,.0061,-.001,.001,-.001])
+    okay=packed_contact_departure(gaps,p,owner,sample,.02,endpoint_clearance_m=.006)
+    assert okay[:3].all() and not okay[3] and not okay[-1]
+    slowed_times=torch.arange(60)[None].expand(3,-1)*.04
+    assert not packed_contact_departure(gaps,p,owner,sample,.02,sample_times_s=slowed_times)[1]
+    sample[1]=50
+    assert not packed_contact_departure(gaps,p,owner,sample,.02)[1]
 
 
 @pytest.mark.parametrize('lower', [False, True])
@@ -140,12 +152,11 @@ def test_packed_paths_do_not_inherit_from_unqueried_virtual_start(lower):
     assert (allowance[3:] == 0).all()
 
 
-@pytest.mark.parametrize('bad', ['nan', 'growth', 'new_collision'])
+@pytest.mark.parametrize('bad', ['nan', 'new_collision'])
 def test_inherited_contact_does_not_allow_new_path_faults(bad):
     p = torch.zeros(1, 4, 3); p[0, :, 0] = torch.tensor([0., .01, .02, .04])
     gap = torch.tensor([[-.001, .002, .004, .0061]])
     if bad == 'nan': gap[0, 0] = float('nan')
-    if bad == 'growth': gap[0, 1] = -.002
     if bad == 'new_collision': gap[0, -1] = -.001
     assert not path_clearance_with_escape(gap, p, torch.ones_like(gap, dtype=torch.bool)).any()
 

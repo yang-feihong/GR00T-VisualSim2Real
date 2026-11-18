@@ -1,4 +1,5 @@
 """A fixed insertion line, followed by Cartesian feedback; no feasibility gate."""
+import math
 import torch
 from gr00t.rl.scene.prism_clearance import prism_clearance
 
@@ -7,11 +8,12 @@ from gr00t.rl.robot_control.motion_math import _quat_distance
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.insertion import tool_cloud, nominal_insertion_direction
 from gr00t.rl.pick.pocket import gripper_pocket_geometry
-from gr00t.rl.pick.root_clearance import root_surface_clearance
+from gr00t.rl.pick.root_clearance import root_axial_clearance
 from gr00t.rl.pick.planning import retime_grasp_approach_batch
 
 ROOT_DISTANCE_M = .006
 TIP_SUPPORT_DISTANCE_M = .006
+SIDE_CLEARANCE_DEPTH_M = .05
 
 
 def finger_surfaces(collision, reference):
@@ -22,7 +24,7 @@ def finger_surfaces(collision, reference):
 
 
 @planning_precision
-def insertion_start(state, points, mask, q, standoff, collision, *, basket=None, target_geometry=None, preview_mask=None, target_center=None, obstacle_geometry=None):
+def insertion_start(state, points, mask, q, standoff, collision, *, basket=None, target_geometry=None, preview_mask=None, target_center=None, obstacle_geometry=None, apply_wall_adjustment=True):
     """Choose lateral placement ONCE, before approaching the line's start."""
     local_state = dict(state, ee_orn=q)
     # This is solely a geometric centering seed, never a minimum-entry rule.
@@ -106,7 +108,7 @@ def insertion_start(state, points, mask, q, standoff, collision, *, basket=None,
     start, preview_shift = center_reference_position(start, q, target_center)
     capture = capture + preview_shift
     diagnostic['reference_centering_shift_world_m'] = reference_shift + preview_shift
-    if basket is not None or obstacle_geometry is not None:
+    if apply_wall_adjustment and (basket is not None or obstacle_geometry is not None):
         start, wall_detail = plane_side_placement(
             state, world_points=None, points=points, mask=mask, q=q,
             start=start, axis=axis, basket=basket, obstacle_geometry=obstacle_geometry)
@@ -120,7 +122,9 @@ def plane_side_placement(state, *, world_points, points, mask, q, start, axis,
                          basket=None, obstacle_geometry=None):
     """Expand the target's projection along both transverse sides of AFC.
 
-    Query the full gripper-width prism, not isolated planes. Retain both side bounds;
+    Query each outside side over the full gripper width, not isolated planes.
+    Search at most 50 mm from the target entry end, with 6 mm support clearance
+    for top grasps. Retain both side bounds;
     a closer wall outside this plane cannot suppress a constraining side.
     This is an ideal fingertip placement, not a full-gripper collision proof.
     """
@@ -140,13 +144,26 @@ def plane_side_placement(state, *, world_points, points, mask, q, start, axis,
     projected = world - ((world-c[:, None])*normal[:, None]).sum(-1, keepdim=True)*normal[:, None]
     projected = torch.where(mask[..., None], projected, c[:, None])
     directions = transverse[:, None] * start.new_tensor([-1., 1.])[None, :, None]
-    # Conservative rectangular base enclosing the entire target projection.
-    # Each side is one continuous prism, including the initial target body;
-    # there are no empty axial bands or unsampled width planes.
+    # Conservative transverse bounds of the target projection.
+    # Each side is one continuous OUTSIDE prism. The target's central body is
+    # not shared by both queries: an obstruction below it must not zero both
+    # side gaps. There are no sampled width planes.
     coordinate = ((projected-c[:, None])*transverse[:, None]).sum(-1)
     axial = ((projected-c[:, None])*axis[:, None]).sum(-1)
     low = axial.masked_fill(~mask, torch.inf).amin(-1, keepdim=True)
     high = axial.masked_fill(~mask, -torch.inf).amax(-1, keepdim=True)
+    high = torch.minimum(high, low + SIDE_CLEARANCE_DEPTH_M)
+    # A top grasp only needs the upper grasping band, never the whole height
+    # down to the support. Use the same support plane and 6 mm margin as the
+    # insertion endpoint; do not classify or remove obstacle mesh faces.
+    support_normal = state.get('support_normal_world', start.new_tensor([0., 0., 1.]).expand_as(start))
+    support_z = state.get('support_z', world[..., 2].masked_fill(~mask, torch.inf).amin(-1))
+    support_point = state.get('support_point_world', torch.cat((c[:, :2], support_z[:, None]), -1))
+    denominator = (axis * support_normal).sum(-1, keepdim=True)
+    support_limit = (TIP_SUPPORT_DISTANCE_M - ((c-support_point)*support_normal).sum(-1, keepdim=True)) / denominator.clamp_max(-1e-8)
+    top = (axis[:, 2:3] < -.7) & (denominator < -1e-8)
+    high = torch.where(top, torch.minimum(high, support_limit), high)
+    high = torch.maximum(low, high)  # No usable band: zero-volume query.
     edge = torch.stack((coordinate.masked_fill(~mask, torch.inf).amin(-1),
                         coordinate.masked_fill(~mask, -torch.inf).amax(-1)), -1)
     origins = (c[:, None]+edge[:, :, None]*transverse[:, None]
@@ -155,12 +172,11 @@ def plane_side_placement(state, *, world_points, points, mask, q, start, axis,
     inverse_q = q.clone(); inverse_q[:, 1:] *= -1
     local_normal = _quat_rotate(inverse_q, normal)
     local_gripper = _open_gripper_points().to(start)-tips.mean(0)
-    width_projection = (local_gripper[None]*local_normal[:, None]).sum(-1)
+    width_projection = torch.einsum('vd,nd->nv', local_gripper, local_normal)
     width_bounds = torch.stack((width_projection.amin(-1), width_projection.amax(-1)), -1)
-    # Exclude pure support-plane tangency at the target's outer axial ends.
+    # Numerical boundary exclusion is separate from the physical 6 mm margin.
     axial_half = ((high-low)/2-1e-6).clamp_min(0)[:, :, None].expand(-1, 2, 1)
-    body_span = (edge[:, 1]-edge[:, 0])[:, None, None].expand(-1, 2, 1)
-    lower = torch.stack((-axial_half, -body_span-1e-6,
+    lower = torch.stack((-axial_half, torch.zeros_like(axial_half),
                          width_bounds[:, None, None, 0].expand(-1, 2, 1)), -1)
     upper = torch.stack((axial_half, start.new_full((len(start), 2, 1), .6),
                          width_bounds[:, None, None, 1].expand(-1, 2, 1)), -1)
@@ -168,7 +184,10 @@ def plane_side_placement(state, *, world_points, points, mask, q, start, axis,
     query_side = directions[:, :, None].expand_as(origins)
     query_normal = normal[:, None, None].expand_as(origins)
     geometry = obstacle_geometry
-    if basket is not None:
+    # The full world scene includes the basket, props and room obstacles.
+    # A basket model must never replace that scene with basket-only geometry.
+    # Local-frame fallback remains for standalone basket geometry callers.
+    if geometry is None and basket is not None:
         roots = state['root_states']
         inverse = roots[:, 3:7].clone(); inverse[:, 1:] *= -1
         origins_local = _quat_rotate(inverse[:, None, None], origins-roots[:, None, None, :3])
@@ -199,6 +218,7 @@ def plane_side_placement(state, *, world_points, points, mask, q, start, axis,
     return start+shift, dict(
         start_plane_side_gaps_m=gaps, start_plane_transverse_world=transverse,
         start_prism_normal_interval_m=width_bounds,
+        start_prism_axial_interval_m=torch.cat((low, high), -1),
         start_plane_side_object_edge_m=edge, start_plane_tip_coordinates_m=tip_coordinate,
         start_plane_shift_interval_m=torch.stack((lower, upper), -1),
         start_plane_side_conflict=conflict,
@@ -210,7 +230,7 @@ def plane_side_placement(state, *, world_points, points, mask, q, start, axis,
 
 @planning_precision
 def insertion_endpoint(state, *, collision, target_geometry):
-    """Existing palm/top-support stop geometry, without timing or execution."""
+    """Stop at 6 mm axial palm gap or 6 mm top-grasp tip/support gap."""
     start = state['ee_pos'].clone()
     q = state['ee_orn'].clone()
     axis = state.get('insertion_axis_world', nominal_insertion_direction(q))
@@ -226,27 +246,20 @@ def insertion_endpoint(state, *, collision, target_geometry):
     toward = -(axis*normal).sum(-1)
     floor_length = ((height-TIP_SUPPORT_DISTANCE_M)/toward.clamp_min(1e-8)).clamp_min(0)
     floor_length = torch.where(top,floor_length,torch.inf)
-    distance = start.new_zeros(len(start))
-    complete = torch.zeros(len(start),device=start.device,dtype=torch.bool)
-    # Sphere tracing measures the same finite inner-palm surface. It cannot
-    # generate transverse motion, rotate the wrist, or reject an environment.
-    trace_iterations = 0
-    for _ in range(256):
-        if bool(complete.all()):break
-        pos = start+distance[:,None]*axis
-        gap = root_surface_clearance(target_geometry,pos,q,maximum_distance_m=.08,query_mask=~complete)
-        trace_iterations += 1
-        complete |= (gap<=ROOT_DISTANCE_M+.00002)|(distance>=floor_length)
-        advance = (gap-ROOT_DISTANCE_M).clamp_min(0)
-        distance = torch.where(complete,distance,torch.minimum(distance+advance,floor_length))
-    found = complete & torch.isfinite(distance)
+    # Fixed wrist + straight translation makes the signed axial gap decrease
+    # exactly by travel distance. No iterative Euclidean sphere trace is needed.
+    start_root_gap = root_axial_clearance(target_geometry,start,q,axis)
+    root_length = (start_root_gap-ROOT_DISTANCE_M).clamp_min(0)
+    distance = torch.minimum(root_length,floor_length)
+    found = torch.isfinite(start_root_gap) & torch.isfinite(distance)
     distance = torch.where(found, distance, 0)
     goal = start+distance[:,None]*axis
-    root_gap = root_surface_clearance(target_geometry,goal,q,maximum_distance_m=.08)
+    root_gap = start_root_gap-distance
     support_gap = height-distance*toward
     return goal, dict(start=start, q=q, axis=axis, top=top, tip_world=tip_world,
                       fixed_tip_x=fixed[:,0].max(), distance=distance, root_gap=root_gap,
-                      support_gap=support_gap, trace_iterations=trace_iterations, endpoint_found=found)
+                      support_gap=support_gap, trace_iterations=0, endpoint_found=found,
+                      root_gap_metric='signed_insertion_axis_projection')
 
 
 @planning_precision
@@ -294,12 +307,13 @@ def plan_straight_insertion(state, points, mask, dt, *, capacity=4096, collision
     return path,dict(insertion_start_world_m=start,grasp_goal_world_m=goal,grasp_orientation_world_wxyz=q,
                      insertion_axis_world=axis,insertion_distance_m=distance,opening_angle_rad=start.new_full((len(start),),torch.pi/3),
                      root_distance_m=root_gap,tip_support_distance_m=support_gap,
+                     root_gap_metric=extent['root_gap_metric'],
                      endpoint_at_support=top&(support_gap<=TIP_SUPPORT_DISTANCE_M+.00002),
                      endpoint_at_root=root_gap<=ROOT_DISTANCE_M+.00002,
                      object_entry_depth_m=tip-near,object_axis_extent_m=far-near,
                      depth_search_found=found,
                      reference_object_state_world=state['object_state'],root_trace_iterations=trace_iterations,
-                     selection_policy='fixed_start_direction_wrist_root_or_top_support_endpoint',
+                     selection_policy='fixed_start_direction_wrist_axial_root_or_top_support_endpoint',
                      length_source='single_straight_line_no_feasibility_rejection')
 
 
@@ -359,6 +373,8 @@ class StraightInsertionFeedback:
         self.orientation_anchor=torch.zeros(count,4,device=device);self.orientation_anchor[:,0]=1
         self.still_time=torch.zeros(count,device=device)
         self.correction_time=torch.zeros(count,device=device)
+        self.still_steps=torch.zeros(count,device=device,dtype=torch.int32)
+        self.correction_steps=torch.zeros_like(self.still_steps)
         self.stalled=torch.zeros(count,device=device,dtype=torch.bool)
 
     def begin(self,rows,actual,orientation=None):
@@ -368,6 +384,7 @@ class StraightInsertionFeedback:
             self.axis[rows]=nominal_insertion_direction(orientation)
             self.top[rows]=self.axis[rows,2]<-.7
         self.still_time[rows]=0;self.correction_time[rows]=0;self.stalled[rows]=False
+        self.still_steps[rows]=0;self.correction_steps[rows]=0
 
     def command(self,rows,reference,actual,dt):
         error=reference-actual
@@ -392,7 +409,12 @@ class StraightInsertionFeedback:
         correcting=(reference-actual).norm(dim=-1)>.004
         if actual_orientation is not None:
             correcting |= _quat_distance(actual_orientation,reference_orientation)>.06
-        self.still_time[rows]=torch.where(moved|~correcting,0.,self.still_time[rows]+dt)
-        self.correction_time[rows]=torch.where(correcting,self.correction_time[rows]+dt,0.)
-        self.stalled[rows]=(self.still_time[rows]>=1.5)&(self.correction_time[rows]>=1.5)
+        # Count constant-rate control ticks: float32 accumulation of 75 * .02
+        # produces 1.4999991655 and otherwise misses the 1.5 s boundary.
+        self.still_steps[rows]=torch.where(moved|~correcting,0,self.still_steps[rows]+1)
+        self.correction_steps[rows]=torch.where(correcting,self.correction_steps[rows]+1,0)
+        self.still_time[rows]=self.still_steps[rows]*dt
+        self.correction_time[rows]=self.correction_steps[rows]*dt
+        required_steps=math.ceil(1.5/dt)
+        self.stalled[rows]=(self.still_steps[rows]>=required_steps)&(self.correction_steps[rows]>=required_steps)
         return self.stalled[rows]

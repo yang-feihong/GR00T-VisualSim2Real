@@ -281,6 +281,12 @@ def test_shared_panel_clearance_uses_selected_contact_side(device):
     torch.testing.assert_close(clearance, torch.full((2,), 0.03, device=device))
     baseline = _batched_panel_finger_clearance_gpu(state, cache, rows[:1])
     torch.testing.assert_close(baseline, clearance[:1], rtol=0.0, atol=0.0)
+    local_surface = torch.tensor([[.01, 0., 0.], [-.01, 0., 0.]], device=device)
+    fitted = _batched_panel_finger_clearance_gpu(
+        state, cache, rows, normal_sign=torch.tensor([1., -1.], device=device),
+        surface_world=local_surface,
+    )
+    torch.testing.assert_close(fitted, torch.full((2,), .04, device=device))
 
 
 def test_push_angle_guard_remains_active(device):

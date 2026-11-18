@@ -102,3 +102,26 @@ def test_camera_restore_keeps_external_basket_on_recorded_base_without_physics(c
     restore_frame(env, pre, 0)
     torch.testing.assert_close(env.robot_basket.state, roots[0])
     torch.testing.assert_close(env.robot_basket.state, env.robot.state)
+
+
+def test_whole_environment_clone_reuses_inherited_basket_without_double_partition():
+    stage = Usd.Stage.CreateInMemory()
+    env0 = UsdGeom.Xform.Define(stage, '/World/envs/env_0').GetPrim()
+    robot = UsdGeom.Xform.Define(stage, '/World/envs/env_0/Robot').GetPrim()
+    robot.GetReferences().AddReference(str(ROBOT_USD))
+    env1 = UsdGeom.Xform.Define(stage, '/World/envs/env_1').GetPrim()
+    env1.GetInherits().AddInherit(env0.GetPath())
+    assert install_basket_body(stage, '/World/envs/env_0/Robot')
+    before = stage.GetRootLayer().ExportToString()
+    assert install_basket_body(stage, '/World/envs/env_1/Robot')
+    assert stage.GetRootLayer().ExportToString() == before
+    for body in ('Robot/base_link', 'RobotBasket'):
+        first = mass_properties(stage.GetPrimAtPath('/World/envs/env_0/' + body))
+        second = mass_properties(stage.GetPrimAtPath('/World/envs/env_1/' + body))
+        for a, b in zip(first, second):
+            np.testing.assert_allclose(a, b)
+    mount = UsdPhysics.FixedJoint(stage.GetPrimAtPath('/World/envs/env_1/RobotBasket/Mount'))
+    assert list(map(str, mount.GetBody0Rel().GetTargets())) == ['/World/envs/env_1/Robot/base_link']
+    assert list(map(str, mount.GetBody1Rel().GetTargets())) == ['/World/envs/env_1/RobotBasket']
+    with pytest.raises(ValueError, match='already installed'):
+        install_basket_body(stage, '/World/envs/env_0/Robot')

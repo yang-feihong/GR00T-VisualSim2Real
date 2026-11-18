@@ -21,6 +21,21 @@ from gr00t.rl.pick.dataset import episode_dataset_root
 from gr00t.rl.pick.official import validate_canonical_source
 
 
+def completed_render_frames(lengths, pool_size, output_dir):
+    """Report a frame only after its render/readback/encode body has returned."""
+    from gr00t.rl.data_collection.progress import write_progress_text
+
+    for frame, rows in render_frame_batches(lengths, pool_size):
+        yield frame, rows
+        cohort = rows[0] // pool_size
+        length = max(lengths[cohort * pool_size : (cohort + 1) * pool_size])
+        if frame % 50 == 0 or frame == length - 1:
+            write_progress_text(output_dir,
+                f"stage=CAMERA_REPLAY cohort={cohort + 1}/{(len(lengths) + pool_size - 1) // pool_size} "
+                f"frame={frame}/{length}\n"
+            )
+
+
 def replay_frame_batch(
     records, lengths, frame, episodes, distractor_template, scene_translation=None
 ):
@@ -133,7 +148,7 @@ def render_shared_rank(args, runner, episodes):
     translation = env.scene.env_origins - env.scene.env_origins.new_tensor(source_origins)
     try:
         pool_size = min(int(args.replay_render_batch_size), len(episodes))
-        for frame, active_rows in render_frame_batches(lengths, pool_size):
+        for frame, active_rows in completed_render_frames(lengths, pool_size, args.output_dir):
             pre = replay_frame_batch(
                 records, lengths, frame, episodes, distractor_template, translation
             )
@@ -149,12 +164,6 @@ def render_shared_rank(args, runner, episodes):
                         f"Canonical replay state mismatch: frame={frame} error={error} "
                         f"excess={validation['excess_error']}"
                     )
-                from gr00t.rl.data_collection.progress import write_progress_text
-
-                write_progress_text(args.output_dir,
-                    f"stage=CAMERA_REPLAY cohort={cohort + 1}/{(len(episodes) + pool_size - 1) // pool_size} "
-                    f"frame={frame}/{cohort_length}\n"
-                )
             frames = manager.render_images_batch(active_rows, rig_names=list(layout))
             for row in active_rows:
                 rendered = frames[row]

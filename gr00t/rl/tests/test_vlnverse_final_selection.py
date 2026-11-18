@@ -77,20 +77,19 @@ def test_chunked_room_projection_keeps_identical_occupancy_pixels():
     np.testing.assert_array_equal(grid.occupied, expected)
 
 
-def test_preferred_pool_default_and_explicit_door_diagnostic(final_catalog,monkeypatch):
+def test_task_pools_default_and_explicit_door_filters(final_catalog,monkeypatch):
     from gr00t.rl.vlnverse_doors.runtime import catalog_candidates
-    path,data=final_catalog
+    from gr00t.rl.vlnverse_doors import pull_sampling
+    _,data=final_catalog
     for row in data['doorways']:row['scene_id']='room'
-    ids=sorted(r['asset_id'] for r in data['doorways'])[:540]
-    preferred=path.with_name('preferred.json')
-    payload=dict(doors=[{'asset_id':i} for i in ids],formal_roster_sha256=final_selection.FINAL_SELECTION_SHA256)
-    preferred.write_text(json.dumps(payload))
-    monkeypatch.setattr(final_selection,'PREFERRED_APPROACH_PATH',preferred)
-    monkeypatch.setattr(final_selection,'PREFERRED_APPROACH_SHA256',hashlib.sha256('\n'.join(ids).encode()).hexdigest())
+    ids=sorted(r['asset_id'] for r in data['doorways'])
+    pools={'push':dict.fromkeys(ids[:571],()),'pull':dict.fromkeys(ids[-478:],())}
+    monkeypatch.setattr(pull_sampling,'door_sampling_policy',lambda motion:pools[motion])
     for motion in ('push','pull'):
-        assert {r['asset_id'] for r in catalog_candidates(data,motion)}==set(ids)
-        outside=next(r for r in data['doorways'] if r['asset_id'] not in ids)
-        assert catalog_candidates(data,motion,doorway_id=outside['id'])==[outside]
-    payload['doors'][0]['asset_id']='not-in-formal-bank';preferred.write_text(json.dumps(payload))
-    with pytest.raises(ValueError,match='identity mismatch'):
+        assert {r['asset_id'] for r in catalog_candidates(data,motion)}==set(pools[motion])
+        outside=next(r for r in data['doorways'] if r['asset_id'] not in pools[motion])
+        assert catalog_candidates(data,motion,doorway_id=outside['id'])==[]
+        assert len(catalog_candidates(data,motion,scene_id='room'))==len(pools[motion])
+    pools['push']['not-in-formal-bank']=()
+    with pytest.raises(ValueError,match='outside the formal catalog'):
         catalog_candidates(data,'push')

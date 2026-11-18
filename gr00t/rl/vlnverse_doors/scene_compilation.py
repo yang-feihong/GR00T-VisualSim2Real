@@ -304,6 +304,8 @@ def assemble_compiled_room(clearance, definitions, output, *, mode='static'):
     root = scene.GetPrimAtPath('/Root')
     root.SetCustomDataByKey('compiled_scene_mechanisms', 'v1')
     root.SetCustomDataByKey('scene_mechanism_paths', Vt.StringArray(paths))
+    from gr00t.rl.simulator.isaacsim.scene_physics import normalize_nested_kinematic_bodies
+    normalize_nested_kinematic_bodies(scene, [('/Root', str(clearance))])
     output.parent.mkdir(parents=True, exist_ok=True)
     layer.Export(str(output))
     reopened = Usd.Stage.Open(str(output))

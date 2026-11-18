@@ -1,0 +1,94 @@
+"""Asset adapters for one robot-facing grasp target, excluding the axle.
+
+Task code consumes the same surface paths for contact and obstacle exclusion.
+CAD roles and analytic asset names are decoded only at this boundary.
+"""
+import hashlib
+import numpy as np
+
+
+def selected_handle_surface_paths(stage, door_path, robot_side, primary_path):
+    from pxr import Usd, UsdGeom, UsdPhysics
+    from gr00t.rl.vlnverse_doors.native_measurements import native_handle_measurements
+    from gr00t.rl.robot_control.collider_shapes import collider_local_corners
+
+    native = native_handle_measurements(stage, door_path, robot_side)
+    if native is not None:
+        return tuple(native['source_mesh_paths'])
+    if not primary_path:
+        return ()
+    primary = stage.GetPrimAtPath(primary_path)
+    if not primary or not primary.IsValid():
+        raise ValueError('missing_selected_handle_surface:' + primary_path)
+    body = primary.GetParent()
+    cache = UsdGeom.XformCache()
+    inverse = cache.GetLocalToWorldTransform(body).GetInverse()
+    sign = 1. if robot_side == 'positive_x' else -1.
+    selected = []
+    for prim in Usd.PrimRange(body):
+        # The analytic asset's axle is an obstacle, regardless of its shape.
+        if prim.GetName() == 'axle' or not prim.IsA(UsdGeom.Gprim):
+            continue
+        if not prim.HasAPI(UsdPhysics.CollisionAPI):
+            continue
+        if UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get() is False:
+            continue
+        matrix = np.asarray(cache.GetLocalToWorldTransform(prim) * inverse)
+        points = collider_local_corners(prim)
+        center = points.mean(0) @ matrix[:3, :3] + matrix[3, :3]
+        if center[0] * sign > 0:
+            selected.append(str(prim.GetPath()))
+    if primary_path not in selected:
+        raise ValueError('selected_handle_has_no_enabled_surface:' + primary_path)
+    return tuple(selected)
+
+
+def read_handle_surfaces(stage, paths, relative_to, *, sample_cache=None):
+    """Return sampled surfaces and triangles, without convexifying their union."""
+    from pxr import UsdGeom
+    from scipy.spatial import ConvexHull
+    from gr00t.rl.scene.collision_grid import mesh_triangles
+    from gr00t.rl.auto_open.joint_grasp_lever import capsule_surface, sample_triangles
+
+    cache = UsdGeom.XformCache()
+    inverse = cache.GetLocalToWorldTransform(stage.GetPrimAtPath(relative_to)).GetInverse()
+    clouds, surfaces = [], []
+    for path in paths:
+        prim = stage.GetPrimAtPath(path)
+        if prim.IsA(UsdGeom.Mesh):
+            matrix = np.asarray(inverse)
+            triangles = mesh_triangles(prim, cache)
+            triangles = triangles @ matrix[:3, :3] + matrix[3, :3]
+            key = hashlib.sha256(triangles.tobytes()).digest()
+            if sample_cache is None:
+                cloud = sample_triangles(triangles)
+            else:
+                if key not in sample_cache:
+                    sample_cache[key] = sample_triangles(triangles)
+                cloud = sample_cache[key]
+        elif prim.IsA(UsdGeom.Capsule) or prim.IsA(UsdGeom.Cylinder):
+            shape = (UsdGeom.Capsule(prim) if prim.IsA(UsdGeom.Capsule)
+                     else UsdGeom.Cylinder(prim))
+            half = float(shape.GetHeightAttr().Get()) / 2
+            axis = 'XYZ'.index(str(shape.GetAxisAttr().Get()))
+            points = capsule_surface(float(shape.GetRadiusAttr().Get()),
+                                     half, axis)
+            if prim.IsA(UsdGeom.Cylinder):
+                # Reuse the surface sampler: flatten its hemispheres into
+                # concentric samples on the two authored flat end caps.
+                points[:, axis] = np.clip(points[:, axis], -half, half)
+                points = np.unique(points, axis=0)
+            matrix = np.asarray(cache.GetLocalToWorldTransform(prim) * inverse)
+            cloud = points @ matrix[:3, :3] + matrix[3, :3]
+            hull = ConvexHull(cloud)
+            triangles = cloud[hull.simplices].copy()
+            normals = np.cross(triangles[:, 1]-triangles[:, 0], triangles[:, 2]-triangles[:, 0])
+            flip = (normals * hull.equations[:, :3]).sum(-1) < 0
+            triangles[flip] = triangles[flip][:, [0, 2, 1]]
+        else:
+            raise ValueError('unsupported_handle_surface:' + path)
+        clouds.append(cloud)
+        surfaces.append(triangles)
+    if not clouds:
+        raise ValueError('empty_selected_handle_surfaces')
+    return np.concatenate(clouds), np.concatenate(surfaces)

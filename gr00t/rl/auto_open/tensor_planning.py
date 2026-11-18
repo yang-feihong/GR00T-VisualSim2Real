@@ -14,7 +14,7 @@ from gr00t.rl.auto_open.first_pull_station import (
     station_clearances,
 )
 from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
-from gr00t.rl.robot_control.precision import planning_tensor
+from gr00t.rl.robot_control.precision import planning_tensor, command_tensor
 from gr00t.rl.auto_open.panel_motion import PullPanelConfig
 from gr00t.rl.robot_control.pose_planning import PosePlanningMixin, best_feasible, first_feasible
 from gr00t.rl.auto_open.pull_entry_gpu import PullEntryGPU, quat_rotate
@@ -34,6 +34,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         "pull_station_plan": "plan_initial_pull_station",
         "pull_insert_plan": "plan_pull_insert",
         "pull_open_plan": "plan_pull_open",
+        "through_plan": "plan_doorway_traversal",
         "release_open_plan": "plan_release_open",
         "retreat_plan": "plan_retreat",
         "restore_plan": "plan_restore",
@@ -58,6 +59,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         from gr00t.rl.auto_open.joint_grasp_lever import LeverSurfaces
         initial_state = controllers[0].runner.get_control_state()
         self.joint_grasp_scene = GraspScene(env, controllers, initial_state)
+        self.retract_scene = GraspScene(env, controllers, initial_state, include_handle=True)
         self.joint_grasp_lever = LeverSurfaces.from_env(env, controllers, initial_state, self.gpu_stage_constants["geometry"])
         self.joint_grasp_model = GripperContactModel.from_state(
             initial_state, controllers[0].center_geometry, self.gpu_stage_constants["geometry"])
@@ -200,6 +202,55 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
     def plan_pull_open(self, fsm, device_state, rows):
         if not len(rows):
             return
+        from gr00t.rl.auto_open.panel_motion import panel_fingertip_reference, fingertip_arc_position
+        from gr00t.rl.auto_open.panel_push_forecast import fit_panel_surface
+        from gr00t.rl.robot_control.motion_math import _rotate_about_z, _quat_conjugate
+
+        state = planning_tensor(device_state)
+        hinge = fsm.hinge_world[rows].double()
+        start = state['door_joint_position'][rows, fsm.hinge_idx]
+        angle = fsm.hinge_axis_sign[rows].double() * start
+        zero = torch.zeros_like(hinge)
+        normal = _rotate_about_z(fsm.door_normal[rows].double(), zero, angle)
+        midplane = _rotate_about_z(fsm.panel_center_world[rows].double(), hinge, angle)
+        entry, q = state['ee_pos'][rows], state['ee_orn'][rows]
+        side = torch.where(((entry - midplane) * normal).sum(-1) >= 0., 1., -1.)
+        normal = normal * side[:, None]
+        local = torch.cat([
+            self.pull_geometry._local(self.pull_geometry.clouds[name], state, rows)
+            for name in ('fixed_finger', 'moving_finger')
+        ], 1)
+        offsets = quat_rotate(q[:, None], local)
+        depth = quat_rotate(q, fsm.depth_axis_local[rows].double())
+        tip_offset, _ = panel_fingertip_reference(entry, offsets, depth, normal, torch.zeros_like(start))
+        probe = entry + tip_offset
+        outer = midplane + normal * fsm.panel_half_thickness[rows, None].double()
+        probe += ((outer - probe) * normal).sum(-1)[:, None] * normal
+        bank = dict(targets=entry[:, None], tip_surface=probe[:, None],
+                    geometry_valid=torch.ones((len(rows), 1), dtype=torch.bool, device=rows.device))
+        self.joint_grasp_scene.update(state)
+        fit_panel_surface(bank, self.joint_grasp_scene, rows, normal, fsm.panel_body_idx)
+        valid = bank['geometry_valid'][:, 0]
+        fsm.fail(rows[~valid], 45)
+        rows, hinge, start, tip_offset, q = (v[valid] for v in (rows, hinge, start, tip_offset, q))
+        if not len(rows):
+            return
+        surface = bank['tip_surface'][valid, 0]
+        fraction = torch.linspace(0., 1., 181, device=rows.device, dtype=surface.dtype)
+        delta = (fsm.hinge_axis_sign[rows, None].double()
+                 * (fsm.push_goal_hinge_angle[rows].double() - start)[:, None] * fraction)
+        points = fingertip_arc_position(surface[:, None], tip_offset[:, None], hinge[:, None], delta)
+        reference = fsm.env.get_goal_reference_quat()[rows].double()
+        local = quat_rotate(_quat_conjugate(reference)[:, None],
+                            points - fsm.env.get_goal_reference_origin()[rows, None].double())
+        local -= fsm.env.get_goal_center_offset_local()[rows, None].double()
+        outside = torch.linalg.vector_norm(local[..., :2], dim=-1) > fsm.push_comfort_reach_radius[rows, None]
+        lengths = torch.where(outside.any(-1), (outside.long().argmax(-1) + 1).clamp_min(2), 181)
+        fsm.pull_open_path.positions[rows, :181] = points.to(fsm.pull_open_path.positions)
+        fsm.pull_open_path.orientations[rows, :181] = q[:, None].to(fsm.pull_open_path.orientations)
+        fsm.pull_open_path.length[rows] = lengths.to(fsm.pull_open_path.length)
+        fsm.pull_panel_contact[rows] = surface.to(fsm.pull_panel_contact)
+        fsm.pull_face_offset_local[rows] = quat_rotate(_quat_conjugate(q), tip_offset).to(fsm.pull_face_offset_local)
         self.plan_pose_path(
             fsm,
             device_state,
@@ -209,6 +260,107 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
             prediction_tolerance=fsm.pull_panel_config.position_tolerance_m,
             truncate_at_first_unreachable=True,
         )
+
+    def plan_doorway_traversal(self, fsm, state, rows):
+        from gr00t.rl.auto_open.traversal_planning import plan_traversal
+        from gr00t.rl.robot_control.pose_collision import RobotPoseCollision, approach_pose_collision_margin
+        old_offset = fsm.through_lateral_offset[rows]
+        direction = fsm.passage_lateral_direction[rows]
+        offset = fsm.doorway_projection.passage_offset(
+            state['door_joint_position'][rows, fsm.hinge_idx], rows, old_offset, direction,
+            fsm.passage_frame_room[rows], fsm.passage_sampling_radius[rows])
+        fsm.through_lateral_offset[rows] = offset
+        fsm.doorway_projection.robot_lower[rows] += direction*(offset-old_offset)
+        fsm.doorway_projection.robot_upper[rows] += direction*(offset-old_offset)
+        self.retract_scene.update(state)
+        scene = self.retract_scene
+        if hasattr(fsm.env, 'vlnverse_doorways'):
+            from gr00t.rl.vlnverse_doors.room_geometry import NativeFloorSupport
+            from gr00t.rl.auto_open.traversal_planning import SupportedScene
+            if not hasattr(self, 'traversal_support'):
+                self.traversal_support = NativeFloorSupport(
+                    fsm.env.vlnverse_doorways, fsm.env.scene.env_origins, fsm.env.device)
+            self.traversal_support.prepare(rows)
+            RobotPoseCollision.from_env(fsm.env, state, scene)
+            model = fsm.env._shared_robot_collision_model
+            scene = SupportedScene(scene, self.traversal_support, ~model.nonfoot)
+        checker = RobotPoseCollision.from_env(fsm.env, state, scene)
+        checker.margin = approach_pose_collision_margin(state['root_states'])
+        middle_state = dict(state)
+        middle_state['dof_pos'] = state['dof_pos'].clone()
+        middle_state['dof_pos'][:, self.arm_joint_ids] = fsm.middle_arm_joint_target
+        middle = RobotPoseCollision.from_env(fsm.env, middle_state, scene)
+        middle.margin = middle.margin.new_tensor([.05, .05, .025])
+        root = state['root_states'][rows]
+        start = torch.cat((root[:, :2], _yaw_from_wxyz(root[:, 3:7])[:, None]), -1)
+        forward = fsm.door_forward[rows]
+        lateral = torch.stack((-forward[:, 1], forward[:, 0]), -1)
+        # At an open doorway the panel occupies the hinge side.
+        away = torch.where(((fsm.initial_door_root[rows, :2]-fsm.hinge_world[rows, :2])
+                            * lateral).sum(-1) >= 0, 1., -1.)
+        goal, route, valid, report = plan_traversal(
+            checker, middle, rows, start, fsm.through_plane_origin[rows], forward,
+            away, torch.full((len(rows),), fsm.pull_door, device=rows.device, dtype=torch.bool),
+            fsm.through_seeds[rows], lateral_offset=fsm.through_lateral_offset[rows])
+        accepted = rows[valid]
+        fsm.through_command_xy[accepted] = command_tensor(goal[valid, :2])
+        fsm.through_command_yaw[accepted] = command_tensor(goal[valid, 2])
+        depth = ((goal[valid, :2]-fsm.initial_door_root[accepted, :2])
+                 * fsm.door_forward[accepted, :2]).sum(-1)
+        fsm.room_traversal_depth[accepted] = depth.to(fsm.room_traversal_depth)
+        fsm.through_retracted_joint_target[accepted] = state['dof_pos'][accepted[:, None], self.arm_joint_ids[None]]
+        fsm.through_trajectory.install(accepted, start[valid], route[valid], fsm.dt)
+        fsm.fail(rows[~valid], 33)
+        self.path_diagnostics.append(('doorway_traversal', rows, {**report, 'valid': valid, 'goal': goal}))
+
+    def _pull_station_scene_clear(self, fsm, state, rows, xy, yaw):
+        from gr00t.rl.robot_control.pose_collision import (
+            RobotPoseCollision, approach_pose_collision_margin, ROUTE_SAMPLING_RESOLUTION_M)
+        self.retract_scene.update(state)
+        checker = RobotPoseCollision.from_env(fsm.env, state, self.retract_scene)
+        checker.margin = approach_pose_collision_margin(state['root_states'])
+        poses = torch.cat((xy, yaw[..., None]), -1)
+        owners = rows[:, None].expand(xy.shape[:2])
+        return checker.clear(owners.reshape(-1), poses.reshape(-1, 3),
+            sampling_margin=ROUTE_SAMPLING_RESOLUTION_M/2).reshape(xy.shape[:2])
+
+    def _pull_station_routes(self, fsm, state, rows, xy, yaw, feasible, selected):
+        from gr00t.rl.robot_control.pose_collision import (
+            RobotPoseCollision, plan_pose_routes, search_pose_routes, route_is_clear,
+            approach_pose_collision_margin)
+        self.retract_scene.update(state)
+        checker = RobotPoseCollision.from_env(fsm.env, state, self.retract_scene)
+        checker.margin = approach_pose_collision_margin(state['root_states'])
+        checker.allow_initial_contact = True
+        checker.departure_dt = fsm.dt
+        checker.departure_config = fsm.pull_base_trajectory.config
+        roots = state['root_states'][rows]
+        start = torch.cat((roots[:, :2], _yaw_from_wxyz(roots[:, 3:7])[:, None]), -1)
+        goals = torch.cat((xy, yaw[..., None]), -1)
+        goal = goals[torch.arange(len(rows), device=rows.device), selected]
+        routes = goal[:, None].expand(-1, 64, -1).clone()
+        found = torch.zeros_like(selected, dtype=torch.bool)
+        active = torch.where(feasible.any(-1))[0]
+        if len(active):
+            local, valid, _ = plan_pose_routes(checker, rows[active], start[active], goal[active])
+            routes[active, :4] = local.to(routes)
+            found[active] = valid
+            pending = active[~valid]
+            if len(pending):
+                detour, valid = search_pose_routes(
+                    checker, rows[pending], start[pending], goal[pending],
+                    goal_candidates=goals[pending], goal_candidate_mask=feasible[pending])
+                routes[pending] = detour.to(routes)
+                found[pending] = valid
+            accepted = torch.where(found)[0]
+            if len(accepted):
+                # Check the command-precision waypoints that execution will interpolate.
+                found[accepted] &= route_is_clear(
+                    checker, rows[accepted], start[accepted], routes[accepted])
+        difference = goals - routes[:, -1, None]
+        difference[..., 2] = torch.atan2(difference[..., 2].sin(), difference[..., 2].cos())
+        choice = difference.square().sum(-1).masked_fill(~feasible, torch.inf).argmin(-1)
+        return routes, found, choice
 
     def plan_initial_pull_station(
         self, fsm, device_state, rows, *, arrival_xy_error=None, arrival_yaw_error=None
@@ -242,6 +394,8 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         clearance_safe = (wall >= config.wall_clearance_m + config.planning_margin_m) & (
             frame >= config.clearance_m + config.planning_margin_m
         )
+        scene_clear = self._pull_station_scene_clear(fsm, device_state, rows, xy, yaw)
+        clearance_safe &= scene_clear
         nominal_clearance_safe = clearance_safe.clone()
         candidate_count = xy.shape[1]
         evaluation_xy, evaluation_yaw, evaluation_safe = xy, yaw, clearance_safe
@@ -264,6 +418,8 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
             forecast_safe = (
                 forecast_wall >= config.wall_clearance_m + config.planning_margin_m
             ) & (forecast_frame >= config.clearance_m + config.planning_margin_m)
+            forecast_safe &= self._pull_station_scene_clear(
+                fsm, device_state, rows, forecast_xy, forecast_yaw)
             distance = torch.linalg.vector_norm(
                 xy - device_state["root_states"][rows, None, :2], dim=-1
             )
@@ -311,9 +467,13 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         feasible = clearance_safe & inverse_safe.any(-1)
         accepted = feasible.any(-1)
         selected, _ = best_feasible(feasible, forecast_score)
+        routes, route_found, selected = self._pull_station_routes(
+            fsm, device_state, rows, xy, yaw, feasible, selected)
+        accepted &= route_found
         from gr00t.rl.data_collection.planning import record_search
         record_search(rows=rows, parameters={"station_xy_world_m": xy, "station_yaw_rad": yaw},
-                      checks={"clearance_safe": clearance_safe, "inverse_safe": inverse_safe.any(-1),
+                      checks={"scene_collision_clear": scene_clear,
+                              "clearance_safe": clearance_safe, "inverse_safe": inverse_safe.any(-1),
                               "feasible": feasible}, scores={"forecast_score": forecast_score,
                               "wall_clearance_m": wall, "frame_clearance_m": frame},
                       selected_index=torch.where(accepted, selected, -1), policy="minimum_forecast_score_feasible_station")
@@ -340,6 +500,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
             gap[accepted],
             frame[chosen_owner, chosen],
             wall[chosen_owner, chosen],
+            route=routes[accepted],
         )
         fsm.pull_initial_station_history.append_batch(
             rows,
@@ -354,6 +515,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
                 "wall_clearance_m": wall,
                 "frame_clearance_m": frame,
                 "nominal_clearance_safe": nominal_clearance_safe,
+                "scene_collision_clear": scene_clear,
                 "clearance_safe": clearance_safe,
                 "insertion_candidate_feasible": inverse_safe,
                 "path_max_position_error_m": error[:, :candidate_count],
@@ -362,6 +524,8 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
                 "forecast_path_max_orientation_error_rad": angle[:, candidate_count:],
                 "forecast_is_ranking_only": True,
                 "candidate_feasible": feasible,
+                "base_route_found": route_found,
+                "base_route_world_xy_yaw": routes,
                 "selected_attempt": torch.where(accepted, selected, -1),
                 "station_attempt": fsm.pull_first_station_attempts[rows].clone(),
                 "arrival_xy_error_world_m": torch.zeros_like(xy[:, 0])
@@ -384,6 +548,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
                     1,
                 ),
                 "station_full_insertion_candidate_exists": (accepted, feasible.sum(-1), ">=", 1),
+                "station_collision_free_route_exists": (route_found, route_found.to(torch.int32), ">=", 1),
             },
         )
         fsm.fail(rows[~accepted], 55)
@@ -503,11 +668,16 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
                 per_candidate_gap = torch.full(
                     (len(candidate_owner),), torch.inf, device=fsm.device, dtype=gap.dtype
                 )
-                from gr00t.rl.robot_control.path_acceptance import packed_prefix_allowance
+                from gr00t.rl.robot_control.path_acceptance import packed_contact_departure
+                from gr00t.rl.auto_open.first_pull_wall import first_pull_path_steps
 
-                accepted_gap = gap + packed_prefix_allowance(
-                    gap, .01, positions, orientations,
-                    owner[initial_points], sample[initial_points], lower=True, start_mask=measured_start)
+                steps = first_pull_path_steps(solved_positions, solved_orientations, solved_joints, lengths)
+                contact_times = torch.cat((steps.new_zeros(len(steps),1),steps.cumsum(1)),1)*fsm.dt
+
+                contact_ok = packed_contact_departure(
+                    gap, positions, owner[initial_points], sample[initial_points], fsm.dt,
+                    allow_escape=measured_start, endpoint_clearance_m=.01, sample_times_s=contact_times)
+                accepted_gap = torch.where(contact_ok, gap.clamp_min(.01), gap.clamp_max(.01-1e-6))
                 accepted_per_candidate_gap = per_candidate_gap.clone()
                 accepted_per_candidate_gap.scatter_reduce_(0, owner[initial_points], accepted_gap, reduce="amin")
                 accepted_wall_clearance[candidate_owner, attempt] = accepted_per_candidate_gap.to(accepted_wall_clearance)

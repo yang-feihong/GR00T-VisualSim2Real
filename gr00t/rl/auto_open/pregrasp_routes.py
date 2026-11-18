@@ -92,18 +92,16 @@ class PregraspRouteGeometry:
 
 
 @planning_precision
-def plan_pregrasp_route(obstacles, state, rows, geometry, end, end_q, joint_ids, limits):
+def plan_pregrasp_route(obstacles, state, rows, geometry, end, end_q, joint_ids, limits, *, dt=.02):
     """Keep the selected target and base fixed; search only the EE transit route."""
     scene = PregraspRouteGeometry.from_state(obstacles, state, rows, geometry)
     local = {key: state[key][rows] for key in ('ee_pos', 'ee_orn', 'root_states')}
     local['arm_joint_positions'] = state['dof_pos'][rows][:, joint_ids]
-    return plan_ee_path(local, end, end_q, limits, scene, scene)
+    return plan_ee_path(local, end, end_q, limits, scene, scene, dt=dt)
 
 
-def sampled_pregrasp_route_clear(obstacles, state, rows, geometry, positions, orientations, lengths):
+def sampled_pregrasp_route_clear(obstacles, state, rows, geometry, positions, orientations, lengths, *, dt=.02):
     """Check the actual resampled references, including their rotation interpolation."""
-    from gr00t.rl.robot_control.path_acceptance import lower_bound_path
+    from gr00t.rl.robot_control.ee_planning import sampled_ee_contact_clear
     scene = PregraspRouteGeometry.from_state(obstacles, state, rows, geometry)
-    active = torch.arange(positions.shape[1], device=positions.device)[None] < lengths[:, None]
-    gap = scene.clearance(positions, orientations, .0061, active)
-    return lower_bound_path(gap, .006, positions, active, orientations=orientations, distance_m=.03)
+    return sampled_ee_contact_clear(scene, scene, positions, orientations, lengths, dt)

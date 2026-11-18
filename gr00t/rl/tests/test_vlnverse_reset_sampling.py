@@ -164,3 +164,14 @@ def test_initial_door_connectivity_does_not_inflate_the_position_segment():
     x, y = grid.pixels([0., 0.])
     grid.occupied[y, x] = 1
     assert not door_line_free(grid, [-1., 0.], [1., 0.])
+
+
+def test_buried_door_leaf_base_does_not_lower_robot_through_world_ground():
+    # Actual0220 room has floor Z=0 but door-leaf base Z=-90.645mm.
+    roots = torch.tensor([[1.0, 0.2, 0.545], [2.0, -0.3, 0.545]])
+    yaw = torch.tensor([0.1, -0.2])
+    center = (-2.446757799237643, -3.6091645519829885, -0.09064504514092342)
+    placed, heading = scene_pose_transform(center, 0.0)(roots, yaw)
+    assert torch.equal(placed[:, 2], roots[:, 2])
+    assert torch.allclose(placed[:, :2], roots[:, :2] + roots.new_tensor(center[:2]))
+    assert torch.equal(heading, yaw)

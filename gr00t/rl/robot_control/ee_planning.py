@@ -14,9 +14,19 @@ from gr00t.rl.robot_control.precision import planning_precision
 from gr00t.rl.robot_control.ee_pose_nodes import sample_pose_nodes, refine_pose_nodes
 
 from gr00t.rl.robot_control.planning_geometry import _nlerp, _slerp
-from gr00t.rl.robot_control.path_acceptance import lower_bound_path
+from gr00t.rl.robot_control.path_acceptance import contact_departure
 
 EDGE_QUERY_BATCH_SIZE = 128
+
+
+def sampled_ee_contact_clear(collision, geometry, positions, orientations, lengths, dt,
+                             *, clearance_m=.006):
+    """Certify contact grace on the final control-rate references after retiming."""
+    active = torch.arange(positions.shape[1], device=positions.device)[None] < lengths[:, None]
+    options = {'query_mask': active} if getattr(geometry, 'supports_query_mask', False) else {}
+    gap = collision.gripper_clearance(geometry, positions, orientations,
+        maximum_distance_m=clearance_m+.0001, **options)
+    return contact_departure(gap, active, dt, endpoint_clearance_m=clearance_m)
 
 
 def select_geometry(geometry, rows):
@@ -38,6 +48,7 @@ def check_edges(
     translation_step_m=0.002, rotation_step_rad=0.025,
     normalized_linear=True, max_samples=513, inverse_probe=True, known_endpoints=None,
     screen_only=False,
+    dt=.02,
 ):
     """Validate at the caller's reference resolution, or only screen geometry.
 
@@ -55,6 +66,7 @@ def check_edges(
                 translation_step_m=translation_step_m, rotation_step_rad=rotation_step_rad,
                 normalized_linear=normalized_linear, max_samples=max_samples,
                 inverse_probe=inverse_probe, screen_only=screen_only,
+                dt=dt,
                 known_endpoints=None if known_endpoints is None else known_endpoints[rows],
             ))
         return torch.cat(results)
@@ -95,8 +107,8 @@ def check_edges(
         # Unknown gaps contribute neither a clearance claim nor a gained prefix.
         gap = gap.new_full(active.shape, -torch.inf).scatter_(1, probes, gap)
         gap = torch.where(collision_mask,gap,-torch.inf)
-    valid = (steps < max_samples) & lower_bound_path(
-        gap, clearance_m, p, collision_mask, allow_escape=original_start, orientations=q, distance_m=.03
+    valid = (steps < max_samples) & contact_departure(
+        gap, collision_mask, dt, allow_escape=original_start, endpoint_clearance_m=clearance_m
     )
     if screen_only:
         return valid
@@ -177,7 +189,7 @@ def check_edges(
 
 @planning_precision
 def plan_ee_path(
-    state, end, end_q, limits, collision, geometry, *, clearance_m=0.006, node_sampler=sample_pose_nodes, node_refiner=refine_pose_nodes
+    state, end, end_q, limits, collision, geometry, *, clearance_m=0.006, node_sampler=sample_pose_nodes, node_refiner=refine_pose_nodes, dt=.02
 ):
     """Try direct motion, then connect a bounded deterministic pose roadmap.
 
@@ -192,7 +204,7 @@ def plan_ee_path(
     orientations = end_q[:, None].expand(-1, nodes, -1).clone()
     positions[:, 0], orientations[:, 0] = start, start_q
     edge_options = dict(translation_step_m=.002, rotation_step_rad=.025,
-                        normalized_linear=True, max_samples=513, inverse_probe=True)
+                        normalized_linear=True, max_samples=513, inverse_probe=True, dt=dt)
     direct = check_edges(
         state,
         start,
@@ -208,10 +220,10 @@ def plan_ee_path(
     connected = direct.clone()
     return _lazy_pose_roadmap(state,end,end_q,limits,collision,geometry,node_sampler,
                               positions,orientations,lengths,connected,clearance_m,
-                              node_refiner=node_refiner)
+                              node_refiner=node_refiner, dt=dt)
 
 def _lazy_pose_roadmap(state, end, end_q, limits, collision, geometry, node_sampler,
-                       positions, orientations, lengths, connected, clearance_m, *, node_refiner=None):
+                       positions, orientations, lengths, connected, clearance_m, *, node_refiner=None, dt=.02):
     """Use 128 intermediates, 1024 geometry screens and 256 full edge checks."""
     rows = torch.where(~connected)[0]
     if not len(rows):
@@ -319,7 +331,7 @@ def _lazy_pose_roadmap(state, end, end_q, limits, collision, geometry, node_samp
                 screened[need] = check_edges({key:value[no] for key,value in local.items()},
                     p[no,na],q[no,na],p[no,nb],q[no,nb],limits,collision,select_geometry(scene,no),
                     clearance_m=clearance_m,translation_step_m=.002,rotation_step_rad=.025,
-                    normalized_linear=True,max_samples=513,screen_only=True)
+                    normalized_linear=True,max_samples=513,screen_only=True,dt=dt)
                 screened_cache[no,na,nb] = screened[need]
             rejected=~screened
             checked[owner[rejected],a[rejected],b[rejected]]=True
@@ -333,7 +345,7 @@ def _lazy_pose_roadmap(state, end, end_q, limits, collision, geometry, node_samp
                 clear=check_edges({key:value[oo] for key,value in local.items()},
                     p[oo,aa],q[oo,aa],p[oo,bb],q[oo,bb],limits,collision,select_geometry(scene,oo),
                     clearance_m=clearance_m, translation_step_m=.002,rotation_step_rad=.025,
-                    normalized_linear=True,max_samples=513,inverse_probe=True,
+                    normalized_linear=True,max_samples=513,inverse_probe=True,dt=dt,
                     known_endpoints=torch.stack((verified_vertices[oo,aa],verified_vertices[oo,bb]),-1))
                 checked[oo,aa,bb]=True
                 bad=~clear

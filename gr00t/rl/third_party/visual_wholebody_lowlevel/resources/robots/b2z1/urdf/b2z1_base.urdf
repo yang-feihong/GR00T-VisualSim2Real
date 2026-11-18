@@ -26,9 +26,9 @@
       </material>
     </visual>
     <collision>
-      <origin xyz="0 0 0" rpy="0 0 0" />
+      <origin xyz="0 0 -0.01275" rpy="0 0 0" />
       <geometry>
-        <box size="0.568 0.295 0.255" />
+        <box size="0.568 0.295 0.2295" />
       </geometry>
     </collision>
     <collision name="trunk_front_camera_enclosure">

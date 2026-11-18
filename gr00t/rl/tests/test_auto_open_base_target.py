@@ -299,8 +299,6 @@ def test_semantic_target_stages_stop_on_their_physical_condition():
     assert "task_stop=reachable" in base_advance
     assert "self.base_target(" in base_advance
     assert "_update_base_arrival(" not in base_advance
-    assert "tail_clearance >= THROUGH_TAIL_TARGET_DISTANCE" in through
-    assert "tail_clearance >= THROUGH_TAIL_RELEASE_DISTANCE" in through
     assert "_update_base_arrival(" not in through
 
 

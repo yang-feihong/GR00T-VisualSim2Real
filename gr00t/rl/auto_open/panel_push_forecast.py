@@ -14,6 +14,69 @@ PANEL_HEIGHT_SAMPLES = 9
 PANEL_YAW_SAMPLES = 7
 
 
+def fit_panel_surface(bank, scene, rows, normal, panel_body_index):
+    """Put each tip ray on the measured panel CAD, before checking its IK/arc.
+
+    The old outer plane only supplies an exterior ray origin. A missed ray is
+    invalid, rather than falling back to that plane across holes or recesses.
+    Mesh BVHs are shared with grasp planning; queries stay batched on device.
+    """
+    import warp as wp
+    from gr00t.rl.auto_open.joint_grasp_endpoint import _panel_ray_hits
+    from gr00t.rl.robot_control.motion_math import _quat_conjugate
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+
+    surface = bank["tip_surface"]
+    ray_world = surface + .01 * normal[:, None]
+    pose = scene.body[rows, panel_body_index, :7]
+    inverse = _quat_conjugate(pose[:, 3:7])
+    origin = _quat_rotate(inverse[:, None], ray_world - pose[:, None, :3])
+    direction = _quat_rotate(inverse, -normal)
+    n, count = surface.shape[:2]
+    distance = surface.new_full((n, count), torch.inf)
+    for index, group in scene.mesh_groups:
+        if index != panel_body_index or not group.geometries:
+            continue
+        if not hasattr(group, "_panel_ray_ids"):
+            group._panel_ray_ids = torch.tensor(
+                [g.mesh.id for g in group.geometries], device=surface.device, dtype=torch.int64
+            )
+        ids = group.scene_indices[rows]
+        mesh_ids = group._panel_ray_ids[ids.clamp_min(0)][:, None].expand(-1, count).flatten().contiguous()
+        org = origin.float().reshape(-1, 3).contiguous()
+        dirs = direction[:, None].expand(-1, count, -1).float().reshape(-1, 3).contiguous()
+        lengths = org.new_full((len(org),), 4.)
+        hits = org.new_empty(len(org))
+        wp.launch(_panel_ray_hits, dim=len(org), inputs=[
+            wp.from_torch(mesh_ids, dtype=wp.uint64), wp.from_torch(org, dtype=wp.vec3),
+            wp.from_torch(dirs, dtype=wp.vec3), wp.from_torch(lengths), wp.from_torch(hits),
+        ], device=str(surface.device))
+        hits = hits.reshape(n, count).to(surface.dtype)
+        distance = torch.minimum(distance, torch.where(
+            (ids[:, None] >= 0) & (hits >= 0), hits, torch.inf
+        ))
+    for index, center, axes, half in scene.box_groups:
+        if index != panel_body_index:
+            continue
+        # Analytic panel boxes use exact ray/OBB slabs in their body frame.
+        axes, center, half = axes[rows], center[rows], half[rows]
+        local = torch.einsum("nkbi,nbij->nkbj", origin[:, :, None] - center[:, None], axes)
+        vector = torch.einsum("ni,nbij->nbj", direction, axes)[:, None]
+        parallel = vector.abs() < 1e-12
+        divisor = torch.where(parallel, torch.ones_like(vector), vector)
+        a, b = (-half[:, None] - local) / divisor, (half[:, None] - local) / divisor
+        near = torch.where(parallel, -torch.inf, torch.minimum(a, b)).amax(-1)
+        far = torch.where(parallel, torch.inf, torch.maximum(a, b)).amin(-1)
+        hit = ((~parallel | (local.abs() <= half[:, None])).all(-1)
+               & (half.amin(-1)[:, None] > 0) & (far >= near.clamp_min(0)))
+        distance = torch.minimum(distance, torch.where(hit, near.clamp_min(0), torch.inf).amin(-1))
+    found = torch.isfinite(distance)
+    shift = torch.where(found, .01 - distance, 0.)[..., None] * normal[:, None]
+    bank["targets"] = bank["targets"] + shift
+    bank["tip_surface"] = surface + shift
+    bank["geometry_valid"] &= found
+
+
 def panel_candidate_bank(
     desired,
     orientation,

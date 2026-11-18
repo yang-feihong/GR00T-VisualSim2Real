@@ -423,7 +423,7 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                 aperture = -state["dof_pos"][rows, self.env.gripper_joint_ids[0]]
                 lateral, _ = self.closing_feedback.update(
                     rows,
-                    state,
+                    dict(state, insertion_axis_world=self.axial_translation_axis),
                     self.closing_hulls[rows],
                     self.closing_hull_mask[rows],
                     aperture,
@@ -624,10 +624,6 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         moving = torch.where(self.mask(self.Stage.AXIAL_INSERT)&(self.axial_phase==2))[0]
         reference,reference_q = self.arm_path.current(moving,advance=False)
         self.insertion_feedback.observe(moving,state['ee_pos'][moving],reference,float(self.env.dt),state['ee_orn'][moving],reference_q)
-        inverse = state["ee_orn"].clone()
-        inverse[:, 1:] *= -1
-        relative = _quat_rotate(inverse, state["object_state"][:, :3] - state["ee_pos"])
-        drift = (relative - self.grasp_object_relative).norm(dim=-1)
         elevation = state["object_state"][:, 2] - self.initial_object_z
         object_stable, _, _ = self.object_stability.update(
             {"ee_pos": state["object_state"][:, :3], "ee_orn": state["object_state"][:, 3:7]},
@@ -643,8 +639,13 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.collision_steps[normal] = consecutive_steps(
             force[normal] >= 20, self.collision_steps[normal]
         )
+        # Sliding or reseating between the jaws is not detachment. Require
+        # actual target contact to disappear from BOTH jaws for ten ticks.
+        # The 1 N grasp-qualification threshold must not turn weak contact
+        # into a false drop; any nonzero measured target contact retains it.
+        detached = ~(state["object_finger_forces"].abs().amax(-1) > 0).any(-1)
         self.drop_steps = consecutive_steps(
-            (drift >= 0.015)
+            detached
             & (
                 self.mask(self.Stage.LIFT_OBJECT)
                 | self.mask(self.Stage.TRANSFER_PRESET)
@@ -725,8 +726,6 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                     ee_orientation_error_rad=(angle < 0.06, angle, "<", 0.06),
                     arm_stable=(stable, stable.float(), "==", 1),
                 )
-            if stage in (17, 18):
-                conditions["carried_object_relative_error_m"] = (drift < 0.015, drift, "<", 0.015)
             if stage == 22:
                 geometry = self.transfer.scene(
                     self.transfer.exit_coordinator, state, include_target=True
@@ -820,7 +819,6 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                         ">=",
                         LIFT_HEIGHT_ACCEPTANCE_MIN_M,
                     ),
-                    carried_object_relative_error_m=(drift < 0.015, drift, "<", 0.015),
                 )
                 conditions.update(
                     object_speed_m_s=(speed < 0.05, speed, "<", 0.05),
@@ -860,12 +858,9 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             self.settled[rows] = consecutive_steps(passed, self.settled[rows])
             ready = rows[self.settled[rows] >= required]
             completed[stage_enum] = ready
-            limit = (
-                torch.maximum(self.arm_path.length[rows] + 150, self.stage_limits[stage])
-                if stage in (2, 4, 14, 16, 17, 18, 21, 22)
-                else self.stage_limits[stage]
-            )
-            expired = rows[(self.stage_steps[rows] > limit) & (self.settled[rows] < required)]
+            limit = self.stage_limits[stage]
+            timed_out = self.stage_steps[rows] >= limit
+            expired = rows[timed_out & (self.settled[rows] < required)]
             expired_by_stage[stage_enum] = expired
         retry = torch.zeros_like(active)
         self.fail(torch.where(self.active_mask() & normal & (self.collision_steps >= 3))[0], 1)
@@ -904,8 +899,6 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                 6,
             )
         for stage, rows in expired_by_stage.items():
-            if stage == self.Stage.AXIAL_INSERT:
-                continue
             rows = rows[self.mask(stage)[rows] & ~retry[rows]]
             self.fail(rows, 4)
         for source, rows in completed.items():

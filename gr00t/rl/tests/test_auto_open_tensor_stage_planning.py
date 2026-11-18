@@ -149,6 +149,10 @@ class Planner(GPUStagePlanningMixin):
     def __init__(self, device):
         self.path_diagnostics = []
         self.calls = []
+        from gr00t.rl.auto_open.pull_entry_gpu import PullEntryGPU
+        self.pull_geometry = SimpleNamespace(max_samples=512)
+        self.pull_geometry._sample = lambda *args: PullEntryGPU._sample(self.pull_geometry, *args)
+
         identity = torch.tensor([[1., 0., 0., 0.]], device=device, dtype=torch.float64)
         tips = torch.tensor([[0., 0., -.04], [0., 0., -.03]], device=device, dtype=torch.float64)
         self.joint_grasp_model = SimpleNamespace(
@@ -164,6 +168,14 @@ class Planner(GPUStagePlanningMixin):
         self.gpu_stage_constants = {
             "retreat_delta": torch.zeros((3, 3), device=device),
         }
+
+    def _retract_route(self, state, rows, end, end_q):
+        return (torch.stack((state['ee_pos'][rows], end), 1),
+                torch.stack((state['ee_orn'][rows], end_q), 1),
+                torch.full_like(rows, 2), torch.ones_like(rows, dtype=torch.bool))
+
+    def _retract_route_clear(self, state, rows, positions, orientations, lengths):
+        return torch.ones_like(rows, dtype=torch.bool)
 
     def _record_stats(self, label, requests, errors=None):
         self.calls.append((label, requests, errors))
@@ -190,6 +202,7 @@ def make_fsm(device):
         WITHDRAW_FROM_HANDLE=2,
         STOW_ARM_AND_CLOSE_GRIPPER=3,
         STOW_ARM_AFTER_PULL=4,
+        STOW_ARM_AFTER_PUSH=5,
     )
     fsm = SimpleNamespace(
         device=device,
@@ -241,8 +254,9 @@ def test_pull_push_retraction_reuses_entry_inverse_restore(device):
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("continue_push_target", [True, False])
 @pytest.mark.parametrize("drop_candidate", [True, False])
+@pytest.mark.parametrize("reject_at", [None, "route", "published"])
 def test_restore_preserves_push_boundary_command_after_sampling(
-    device, continue_push_target, drop_candidate
+    device, continue_push_target, drop_candidate, reject_at
 ):
     planner = Planner(device)
     fsm, state = make_fsm(device)
@@ -271,8 +285,33 @@ def test_restore_preserves_push_boundary_command_after_sampling(
     fsm.stage[:] = fsm.Stage.STOW_ARM_AFTER_PULL
     previous_position = fsm.ee_command_world.clone()
     previous_orientation = fsm.ee_orientation_command.clone()
+    if reject_at == "route":
+        route = planner._retract_route
+        def blocked_route(*args):
+            points, quats, lengths, found = route(*args)
+            return points, quats, lengths, torch.zeros_like(found)
+        planner._retract_route = blocked_route
+    elif reject_at == "published":
+        checks = []
+        def reject_published(state, rows, positions, orientations, lengths):
+            checks.append(positions.clone())
+            return torch.full_like(rows, len(checks) == 1, dtype=torch.bool)
+        planner._retract_route_clear = reject_published
     planner.plan_restore(fsm, state, rows, continue_push_target=continue_push_target)
     path = fsm.release_restore_path
+    if reject_at:
+        assert any(code == 44 and torch.equal(failed, selected)
+                   for failed, code in fsm.failed)
+        assert not fsm.release_endpoint_world.any()
+        assert not fsm.stage_steps.any()
+        if reject_at == "route":
+            assert not path.length.any()
+        else:
+            assert len(checks) == 2
+            expected_start = (previous_position[selected] if continue_push_target
+                              else state["ee_pos"][selected] + .001)
+            torch.testing.assert_close(checks[1][:, 0], expected_start)
+        return
     if continue_push_target:
         # The fake inverse perturbs positions by 1 mm. The boundary must
         # still retain the exact published command, including orientation.

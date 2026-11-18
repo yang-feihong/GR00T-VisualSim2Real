@@ -150,7 +150,7 @@ def base_collider_points(controller):
     return np.asarray(clouds, dtype=np.float32)
 
 
-def robot_collider_cache(controller):
+def robot_collider_cache(controller, *, separate_colliders=False):
     """Cache enabled robot collision corners in their owning rigid-body frames."""
     import omni.usd
     from pxr import Gf, Usd, UsdGeom, UsdPhysics
@@ -170,7 +170,8 @@ def robot_collider_cache(controller):
         for prim in Usd.PrimRange(body, Usd.TraverseInstanceProxies()):
             if (
                 not prim.HasAPI(UsdPhysics.CollisionAPI)
-                or prim.GetAttribute("physics:collisionEnabled").Get() is False
+                or (prim.GetAttribute("physics:collisionEnabled").Get() is False
+                    and not (separate_colliders and '/back_box_collisions/' in str(prim.GetPath())))
             ):
                 continue
             transform = transforms.GetLocalToWorldTransform(prim) * inverse
@@ -178,8 +179,13 @@ def robot_collider_cache(controller):
                 transform.Transform(Gf.Vec3d(*point))
                 for point in collider_local_corners(prim).tolist()
             ]
+            if separate_colliders:
+                # The basket shell is welded externally for physical contacts;
+                # its source corners still follow this base frame for planning.
+                points.append(corners)
+                bodies.append(indices[body.GetName()])
             body_points.extend(corners)
-        if body_points:
+        if body_points and not separate_colliders:
             values = np.asarray(body_points)
             lower, upper = values.min(axis=0), values.max(axis=0)
             points.append(

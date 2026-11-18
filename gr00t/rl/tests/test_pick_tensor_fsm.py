@@ -479,9 +479,11 @@ def test_each_row_waits_for_its_actual_jaws_to_open_before_insertion(monkeypatch
     planner.plan_events(fsm, state, {"axial_insert_plan": fsm.rows})
     state["object_state"][:, :3] = state["ee_pos"] + torch.tensor([0.20, 0, 0])
     state["dof_pos"][0, env.gripper_joint_ids] = -torch.pi / 3
+    fsm.stage_steps[:] = 37
     events = fsm.advance(state)
     assert events["axial_insert_motion_plan"].tolist() == [0]
     planner.plan_events(fsm, state, events)
+    assert fsm.stage_steps.tolist() == [38, 38]
     buffers = TensorCommandBuffers.from_env(env)
     fsm.command(state, buffers)
     assert fsm.axial_motion_started.tolist() == [True, False]
@@ -491,7 +493,7 @@ def test_each_row_waits_for_its_actual_jaws_to_open_before_insertion(monkeypatch
     assert (buffers.gripper < -1).all()
 
 
-def test_pregrasp_budget_covers_generated_path_before_arrival_timeout(monkeypatch):
+def test_pregrasp_budget_is_hard_even_when_generated_path_is_longer(monkeypatch):
     env, controls, state = batch(monkeypatch, count=1)
     fsm = TensorPickFSM(env, controls)
     fsm.transition(fsm.rows, PickStage.MOVE_TO_GRASP)
@@ -499,12 +501,37 @@ def test_pregrasp_budget_covers_generated_path_before_arrival_timeout(monkeypatc
         fsm.rows, state['ee_pos'][:, None].expand(-1, 901, -1),
         state['ee_orn'][:, None].expand(-1, 901, -1), torch.tensor([901]),
     )
-    fsm.stage_steps[:] = 701
+    fsm.stage_steps[:] = 698
     fsm.advance(state)
     assert fsm.stage.tolist() == [int(PickStage.MOVE_TO_GRASP)]
-    fsm.stage_steps[:] = 1052
     fsm.advance(state)
     assert fsm.failure_code.tolist() == [4]
+
+
+@pytest.mark.parametrize("dt", [0.02, 0.01])
+def test_insertion_hard_timeout_is_per_row_and_not_extended_by_path(monkeypatch, dt):
+    env, controls, state = batch(monkeypatch, count=2)
+    env.dt = dt
+    fsm = TensorPickFSM(env, controls)
+    fsm.stage.fill_(int(PickStage.MOVE_TO_GRASP))
+    fsm.transition(fsm.rows, PickStage.AXIAL_INSERT)
+    # Neither row reaches its endpoint or satisfies the no-motion detector.
+    goal = state['ee_pos'] + torch.tensor([0.1, 0, 0])
+    fsm.arm_path.install_tensor(
+        fsm.rows, goal[:, None].expand(-1, 3001, -1),
+        state['ee_orn'][:, None].expand(-1, 3001, -1), torch.full((2,), 3001),
+    )
+    fsm.axial_phase.fill_(2)
+    fsm.axial_motion_started.fill_(True)
+    limit = int(fsm.stage_limits[int(PickStage.AXIAL_INSERT)])
+    assert limit == 700
+    fsm.stage_steps[:] = torch.tensor([limit - 2, limit - 1])
+    fsm.advance(state)
+    assert fsm.stage.tolist() == [int(PickStage.AXIAL_INSERT), int(PickStage.FAILURE)]
+    assert fsm.failure_code.tolist() == [0, 4]
+    assert int(fsm.failure_from_stage[1]) == int(PickStage.AXIAL_INSERT)
+    fsm.advance(state)
+    assert fsm.stage.tolist() == [int(PickStage.FAILURE)] * 2
 
 
 

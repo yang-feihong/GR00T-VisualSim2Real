@@ -187,6 +187,7 @@ def test_arrival_accepts_production_float32_inverse_into_double_planning_buffers
     coordinator._inverse_pose_bank = inverse
     fsm = SimpleNamespace(
         device="cpu",
+        dt=.02,
         hinge_world=torch.zeros(1, 3),
         panel_arrival_path=PaddedPathBank(1, 384, "cpu"),
     )

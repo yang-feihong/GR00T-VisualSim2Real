@@ -111,6 +111,8 @@ class SceneAssembly:
             if install_task_assets is not None:
                 install_task_assets()
             record("task_assets")
+            from .scene_physics import normalize_mirrored_cube_colliders
+            cube_repairs = normalize_mirrored_cube_colliders(stage, self.roots)
             scene.filter_collisions(global_prim_paths=[terrain_prim_path])
             record("collision_filter")
             variants = tuple(paths + (('dynamic_mechanisms', tuple(sorted(row))),)
@@ -129,6 +131,8 @@ class SceneAssembly:
                 "unique_room_assets": len(set(self._resolved_assets)),
                 "source_replacements": sum(map(len, replacements)),
                 "selected_scene_mechanisms": sum(map(len, selections)),
+                "mirrored_cube_corrections": len(cube_repairs),
+                "nested_background_body_corrections": len(self.normalized_background_bodies),
                 "physics_sources": getattr(self._static_room_replication, "parsed_source_units", len(self.roots) - copies),
                 "physics_partition_units": getattr(self._static_room_replication, "total_units", len(self.roots)),
                 "physics_unit_type": "static_subtree",
@@ -165,6 +169,8 @@ class SceneAssembly:
                 if not Sdf.CopySpec(layer, source, layer, target):
                     raise RuntimeError("Could not copy scene asset reference: " + target)
         self.disabled_physics_scenes = disable_embedded_physics_scenes(stage, self.roots)
+        from .scene_physics import normalize_nested_kinematic_bodies
+        self.normalized_background_bodies = normalize_nested_kinematic_bodies(stage, self.roots)
         self._resolved_assets = tuple(paths)
         self.spawned = True
 

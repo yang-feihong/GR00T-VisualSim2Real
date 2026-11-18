@@ -19,6 +19,25 @@ from gr00t.rl.robot_control.motion_math import (
 from gr00t.rl.robot_control.acceptance import update_robot_stability
 
 
+def test_stage_timeout_is_hard_at_budget_even_with_long_approach_path():
+    fsm = TensorDoorFSM.__new__(TensorDoorFSM)
+    fsm.Stage = SimpleNamespace(APPROACH_HANDLE=1, SUCCESS=3, FAILURE=4)
+    fsm.stage = torch.tensor([1, 1, 2, 3, 4])
+    fsm.stage_limits = torch.tensor([0, 1000, 500, 0, 0])
+    fsm.stage_steps = torch.tensor([999, 1000, 500, 9999, 9999])
+    fsm.approach_trajectory = SimpleNamespace(length=torch.full((5,), 2000))
+    failed = []
+
+    def fail(rows, code):
+        failed.append((rows.tolist(), code))
+        fsm.stage[rows] = fsm.Stage.FAILURE
+
+    fsm.fail = fail
+    assert fsm.apply_timeouts().tolist() == [1, 2]
+    assert failed == [([1], 101), ([2], 102)]
+    assert fsm.stage.tolist() == [1, 4, 4, 3, 4]
+
+
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
 def test_press_handle_waits_for_random_latch_threshold(device):
     from gr00t.rl.auto_open.pregrasp_reachability import PRESS_HANDLE_LATCH_RELEASE_M
@@ -571,13 +590,12 @@ def test_base_advance_reentry_preserves_contact_seed_and_actual_ee_origin():
     )
 
 
-def test_push_retract_slews_orientation_instead_of_jumping_to_endpoint():
+def test_push_retract_executes_installed_obstacle_avoiding_path():
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.Stage = SimpleNamespace(STOW_ARM_AFTER_PUSH=14)
     fsm.device = torch.device("cpu")
     fsm.stage = torch.tensor([14], dtype=torch.int64)
     fsm.stage_steps = torch.tensor([1], dtype=torch.int32)
-    fsm.push_detached_ee_goal_local = torch.tensor([[0.3, 0.0, 0.3]])
     fsm.active_arm_retract_pose_local = torch.tensor([[0.3, 0.0, 0.3, 0.0, 0.0, math.pi / 2.0]])
     fsm.ee_orientation_command = torch.tensor([[1.0, 0.0, 0.0, 0.0]])
     fsm.arm_induced_pitch = torch.zeros(1)
@@ -598,12 +616,17 @@ def test_push_retract_slews_orientation_instead_of_jumping_to_endpoint():
         gripper=torch.zeros((1, 1)),
     )
 
+    target = torch.tensor([[.32, .08, .35]])
+    turn = torch.tensor([[math.cos(.1), 0., 0., math.sin(.1)]])
+    fsm.release_restore_path = SimpleNamespace(current=lambda rows, advance=True: (target, turn))
+    def publish(rows, position, orientation, output):
+        output.ee_cart[rows] = position
+        output.ee_quat[rows] = orientation
+    fsm.arm_pose_target = publish
     fsm.command_stow_arm_after_push({}, buffers)
 
-    start = torch.tensor([[1.0, 0.0, 0.0, 0.0]])
-    endpoint = torch.tensor([[math.sqrt(0.5), 0.0, 0.0, math.sqrt(0.5)]])
-    torch.testing.assert_close(_quat_distance(start, buffers.ee_quat), torch.tensor([0.025]))
-    assert _quat_distance(buffers.ee_quat, endpoint).item() > 1.5
+    torch.testing.assert_close(buffers.ee_cart, target)
+    torch.testing.assert_close(buffers.ee_quat, turn)
 
 
 def test_terminal_hold_dispatches_exact_zero_after_reversal_filter():
@@ -637,8 +660,13 @@ def test_terminal_hold_dispatches_exact_zero_after_reversal_filter():
     fsm.pending_station_distance = torch.zeros(1)
     fsm.pending_yaw_error = torch.zeros(1)
     fsm.middle_arm_joint_target = torch.zeros((1, 6))
+    fsm.through_middle_started = torch.zeros(1, dtype=torch.bool)
+    fsm.through_retracted_joint_target = torch.zeros((1, 6))
+    fsm._tail_clearance = lambda state, rows: torch.full((len(rows),), .01)
     fsm.q_closed = torch.zeros(1)
-    state = {"root_states": torch.tensor([[0.0, 0.0, 0.5, 1.0] + [0.0] * 9])}
+    fsm.env = SimpleNamespace(arm_joint_ids=torch.arange(6))
+    state = {"root_states": torch.tensor([[0.0, 0.0, 0.5, 1.0] + [0.0] * 9]),
+             "dof_pos": torch.zeros(1, 6)}
     buffers = SimpleNamespace(
         base=torch.ones((1, 3)),
         arm_joint_mode=torch.zeros(1, dtype=torch.bool),
@@ -654,23 +682,13 @@ def test_terminal_hold_dispatches_exact_zero_after_reversal_filter():
     torch.testing.assert_close(fsm.pending_yaw_error, torch.zeros(1))
 
 
-def test_random_through_endpoint_keeps_tail_beyond_frame():
-    from gr00t.rl.auto_open.control import (
-        THROUGH_TAIL_TARGET_DISTANCE, THROUGH_TARGET_LEAD_DISTANCE,
-    )
-    from gr00t.rl.auto_open.tensor_fsm import ROBOT_TRUNK_REAR_X
-
+def test_checked_traversal_goal_is_not_extended_by_legacy_tail_distance():
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
-    fsm.through_command_xy = torch.tensor([[.6, .2], [0., 2.]])
-    fsm.through_command_yaw = torch.tensor([.2, math.pi / 2])
-    fsm.door_forward = torch.tensor([[1., 0., 0.], [0., 1., 0.]])
-    fsm.initial_door_root = torch.zeros(2, 3)
+    fsm.through_command_xy = torch.tensor([[.6,.2],[0.,2.]])
+    fsm.through_command_yaw = torch.tensor([.2,math.pi/2])
     finish = fsm._through_finish_target(torch.arange(2))
-    rear = ROBOT_TRUNK_REAR_X * torch.stack((finish[:, 2].cos(), finish[:, 2].sin()), -1)
-    tail = ((finish[:, :2] + rear) * fsm.door_forward[:, :2]).sum(-1)
-    assert torch.all(tail >= THROUGH_TAIL_TARGET_DISTANCE + THROUGH_TARGET_LEAD_DISTANCE - 1e-6)
-    torch.testing.assert_close(finish[0, 1], fsm.through_command_xy[0, 1])
-    torch.testing.assert_close(finish[1, :2], fsm.through_command_xy[1])
+    torch.testing.assert_close(finish[:,:2],fsm.through_command_xy)
+    torch.testing.assert_close(finish[:,2],fsm.through_command_yaw)
 
 
 def test_approach_checks_random_station_instead_of_nominal_station():

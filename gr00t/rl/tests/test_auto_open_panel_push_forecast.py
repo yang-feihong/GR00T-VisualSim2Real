@@ -7,6 +7,53 @@ import pytest
 from gr00t.rl.auto_open.panel_push_forecast import select_panel_arc
 
 
+@pytest.mark.parametrize('device', ['cpu', 'cuda'])
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_panel_surface_uses_local_cad_not_remote_trim_and_rejects_holes(device, side):
+    from gr00t.rl.auto_open.panel_push_forecast import fit_panel_surface
+    from gr00t.rl.robot_control.triangle_collision import TriangleCollision
+    from gr00t.rl.robot_control.scene_collision import MeshSceneCollision
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+    if device == 'cuda' and not torch.cuda.is_available():
+        pytest.skip('CUDA unavailable')
+    tensor = lambda v: torch.tensor(v, device=device, dtype=torch.float64)
+    # Flat recessed panel at x=0, with raised trim at a different lateral point.
+    triangles = tensor([[[0., -1., 0.], [0., 1., 0.], [0., 1., 2.]],
+                        [[0., -1., 0.], [0., 1., 2.], [0., -1., 2.]],
+                        [[.05, 2., 0.], [.05, 2.5, 0.], [.05, 2.5, 2.]]])
+    triangles[..., 0] *= side
+    mesh = TriangleCollision(triangles, device)
+    pose = tensor([[0., 0., 0., 1., 0., 0., 0.],
+                   [1200., -800., 0., 2**-.5, 0., 0., 2**-.5]])
+    normal = _quat_rotate(pose[:, 3:7], tensor([[side, 0., 0.]]).expand(2, -1))
+    local = tensor([[[.05, 0., 1.], [.05, 2.25, .5], [.05, 4., 1.]]]).expand(2, -1, -1)
+    local = local.clone()
+    local[..., 0] *= side
+    surface = pose[:, None, :3] + _quat_rotate(pose[:, None, 3:7], local)
+    bank = dict(tip_surface=surface.clone(), targets=surface + .03*normal[:, None],
+                geometry_valid=torch.ones(2, 3, device=device, dtype=torch.bool))
+    group = MeshSceneCollision([mesh], torch.zeros(2, device=device, dtype=torch.long), pose[:, :3])
+    scene = SimpleNamespace(body=pose[:, None], mesh_groups=[(0, group)], box_groups=[])
+    fit_panel_surface(bank, scene, torch.arange(2, device=device), normal, 0)
+    assert bank['geometry_valid'].tolist() == [[True, True, False], [True, True, False]]
+    shift = ((bank['tip_surface']-surface)*normal[:, None]).sum(-1)
+    torch.testing.assert_close(shift[:, :2], tensor([[-.05, 0.], [-.05, 0.]]), atol=1e-7, rtol=0)
+    torch.testing.assert_close(bank['targets']-bank['tip_surface'], .03*normal[:, None].expand(-1, 3, -1))
+
+
+def test_panel_surface_analytic_box_hit_preserves_standoff():
+    from gr00t.rl.auto_open.panel_push_forecast import fit_panel_surface
+    bank = dict(tip_surface=torch.tensor([[[.1, 0., 1.]]], dtype=torch.float64),
+                targets=torch.tensor([[[.13, 0., 1.]]], dtype=torch.float64),
+                geometry_valid=torch.ones(1, 1, dtype=torch.bool))
+    scene = SimpleNamespace(body=torch.tensor([[[0., 0., 0., 1., 0., 0., 0.]]], dtype=torch.float64),
+        mesh_groups=[], box_groups=[(0, torch.tensor([[[0., 0., 1.]]], dtype=torch.float64),
+        torch.eye(3, dtype=torch.float64)[None, None], torch.tensor([[[.02, 1., 1.]]], dtype=torch.float64))])
+    fit_panel_surface(bank, scene, torch.tensor([0]), torch.tensor([[1., 0., 0.]], dtype=torch.float64), 0)
+    torch.testing.assert_close(bank['tip_surface'], torch.tensor([[[.02, 0., 1.]]], dtype=torch.float64))
+    torch.testing.assert_close(bank['targets'], torch.tensor([[[.05, 0., 1.]]], dtype=torch.float64))
+
+
 def _pull_bank(batch=1, translate=0.0, far=False, mixed=False, horizontal_shift=0.0, **options):
     from gr00t.rl.auto_open.panel_push_forecast import panel_candidate_bank
 
@@ -241,10 +288,12 @@ def test_forecast_batches_uniform_candidates_when_full_arc_is_safe(radius):
     failed = []
     fsm = SimpleNamespace(
         device=torch.device("cpu"),
+        pull_door=False,
         hinge_axis_sign=torch.tensor([1.0]),
         depth_axis_local=torch.tensor([[1.0, 0.0, 0.0]]),
         hinge_world=torch.zeros(1, 3),
         hinge_idx=0,
+        panel_body_idx=0,
         push_comfort_reach_radius=torch.tensor([0.7]),
         push_planned_stop_hinge=torch.zeros(1),
         panel_push_tip_offset_local=torch.zeros(1, 3),
@@ -258,6 +307,14 @@ def test_forecast_batches_uniform_candidates_when_full_arc_is_safe(radius):
     theta = math.radians(40.0)
     normal = torch.tensor([[math.cos(theta), math.sin(theta), 0.0]])
     tangent = torch.tensor([[-math.sin(theta), math.cos(theta), 0.0]])
+    coordinator.joint_grasp_scene = SimpleNamespace(
+        update=lambda state: None,
+        body=torch.tensor([[[0., 0., 0., 1., 0., 0., 0.]]], dtype=torch.float64),
+        mesh_groups=[],
+        box_groups=[(0, (-.016*normal+.5*tangent+torch.tensor([[0., 0., 1.]]))[:, None].double(),
+                     torch.stack((normal, tangent, torch.tensor([[0., 0., 1.]])), -1)[:, None].double(),
+                     torch.tensor([[[.02, 1., 1.]]], dtype=torch.float64))],
+    )
     desired = radius * tangent + 0.034 * normal
     desired[:, 2] = 1.0
     orientation = torch.tensor(

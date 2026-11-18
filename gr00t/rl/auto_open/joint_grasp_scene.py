@@ -7,10 +7,10 @@ from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
 
 class GraspScene:
-    def __init__(self,env,controllers,state):
+    def __init__(self,env,controllers,state,*,include_handle=False):
         from pxr import Usd,UsdGeom,UsdPhysics
         from gr00t.rl.auto_open.geometry import _resolved_door_prim_path
-        from gr00t.rl.vlnverse_doors.native_measurements import native_handle_measurements
+        from gr00t.rl.auto_open.handle_surfaces import selected_handle_surface_paths
         from gr00t.rl.scene.collision_grid import mesh_triangles
         from gr00t.rl.simulator.isaacsim.collision_mesh import enabled_collision_meshes
         from gr00t.rl.robot_control.robot_collision_model import collider_boxes
@@ -27,8 +27,9 @@ class GraspScene:
                  if p.HasAPI(UsdPhysics.RigidBodyAPI)} for root in roots]
         allowed_by_row=[]
         for root,c in zip(roots,controllers):
-            native=native_handle_measurements(stage,str(root.GetPath()),c.robot_side)
-            allowed_by_row.append(set(native['source_mesh_paths'] if native else [c.handle_collider_path]))
+            paths = (() if include_handle else selected_handle_surface_paths(
+                stage, str(root.GetPath()), c.robot_side, c.handle_collider_path))
+            allowed_by_row.append(set(paths))
         # Static extraction is scene metadata work; all pose/collision queries
         # below remain batched. BVHs are shared for identical body-local meshes.
         for body_index in range(body_count):
@@ -98,3 +99,25 @@ class GraspScene:
             rot=_quat_rotate(pose[:,None,None,3:7],axes.transpose(-1,-2)).transpose(-1,-2)
             result &= BoxSceneCollision(world,rot,half).clear(rows,corners,margin)
         return result
+
+    def clear_pairs(self, rows, corners, margin):
+        """Retain individual analytic colliders; mesh BVHs keep strict checks.
+
+        A room BVH combines many objects, so it must never inherit an exemption
+        that could hide contact with a different object in that BVH.
+        """
+        parts = []
+        strict = torch.ones(corners.shape[:-2], device=corners.device, dtype=torch.bool)
+        if self.room is not None:
+            strict &= self.room.clear(rows, corners, margin)
+        for _, group in self.mesh_groups:
+            if group.geometries:
+                strict &= group.clear(rows, corners, margin)
+        for index, center, axes, half in self.box_groups:
+            pose = self.body[:, index, :7]
+            world = pose[:, None, :3] + _quat_rotate(pose[:, None, 3:7], center)
+            rot = _quat_rotate(pose[:, None, None, 3:7], axes.transpose(-1, -2)).transpose(-1, -2)
+            parts.append(BoxSceneCollision(world, rot, half).clear_pairs(rows, corners, margin))
+        pairs = (torch.cat(parts, -1) if parts else
+                 strict.new_ones((*strict.shape, 0)))
+        return pairs, strict

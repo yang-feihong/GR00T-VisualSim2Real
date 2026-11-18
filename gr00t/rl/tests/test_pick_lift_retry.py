@@ -242,7 +242,7 @@ def test_dataset_counts_success_after_retry_from_the_new_grasp_height():
     summary = {"success": True, "workflow_retries": 1}
     assert not pick_acceptance_reasons(record, summary, {"accepted": True})
     record["post"]["object_state"][-1, 2] = 0.08
-    assert "actual_object_net_lift_below_0.09m" in pick_acceptance_reasons(
+    assert "actual_object_net_lift_below_0.08m" in pick_acceptance_reasons(
         record, summary, {"accepted": True}
     )
 
@@ -339,8 +339,8 @@ def test_external_insertion_refreshes_support_height_after_target_falls(monkeypa
     torch.testing.assert_close(captured[0], torch.zeros(1), atol=1e-7, rtol=0)
 
 
-@pytest.mark.parametrize("rise, accepted", [(0.095, True), (0.085, False)])
-def test_online_lift_acceptance_has_10mm_margin_from_planned_rise(monkeypatch, rise, accepted):
+@pytest.mark.parametrize("rise, accepted", [(0.085, True), (0.075, False)])
+def test_online_lift_acceptance_has_20mm_margin_from_planned_rise(monkeypatch, rise, accepted):
     _, _, state, fsm, _ = setup_lift(monkeypatch)
     before = state["ee_pos"].clone()
     fsm.arm_path.index[:] = fsm.arm_path.length - 1
@@ -348,6 +348,8 @@ def test_online_lift_acceptance_has_10mm_margin_from_planned_rise(monkeypatch, r
     state["object_state"][:, 2] += state["ee_pos"][:, 2] - before[:, 2]
     set_bilateral_grasp(state)
     fsm.initial_object_z[:] = state["object_state"][:, 2] - rise
+    # Reseating while retained must not block an otherwise valid lift.
+    fsm.grasp_object_relative.add_(0.03)
     for _ in range(100):
         fsm.advance(state)
         if fsm.stage[0] != int(PickStage.LIFT_OBJECT):
@@ -356,8 +358,8 @@ def test_online_lift_acceptance_has_10mm_margin_from_planned_rise(monkeypatch, r
     assert (fsm.min_lift_m >= 0.10).all()
 
 
-@pytest.mark.parametrize("rise, accepted", [(0.095, True), (0.085, False)])
-def test_dataset_net_lift_uses_same_90mm_acceptance(rise, accepted):
+@pytest.mark.parametrize("rise, accepted", [(0.085, True), (0.075, False)])
+def test_dataset_net_lift_uses_same_80mm_acceptance(rise, accepted):
     from gr00t.rl.pick.dataset import pick_acceptance_reasons
     from gr00t.rl.tests.test_pick_collection import dataset_record
 
@@ -366,11 +368,11 @@ def test_dataset_net_lift_uses_same_90mm_acceptance(rise, accepted):
     record["post"]["object_state"][:, 2] = 0.4 + rise
     record["post"]["ee_pos"][:, 2] = 0.6
     reasons = pick_acceptance_reasons(record, {"success": True}, {"accepted": True})
-    assert ("actual_object_net_lift_below_0.09m" not in reasons) == accepted
+    assert ("actual_object_net_lift_below_0.08m" not in reasons) == accepted
 
 
-@pytest.mark.parametrize("height, accepted", [(0.295, True), (0.285, False)])
-def test_online_lift_ground_height_has_10mm_acceptance_margin(monkeypatch, height, accepted):
+@pytest.mark.parametrize("height, accepted", [(0.285, True), (0.275, False)])
+def test_online_lift_ground_height_has_20mm_acceptance_margin(monkeypatch, height, accepted):
     _, _, state, fsm, _ = setup_lift(monkeypatch)
     before = state["ee_pos"].clone()
     fsm.arm_path.index[:] = fsm.arm_path.length - 1
@@ -386,8 +388,8 @@ def test_online_lift_ground_height_has_10mm_acceptance_margin(monkeypatch, heigh
 
 
 @pytest.mark.parametrize("key", ["object_state", "ee_pos"])
-@pytest.mark.parametrize("height, accepted", [(0.295, True), (0.285, False)])
-def test_dataset_ground_height_uses_290mm_acceptance(key, height, accepted):
+@pytest.mark.parametrize("height, accepted", [(0.285, True), (0.275, False)])
+def test_dataset_ground_height_uses_280mm_acceptance(key, height, accepted):
     from gr00t.rl.pick.dataset import pick_acceptance_reasons
     from gr00t.rl.tests.test_pick_collection import dataset_record
 
@@ -398,7 +400,7 @@ def test_dataset_ground_height_uses_290mm_acceptance(key, height, accepted):
     record["post"][key][:, 2] = height
     reasons = pick_acceptance_reasons(record, {"success": True}, {"accepted": True})
     label = "object" if key == "object_state" else "ee"
-    assert (f"actual_{label}_final_height_below_0.29m" not in reasons) == accepted
+    assert (f"actual_{label}_final_height_below_0.28m" not in reasons) == accepted
 
 
 def test_retry_inside_high_threshold_keeps_body_and_arm_without_gaze_replan(monkeypatch):

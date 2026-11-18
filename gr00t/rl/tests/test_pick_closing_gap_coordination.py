@@ -49,6 +49,34 @@ def test_unknown_gaps_do_not_create_nan_commands(monkeypatch):
     assert torch.isfinite(x).all() and torch.isfinite(a).all()
 
 
+@pytest.mark.parametrize('device', ['cpu', 'cuda'])
+@pytest.mark.parametrize('angle_rate,ee_rate', [(.006964, -.339456), (-.01, 1.), (float('nan'), float('nan'))])
+def test_invalid_derivative_cannot_wait_forever_for_disabled_gap_correction(monkeypatch, device, angle_rate, ee_rate):
+    if device == 'cuda' and not torch.cuda.is_available():
+        pytest.skip('CUDA required')
+    # Recorded seed 96: a past contact anchored the fixed gap at zero, but
+    # contact was lost and the moving-surface derivative became invalid.
+    monkeypatch.setattr(closing, 'jaw_gaps', lambda *a: torch.tensor([[.002606, .007210]], device=device))
+    monkeypatch.setattr(closing, 'moving_gap_rates', lambda *a: (
+        torch.tensor([angle_rate], device=device), torch.tensor([ee_rate], device=device)))
+    f = closing.BilateralClosingFeedback(1, device)
+    rows = torch.tensor([0], device=device)
+    aperture = torch.tensor([1.01], device=device)
+    f.begin(rows, aperture)
+    f.phase[rows] = 1
+    f.held_gap[rows] = 0
+    state = dict(ee_pos=torch.zeros(1, 3, device=device),
+                 ee_orn=torch.tensor([[1., 0, 0, 0]], device=device),
+                 object_state=torch.zeros(1, 13, device=device),
+                 object_finger_forces=torch.zeros(1, 2, 3, device=device))
+    for _ in range(20):
+        offset, command = f.update(rows, state, None, None, aperture, .02)
+        assert torch.isfinite(offset).all() and torch.isfinite(command).all()
+        aperture = -command
+    assert aperture.item() < 1.0
+    torch.testing.assert_close(offset, torch.zeros_like(offset))
+
+
 def test_face_normal_rates_match_smooth_gap_geometry(monkeypatch):
     from gr00t.rl.pick import insertion
     from gr00t.rl.tests.test_pick_insertion_feedback import planar_profiles

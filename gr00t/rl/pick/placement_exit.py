@@ -4,7 +4,7 @@ import torch
 from gr00t.rl.robot_control.precision import planning_precision
 
 from gr00t.rl.robot_control.motion_math import _quat_multiply
-from gr00t.rl.robot_control.planning_geometry import _quat_rotate, _slerp
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
 from gr00t.rl.scene.batched_geometry import BatchedCompositeGeometry
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M, path_clearance_with_escape
@@ -55,26 +55,27 @@ def check_withdrawal_paths(runtime, coordinator, state, owners, end, orientation
     local = {k: state[k][owners] for k in ("root_states", "ee_pos", "ee_orn")}
     local["arm_joint_positions"] = state["dof_pos"][owners][:, fsm.env.arm_joint_ids]
     aperture = -state["dof_pos"][owners, fsm.env.gripper_joint_ids[0]]
-    fraction = torch.linspace(0, 1, 65, device=fsm.device, dtype=end.dtype)
-    positions = (
-        local["ee_pos"][:, None] + fraction[None, :, None] * (end - local["ee_pos"])[:, None]
-    )
-    orientations = _slerp(local["ee_orn"][:, None], orientation[:, None], fraction[None])
+    nodes = torch.stack((local["ee_pos"], end), 1)
+    node_q = torch.stack((local["ee_orn"], orientation), 1)
+    path, timed = retime_grasp_approach_batch(
+        nodes, node_q, end, float(fsm.env.dt), capacity=capacity)
+    positions, orientations, lengths = path
+    active = torch.arange(positions.shape[1], device=fsm.device)[None] < lengths[:, None]
     gap = model.gripper_pose_clearance(
         geometry,
         positions,
         orientations,
-        aperture[:, None].expand(-1, len(fraction)),
+        aperture[:, None].expand_as(active),
         maximum_distance_m=GRASP_CLEARANCE_M + 0.0001,
+        query_mask=active,
     )
-    active = torch.ones_like(gap, dtype=torch.bool)
-    clear = path_clearance_with_escape(gap, positions, active, orientations=orientations)
+    clear = path_clearance_with_escape(gap, positions, active, dt=float(fsm.env.dt))
     fixed, moving = model._gripper_local_surfaces(end)
     delta = torch.pi / 3 - aperture
     rotation = torch.stack(((delta / 2).cos(), delta * 0, (delta / 2).sin(), delta * 0), -1)
     target_gap = torch.minimum(
         target.rigid_surface_clearance(
-            positions, orientations, fixed, signed_distance=True, check_rays=False
+            positions, orientations, fixed, signed_distance=True, check_rays=False, query_mask=active
         ),
         target.rigid_surface_clearance(
             positions,
@@ -82,26 +83,14 @@ def check_withdrawal_paths(runtime, coordinator, state, owners, end, orientation
             moving,
             signed_distance=True,
             check_rays=False,
+            query_mask=active,
         ),
     )
-    # Only the just-released target can have solver contact at the start.
-    # Environment clearance is independent and never receives this allowance.
-    contact_okay = torch.isfinite(target_gap).all(-1) & (
-        target_gap >= target_gap[:, :1].clamp_max(0) - 0.0001
-    ).all(-1)
+    # Target and environment keep independent contact histories.
     target_clear = path_clearance_with_escape(
-        (target_gap - target_gap[:, :1].clamp_max(0)).clamp_min(0),
-        positions,
-        active,
-        escape_distance_m=0.05,
-        orientations=orientations,
+        target_gap, positions, active, dt=float(fsm.env.dt),
     )
-    connected = clear & contact_okay & target_clear
-    nodes = torch.stack((local["ee_pos"], end), 1)
-    node_q = torch.stack((local["ee_orn"], orientation), 1)
-    path, timed = retime_grasp_approach_batch(
-        nodes, node_q, end, float(fsm.env.dt), capacity=capacity
-    )
+    connected = clear & target_clear
     reachable, reach_report = validate_pick_pose_path(
         *path,
         local["root_states"],
@@ -315,8 +304,15 @@ def base_retreat_clear(runtime, coordinator, state, owners, roots):
         maximum_distance_m=GRASP_CLEARANCE_M + 0.0001,
     )[:, 0]
     gap = torch.minimum(gap, body_gap).reshape(len(owners), len(phase))
+    # Same straight segment timing as the installed BasePoseTrajectory.
+    from gr00t.rl.robot_control.base_trajectory import BaseTrajectoryConfig
+    from gr00t.rl.robot_control.motion_math import wrapped_angle, _yaw_from_wxyz
+    config = getattr(fsm.base_path, 'config', BaseTrajectoryConfig())
+    duration = torch.maximum((roots[:, :2]-start[:, :2]).norm(dim=-1)/config.linear_speed_m_s,
+        wrapped_angle(_yaw_from_wxyz(roots[:, 3:7])-_yaw_from_wxyz(start[:, 3:7])).abs()/config.angular_speed_rad_s)
+    duration = (duration/float(fsm.env.dt)).ceil()*float(fsm.env.dt)
     return path_clearance_with_escape(gap, path[..., :3], torch.ones_like(gap, dtype=torch.bool),
-                                      orientations=path[..., 3:7])
+                                      dt=float(fsm.env.dt), sample_times_s=duration[:, None]*phase[None])
 
 
 def install_reset_clearance(runtime, coordinator, state, rows):

@@ -95,7 +95,7 @@ def test_pick_place_export_checks_lift_before_release_and_final_middle_return():
     )
     record["stages"] = stages.copy()
     record["post"]["object_state"][5:55, 2] = 0.21
-    assert "actual_object_net_lift_below_0.09m" in pick_acceptance_reasons(
+    assert "actual_object_net_lift_below_0.08m" in pick_acceptance_reasons(
         record, summary, {"accepted": True}, episode=episode
     )
 

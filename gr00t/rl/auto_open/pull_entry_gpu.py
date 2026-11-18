@@ -483,6 +483,7 @@ class PullEntryGPU:
         candidate_chunk=128,
         contact_standoff_m=0.002,
         hardware_clearance_m=0.01,
+        dt=.02,
     ):
         self.hinge_world, self.door_normal, self.tangent = hinge_world, door_normal, tangent
         self.panel_center, self.panel_width = panel_center, panel_width
@@ -494,6 +495,7 @@ class PullEntryGPU:
         self.candidate_chunk = candidate_chunk
         self.contact_standoff_m = contact_standoff_m
         self.hardware_clearance_m = hardware_clearance_m
+        self.dt = dt
 
     @classmethod
     def from_controllers(cls, controllers, *, device, dtype=torch.float32, config=None, **kwargs):
@@ -594,6 +596,7 @@ class PullEntryGPU:
         if config is not None:
             kwargs.setdefault("contact_standoff_m", config.contact_standoff_m)
             kwargs.setdefault("hardware_clearance_m", config.hardware_clearance_m)
+        kwargs.setdefault('dt', getattr(getattr(controllers[0], 'env', None), 'dt', .02))
         if not parts:
             parts = [
                 pack(cloud_sources[name], cloud.body_ids, name) for name, cloud in clouds.items()
@@ -938,18 +941,17 @@ class PullEntryGPU:
         owner, sample = torch.where(
             torch.arange(positions.shape[1], device=positions.device)[None] < lengths[:, None]
         )
-        from gr00t.rl.robot_control.path_acceptance import prefix_weight
+        from gr00t.rl.robot_control.path_acceptance import contact_departure
 
-        wall_buffer = .002 * (1 - prefix_weight(positions, quats))
-        bad = torch.zeros(positions.shape[0], dtype=torch.int32, device=positions.device)
+        # Each rigid part/obstacle retains its own initial-contact history.
+        gaps = positions.new_full((*positions.shape[:2], len(self.parts)*3), torch.inf)
         sample_chunk = min(4096, max(1, 1_000_000 // max(x.edges.shape[0] for x in self.parts)))
         for begin in range(0, len(owner), sample_chunk):
             ids, times = owner[begin : begin + sample_chunk], sample[begin : begin + sample_chunk]
             p, q = positions[ids, times], quats[ids, times]
-            hit = torch.zeros(len(ids), dtype=torch.bool, device=p.device)
             zero = torch.zeros_like(width[ids])
             neg, pos = torch.full_like(zero, -100.0), torch.full_like(zero, 100.0)
-            for part, topology in zip(parts, self.parts):
+            for part_index, (part, topology) in enumerate(zip(parts, self.parts)):
                 world = p[:, None] + quat_rotate(q[:, None], part[ids])
                 relative = world - hinge[ids, None]
                 panel = torch.stack(
@@ -966,7 +968,7 @@ class PullEntryGPU:
                     ),
                     -1,
                 )
-                for points, low, high in (
+                for obstacle_index, (points, low, high) in enumerate((
                     (
                         panel,
                         torch.stack((-half[ids], zero), -1),
@@ -975,14 +977,14 @@ class PullEntryGPU:
                     (
                         wall,
                         torch.stack((neg, neg), -1),
-                        torch.stack((front[ids] + wall_buffer[ids, times], zero), -1),
+                        torch.stack((front[ids] + .002, zero), -1),
                     ),
                     (
                         wall,
                         torch.stack((neg, edge[ids]), -1),
-                        torch.stack((front[ids] + wall_buffer[ids, times], pos), -1),
+                        torch.stack((front[ids] + .002, pos), -1),
                     ),
-                ):
+                )):
                     first, last, boundary = _silhouette(points, topology)
                     delta = last - first
                     axes = F.normalize(
@@ -993,8 +995,11 @@ class PullEntryGPU:
                         extent[:, None] * axes.abs()
                     ).sum(-1)
                     support = (first * axes).sum(-1)
-                    edge_separated = ((rectangle_min >= support) & boundary).any(-1)
-                    box_separated = ((points.amax(1) <= low) | (points.amin(1) >= high)).any(-1)
-                    hit |= ~(edge_separated | box_separated)
-            bad.scatter_reduce_(0, ids, hit.to(torch.int32), reduce="amax")
-        return bad == 0
+                    edge_gap = (rectangle_min-support).masked_fill(~boundary, -torch.inf).amax(-1)
+                    axis_gap = torch.maximum((low-points.amax(1)).amax(-1),
+                                              (points.amin(1)-high).amax(-1))
+                    gaps[ids, times, part_index*3+obstacle_index] = torch.maximum(edge_gap, axis_gap)
+        active = torch.arange(positions.shape[1], device=positions.device)[None] < lengths[:, None]
+        per_pair = gaps.permute(0, 2, 1).flatten(0, 1)
+        return contact_departure(per_pair, active[:, None].expand_as(gaps.permute(0,2,1)).flatten(0,1),
+                                 self.dt, endpoint_clearance_m=0.).reshape(len(positions), -1).all(-1)

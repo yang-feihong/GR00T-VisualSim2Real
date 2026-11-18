@@ -10,9 +10,8 @@ from gr00t.rl.robot_control.initialization import sample_initial_joint_positions
 from gr00t.rl.robot_control.robot_collision_model import RobotCollisionModel, collider_boxes
 from gr00t.rl.envs.door.reset_sampling import pack_door_reset_obstacles, reset_uniform, MIN_DOOR_RESET_SIDE_DISTANCE_M, NoCollisionFreeDoorReset
 from gr00t.rl.robot_control.pose_collision import pose_collision_margin, ROUTE_SAMPLING_RESOLUTION_M
-from gr00t.rl.scene.collision_grid import CollisionGrid
 from .reset_sampling import sample_room_reset
-from .room_geometry import grouped_room_geometries, retain_prepared_rooms, room_variant_key
+from .room_geometry import grouped_room_geometries, retain_prepared_rooms, room_variant_key, load_room_grid
 
 
 def prepare_initialized_records(records, candidates, seeds, cfg, motion):
@@ -60,7 +59,7 @@ def prepare_initialized_records(records, candidates, seeds, cfg, motion):
             root = asset.GetPrimAtPath(description['assembly']['native_root'])
             parts = collider_boxes(asset, root, relative_to=asset.GetPseudoRoot(), omit_floors=True)
             packed[asset_id] = pack_door_reset_obstacles([(parts, candidate['door_width_m'])], device)
-            grids[asset_id] = CollisionGrid.load(candidate['collision_grid'])
+            grids[asset_id] = load_room_grid(candidate)
         obstacles, widths = packed[asset_id]
         rows = torch.tensor(owners, device=device, dtype=torch.long)
         obstacles = tuple(value.expand(len(rows), *value.shape[1:]) for value in obstacles)

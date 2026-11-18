@@ -40,7 +40,17 @@ def install_basket_body(stage, robot_path):
     if not source:
         return False
     basket_path = robot_path.rsplit('/', 1)[0] + '/RobotBasket'
-    if stage.GetPrimAtPath(basket_path):
+    existing = stage.GetPrimAtPath(basket_path)
+    if existing:
+        # Whole-environment clones inherit env_0's newly installed basket.
+        # Reuse it only when USD remapped the mount to this robot correctly.
+        mount = UsdPhysics.FixedJoint(stage.GetPrimAtPath(basket_path + '/Mount'))
+        if (stage.GetRootLayer().GetPrimAtPath(basket_path) is None
+                and existing.HasAPI(UsdPhysics.RigidBodyAPI) and mount
+                and mount.GetBody0Rel().GetTargets() == [base.GetPath()]
+                and mount.GetBody1Rel().GetTargets() == [existing.GetPath()]
+                and base.GetCustomDataByKey('gr00tBasketOriginal') is not None):
+            return True
         raise ValueError('Basket body already installed: ' + basket_path)
     colliders = [p for p in Usd.PrimRange(source) if p.HasAPI(UsdPhysics.CollisionAPI)]
     if not colliders or any(not p.IsA(UsdGeom.Cube) for p in colliders):

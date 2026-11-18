@@ -131,7 +131,7 @@ def surface_type(path):
     return 5
 
 
-def _read_scene_cache(cache, *, return_support_ids=False):
+def _read_scene_cache(cache, *, return_support_ids=False, return_prim_paths=False):
     try:
         with np.load(cache) as data:
             result = data["points"], data["faces"], data["labels"]
@@ -143,6 +143,11 @@ def _read_scene_cache(cache, *, return_support_ids=False):
                 or result[2].shape != (len(result[1]),)
             ):
                 raise ValueError("Invalid scene cache array shapes")
+            if return_prim_paths:
+                ids, paths = data['prim_ids'], data['prim_paths']
+                if ids.shape != result[2].shape or paths.ndim != 1 or ids.min() < 0 or ids.max() >= len(paths):
+                    raise ValueError('Invalid scene primitive identities')
+                return (*result, ids, paths)
             if return_support_ids:
                 ids = data["support_ids"]
                 if ids.shape != result[2].shape:
@@ -156,7 +161,7 @@ def _read_scene_cache(cache, *, return_support_ids=False):
         return None
 
 
-def _write_scene_cache(cache, points, faces, labels, support_ids=None):
+def _write_scene_cache(cache, points, faces, labels, support_ids=None, prim_paths=None):
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -164,7 +169,8 @@ def _write_scene_cache(cache, points, faces, labels, support_ids=None):
         ) as output:
             temporary = Path(output.name)
             # Deflate is CPU-bound; preserve the exact arrays without compression.
-            extra = {} if support_ids is None else {"support_ids": support_ids}
+            extra = ({'prim_ids': support_ids, 'prim_paths': prim_paths} if prim_paths is not None
+                     else {} if support_ids is None else {"support_ids": support_ids})
             np.savez(output, points=points, faces=faces, labels=labels, **extra)
         os.replace(temporary, cache)
     finally:
@@ -173,8 +179,15 @@ def _write_scene_cache(cache, points, faces, labels, support_ids=None):
 
 
 def read_scene_triangles(usd_path: Path, cache_root: Path, *, return_labels=False,
-                         return_support_ids=False, scene_provider="vlnverse"):
-    """Publish complete caches once across ranks; runtime queries stay on GPU."""
+                         return_support_ids=False, return_prim_paths=False, scene_provider="vlnverse"):
+    """Publish complete caches once across ranks; runtime queries stay on GPU.
+
+    ``return_prim_paths`` returns points, faces, labels, per-face zero-based
+    mesh IDs, and a mesh USD path table. It preserves exact mesh identity for
+    subtree exclusion, unlike furniture-level ``return_support_ids``.
+    """
+    if return_support_ids and return_prim_paths:
+        raise ValueError('Choose support instance IDs or exact mesh primitive paths')
     from gr00t.rl.simulator.isaacsim.scene_assets import resolve_scene_asset
 
     usd_path = resolve_scene_asset(usd_path, provider=scene_provider)
@@ -182,22 +195,26 @@ def read_scene_triangles(usd_path: Path, cache_root: Path, *, return_labels=Fals
         from gr00t.rl.apps.runtime_cache import derived_cache_directory
         cache_root = derived_cache_directory('scene_geometry')
     identity = f"{usd_path}:{usd_path.stat().st_mtime_ns}:collision-v5-enabled-indexed-labels"
-    if return_support_ids:
+    if return_prim_paths:
+        identity += ':mesh-prim-paths-v1'
+    elif return_support_ids:
         identity += ":support-instances-v1"
     cache = cache_root / (hashlib.sha256(identity.encode()).hexdigest()[:20] + ".npz")
-    result = _read_scene_cache(cache, return_support_ids=return_support_ids)
+    options = dict(return_support_ids=return_support_ids, return_prim_paths=return_prim_paths)
+    result = _read_scene_cache(cache, **options)
     if result is None:
         cache.parent.mkdir(parents=True, exist_ok=True)
         with cache.with_suffix(".lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            result = _read_scene_cache(cache, return_support_ids=return_support_ids)
+            result = _read_scene_cache(cache, **options)
             if result is None:
                 result = (
+                    _flatten_scene_triangles(usd_path, return_prim_paths=True) if return_prim_paths else
                     _flatten_scene_triangles(usd_path, return_support_ids=True)
                     if return_support_ids else _flatten_scene_triangles(usd_path)
                 )
                 _write_scene_cache(cache, *result)
-    return result if return_support_ids else (result if return_labels else result[:2])
+    return result if return_support_ids or return_prim_paths else (result if return_labels else result[:2])
 
 
 def support_instance_path(prim):
@@ -215,7 +232,7 @@ def support_instance_path(prim):
     return str(prim.GetPath())
 
 
-def _flatten_scene_triangles(usd_path, *, return_support_ids=False):
+def _flatten_scene_triangles(usd_path, *, return_support_ids=False, return_prim_paths=False):
     from pxr import Usd, UsdGeom
     from gr00t.rl.simulator.isaacsim.collision_mesh import enabled_collision_meshes, indexed_world_mesh
 
@@ -231,14 +248,16 @@ def _flatten_scene_triangles(usd_path, *, return_support_ids=False):
             part_faces = faces + offset
             triangles.append(part_faces)
             labels.append(np.full(len(part_faces), surface_type(prim.GetPath()), dtype=np.int8))
-            instance = support_instance_path(prim)
-            identity = instances.setdefault(instance, len(instances) + 1)
+            instance = str(prim.GetPath()) if return_prim_paths else support_instance_path(prim)
+            identity = instances.setdefault(instance, len(instances) + (0 if return_prim_paths else 1))
             support_ids.append(np.full(len(part_faces), identity, dtype=np.int32))
             offset += len(points)
     if not vertices:
         raise RuntimeError(f"Scene has no static collision triangles: {usd_path}")
     points, faces = np.concatenate(vertices), np.concatenate(triangles)
     labels = np.concatenate(labels)
+    if return_prim_paths:
+        return points, faces, labels, np.concatenate(support_ids), np.asarray(list(instances))
     return (points, faces, labels, np.concatenate(support_ids)) if return_support_ids else (points, faces, labels)
 
 
@@ -339,7 +358,7 @@ class SceneGeometry:
         origins = origins.reshape(-1, 3).float().contiguous()
         targets = targets.reshape(-1, 3).float().contiguous()
         points, normals = torch.empty_like(origins), torch.empty_like(origins)
-        distances = torch.empty(len(origins), device=origins.device)
+        distances = torch.empty(len(origins), device=origins.device, dtype=torch.float32)
         faces = torch.empty(len(origins), device=origins.device, dtype=torch.int32)
         wp.launch(
             _ray_kernel,
@@ -354,7 +373,8 @@ class SceneGeometry:
                 wp.from_torch(faces),
             ],
             device=str(self.device),
-            stream=wp.stream_from_torch(torch.cuda.current_stream(self.device)),
+            **({"stream": wp.stream_from_torch(torch.cuda.current_stream(self.device))}
+               if self.device.type == "cuda" else {}),
         )
         self.last_hit_types = torch.full_like(faces, 5)
         if self.labels is not None:

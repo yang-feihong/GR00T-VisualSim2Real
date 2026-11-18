@@ -114,37 +114,21 @@ class LeverSurfaces:
 
     @classmethod
     def from_env(cls,env,controllers,state,geometry):
-        from pxr import UsdGeom
         from gr00t.rl.auto_open.geometry import _resolved_door_prim_path
-        from gr00t.rl.vlnverse_doors.native_measurements import native_handle_measurements
-        from gr00t.rl.scene.collision_grid import mesh_triangles
-        stage=env.sim.stage;cache=UsdGeom.XformCache();clouds=[];lookup={};surfaces=[]
+        from gr00t.rl.auto_open.handle_surfaces import selected_handle_surface_paths, read_handle_surfaces
+        stage=env.sim.stage;clouds=[];lookup={};surfaces=[];surface_paths=[];sample_cache={}
         for row,c in enumerate(controllers):
             root=_resolved_door_prim_path(env,row)
-            native=native_handle_measurements(stage,root,c.robot_side)
-            if native is None:
-                # Analytic capsule: generate its actual surface, without a CAD fit.
-                prim=UsdGeom.Capsule(stage.GetPrimAtPath(c.handle_collider_path));r=float(prim.GetRadiusAttr().Get());half=float(prim.GetHeightAttr().Get())/2
-                axis='XYZ'.index(str(prim.GetAxisAttr().Get()))
-                points=capsule_surface(r,half,axis)
-                matrix=np.asarray(cache.GetLocalToWorldTransform(prim.GetPrim())*cache.GetLocalToWorldTransform(stage.GetPrimAtPath(root+'/door_handle')).GetInverse())
-                cloud=np.asarray(points)@matrix[:3,:3]+matrix[3,:3]
-                from scipy.spatial import ConvexHull
-                hull=ConvexHull(cloud)
-                triangles=cloud[hull.simplices].copy()
-                normals=np.cross(triangles[:,1]-triangles[:,0],triangles[:,2]-triangles[:,0])
-                flip=(normals*hull.equations[:,:3]).sum(-1)<0
-                triangles[flip]=triangles[flip][:,[0,2,1]]
-            else:
-                handle=stage.GetPrimAtPath(root+'/door_handle');inverse=np.asarray(cache.GetLocalToWorldTransform(handle).GetInverse())
-                triangles=np.concatenate([mesh_triangles(stage.GetPrimAtPath(path),cache) for path in native['source_mesh_paths']])
-                triangles=(triangles@inverse[:3,:3]+inverse[3,:3]).astype(np.float32)
-                key=hashlib.sha256(triangles.tobytes()).digest()
-                if key not in lookup:lookup[key]=sample_triangles(triangles)
-                cloud=lookup[key]
+            paths=selected_handle_surface_paths(stage,root,c.robot_side,c.handle_collider_path)
+            key=tuple(paths)
+            if key not in lookup:
+                lookup[key]=read_handle_surfaces(stage,paths,root+'/door_handle',sample_cache=sample_cache)
+            cloud,triangles=lookup[key]
             clouds.append(cloud)
             surfaces.append(triangles)
+            surface_paths.append(paths)
         obj=cls(clouds,geometry['handle_body_idx'],geometry['handle_center_local'],geometry['handle_axis_local'],geometry['handle_half_length'],geometry['handle_radius'],env.device)
+        obj.surface_paths=tuple(surface_paths)
         obj.set_root_target_surfaces(surfaces)
         obj.update(state)
         return obj

@@ -5,14 +5,14 @@ from gr00t.rl.pick import straight_insertion as line
 from gr00t.rl.tests.test_pick_straight_insertion import simple_geometry,state
 
 @pytest.mark.parametrize('device',['cpu','cuda'])
-def test_nonconverging_geometry_cannot_hang_a_gpu_batch(monkeypatch,device):
+def test_nonfinite_axial_geometry_cannot_hang_a_batch(monkeypatch,device):
     simple_geometry(monkeypatch,device);s,p,m=state(device,count=100);calls=[]
-    def no_endpoint(target,pos,q,**kwargs):
-        calls.append(1);return pos.new_full((len(pos),),.08)
-    monkeypatch.setattr(line,'root_surface_clearance',no_endpoint)
-    with pytest.raises(RuntimeError,match='256 steps'):
-        line.plan_straight_insertion(s,p,m,.02,collision=NS(),target_geometry=object())
-    assert len(calls)==256
+    def no_endpoint(target,pos,q,axis):
+        calls.append(1);return pos.new_full((len(pos),),torch.inf)
+    monkeypatch.setattr(line,'root_axial_clearance',no_endpoint)
+    _,report=line.plan_straight_insertion(s,p,m,.02,collision=NS(),target_geometry=object())
+    assert not report['depth_search_found'].any()
+    assert len(calls)==1
 
 
 def test_execution_motion_does_not_move_reference_target_or_support(monkeypatch):

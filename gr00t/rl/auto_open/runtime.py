@@ -358,6 +358,20 @@ def _run_tensor_fsm_loop(
                 panel_rows,
                 normal_sign=fsm.panel_contact_normal_sign[panel_rows],
             )
+            from gr00t.rl.robot_control.motion_math import _rotate_about_z
+            fitted = panel_rows[fsm.panel_contact_plan_valid[panel_rows]]
+            if len(fitted):
+                surface = _rotate_about_z(
+                    fsm.panel_push_tip_surface_world[fitted], fsm.hinge_world[fitted],
+                    fsm.hinge_axis_sign[fitted] * (
+                        device_state["door_joint_position"][fitted, fsm.hinge_idx]
+                        - fsm.panel_push_tip_hinge_angle[fitted]
+                    ),
+                )
+                clearance[fitted] = _batched_panel_finger_clearance_gpu(
+                    device_state, geometry_cache, fitted,
+                    normal_sign=fsm.panel_contact_normal_sign[fitted], surface_world=surface,
+                )
             timing["panel_clearance_backend_s"] += time.perf_counter() - panel_start
 
         return {"finger_clearance": clearance}

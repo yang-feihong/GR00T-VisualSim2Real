@@ -223,6 +223,20 @@ def validate_panel_arrivals(
         )
         if not len(owner):
             continue
+        command_p, command_q = p.clone(), q.clone()
+        joints = (
+            state["dof_pos"][env_rows][:, coordinator.arm_joint_ids]
+            .double()[:, None]
+            .expand(-1, capacity, -1)
+            .clone()
+        )
+        command_p[owner, sample] = result.command_position_world.to(command_p.dtype)
+        command_q[owner, sample] = result.command_orientation_world_wxyz.to(command_q.dtype)
+        joints[owner, sample] = result.arm_joint_positions.to(joints.dtype)
+        from gr00t.rl.auto_open.first_pull_wall import first_pull_path_steps
+        steps = first_pull_path_steps(command_p, command_q, joints, count.clamp_min(1),
+            max_joint_step=.02, max_position_step=.003, max_rotation_step=.025)
+        contact_times = torch.cat((steps.new_zeros(len(steps),1),steps.cumsum(1)),1)*fsm.dt
         limits = coordinator.joint_limits.to(result.arm_joint_positions)
         margin = torch.minimum(
             result.arm_joint_positions - limits[:, 0], limits[:, 1] - result.arm_joint_positions
@@ -245,7 +259,7 @@ def validate_panel_arrivals(
             wall_front[owner],
             panel_plane=True,
         )
-        from gr00t.rl.robot_control.path_acceptance import packed_prefix_allowance
+        from gr00t.rl.robot_control.path_acceptance import packed_prefix_allowance, packed_contact_departure
 
         position_error = result.position_error.norm(dim=-1)
         orientation_error = result.orientation_error.norm(dim=-1)
@@ -256,8 +270,12 @@ def validate_panel_arrivals(
             ("joint_margin", margin, .05, True),
             ("panel", gap, .003, True),
         ):
-            allowance = packed_prefix_allowance(value, threshold, p, q, owner, sample, lower=lower)
-            okay = value >= threshold - allowance - 1e-9 if lower else value <= threshold + allowance + 1e-9
+            if name == 'panel':
+                okay = packed_contact_departure(value, p, owner, sample, fsm.dt,
+                                                endpoint_clearance_m=threshold, sample_times_s=contact_times)
+            else:
+                allowance = packed_prefix_allowance(value, threshold, p, q, owner, sample, lower=lower)
+                okay = value >= threshold - allowance - 1e-9 if lower else value <= threshold + allowance + 1e-9
             checks[name] = ~okay | ~torch.isfinite(value)
         good = ~torch.stack(list(checks.values())).any(0)
         checks.update(
@@ -272,16 +290,6 @@ def validate_panel_arrivals(
         bad.scatter_reduce_(0, owner, (~good).long(), reduce="amax")
         path_gap = torch.full((len(env_rows),), torch.inf, device=fsm.device, dtype=gap.dtype)
         path_gap.scatter_reduce_(0, owner, gap, reduce="amin")
-        command_p, command_q = p.clone(), q.clone()
-        joints = (
-            state["dof_pos"][env_rows][:, coordinator.arm_joint_ids]
-            .double()[:, None]
-            .expand(-1, capacity, -1)
-            .clone()
-        )
-        command_p[owner, sample] = result.command_position_world.to(command_p.dtype)
-        command_q[owner, sample] = result.command_orientation_world_wxyz.to(command_q.dtype)
-        joints[owner, sample] = result.arm_joint_positions.to(joints.dtype)
         timed_p, timed_q, timed_count, overflow = retime_first_pull_paths(
             command_p,
             command_q,

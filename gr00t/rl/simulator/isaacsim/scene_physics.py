@@ -1,5 +1,39 @@
 """Physics ownership and cloning for imported rooms, independent of task."""
 
+def normalize_mirrored_cube_colliders(stage, scene_roots):
+    """Remove unsupported Cube reflections while preserving its world point set.
+
+    A cube is invariant under a local axis reflection. Prepending that
+    reflection changes handedness without moving any of its occupied volume.
+    Apply episode-local overrides only; referenced source files stay intact.
+    """
+    from pxr import Gf, Usd, UsdGeom, UsdPhysics
+
+    templates, repaired = {}, []
+    cache = UsdGeom.XformCache()
+    reflection = Gf.Matrix4d(1.)
+    reflection[0, 0] = -1.
+    for root_path, asset_path in scene_roots:
+        root = stage.GetPrimAtPath(root_path)
+        if asset_path not in templates:
+            templates[asset_path] = [
+                prim.GetPath().MakeRelativePath(root.GetPath())
+                for prim in Usd.PrimRange(root)
+                if prim.IsA(UsdGeom.Cube) and prim.HasAPI(UsdPhysics.CollisionAPI)
+            ]
+        for relative in templates[asset_path]:
+            prim = stage.GetPrimAtPath(root.GetPath().AppendPath(relative))
+            if UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get() is False:
+                continue
+            if cache.GetLocalToWorldTransform(prim).GetDeterminant() < 0.:
+                xform = UsdGeom.Xformable(prim)
+                local = xform.GetLocalTransformation()
+                xform.MakeMatrixXform().Set(reflection * local)
+                cache.Clear()
+                repaired.append(str(prim.GetPath()))
+    return repaired
+
+
 def disable_embedded_physics_scenes(stage, scene_roots):
     """Inspect each unique USD hierarchy once, then author only the necessary overrides."""
     from pxr import Usd, UsdPhysics
@@ -55,3 +89,51 @@ def clone_preserving_asset_specs(stage, paths, clone, *, isolate_paths=()):
         for path in sorted(extras):
             Sdf.CreatePrimInLayer(layer, path).SetInfo("active", False)
     return result
+
+
+def normalize_nested_kinematic_bodies(stage, scene_roots):
+    """Merge unjointed background collider groups into their kinematic owner.
+
+    Legacy room references can reintroduce a default dynamic RigidBodyAPI on
+    a frame group below a kinematic body. PhysX rejects this nested ownership.
+    Disable only that redundant body; leave colliders and all transforms intact.
+    Registered mechanisms and explicitly jointed bodies are never rewritten.
+    """
+    from pxr import Usd, UsdGeom, UsdPhysics
+
+    templates, repaired = {}, []
+    for root_path, asset_path in scene_roots:
+        root = stage.GetPrimAtPath(root_path)
+        if root.GetCustomDataByKey('compiled_scene_mechanisms') != 'v1':
+            continue
+        if asset_path not in templates:
+            protected = tuple(root_path + path for path in
+                              root.GetCustomDataByKey('scene_mechanism_paths') or ())
+            prims = list(Usd.PrimRange(root))
+            jointed = {target for prim in prims if prim.IsA(UsdPhysics.Joint)
+                       for side in ('physics:body0', 'physics:body1')
+                       for target in prim.GetRelationship(side).GetTargets()}
+            paths = []
+            for prim in prims:
+                path = prim.GetPath()
+                if (any(str(path) == p or str(path).startswith(p + '/') for p in protected)
+                        or path in jointed or prim.HasAPI(UsdPhysics.ArticulationRootAPI)
+                        or not prim.HasAPI(UsdPhysics.RigidBodyAPI)
+                        or UsdPhysics.RigidBodyAPI(prim).GetRigidBodyEnabledAttr().Get() is False):
+                    continue
+                owner = prim
+                while owner and owner != root:
+                    if UsdGeom.Xformable(owner) and UsdGeom.Xformable(owner).GetResetXformStack():
+                        break
+                    owner = owner.GetParent()
+                    if (owner and owner.HasAPI(UsdPhysics.RigidBodyAPI)
+                            and UsdPhysics.RigidBodyAPI(owner).GetRigidBodyEnabledAttr().Get() is not False):
+                        if UsdPhysics.RigidBodyAPI(owner).GetKinematicEnabledAttr().Get() is True:
+                            paths.append(path.MakeRelativePath(root.GetPath()))
+                        break
+            templates[asset_path] = paths
+        for relative in templates[asset_path]:
+            prim = stage.GetPrimAtPath(root.GetPath().AppendPath(relative))
+            prim.RemoveAppliedSchema("PhysicsRigidBodyAPI")
+            repaired.append(str(prim.GetPath()))
+    return repaired

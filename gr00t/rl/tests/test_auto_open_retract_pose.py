@@ -33,8 +33,8 @@ def test_retract_randomization_defaults_match_offline_checked_range():
     parser = _parser()
     parameters = inspect.signature(DoorController).parameters
     for name, expected in (
-        ("arm_retract_position_noise_radius_m", 0.01),
-        ("arm_retract_rotation_noise_deg", 1.0),
+        ("arm_retract_position_noise_radius_m", 0.05),
+        ("arm_retract_rotation_noise_deg", 5.0),
     ):
         assert parser.get_default(name) == expected
         assert parameters[name].default == expected
@@ -66,8 +66,9 @@ def test_static_arm_limits_preserve_urdf_bounds_and_margin():
 
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
 @pytest.mark.parametrize("reject_all", [False, True])
+@pytest.mark.parametrize("blocked_first_reachable", [False, True])
 def test_gpu_retract_selection_preserves_rejection_records_and_never_dispatches_bad_pose(
-    monkeypatch, device, reject_all
+    monkeypatch, device, reject_all, blocked_first_reachable
 ):
     if device == "cuda" and not torch.cuda.is_available():
         pytest.skip("CUDA unavailable")
@@ -75,6 +76,13 @@ def test_gpu_retract_selection_preserves_rejection_records_and_never_dispatches_
     planner.arm_joint_ids = torch.arange(6, device=device)
     planner.gpu_stage_metadata, planner.path_diagnostics = [], []
     base = torch.tensor([DEFAULT_ARM_RETRACT_POSE_LOCAL], device=device)
+    def clearance(p, q, maximum, mask):
+        gap = torch.full(p.shape[:2], maximum, device=p.device)
+        if blocked_first_reachable:
+            gap[:, 1] = -.001
+        return gap
+    planner._retract_geometry = lambda state, rows: SimpleNamespace(
+        select=lambda rows: SimpleNamespace(clearance=clearance))
     planner.gpu_stage_constants = {
         "retract_entries": torch.zeros(1, dtype=torch.int64, device=device),
         "retract_seeds": torch.tensor([1700], device=device),
@@ -120,7 +128,7 @@ def test_gpu_retract_selection_preserves_rejection_records_and_never_dispatches_
         assert failed[-1][1] == 46 and failed[-1][0].tolist() == [0]
     else:
         assert result.tolist() == [0]
-        assert planner.gpu_stage_metadata[-1][2]["draws_until_acceptance"].item() == 2
+        assert planner.gpu_stage_metadata[-1][2]["draws_until_acceptance"].item() == (3 if blocked_first_reachable else 2)
         torch.testing.assert_close(
-            fsm.active_arm_retract_pose_local[0], diagnostic["poses"][0, 1].float()
+            fsm.active_arm_retract_pose_local[0], diagnostic["poses"][0, 2 if blocked_first_reachable else 1].float()
         )

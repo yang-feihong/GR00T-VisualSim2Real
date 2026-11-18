@@ -13,7 +13,7 @@ class RoomClearance:
         if prepared is not None:
             self._geometry_groups = prepared
         from pathlib import Path
-        from gr00t.rl.vlnverse_doors.room_geometry import room_triangles
+        from gr00t.rl.vlnverse_doors.room_geometry import room_triangles, load_room_grid
         # A scene/door grid is immutable across episodes. Read it and compute
         # its distance transform once, in parallel across distinct grid files.
         from concurrent.futures import ThreadPoolExecutor
@@ -23,7 +23,7 @@ class RoomClearance:
             source=Path(record['collision_grid'])
             derived=not record.get('low_obstacles_included') and 'source_usd' in record
             destination=source.with_name(source.stem+'_ground015_v1.npz') if derived else source
-            key=str(destination.resolve())
+            key=(str(destination.resolve()), tuple(record.get('runtime_removed_prims', ())))
             jobs.setdefault(key,(source,destination,record,derived))
             keys.append(key)
             if derived:
@@ -33,7 +33,9 @@ class RoomClearance:
 
         def prepare(job):
             source,destination,record,derived=job
-            if not derived or destination.is_file():
+            if record.get('runtime_removed_prims'):
+                grid=load_room_grid(record, destination if destination.is_file() else source)
+            elif not derived or destination.is_file():
                 grid=CollisionGrid.load(destination)
             else:
                 grid=CollisionGrid.load(source)

@@ -14,12 +14,11 @@ from gr00t.rl.scripts.doorman_auto_open import Stage
 from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
 
 
-def test_initial_station_has_backward_waypoint_before_lateral_target():
+def test_initial_station_executes_supplied_route_without_inserting_a_retreat():
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.Stage, fsm.device, fsm.pull_door = Stage, "cpu", True
     fsm.stage = torch.full((2,), int(Stage.STOW_ARM_AND_CLOSE_GRIPPER))
     fsm.stage_steps = torch.zeros(2, dtype=torch.int64)
-    fsm.pull_base_path = torch.zeros(2, 2, 3)
     fsm.pull_base_entry_pose = torch.zeros(2, 3)
     fsm.pull_base_trajectory = BasePoseTrajectory(2, "cpu")
     fsm.dt = 0.02
@@ -42,12 +41,13 @@ def test_initial_station_has_backward_waypoint_before_lateral_target():
     rows = torch.arange(2)
     fsm.begin_move_to_gap_station({"root_states": root, "dof_pos": torch.zeros(2, 6)}, rows)
     target = torch.tensor([[2.0, 3.0], [4.0, 5.0]])
+    route = torch.tensor([[[1., 3., 0.], [2., 3., 0.]],
+                          [[4., 4., 0.], [4., 5., 0.]]])
     fsm.install_initial_pull_station(
-        rows, target, torch.zeros(2), target, torch.ones(2), torch.ones(2)
+        rows, target, torch.zeros(2), target, torch.ones(2), torch.ones(2), route=route
     )
-    torch.testing.assert_close(fsm.pull_base_path[:, 0, :2], torch.tensor([[0.8, 2.0], [3.0, 3.8]]))
-    torch.testing.assert_close(fsm.pull_base_path[:, 0, 2], torch.tensor([0.0, math.pi / 2]))
-    torch.testing.assert_close(fsm.pull_base_path[:, 1, :2], target)
+    boundary = fsm.pull_base_trajectory.first_segment_end
+    torch.testing.assert_close(fsm.pull_base_trajectory.poses[rows, boundary], route[:, 0])
     torch.testing.assert_close(fsm.pull_station_xy, target)
     assert fsm.pull_base_trajectory.length.min() > 2
     torch.testing.assert_close(
@@ -116,8 +116,10 @@ def test_clearance_uses_limbs_not_only_trunk():
 
 @pytest.mark.parametrize("accepted", [True, False])
 @pytest.mark.parametrize("use_forecast", [True, False])
+@pytest.mark.parametrize("scene_safe", [True, False])
+@pytest.mark.parametrize("route_safe", [True, False])
 def test_coordinator_selects_only_path_valid_station_and_records_all_candidates(
-    monkeypatch, accepted, use_forecast
+    monkeypatch, accepted, use_forecast, scene_safe, route_safe
 ):
     from gr00t.rl.auto_open import tensor_planning
 
@@ -146,7 +148,7 @@ def test_coordinator_selects_only_path_valid_station_and_records_all_candidates(
         hinge_axis_sign=torch.ones(1),
         hinge_idx=0,
         pull_free_edge=torch.ones(1),
-        install_initial_pull_station=lambda rows, *args: installs.append(rows.clone()),
+        install_initial_pull_station=lambda rows, *args, **kwargs: installs.append(rows.clone()),
         pull_initial_station_history=PullTensorHistory(1),
         record_acceptance=lambda *args: conditions.append(args),
         fail=lambda rows, code: failures.append((rows.clone(), code)),
@@ -166,6 +168,11 @@ def test_coordinator_selects_only_path_valid_station_and_records_all_candidates(
         ),
     )
     planner = TensorPlanningCoordinator.__new__(TensorPlanningCoordinator)
+    planner._pull_station_scene_clear = lambda fsm, state, rows, xy, yaw: torch.full(
+        xy.shape[:2], scene_safe, dtype=torch.bool)
+    planner._pull_station_routes = lambda fsm, state, rows, xy, yaw, feasible, selected: (
+        torch.cat((xy[:, 1:2], yaw[:, 1:2, None]), -1),
+        feasible.any(-1) & route_safe, selected)
     planner.Stage, planner.pull_geometry, planner.arm_joint_ids, planner.joint_limits = (
         Stage,
         None,
@@ -189,12 +196,55 @@ def test_coordinator_selects_only_path_valid_station_and_records_all_candidates(
         ),
     )
     record = fsm.pull_initial_station_history[0][0]
+    accepted = accepted and scene_safe and route_safe
+    assert record["scene_collision_clear"] == [scene_safe] * 3
     assert record["selected_attempt"] == (1 if accepted else -1)
     assert len(record["path_max_position_error_m"]) == 3
     assert len(record["forecast_path_max_position_error_m"]) == (3 if use_forecast else 0)
     assert installs[0].tolist() == ([0] if accepted else [])
     assert failures[0][0].tolist() == ([] if accepted else [0])
     assert failures[0][1] == 55
+
+
+@pytest.mark.parametrize('device', ['cpu', 'cuda'])
+def test_pull_station_reuses_robot_scene_collision_with_correct_scene_owners(device):
+    if device == 'cuda' and not torch.cuda.is_available():
+        pytest.skip('CUDA unavailable')
+    from gr00t.rl.robot_control.scene_collision import BoxSceneCollision
+    scene = BoxSceneCollision(
+        torch.tensor([[[0., 0., .5]], [[2., 0., .5]]], device=device),
+        torch.eye(3, device=device).expand(2, 1, 3, 3),
+        torch.full((2, 1, 3), .1, device=device))
+    updates = []
+    scene.update = lambda state: updates.append(state)
+    model = SimpleNamespace(
+        local_boxes=lambda joints: (torch.zeros(2, 1, 3, device=device),
+                                   torch.eye(3, device=device).expand(2, 1, 3, 3)),
+        half=torch.full((1, 3), .1, device=device),
+        nonfoot=torch.ones(1, dtype=torch.bool, device=device))
+    from gr00t.rl.robot_control.base_trajectory import BaseTrajectoryConfig
+    fsm = SimpleNamespace(env=SimpleNamespace(_shared_robot_collision_model=model), dt=.02,
+                          pull_base_trajectory=SimpleNamespace(config=BaseTrajectoryConfig()))
+    state = dict(root_states=torch.tensor([[0., 0., .5, 1., 0., 0., 0.]] * 2, device=device),
+                 dof_pos=torch.zeros(2, 1, device=device))
+    planner = TensorPlanningCoordinator.__new__(TensorPlanningCoordinator)
+    planner.retract_scene = scene
+    clear = planner._pull_station_scene_clear(
+        fsm, state, torch.tensor([1, 0], device=device),
+        torch.tensor([[[2., 0.], [3., 0.]], [[0., 0.], [1., 0.]]], device=device),
+        torch.zeros(2, 2, device=device))
+    assert clear.tolist() == [[False, True], [False, True]]
+    assert updates == [state]
+    rows = torch.tensor([1, 0], device=device)
+    xy = torch.tensor([[[2., 0.], [3., 0.]], [[0., 0.], [1., 0.]]], device=device)
+    routes, found, chosen = planner._pull_station_routes(
+        fsm, state, rows, xy, torch.zeros(2, 2, device=device), clear,
+        torch.ones(2, dtype=torch.long, device=device))
+    # Scene 1 needs a detour around x=2; scene 0 starts inside an obstacle.
+    assert found.tolist() == [True, False]
+    assert chosen[0] == 1
+    assert routes[0, :, 1].abs().max() > .2
+    torch.testing.assert_close(routes[0, -1, :2], xy[0, 1])
 
 
 def test_failure_reason_codes_are_unique():

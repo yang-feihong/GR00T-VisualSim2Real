@@ -32,6 +32,8 @@ def plan_rule_grasp(
     pregrasp_standoff_m=0.08,
 ):
     """Generate the pregrasp path; preview insertion geometry for endpoint centering."""
+    # Keep IK batching unchanged. The expanded 135-placement side/endpoint
+    # workspaces have their own point-budget chunks inside pose_candidates.
     expansion = ORIENTATION_CHOICES if force_top_down else CANDIDATE_COUNT
     # Padding is not geometry. Pack contiguous rows using their last valid
     # support point, so one detailed mesh cannot inflate every other object.
@@ -127,6 +129,7 @@ def plan_rule_grasp(
         standoff=pregrasp_standoff_m,
         basket=force_top_down,
         target_geometry=target_geometry,
+        placement_geometry=geometry,
     )
     return path, {
         **profile,

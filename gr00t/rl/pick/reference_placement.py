@@ -7,13 +7,14 @@ from gr00t.rl.pick.insertion import nominal_insertion_direction
 
 
 @lru_cache(maxsize=1)
-def _open_fingertips():
-    """Same anatomical distal material points at closed and 60-degree aperture."""
+def _fingertip_parameters():
+    """Anatomical distal material points and the deployed jaw joint frames."""
     from pxr import Usd
     from gr00t.rl.utils.b2z1_asset import ROBOT_USD
     from gr00t.rl.robot_control.geometry import ROBOT_COLLIDER_SPECS, _read_collider_points
     from gr00t.rl.robot_control.kinematics import _arm_offset_tensors
     from gr00t.rl.pick.collision import moving_jaw_in_wrist
+    from gr00t.rl.robot_control.asset_envelopes import _asset_envelopes
     stage = Usd.Stage.Open(str(ROBOT_USD))
     offsets = _arm_offset_tensors(torch.float64, torch.device('cpu'))
     rotation = torch.tensor([[1., 0., 0.], [0., 0., 1.], [0., -1., 0.]], dtype=torch.float64)
@@ -26,17 +27,49 @@ def _open_fingertips():
         closed = moving_jaw_in_wrist(raw, aperture_rad=0.) if label == 'moving_finger' else raw
         closed = (closed - offsets[7] - offsets[8]) @ rotation
         distal = raw[closed[:, 0] >= closed[:, 0].max() - 1e-5]
-        opened = moving_jaw_in_wrist(distal) if label == 'moving_finger' else distal
-        tips.append(((opened - offsets[7] - offsets[8]) @ rotation).mean(0))
-    return torch.stack(tips)
+        tips.append(distal.mean(0))
+    _, first, second, axis = _asset_envelopes(str(ROBOT_USD))
+    return (torch.stack(tips), torch.as_tensor(first).double(),
+            torch.as_tensor(second).double(), offsets[7] + offsets[8], rotation, axis)
+
+
+@lru_cache(maxsize=16)
+def _device_fingertip_parameters(device, dtype):
+    *tensors, axis = _fingertip_parameters()
+    return (*[value.to(device=device, dtype=dtype) for value in tensors], axis)
+
+
+def fingertips_in_tool(aperture):
+    """Fixed F and moving A material points at each measured jaw aperture."""
+    from gr00t.rl.robot_control.kinematics import _axis_rotation
+    tips, first, second, shift, tool_rotation, axis = _device_fingertip_parameters(
+        str(aperture.device), aperture.dtype
+    )
+    joint = _axis_rotation(-aperture.reshape(-1), axis, aperture.dtype)
+    rotation = first[:3, :3] @ joint @ second[:3, :3]
+    position = first[:3, 3] + (first[:3, :3] @ joint @ second[:3, 3, None]).squeeze(-1)
+    moving = ((rotation @ tips[1, :, None]).squeeze(-1) + position - shift) @ tool_rotation
+    fixed = ((tips[0] - shift) @ tool_rotation).expand_as(moving)
+    return torch.stack((fixed, moving), -2).reshape(*aperture.shape, 2, 3)
+
+
+@lru_cache(maxsize=1)
+def _open_fingertips():
+    """Same anatomical distal material points at 60-degree aperture."""
+    return fingertips_in_tool(torch.tensor([torch.pi / 3], dtype=torch.float64))[0]
 
 
 @lru_cache(maxsize=1)
 def _open_gripper_points():
-    """Full fixed jaw/palm and open moving jaw, in the placement tool frame."""
+    """Exact projection envelope of the full open gripper, cached on CPU."""
     from gr00t.rl.pick.collision import ArmCollisionSamples
+    from scipy.spatial import ConvexHull
     model = ArmCollisionSamples.from_robot_usd(device='cpu')
-    return torch.cat(model._gripper_local_surfaces(torch.zeros(1, 3))).double()
+    points = torch.cat(model._gripper_local_surfaces(torch.zeros(1, 3))).double()
+    # Only directional minima/maxima are queried. Hull vertices preserve them
+    # exactly without broadcasting every duplicate collider vertex per pose.
+    hull = ConvexHull(points.numpy())
+    return points[hull.vertices.copy()]
 
 
 @lru_cache(maxsize=512)

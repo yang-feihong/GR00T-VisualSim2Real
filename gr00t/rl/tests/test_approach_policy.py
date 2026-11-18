@@ -82,6 +82,7 @@ def test_planner_samples_full_joint_distribution_with_body_only_geometry_and_ful
     def sample(checker,rows,start,sampler,*,max_attempts,route_acceptor):
         assert max_attempts==50
         assert checker.corners.shape==(2,1,8,3)
+        torch.testing.assert_close(checker.margin, torch.tensor([.045, .045, .025]))
         assert (checker.radius<1).all()
         goals,record=sampler(rows,49)
         from gr00t.rl.auto_open.stance_sampling import JointStanceDistribution

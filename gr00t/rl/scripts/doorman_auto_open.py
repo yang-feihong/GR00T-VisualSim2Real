@@ -349,7 +349,6 @@ class DoorController:
         self.push_command_hinge_angle = None
         self.push_max_observed_angular_speed = 0.0
         self.push_arm_detached = False
-        self.push_detached_ee_goal_local = None
         self.push_recovery_settle_steps = 0
         self.push_comfort_reach_radius = None
         self.push_reengage_reach_radius = 0.4

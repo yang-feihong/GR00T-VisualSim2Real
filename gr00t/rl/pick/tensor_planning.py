@@ -459,7 +459,7 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         fsm.axial_motion_started[rows] = True
         fsm.insertion_feedback.begin(rows,state['ee_pos'][rows],state['ee_orn'][rows])
         published = self._install_arm_path(fsm,state,rows,*path,label='axial_extension')
-        fsm.stage_steps[rows] = 0
+        # Jaw opening and line motion share the same AXIAL_INSERT budget.
         fsm.settled[rows] = 0
         fsm.arm_stability.clear(rows)
         self.carry_diagnostics.append((rows.clone(),'axial_insertion',published,diagnostics))

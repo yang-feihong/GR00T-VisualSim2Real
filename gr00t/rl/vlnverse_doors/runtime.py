@@ -10,6 +10,7 @@ def scene_door_exclusions(record):
     paths = [record['source_prim']]
     if record.get('scene_mechanism_path'):
         paths.append('/Root' + record['scene_mechanism_path'])
+    paths.extend(record.get('runtime_removed_prims', ()))
     return tuple(paths)
 
 
@@ -45,17 +46,25 @@ def catalog_candidates(data,motion,doorway_id=None,scene_id=None):
     are not task candidates. A global fallback plane is not an interior floor.
     Historical replay uses its recorded assets rather than this task selector.
     """
-    preferred = None
-    if data.get('selection_contract') == 'user_final_1187_v1' and doorway_id is None:
-        from .final_selection import preferred_approach_ids
-        preferred = preferred_approach_ids(data)
-    return [record for record in data['doorways']
-            if (preferred is None or record['asset_id'] in preferred)
+    policy = None
+    if data.get('selection_contract') == 'user_final_1187_v1':
+        from .pull_sampling import door_sampling_policy
+        policy = door_sampling_policy(motion)
+        if not set(policy).issubset({r['asset_id'] for r in data['doorways']}):
+            raise ValueError('Collection pool contains doors outside the formal catalog')
+    selected = [record for record in data['doorways']
+            if (policy is None or record['asset_id'] in policy)
             and record.get('task_environment',{}).get('classification')=='interior'
             and (doorway_id is None or record['id']==doorway_id)
             and (scene_id is None or record['scene_id']==scene_id)
             and (doorway_id is not None or scene_id is not None
                  or motion in record.get('enabled_motions',('push','pull')))]
+    if policy is not None:
+        selected = copy.deepcopy(selected)
+        for record in selected:
+            record['runtime_removed_prims'] = list(policy[record['asset_id']])
+            record['door_sampling_policy'] = 'door_task_sampling_policy_v1'
+    return selected
 
 
 def recorded_motion(record,provenance):
@@ -69,7 +78,7 @@ def recorded_motion(record,provenance):
     return 'push' if positive==(record['door_open_io']=='in') else 'pull'
 
 
-def resolve_records(records):
+def resolve_records(records, *, expand_furniture_contents=True):
     """Resolve portable catalog entries and rebuild missing collision caches."""
     import os
     repository=Path(__file__).resolve().parents[3]
@@ -93,6 +102,15 @@ def resolve_records(records):
             if source_hashes[source] != expected:
                 raise ValueError('Source USD changed; remeasure doorway catalog: '+str(source))
         record['source_usd']=str(source)
+        if expand_furniture_contents and record.get('runtime_removed_prims'):
+            from .furniture_contents import expand_furniture_removals
+            initial = record.get('runtime_furniture_cleanup', {}).get(
+                'initial_removed_prims', record['runtime_removed_prims'])
+            expanded = expand_furniture_removals(source, initial)
+            record['runtime_removed_prims'] = list(expanded)
+            record['runtime_furniture_cleanup'] = dict(
+                schema='supported_furniture_contents_v1', initial_removed_prims=list(initial),
+                additional_removed_prims=sorted(set(expanded) - set(initial)))
         if record.get('scene_usd_path'):
             scene = Path(record['scene_usd_path'])
             record['scene_usd_path'] = str(scene if scene.is_absolute() else source_root / scene)
@@ -127,8 +145,9 @@ def configure_scene(cfg,args):
         candidates=catalog_candidates(data,motion,args.doorway_id,args.door_scene_id)
         if not candidates: raise ValueError('No verified interior doorway matches the requested filters; exterior/entrance and unclassified doors are excluded from tasks')
         records=grouped_doorway_records(candidates,seeds)
-    records=resolve_records(records)
+    # Recorded replay must retain exactly the historical scene overlay.
     snapshots=getattr(args,'doorman_source_asset_snapshots',None)
+    records=resolve_records(records, expand_furniture_contents=recorded is None and snapshots is None)
     if snapshots is not None and len(snapshots)!=len(records):
         raise ValueError('Door snapshots must match replay environment count')
     if recorded is None and snapshots is None:

@@ -5,7 +5,7 @@ import torch
 from gr00t.rl.robot_control.precision import planning_precision, published_tensor
 from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
 from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
-from gr00t.rl.robot_control.path_acceptance import lower_bound_path
+from gr00t.rl.robot_control.path_acceptance import contact_departure
 
 
 @planning_precision
@@ -315,10 +315,9 @@ def _plan_preset_candidates(
         aperture[owner, None].expand(-1, length),
         maximum_distance_m=clearance_m + 0.0001,
     )
-    gap = torch.minimum(gap, gripper)
+    gaps = [gap, gripper]
     if carrying:
-        gap = torch.minimum(
-            gap,
+        gaps.append(
             scene.rigid_surface_clearance(
                 p,
                 q,
@@ -327,8 +326,25 @@ def _plan_preset_candidates(
                 maximum_distance_m=clearance_m + 0.0001,
             ),
         )
+    gap = torch.stack(gaps).amin(0)
     active = torch.ones_like(gap, dtype=torch.bool)
-    clear = lower_bound_path(gap, clearance_m, p, active, orientations=q, distance_m=.03)
+    # The geometric grid is not a control-rate trajectory. Map each node to
+    # the same rest-to-rest joint timing used below, rather than counting nodes.
+    travel = (joints[:, 1:]-joints[:, :-1]).abs().amax(-1) / .6
+    timeline = torch.cat((travel.new_zeros(len(travel), 1), travel.cumsum(-1)), -1)
+    phase = timeline / timeline[:, -1:].clamp_min(1e-12)
+    low, high = torch.zeros_like(phase), torch.ones_like(phase)
+    for _ in range(24):
+        mid = (low+high)/2
+        smooth = mid.pow(3)*(10+mid*(-15+6*mid))
+        low, high = torch.where(smooth < phase, mid, low), torch.where(smooth < phase, high, mid)
+    duration = (1.875*timeline[:, -1:]/dt).ceil().clamp_min(1)*dt
+    sample_times = (low+high)/2*duration
+    sample_times[:, 0] = 0
+    clear = torch.ones(len(joints), device=joints.device, dtype=torch.bool)
+    for distances in gaps:
+        clear &= contact_departure(distances, active, dt, sample_times_s=sample_times,
+                                    endpoint_clearance_m=clearance_m)
     physical_limits = limits if physical_limits is None else physical_limits
     from gr00t.rl.robot_control.path_acceptance import PHYSICAL_JOINT_TOLERANCE_RAD
 

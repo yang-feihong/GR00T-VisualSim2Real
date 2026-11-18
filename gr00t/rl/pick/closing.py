@@ -2,8 +2,7 @@
 
 import torch
 
-from gr00t.rl.robot_control.planning_geometry import _quat_rotate
-from gr00t.rl.pick.insertion import jaw_gaps, moving_gap_rates
+from gr00t.rl.pick.closing_projection import closing_axis, jaw_gaps, moving_gap_rates
 from gr00t.rl.robot_control.acceptance import BILATERAL_CONTACT_FORCE_N
 
 GAP_BALANCE_TOLERANCE_M = .001
@@ -18,12 +17,14 @@ class BilateralClosingFeedback:
         # 0: awaiting reliable geometry, 1: fixed side held, 2: moving side held,
         # 3: both sides approach together. These are feedback modes, not FSM stages.
         self.phase = torch.zeros(count, dtype=torch.long, device=device)
+        self.contact_side = torch.zeros_like(self.phase)
         self.held_gap = torch.zeros_like(self.offset)
 
     def begin(self, rows, aperture):
         self.offset[rows] = 0
-        self.aperture[rows] = aperture
+        self.aperture[rows] = aperture.to(self.aperture)
         self.phase[rows] = 0
+        self.contact_side[rows] = 0
         self.held_gap[rows] = 0
         self.initialized[rows] = True
 
@@ -31,40 +32,52 @@ class BilateralClosingFeedback:
         self, rows, state, points, mask, actual_aperture, dt, *, reference_position=None
     ):
         local = {k: state[k][rows] for k in ("ee_pos", "ee_orn", "object_state")}
-        gaps = jaw_gaps(local, points, mask, actual_aperture)
+        if 'insertion_axis_world' in state:
+            local['insertion_axis_world'] = state['insertion_axis_world'][rows]
+        actual_aperture = actual_aperture.to(self.aperture)
+        gaps = jaw_gaps(local, points, mask, actual_aperture).to(self.gaps)
         self.gaps[rows] = gaps
-        force = state["object_finger_forces"][rows].norm(dim=-1)
+        force = state["object_finger_forces"][rows].norm(dim=-1).to(self.offset)
         contact = force >= BILATERAL_CONTACT_FORCE_N
         qualified = contact.all(-1)
         reliable = torch.isfinite(gaps).all(-1)
         difference = torch.where(reliable, gaps[:, 0] - gaps[:, 1], 0)
         single = contact[:, 0] ^ contact[:, 1]
-        axis = _quat_rotate(local["ee_orn"], local["ee_orn"].new_tensor([0, 0, 1]))
+        axis = closing_axis(local).to(self.offset)
         measured = self.offset[rows]
         if reference_position is not None:
-            measured = ((local["ee_pos"] - reference_position) * axis).sum(-1)
+            measured = ((local["ee_pos"] - reference_position) * axis).sum(-1).to(self.offset)
 
         phase = self.phase[rows]
         first = (phase == 0) & reliable
         near = torch.where(difference <= 0, 1, 2)
         phase = torch.where(first, near, phase)
-        held = torch.where(first, gaps.amin(-1).clamp_min(0), self.held_gap[rows])
+        held = torch.where(first, gaps.amin(-1), self.held_gap[rows])
         phase = torch.where(reliable & (difference.abs() <= GAP_BALANCE_TOLERANCE_M), 3, phase)
         separated = reliable & (phase == 3) & (difference.abs() > GAP_BALANCE_TOLERANCE_M)
-        held = torch.where(separated, gaps.amin(-1).clamp_min(0), held)
+        held = torch.where(separated, gaps.amin(-1), held)
         phase = torch.where(separated, near, phase)
         # If one finger touches first, hold that side at touch while the other
         # approaches. A single contact must not stop the far finger's closure.
         touching_side = torch.where(contact[:, 0], 1, 2)
-        changed_touch = single & (phase != touching_side)
-        held = torch.where(changed_touch, torch.zeros_like(held), held)
+        changed_touch = single & (
+            (phase != touching_side) | (self.contact_side[rows] != touching_side)
+        )
+        # Physical pad contact can occur with a nonzero TIP-projection gap.
+        # Preserve that measured gap; forcing it to zero would chase an
+        # unrelated geometric target and pause the far jaw indefinitely.
+        touching_gap = torch.where(contact[:, 0], gaps[:, 0], gaps[:, 1])
+        touching_gap = torch.where(reliable, touching_gap, 0)
+        held = torch.where(changed_touch, touching_gap, held)
         phase = torch.where(single, touching_side, phase)
+        self.contact_side[rows] = torch.where(single, touching_side, 0)
         self.phase[rows], self.held_gap[rows] = phase, held
 
-        # Measure local geometric derivatives from the same collision surfaces.
-        # EE +z reduces the fixed gap and increases the moving gap by k_move.
+        # Transverse EE translation reduces the fixed gap and increases the
+        # moving gap. Jaw-angle sensitivity uses the same projected A point.
         # Decreasing jaw angle reduces only the moving gap by k_angle * da.
         k_angle, k_move = moving_gap_rates(local, points, mask, actual_aperture)
+        k_angle, k_move = k_angle.to(self.offset), k_move.to(self.offset)
         model_valid = (reliable & torch.isfinite(k_angle) & torch.isfinite(k_move)
                        & (k_angle >= 0) & (k_move > .1))
         k_angle = torch.where(model_valid, k_angle, 0)
@@ -78,7 +91,10 @@ class BilateralClosingFeedback:
         # Let measured EE feedback restore the held gap before spending more
         # jaw travel when a new contact witness or actuator lag changes it.
         near_error = torch.where(phase == 1, gaps[:,0]-held, gaps[:,1]-held)
-        catching_up = reliable & ((phase == 1) | (phase == 2)) & (near_error.abs() > .001)
+        # Waiting requires the same valid derivative model as the correction.
+        # Otherwise correction is disabled below and this wait cannot resolve;
+        # retain the low-speed fallback instead (recorded basket seed 96).
+        catching_up = model_valid & ((phase == 1) | (phase == 2)) & (near_error.abs() > .001)
         speed = torch.where(catching_up, torch.zeros_like(speed), speed)
         desired = torch.maximum(self.aperture[rows] - speed * dt, actual_aperture - .012).clamp_min(0)
         desired = torch.where(~qualified, desired, self.aperture[rows])

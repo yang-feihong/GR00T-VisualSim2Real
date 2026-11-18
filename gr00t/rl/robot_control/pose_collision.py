@@ -21,10 +21,17 @@ def pose_collision_margin(reference, *, sampling_margin=0.0):
     return reference.new_tensor([0.005 + sampling_margin, 0.005 + sampling_margin, 0.005])
 
 
+def approach_pose_collision_margin(reference):
+    """Approach/gap-station padding; route sampling completes horizontal 5 cm."""
+    horizontal = .05 - ROUTE_SAMPLING_RESOLUTION_M / 2
+    return reference.new_tensor([horizontal, horizontal, .025])
+
+
 class RobotPoseCollision:
     @planning_precision
     def __init__(self, model, roots, joints, obstacles, *, ground_z=None):
         self.obstacles = obstacles
+        self.margin = pose_collision_margin(roots)
         self.height = roots[:, 2].clone()
         self.ground_z = ground_z
         center, axes = model.local_boxes(joints)
@@ -36,6 +43,9 @@ class RobotPoseCollision:
         # Keep measured roll/pitch; vary only world yaw and XY during prediction.
         q = roots[:, 3:7]
         yaw = _yaw_from_wxyz(q)
+        self.departure_start = torch.cat((roots[:, :2], yaw[:, None]), -1)
+        self.allow_initial_contact = False
+        self.departure_dt = .02
         world = _quat_rotate(
             q[:, None, None].expand(*corners.shape[:-1], 4).reshape(-1, 4), corners.reshape(-1, 3)
         ).reshape_as(corners)
@@ -65,7 +75,7 @@ class RobotPoseCollision:
             shift = torch.cat((pose[:, :2], self.height[owner, None]), -1)
             corners = corners + shift[:, None, None]
             # Geometric clearance; runtime gait/contact monitoring stays separate.
-            margin = pose_collision_margin(corners, sampling_margin=sampling_margin)
+            margin = self.margin.to(corners) + corners.new_tensor([sampling_margin, sampling_margin, 0.0])
             clear = self.obstacles.clear(owner, corners, margin=margin).all(-1)
             if self.ground_z is not None:
                 lower = corners[..., 2].amin(-1)
@@ -73,11 +83,88 @@ class RobotPoseCollision:
             result[begin:end] = clear & torch.isfinite(pose).all(-1)
         return result
 
+    def clear_pairs(self, rows, poses, *, sampling_margin=0.):
+        corners = rotate_z(self.corners[rows], poses[:, None, None, 2])
+        corners += torch.cat((poses[:, :2], self.height[rows, None]), -1)[:, None, None]
+        margin = self.margin.to(corners) + corners.new_tensor([sampling_margin, sampling_margin, 0.])
+        if hasattr(self.obstacles, 'clear_pairs'):
+            result = self.obstacles.clear_pairs(rows, corners, margin)
+            if isinstance(result, tuple):
+                pairs, strict = result
+            else:
+                pairs, strict = result, result.new_ones(result.shape[:2])
+        else:
+            # Aggregated mesh queries cannot identify inherited contact pairs.
+            strict = self.obstacles.clear(rows, corners, margin)
+            pairs = strict.new_ones((*strict.shape, 0))
+        if self.ground_z is not None:
+            strict &= ~((corners[..., 2].amin(-1) < self.ground_z[rows, None]-.005)
+                        & self.nonfoot)
+        strict &= torch.isfinite(poses).all(-1)[:, None]
+        return pairs.flatten(1), strict.all(-1)
+
 
 def rotate_z(points, yaw):
     x, y, z = points.unbind(-1)
     c, s = yaw.cos(), yaw.sin()
     return torch.stack((c * x - s * y, s * x + c * y, z), -1)
+
+
+def _departure_route_clear(checker, rows, start, waypoints, resolution):
+    """Certify only real-start departures, with one clock across all segments."""
+    from gr00t.rl.robot_control.path_acceptance import contact_departure_mask
+    from gr00t.rl.robot_control.base_trajectory import BaseTrajectoryConfig
+    config = getattr(checker, 'departure_config', BaseTrajectoryConfig())
+    vertices = torch.cat((start[:, None], waypoints), 1)
+    valid = torch.isfinite(vertices).all(-1).all(-1)
+    if not valid.all():
+        selected = torch.where(valid)[0]
+        result = torch.zeros_like(valid)
+        if len(selected):
+            result[selected] = _departure_route_clear(
+                checker, rows[selected], start[selected], waypoints[selected], resolution)
+        return result
+    # Search edges from virtual nodes must not renew the original exemption.
+    original = checker.departure_start[rows].to(start)
+    difference = start-original
+    difference[:, 2] = wrapped_angle(difference[:, 2])
+    inherited = difference.abs().amax(-1) < 1e-7
+    elapsed = start.new_zeros(len(rows))
+    poses, times = [], []
+    for segment in range(waypoints.shape[1]):
+        delta = vertices[:, segment+1]-vertices[:, segment]
+        delta[:, 2] = wrapped_angle(delta[:, 2])
+        travel = delta[:, :2].norm(dim=-1)+checker.radius[rows]*delta[:, 2].abs()
+        if segment and not (travel > 0).any():
+            continue
+        steps = torch.ceil(travel/resolution).long().clamp_min(1)
+        duration = torch.maximum(delta[:, :2].norm(dim=-1)/config.linear_speed_m_s,
+                                 delta[:, 2].abs()/config.angular_speed_rad_s)
+        duration = torch.ceil(duration/checker.departure_dt)*checker.departure_dt
+        fraction = (torch.arange(int(steps.max())+1, device=start.device)[None]
+                    / steps.to(start.dtype)[:, None]).clamp_max(1)
+        poses.append(vertices[:, segment, None]+fraction[..., None]*delta[:, None])
+        times.append(elapsed[:, None]+fraction*duration[:, None])
+        elapsed += duration
+    poses, times = torch.cat(poses, 1), torch.cat(times, 1)
+    # Batch geometry queries; preserve pair identities and the whole-route clock.
+    parts = []
+    for begin in range(0, poses.shape[1], 64):
+        points = poses[:, begin:begin+64]
+        owners = rows[:, None].expand(points.shape[:2]).reshape(-1)
+        pairs, strict = checker.clear_pairs(owners, points.reshape(-1, 3),
+                                            sampling_margin=resolution/2)
+        valid &= strict.reshape(points.shape[:2]).all(-1)
+        parts.append(pairs.reshape(len(rows), points.shape[1], -1))
+    pairs = torch.cat(parts, 1).transpose(1, 2)
+    gaps = torch.where(pairs, 1., -1.).flatten(0, 1)
+    active = torch.ones_like(gaps, dtype=torch.bool)
+    accepted = contact_departure_mask(gaps, active, checker.departure_dt,
+        sample_times_s=times[:, None].expand_as(pairs).flatten(0, 1),
+        allow_escape=inherited[:, None].expand(pairs.shape[:2]).reshape(-1))
+    valid &= accepted.reshape_as(pairs).all(-1).all(-1)
+    # Even a short route must finish outside every inherited clearance deficit.
+    return valid & checker.clear(rows, waypoints[:, -1], sampling_margin=resolution/2)
 
 
 @planning_precision
@@ -87,6 +174,18 @@ def route_is_clear(checker, rows, start, waypoints, *, resolution=ROUTE_SAMPLING
     XY travel + robot radius * yaw travel bounds every collider point's motion.
     The same shortest-yaw linear interpolation is used by BasePoseTrajectory.
     """
+    if getattr(checker, 'allow_initial_contact', False):
+        blocked = ~checker.clear(rows, start, sampling_margin=resolution/2)
+        if blocked.any():
+            result = torch.zeros(len(rows), device=start.device, dtype=torch.bool)
+            selected = torch.where(blocked)[0]
+            result[selected] = _departure_route_clear(
+                checker, rows[selected], start[selected], waypoints[selected], resolution)
+            selected = torch.where(~blocked)[0]
+            if len(selected):
+                result[selected] = route_is_clear(
+                    checker, rows[selected], start[selected], waypoints[selected], resolution=resolution)
+            return result
     vertices = torch.cat((start[:, None], waypoints), 1)
     valid = torch.isfinite(vertices).all(-1).all(-1)
     for segment in range(waypoints.shape[1]):
@@ -132,10 +231,12 @@ def plan_pose_routes(checker, rows, start, goal):
     chosen = goal[:, None].expand(-1, 4, -1).clone()
     found = torch.zeros(len(rows), device=start.device, dtype=torch.bool)
     route_index = torch.full((len(rows),), -1, device=start.device, dtype=torch.long)
-    endpoint_clear = checker.clear(rows, goal)
+    endpoint_clear = checker.clear(rows, goal, sampling_margin=ROUTE_SAMPLING_RESOLUTION_M/2)
     # Every route contains the initial pose with this same sampling padding.
-    # A blocked start cannot be rescued by another turn or target sample.
+    # Opted-in real-start departures are certified on the complete timed route.
     start_clear = checker.clear(rows, start, sampling_margin=ROUTE_SAMPLING_RESOLUTION_M/2)
+    if getattr(checker, 'allow_initial_contact', False):
+        start_clear = torch.isfinite(start).all(-1)
     delta = goal[:, :2] - start[:, :2]
     heading = torch.atan2(delta[:, 1], delta[:, 0])
     tangent = torch.stack((-heading.sin(), heading.cos()), -1)
@@ -186,6 +287,8 @@ def search_pose_routes(checker, rows, start, goal, *, max_nodes=256, capacity=64
     routes = goal[:, None].expand(-1, capacity, -1).clone()
     found = torch.zeros(count, dtype=torch.bool, device=start.device)
     feasible = checker.clear(rows, start, sampling_margin=ROUTE_SAMPLING_RESOLUTION_M/2)
+    if getattr(checker, 'allow_initial_contact', False):
+        feasible = torch.isfinite(start).all(-1)
     pool = goal[:,None] if goal_candidates is None else goal_candidates.to(start)
     if not 0<pool.shape[1]<max_nodes:
         raise ValueError('Goal forest must leave space for search expansion')
@@ -277,6 +380,10 @@ def search_pose_routes(checker, rows, start, goal, *, max_nodes=256, capacity=64
         # The forest can end at any sampled goal, including its held padding.
         routes[row] = path[-1].to(start.device)
         routes[row, :len(path)] = torch.stack(path).to(start.device)
+    if getattr(checker, 'allow_initial_contact', False):
+        accepted = torch.where(found)[0]
+        if len(accepted):
+            found[accepted] &= route_is_clear(checker, rows[accepted], start[accepted], routes[accepted])
     return routes, found
 
 

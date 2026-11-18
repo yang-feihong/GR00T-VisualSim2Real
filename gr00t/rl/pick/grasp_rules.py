@@ -157,9 +157,13 @@ def placement_profile(points, mask, object_position, object_orientation, ground_
     long_fits = (long_size >= minimum_width - 1e-6) & (long_size <= maximum_width + 1e-6)
     short_fits = (short_size >= minimum_width - 1e-6) & (short_size <= maximum_width + 1e-6)
     only_one_axis_fits = long_fits ^ short_fits
+    elongated = long_size + 1e-6 >= 2 * short_size
+    # Ordered policy: unique feasible axis, then elongated short-axis grip,
+    # then either broad face pair. Geometry must not override the first two.
+    two_axis = ~only_one_axis_fits & ~elongated & planar
     return {
-        "direction_sensitive": (long_size + 1e-6 >= 2 * short_size) | only_one_axis_fits | planar,
-        "direction_sensitive_two_axis": planar,
+        "direction_sensitive": only_one_axis_fits | elongated | two_axis,
+        "direction_sensitive_two_axis": two_axis,
         "direction_sensitive_by_gripper_width": only_one_axis_fits,
         "top_long_axis_graspable_size": long_fits,
         "top_short_axis_graspable_size": short_fits,
@@ -194,6 +198,8 @@ def grasp_orientation(state, profile, top):
         return 0.5 * torch.atan2((2 * angle).sin(), (2 * angle).cos())
 
     two_axis = profile.get("direction_sensitive_two_axis", torch.zeros_like(sensitive))
+    unique_axis = profile.get("direction_sensitive_by_gripper_width", torch.zeros_like(sensitive))
+    unique_long = unique_axis & profile.get("top_long_axis_graspable_size", torch.ones_like(sensitive))
     # Top closing direction is yaw-roll; choose the nearest feasible face pair.
     close_reference = yaw0-roll0
     long_delta = nearest_axis_delta(long_yaw-close_reference)
@@ -202,7 +208,7 @@ def grasp_orientation(state, profile, top):
     short_cost = short_delta.abs().masked_fill(~profile.get("top_short_axis_graspable_size", torch.ones_like(sensitive)), torch.inf)
     choose_long = long_cost < short_cost
     selected_close = torch.where(choose_long,long_yaw,short_yaw)
-    short_yaw = torch.where(two_axis,selected_close,short_yaw)
+    short_yaw = torch.where(unique_long, long_yaw, torch.where(two_axis,selected_close,short_yaw))
     # An unoriented footprint axis has two equivalent signs. Choose the one
     # closest to the measured EE reference, never a fixed roll or body heading.
     yaw = yaw0 + torch.where(~top & sensitive, nearest_axis_delta(long_yaw - yaw0), 0)
@@ -229,7 +235,7 @@ def grasp_orientation(state, profile, top):
     pitched_yaw = torch.atan2(pitched_axis[:, 1], pitched_axis[:, 0])
     face_a = nearest_axis_delta(long_yaw-pitched_yaw)
     face_b = nearest_axis_delta(long_yaw+torch.pi/2-pitched_yaw)
-    side_delta = torch.where(two_axis & (face_b.abs()<face_a.abs()), face_b, face_a)
+    side_delta = torch.where(unique_long | (two_axis & (face_b.abs()<face_a.abs())), face_b, face_a)
     side_yaw = torch.where(sensitive, side_delta, 0)
     rule = {
         "reference_ee_rpy_rad": reference_rpy,

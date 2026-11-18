@@ -86,7 +86,7 @@ class FirstPullArmWallGPU:
         return torch.stack(gaps, -1).amin(-1)
 
 
-def retime_first_pull_paths(
+def first_pull_path_steps(
     positions,
     orientations,
     joints,
@@ -96,7 +96,7 @@ def retime_first_pull_paths(
     max_position_step=None,
     max_rotation_step=None,
 ):
-    """Slow only this stage's cached reference when joint motion needs time."""
+    """Shared per-segment control ticks for retiming and contact deadlines."""
     count, capacity, _ = positions.shape
     valid = torch.arange(capacity - 1, device=positions.device)[None] < lengths[:, None] - 1
     delta = (joints[:, 1:] - joints[:, :-1]).abs().amax(-1)
@@ -115,6 +115,24 @@ def retime_first_pull_paths(
         )
         required = torch.maximum(required, torch.ceil(angle / max_rotation_step))
     steps = torch.where(valid, required.long(), 0)
+    return steps
+
+
+def retime_first_pull_paths(
+    positions,
+    orientations,
+    joints,
+    lengths,
+    *,
+    max_joint_step=0.01,
+    max_position_step=None,
+    max_rotation_step=None,
+):
+    """Slow only this stage's cached reference when joint motion needs time."""
+    count, capacity, _ = positions.shape
+    steps = first_pull_path_steps(positions, orientations, joints, lengths,
+        max_joint_step=max_joint_step, max_position_step=max_position_step,
+        max_rotation_step=max_rotation_step)
     ends = steps.cumsum(1)
     new_lengths = steps.sum(1) + 1
     ticks = torch.arange(capacity, device=positions.device)[None].expand(count, -1)

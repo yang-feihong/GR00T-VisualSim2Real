@@ -167,6 +167,8 @@ def plan_release_search(
             path, timed = retime_grasp_approach_batch(
                 nodes, node_q, end, float(env.dt), capacity=capacity
             )
+            from gr00t.rl.robot_control.ee_planning import sampled_ee_contact_clear
+            connected &= sampled_ee_contact_clear(carried, carried_scene, *path, float(env.dt))
             reachable, _ = validate_pick_pose_path(
                 *path,
                 local["root_states"],

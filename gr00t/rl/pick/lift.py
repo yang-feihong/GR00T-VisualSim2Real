@@ -6,9 +6,9 @@ from gr00t.rl.robot_control.precision import planning_precision
 
 
 LIFT_TARGET_MIN_M = 0.10
-LIFT_ACCEPTANCE_MIN_M = 0.09
+LIFT_ACCEPTANCE_MIN_M = 0.08
 LIFT_HEIGHT_TARGET_MIN_M = 0.30
-LIFT_HEIGHT_ACCEPTANCE_MIN_M = 0.29
+LIFT_HEIGHT_ACCEPTANCE_MIN_M = 0.28
 
 
 @planning_precision

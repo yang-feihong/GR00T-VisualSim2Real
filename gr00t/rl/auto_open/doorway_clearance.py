@@ -5,6 +5,12 @@ import math
 import torch
 
 THROUGH_PROJECTION_CLEARANCE_M = 0.10
+PUSH_OPEN_ANGLE_RAD = math.radians(85.0)
+
+
+def push_door_open(gap, angle):
+    """Push handoff accepts either projected clearance or 85 degrees."""
+    return (gap >= THROUGH_PROJECTION_CLEARANCE_M) | (angle >= PUSH_OPEN_ANGLE_RAD)
 
 
 def constrain_traversal_line(target_xy, frame_xy, forward, half_width, robot_y_bounds):
@@ -59,11 +65,23 @@ class DoorwayProjection:
         return torch.maximum(self.robot_lower[rows] - points.amax(-1),
                              points.amin(-1) - self.robot_upper[rows])
 
-    def required_angle(self):
+    def passage_offset(self, angle, rows, offset, direction, frame_room, sampling_radius):
+        """Reduce random radius 1:1 with clearance lost below the original 10 cm."""
+        shift = direction * offset
+        centered = DoorwayProjection(
+            self.cosine[rows], self.sine[rows],
+            self.robot_lower[rows] - shift, self.robot_upper[rows] - shift)
+        gap = centered.gap(angle, torch.arange(len(rows), device=rows.device))
+        deficit = (THROUGH_PROJECTION_CLEARANCE_M - torch.minimum(gap, frame_room)).clamp_min(0.)
+        radius = (sampling_radius - deficit).clamp_min(0.)
+        scale = (radius / sampling_radius.clamp_min(1e-8)).clamp_max(1.)
+        return offset * scale
+
+    def required_angle(self, *, angle_limit=math.pi):
         """Forecast a planning endpoint; actual handoff must still check the gap."""
         rows = torch.arange(len(self.robot_lower), device=self.cosine.device)
         low = torch.zeros_like(self.robot_lower)
-        high = torch.full_like(low, math.pi)
+        high = torch.full_like(low, angle_limit)
         for _ in range(24):
             middle = (low + high) * .5
             clear = self.gap(middle, rows) >= THROUGH_PROJECTION_CLEARANCE_M

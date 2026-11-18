@@ -33,6 +33,78 @@ def checker(obstacles, half=(0.2, 0.1, 0.1), count=1):
     return RobotPoseCollision(model, roots, torch.zeros(count, 1), query)
 
 
+def departure_checker(obstacles):
+    from gr00t.rl.robot_control.pose_collision import approach_pose_collision_margin
+    query = checker(obstacles)
+    query.margin = approach_pose_collision_margin(query.height)
+    query.allow_initial_contact = True
+    return query
+
+
+def test_station_endpoint_uses_same_five_cm_padding_as_route():
+    query = departure_checker([((.268, 0., .5), (.02, .02, .1))])
+    rows, start = torch.tensor([0]), torch.zeros(1, 3)
+    assert query.clear(rows, start).item()  # 48 mm: above 45, below 50.
+    _, valid, detail = plan_pose_routes(query, rows, start, start)
+    assert not detail['endpoint_clear'].item()
+    assert not valid.item()
+
+
+def test_initial_clearance_deficit_can_depart_and_keep_endpoint_strict():
+    query = departure_checker([((-.2, 0., .5), (.02, .02, .1))])
+    rows, start, goal = torch.tensor([0]), torch.zeros(1, 3), torch.tensor([[.3, 0., 0.]])
+    assert not query.clear(rows, start, sampling_margin=.005).item()
+    route, valid, _ = plan_pose_routes(query, rows, start, goal)
+    assert valid.item()
+    assert route_is_clear(query, rows, start, route).item()
+    assert not route_is_clear(query, rows, start, start[:, None]).item()
+
+
+def test_initial_contact_has_one_second_deadline():
+    query = departure_checker([((0., 0., .5), (.1, .1, .1))])
+    assert not route_is_clear(query, torch.tensor([0]), torch.zeros(1, 3),
+                              torch.tensor([[[.6, 0., 0.]]])).item()
+
+
+def test_departure_cannot_recontact_or_transfer_to_another_obstacle():
+    query = departure_checker([((-.2, 0., .5), (.02, .02, .1))])
+    rows, start = torch.tensor([0]), torch.zeros(1, 3)
+    assert not route_is_clear(query, rows, start,
+        torch.tensor([[[.1, 0., 0.], [0., 0., 0.], [.6, 0., 0.]]])).item()
+    query = departure_checker([((-.2, 0., .5), (.02, .02, .1)),
+                               ((.3, 0., .5), (.02, .02, .1))])
+    assert not route_is_clear(query, rows, start, torch.tensor([[[.7, 0., 0.]]])).item()
+
+
+def test_departure_deadline_does_not_restart_at_waypoints():
+    query = departure_checker([((-.2, 0., .5), (.02, .02, .1))])
+    points = [[x, 0., 0.] for x in [.01, -.01]*7 + [.3]]
+    assert not route_is_clear(query, torch.tensor([0]), torch.zeros(1, 3),
+                              torch.tensor([points])).item()
+
+
+def test_virtual_search_node_cannot_inherit_initial_departure():
+    query = departure_checker([((-.2, 0., .5), (.02, .02, .1))])
+    assert not route_is_clear(query, torch.tensor([0]), torch.tensor([[.01, 0., 0.]]),
+                              torch.tensor([[[.3, 0., 0.]]])).item()
+
+
+def test_door_scene_preserves_departure_pairs_and_does_not_exempt_room_mesh():
+    from gr00t.rl.auto_open.joint_grasp_scene import GraspScene
+    query = departure_checker([((-.2, 0., .5), (.02, .02, .1))])
+    boxes = query.obstacles
+    scene = GraspScene.__new__(GraspScene)
+    scene.body = torch.tensor([[[0., 0., 0., 1., 0., 0., 0.]]])
+    scene.box_groups = [(0, boxes.centers, boxes.axes, boxes.half)]
+    scene.mesh_groups, scene.room = [], None
+    query.obstacles = scene
+    args = (query, torch.tensor([0]), torch.zeros(1, 3), torch.tensor([[[.3, 0., 0.]]]))
+    assert route_is_clear(*args).item()
+    scene.room = SimpleNamespace(clear=lambda rows, corners, margin:
+                                 torch.zeros(corners.shape[:-2], dtype=torch.bool))
+    assert not route_is_clear(*args).item()
+
+
 def test_endpoint_clear_but_direct_route_blocked_and_detour_found():
     query = checker([((1.0, 0.0, 0.5), (0.08, 0.08, 0.2))])
     rows = torch.tensor([0])
@@ -232,21 +304,22 @@ def test_installed_reference_matches_checked_route_and_stays_clear():
     torch.testing.assert_close(poses[-1], goal[0])
 
 
-def test_detour_timeout_allows_reference_to_finish_before_settling():
+def test_approach_fixed_budget_expires_even_if_detour_reference_is_unfinished():
     from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
     from gr00t.rl.scripts.doorman_auto_open import Stage
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.Stage = Stage
     fsm.stage = torch.tensor([int(Stage.APPROACH_HANDLE)])
-    fsm.stage_steps = torch.tensor([1200])
+    fsm.stage_steps = torch.tensor([999])
     fsm.stage_limits = torch.full((max(Stage)+1,), 1000)
     fsm.approach_trajectory = SimpleNamespace(length=torch.tensor([1500]))
     fsm.failure_from_stage = torch.zeros(1, dtype=torch.int16)
     fsm.failure_code = torch.zeros(1, dtype=torch.int16)
     assert not len(fsm.apply_timeouts())
-    fsm.stage_steps[:] = 1751
+    fsm.stage_steps[:] = 1000
     assert fsm.apply_timeouts().tolist() == [0]
     assert fsm.failure_code.item() == 100+int(Stage.APPROACH_HANDLE)
+    assert fsm.failure_from_stage.item() == int(Stage.APPROACH_HANDLE)
 
 
 def test_mesh_queries_keep_each_scene_rigid_frame_separate():

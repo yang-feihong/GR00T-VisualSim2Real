@@ -60,3 +60,21 @@ def test_joint_planner_uses_caller_presets_and_local_payload_without_object_stat
     assert report['candidate_feasible'].shape == (1, 4)
     for key, value in before.items():
         torch.testing.assert_close(state[key], value, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize('goal_angle,expected', [(.3,True),(1.,False)])
+def test_joint_contact_grace_uses_rest_to_rest_time_not_geometric_node_count(goal_angle,expected):
+    start=torch.tensor([[0.,1.5,-.8,-.5,0.,0.]])
+    goal=start.clone(); goal[:,0]=goal_angle
+    roots=torch.tensor([[0.,0.,.55,1.,0.,0.,0.]])
+    state=dict(root_states=roots,arm_joint_positions=start)
+    collision=SimpleNamespace(
+        clearance=lambda scene, roots, joints, **kw: torch.where(joints[...,0]<goal_angle*.9,-.001,.01),
+        gripper_pose_clearance=lambda scene,p,q,aperture,**kw:p.new_full(p.shape[:-1],.01))
+    scene=SimpleNamespace(select=lambda rows: scene)
+    _,_,valid,_=joint_planning._plan_preset_candidates(
+        state,goal,start.new_tensor([[-3.,3.]]*6),collision,scene,.02,
+        points=start.new_zeros(1,1,3),mask=torch.ones(1,1,dtype=torch.bool),
+        aperture=torch.zeros(1),carrying=False,capacity=512,
+        waypoints=torch.stack((start,goal,goal,goal),1)[:,None],route_presets=torch.stack((start[0],start[0])))
+    assert valid.item()==expected

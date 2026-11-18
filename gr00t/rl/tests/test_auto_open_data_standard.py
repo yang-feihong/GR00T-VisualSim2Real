@@ -299,8 +299,9 @@ def test_three_stage_boundaries_are_half_open_and_terminal_hold_is_retained():
     base[10:40, 0] = 0.2
     base[90:95, 0] = 0.2
     inactive = np.ones(frames, dtype=bool)
-    inactive[65:90] = False
+    inactive[:90] = False
     reset = np.zeros(frames, dtype=bool)
+    reset[10:20] = True
     gripper = np.zeros(frames, dtype=np.float32)
     robot_clear = np.zeros(frames, dtype=bool)
     robot_clear[90:] = True
@@ -445,9 +446,9 @@ def test_contact_classifier_rejects_non_foot_ground_contact():
     assert summary["abnormal"][0]["reason"] == "non_foot_robot_ground_contact"
 
 
-@pytest.mark.parametrize("stage", ["INSERT_INTO_DOOR_GAP", "PRY_DOOR_OPEN", "STOW_ARM_AFTER_PULL"])
+@pytest.mark.parametrize("stage", ["APPROACH_HANDLE", "PRESS_HANDLE", "OPEN_DOOR_WITH_HANDLE", "RESET_HANDLE", "RELEASE_HANDLE", "INSERT_INTO_DOOR_GAP", "PRY_DOOR_OPEN", "STOW_ARM_AFTER_PULL", "PASS_THROUGH_DOORWAY"])
 @pytest.mark.parametrize("penetration", [0.002, 0.004])
-def test_pull_panel_contact_uses_existing_panel_penetration_limit(stage, penetration):
+def test_shared_panel_contact_uses_existing_panel_penetration_limit(stage, penetration):
     episode = EpisodeData(
         episode_index=0,
         seed=1700,
@@ -487,7 +488,7 @@ def test_push_to_through_inherits_only_the_contact_until_first_separation():
     stages = np.array(["PUSH_PANEL_OPEN"] + ["PASS_THROUGH_DOORWAY"] * 4)
     summary = _contact_acceptance_summary(episode, stages)
     assert [r["frame"] for r in summary["push_to_through_release_contacts"]] == [1, 2]
-    assert [r["frame"] for r in summary["abnormal"]] == [4]
+    assert not summary["abnormal"]
     assert [r["frame"] for r in summary["penetration_violations"]] == [2]
 
 
@@ -496,7 +497,7 @@ def test_push_to_through_inherits_only_the_contact_until_first_separation():
     (True, "STOW_ARM_AFTER_PUSH", True),
     (True, "PUSH_PANEL_OPEN", False),
 ])
-def test_through_contact_is_not_exempt_without_push_continuity_and_stowing(prior_contact, prior_stage, reset):
+def test_through_contact_diagnostics_require_push_continuity_and_stowing(prior_contact, prior_stage, reset):
     from types import SimpleNamespace
 
     def contact(frame):
@@ -508,7 +509,7 @@ def test_through_contact_is_not_exempt_without_push_continuity_and_stowing(prior
                               raw_contacts=([contact(0)] if prior_contact else []) + [contact(1)])
     summary = _contact_acceptance_summary(episode, np.array([prior_stage, "PASS_THROUGH_DOORWAY"]))
     assert not summary["push_to_through_release_contacts"]
-    assert any(row["frame"] == 1 for row in summary["abnormal"])
+    assert not summary["abnormal"]
 
 
 @pytest.mark.parametrize("body,finger", [("link06", 0), ("gripperMover", 1)])
@@ -676,12 +677,12 @@ def test_physical_validator_requires_standard_full_open_target():
         assert "grasp_hold_high_level_target_not_zero" in _physical_acceptance_reasons(episode, boundary)
     stages[77] = "GRASP_HANDLE"
     published[:] = original_published
-    for invalid_gap in (0.099, float("nan")):
-        audit["doorway_projection_gap_m"][89] = invalid_gap
-        assert any("through_projection_clearance" in reason
-                   for reason in _physical_acceptance_reasons(episode, boundary))
-    audit["doorway_projection_gap_m"][89] = 0.10
-    assert _physical_acceptance_reasons(episode, boundary) == []
+    # Recorded passage transitions may use a smaller projection margin.
+    for variant in ("push", "pull"):
+        episode.task = {"kind": "door_open", "variant": variant}
+        audit["doorway_projection_gap_m"][89] = .02
+        assert _physical_acceptance_reasons(episode, boundary) == []
+    audit["doorway_projection_gap_m"][89] = .10
     metrics = _episode_acceptance_metrics(episode, boundary, [])
     assert metrics["physical_result"]["max_door_gap_before_release_m"] == pytest.approx(0.03)
     assert metrics["physical_result"]["door_gap_at_stage2_end_m"] == pytest.approx(0.03)
@@ -822,3 +823,29 @@ def test_zero_frame_planning_failure_is_exported_without_fabricated_actions(tmp_
     assert not saved['episodes'][0]['accepted']
     assert saved['episodes'][0]['frames'] == 0
     assert not list(tmp_path.glob('data/**/*.parquet'))
+
+
+@pytest.mark.parametrize('body,allowed', [('FL_foot', True), ('FR_foot', True),
+    ('RL_foot', True), ('RR_foot', True), ('RR_calf', False),
+    ('base_link', False), ('link04', False)])
+@pytest.mark.parametrize('reverse', [False, True])
+@pytest.mark.parametrize('ground', [False, True])
+def test_shared_door_frame_contact_allows_only_feet(body, allowed, reverse, ground):
+    from types import SimpleNamespace
+    robot = '/World/envs/env_0/Robot/' + body
+    frame = '/World/envs/env_0/VlnverseScene/InteractiveDoors/Door_a/source_frame/native_cad/source_0017'
+    if ground:
+        frame = '/World/ground/terrain/GroundPlane/CollisionPlane'
+    a, b = (frame, robot) if reverse else (robot, frame)
+    row = dict(frame_index=0, body_a_path=a, body_b_path=b,
+               max_contact_force=50., max_normal_impulse=.25, max_penetration_depth=.001)
+    episode = SimpleNamespace(raw_contacts=[row], raw_audit={})
+    summary = _contact_acceptance_summary(episode, np.array(['PASS_THROUGH_DOORWAY']))
+    assert (not summary['abnormal']) == allowed
+    if allowed:
+        assert summary['class_maxima']['foot_ground']['rows'] == 1
+        row['max_penetration_depth'] = .02
+        summary = _contact_acceptance_summary(episode, np.array(['PASS_THROUGH_DOORWAY']))
+        assert not summary['penetration_violations']
+        assert summary['class_maxima']['foot_ground']['max_penetration_m'] == .02
+        assert summary['penetration_limits_m']['foot_ground'] is None

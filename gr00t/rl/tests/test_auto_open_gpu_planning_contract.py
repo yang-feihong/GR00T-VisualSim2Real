@@ -21,6 +21,8 @@ ONLINE_METHODS = [
     TensorPlanningCoordinator.plan_pull_insert,
     TensorPlanningCoordinator.plan_pull_open,
     TensorPlanningCoordinator.plan_initial_pull_station,
+    TensorPlanningCoordinator._pull_station_scene_clear,
+    TensorPlanningCoordinator._pull_station_routes,
     TensorPlanningCoordinator.retry_first_pull_station,
     PullEntryGPU.plan,
 ] + [

@@ -194,11 +194,35 @@ def test_pull_position_arc_holds_world_orientation_and_stops_at_workspace_bounda
         "ee_pos": torch.tensor([[1.0, 0.0, 0.8]]),
         "ee_orn": torch.tensor([[1.0, 0.0, 0.0, 0.0]]),
     }
+    fsm.door_normal = torch.tensor([[1., 0., 0.]])
+    fsm.panel_center_world = torch.tensor([[1.2, 0., .8]])
+    fsm.panel_half_thickness = torch.tensor([.1])
+    fsm.panel_body_idx = 0
+    fsm.depth_axis_local = torch.tensor([[1., 0., 0.]])
+    fsm.pull_panel_contact = torch.zeros(1, 3)
+    fsm.pull_face_offset_local = torch.zeros(1, 3)
+    fsm.pull_panel_config = SimpleNamespace(position_tolerance_m=.01)
+    fsm.fail = lambda rows, code: None
+    from gr00t.rl.auto_open.tensor_planning import TensorPlanningCoordinator
+    planner = TensorPlanningCoordinator.__new__(TensorPlanningCoordinator)
+    planner.pull_geometry = SimpleNamespace(
+        clouds=dict(fixed_finger=None, moving_finger=None),
+        _local=lambda *args: torch.tensor([[[.1, 0., 0.]]], dtype=torch.float64))
+    planner.joint_grasp_scene = SimpleNamespace(update=lambda state: None,
+        body=torch.tensor([[[0., 0., 0., 1., 0., 0., 0.]]], dtype=torch.float64),
+        mesh_groups=[], box_groups=[(0, torch.tensor([[[1.17, 0., .8]]], dtype=torch.float64),
+            torch.eye(3, dtype=torch.float64)[None, None],
+            torch.tensor([[[.02, 1., 1.]]], dtype=torch.float64))])
+    planner.plan_pose_path = lambda *args, **kwargs: None
     fsm.begin_pry_door_open(state, torch.tensor([0]))
+    planner.plan_pull_open(fsm, state, torch.tensor([0]))
     count = int(fsm.pull_open_path.length[0])
     assert 2 < count < 181
     points = fsm.pull_open_path.positions[0, :count]
-    torch.testing.assert_close(torch.linalg.vector_norm(points[:, :2], dim=-1), torch.ones(count))
+    # The physical tip follows the real x=1.15 surface; the EE does not define the circle.
+    tip = points + torch.tensor([.1, 0., 0.])
+    torch.testing.assert_close(torch.linalg.vector_norm(tip[:, :2], dim=-1), torch.full((count,), 1.15))
+    torch.testing.assert_close(fsm.pull_panel_contact[0], torch.tensor([1.15, 0., .8]))
     assert torch.equal(points[:, 2], torch.full((count,), 0.8))
     assert torch.equal(
         fsm.pull_open_path.orientations[0, :count], state["ee_orn"].expand(count, -1)
@@ -431,6 +455,7 @@ def test_retract_completion_selects_follow_station_or_direct_through():
         fsm.stage[rows] = int(Stage.PASS_THROUGH_DOORWAY)
 
     fsm.begin_pass_through_doorway = through
+    fsm.pull_door = True
     fsm.hinge_idx, fsm.hinge_axis_sign = 0, -torch.ones(2)
     fsm.hinge_world = torch.zeros(2, 3)
     fsm.door_forward = torch.tensor([[-1.0, 0.0, 0.0]]).repeat(2, 1)

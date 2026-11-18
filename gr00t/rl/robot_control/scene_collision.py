@@ -105,6 +105,11 @@ class BoxSceneCollision:
 
     @planning_precision
     def clear(self, rows, corners, margin):
+        return self.clear_pairs(rows, corners, margin).all(-1)
+
+    @planning_precision
+    def clear_pairs(self, rows, corners, margin):
+        """Keep robot/obstacle identities for initial-contact departure checks."""
         center = corners.mean(-2)
         vectors = torch.stack(
             (
@@ -124,7 +129,7 @@ class BoxSceneCollision:
             <= extent[:, :, None] + obstacle_extent[:, None]
         ).all(-1)
         overlap &= (self.half[rows].amin(-1) > 0)[:, None]
-        result = torch.ones(center.shape[:2], device=center.device, dtype=torch.bool)
+        result = torch.ones(overlap.shape, device=center.device, dtype=torch.bool)
         a, b, c = torch.where(overlap)
         for begin in range(0, len(a), 8192):
             aa, bb, cc = a[begin : begin + 8192], b[begin : begin + 8192], c[begin : begin + 8192]
@@ -136,7 +141,7 @@ class BoxSceneCollision:
                 self.axes[rows[aa], cc],
                 self.half[rows[aa], cc],
             )
-            result[aa[hit], bb[hit]] = False
+            result[aa[hit], bb[hit], cc[hit]] = False
         return result
 
 

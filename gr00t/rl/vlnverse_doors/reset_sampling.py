@@ -11,13 +11,16 @@ from gr00t.rl.robot_control.pose_collision import pose_collision_margin, ROUTE_S
 
 
 def scene_pose_transform(center, door_yaw):
-    """Place door-local proposals in source coordinates without resampling."""
+    """Place XY/yaw in the room; configured root height stays above world ground.
+
+    Door-leaf base Z is an asset offset, not the room ground elevation.
+    """
     def transform(roots, yaw):
         rotation = _axis_rotation(roots.new_tensor(door_yaw), 2, roots.dtype)
         # Pointwise arithmetic also keeps batch shape from affecting rounding.
         x = roots[..., 0] * rotation[0, 0] + roots[..., 1] * rotation[0, 1]
         y = roots[..., 0] * rotation[1, 0] + roots[..., 1] * rotation[1, 1]
-        return torch.stack((x, y, roots[..., 2]), -1) + roots.new_tensor(center), yaw + door_yaw
+        return torch.stack((x, y, roots[..., 2]), -1) + roots.new_tensor((center[0], center[1], 0.0)), yaw + door_yaw
     return transform
 
 

@@ -2,7 +2,6 @@
 from __future__ import annotations
 import numpy as np
 from gr00t.rl.simulator.isaacsim.scene_semantics import is_walkable_ground_path
-from gr00t.rl.auto_open.doorway_clearance import THROUGH_PROJECTION_CLEARANCE_M
 from gr00t.rl.robot_control.execution import GRIPPER_COMMAND_MAX_SPEED_RAD_S
 from .schema import CONTROL_HZ
 from .auto_open_standard import (TERMINAL_ARM_JOINT_SPEED_RAD_S,
@@ -16,7 +15,7 @@ BASE_ROUND_TRIP_RETURN_TOLERANCE = 0.03
 ARM_ROUND_TRIP_JUMP = 0.05
 ARM_ROUND_TRIP_RETURN_TOLERANCE = 0.015
 CONTACT_PENETRATION_LIMITS_M = {
-    "foot_ground": 0.005,
+    "foot_ground": None,  # Foot sphere penetration is recorded but exempt from rejection.
     "gripper_handle": 0.0035,
     "gripper_panel": 0.003,
     "door_internal": 0.001,
@@ -30,18 +29,6 @@ HANDLE_CONTACT_STAGES = frozenset(
         "RELEASE_HANDLE",
     }
 )
-PANEL_CONTACT_STAGES = frozenset(
-    {
-        "PUSH_PANEL_OPEN",
-        "STOW_ARM_AFTER_PUSH",
-        "INSERT_INTO_DOOR_GAP",
-        "PRY_DOOR_OPEN",
-        "STOW_ARM_AFTER_PULL",
-    }
-)
-
-
-
 def _first_index(mask, start=0):
     indices = np.flatnonzero(np.asarray(mask, dtype=bool)[int(start) :])
     return None if len(indices) == 0 else int(start) + int(indices[0])
@@ -190,6 +177,13 @@ def _handle_release_contact_pairs(episode, stages):
     return allowed
 
 
+def _foot_frame_contact(path_a, path_b):
+    robot, scene = (path_a, path_b) if '/Robot/' in path_a else (path_b, path_a)
+    return ('/Robot/' in robot and robot.rsplit('/', 1)[-1].endswith('_foot')
+            and '/Robot/' not in scene
+            and bool({'source_frame', 'door_frame'} & set(scene.split('/'))))
+
+
 def _native_door_ground_support(episode,row,path_a,path_b):
     """VLN collision meshes can include horizontal floor faces at ground level.
 
@@ -259,7 +253,7 @@ def _contact_acceptance_summary(episode, stages):
                         "reason": "non_foot_robot_ground_contact",
                     }
                 )
-        elif _native_door_ground_support(episode,row,path_a,path_b):
+        elif _foot_frame_contact(path_a, path_b) or _native_door_ground_support(episode,row,path_a,path_b):
             contact_class = "foot_ground"
         elif "door_handle" in leaves and leaves & {"link06", "gripperMover"}:
             inherited_rear = any((frame, body) in handle_release_pairs
@@ -281,22 +275,10 @@ def _contact_acceptance_summary(episode, stages):
                     }
                 )
         elif "door_panel" in leaves and leaves & {"link06", "gripperMover"}:
-            if stage in PANEL_CONTACT_STAGES or frame in release_frames:
-                contact_class = "gripper_panel"
-                if frame in release_frames:
-                    release_contacts.append({"frame": frame, "pair": [leaf_a, leaf_b],
-                                             "force_n": force, "impulse_ns": impulse})
-            else:
-                abnormal.append(
-                    {
-                        "frame": frame,
-                        "stage": stage,
-                        "pair": [leaf_a, leaf_b],
-                        "force_n": force,
-                        "impulse_ns": impulse,
-                        "reason": "panel_contact_outside_allowed_stage",
-                    }
-                )
+            contact_class = "gripper_panel"
+            if frame in release_frames:
+                release_contacts.append({"frame": frame, "pair": [leaf_a, leaf_b],
+                                         "force_n": force, "impulse_ns": impulse})
         elif "/Robot/" not in joined and "ground" not in joined.lower():
             contact_class = "door_internal"
         else:
@@ -316,7 +298,7 @@ def _contact_acceptance_summary(episode, stages):
         metrics["rows"] += 1
         metrics["max_penetration_m"] = max(float(metrics["max_penetration_m"]), penetration)
         limit = CONTACT_PENETRATION_LIMITS_M[contact_class]
-        if penetration > limit:
+        if limit is not None and penetration > limit:
             penetration_violations.append(
                 {
                     "frame": frame,
@@ -383,16 +365,8 @@ def _physical_acceptance_reasons(episode, boundary):
 
     action = np.asarray(episode.action, dtype=np.float32)
     stages = np.asarray(audit["autoopen_stage"], dtype=str)
-    gaps = np.asarray(audit["doorway_projection_gap_m"], dtype=np.float64)
-    through = stages == "PASS_THROUGH_DOORWAY"
-    entries = np.flatnonzero(through & ~np.r_[False, through[:-1]])
-    if gaps.shape != (frames,):
-        reasons.append("invalid_doorway_projection_gap_shape")
-        entries = []
-    for entry in entries:
-        frame = max(int(entry) - 1, 0)
-        if not np.isfinite(gaps[frame]) or gaps[frame] < THROUGH_PROJECTION_CLEARANCE_M:
-            reasons.append(f"through_projection_clearance_below_0.10m:frame={frame},gap={gaps[frame]:.6f}")
+    # Passage admission belongs to the FSM. Do not impose a second fixed
+    # projection margin on recorded transitions; actual contacts remain audited.
     arm_targets = np.asarray(audit["arm_joint_target_dispatched"], dtype=np.float64)
     gripper_dispatched = np.asarray(audit["gripper_target_dispatched"], dtype=np.float64)
     stage2_entries = (

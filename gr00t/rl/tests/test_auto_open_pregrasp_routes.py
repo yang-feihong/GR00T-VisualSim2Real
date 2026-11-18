@@ -55,6 +55,19 @@ def test_inherited_jaw_contact_has_signed_clearance_and_becomes_free():
     assert gap[0, 2] >= .006
 
 
+def test_resampled_and_published_jaw_paths_use_timed_contact_departure(monkeypatch):
+    from gr00t.rl.auto_open.pregrasp_routes import sampled_pregrasp_route_clear
+    scene=jaw_scene()
+    monkeypatch.setattr(PregraspRouteGeometry, 'from_state', lambda *args: scene)
+    q=torch.tensor([1.,0.,0.,0.],dtype=torch.float64).expand(1,3,4)
+    p=torch.tensor([[[.162,0.,.5],[.164,0.,.5],[.15,0.,.5]]],dtype=torch.float64)
+    args=(None, {}, torch.tensor([0]), {}, p, q, torch.tensor([3]))
+    assert sampled_pregrasp_route_clear(*args,dt=.3).item()
+    assert not sampled_pregrasp_route_clear(*args,dt=1.).item()
+    p[0,1,0]=.15; p[0,2,0]=.162
+    assert not sampled_pregrasp_route_clear(*args,dt=.3).item()
+
+
 def test_pregrasp_adapter_calls_shared_search_with_fixed_base_and_original_target(monkeypatch):
     from gr00t.rl.auto_open import pregrasp_routes
     roots = torch.zeros(2, 13); roots[:, 3] = 1
@@ -67,12 +80,12 @@ def test_pregrasp_adapter_calls_shared_search_with_fixed_base_and_original_targe
                     fixed_points=torch.tensor([[-.01, -.01, -.01], [.01, .01, .01]]),
                     moving_points=torch.tensor([[-.01, -.01, -.01], [.01, .01, .01]]))
     end = p[1:] + .1
-    def search(local, target, target_q, limits, collision, scene):
+    def search(local, target, target_q, limits, collision, scene, *, dt):
         torch.testing.assert_close(local['root_states'], roots[1:].double())
         torch.testing.assert_close(target, end.double())
         torch.testing.assert_close(target_q, q[1:].double())
         assert local['arm_joint_positions'].shape == (1, 6)
-        assert collision is scene
+        assert collision is scene and dt == .02
         return 'shared result'
     monkeypatch.setattr(pregrasp_routes, 'plan_ee_path', search)
     assert plan_pregrasp_route(object(), state, torch.tensor([1]), geometry, end, q[1:],

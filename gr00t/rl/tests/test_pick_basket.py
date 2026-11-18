@@ -44,8 +44,8 @@ def test_deployed_basket_support_accounts_for_trunk_surface(basket):
     xy = ((basket.floor_lower[:2] + basket.floor_upper[:2]) / 2)[None]
     height, normal = basket.support(xy)
     assert height.device.type == "cuda"
-    assert float(height[0]) == pytest.approx(0.1275, abs=1e-5)
-    assert height[0] > basket.floor_upper[2] + 0.02
+    assert float(height[0]) == pytest.approx(0.102, abs=1e-5)
+    assert height[0] > basket.floor_upper[2] + 0.005
     assert normal[0] > 0.99
 
 

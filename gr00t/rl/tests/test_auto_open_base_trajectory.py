@@ -250,10 +250,20 @@ def test_through_builds_start_only_when_motion_is_released(device, pull_door):
     fsm.through_stop_latched = torch.zeros_like(fsm.through_motion_ready)
     fsm.through_command_xy = torch.tensor([[-1.4, 0.]], device=device)
     fsm.through_command_yaw = torch.tensor([math.pi], device=device)
+    from gr00t.rl.auto_open.doorway_clearance import DoorwayProjection
+    fsm.hinge_idx = 0
+    fsm.through_lateral_offset = torch.tensor([.04], device=device)
+    fsm.through_command_xy[:, 1] = -.04
+    fsm.passage_lateral_direction = torch.ones(1, device=device)
+    fsm.passage_frame_room = torch.full((1,), .3, device=device)
+    fsm.passage_sampling_radius = torch.full((1,), .05, device=device)
+    fsm.doorway_projection = DoorwayProjection(
+        torch.ones(1, 1, device=device), torch.zeros(1, 1, device=device),
+        torch.tensor([.14], device=device), torch.tensor([.64], device=device))
     fsm.initial_door_root = torch.zeros(1, 3, device=device)
     fsm.door_forward = torch.tensor([[-1., 0., 0.]], device=device)
     fsm.dt = .02
-    fsm._tail_clearance = lambda state, rows: torch.zeros(len(rows), device=device)
+    fsm._tail_clearance = lambda state, rows: torch.full((len(rows),), -.1, device=device)
     fsm.base_target = lambda *args, **kwargs: (None, torch.ones(1, device=device), torch.zeros(1, device=device))
     arm_targets = []
     fsm.arm_joint_target = lambda rows, target, buffers: arm_targets.append(target.clone())
@@ -268,6 +278,7 @@ def test_through_builds_start_only_when_motion_is_released(device, pull_door):
     root = torch.zeros(1, 13, device=device)
     root[:, :4] = torch.tensor([[.2, .3, .5, 1.]], device=device)
     state = {"root_states": root, "dof_pos": torch.arange(6, device=device)[None].float()*.1+.3}
+    state["door_joint_position"] = torch.acos(torch.tensor([[.02]], device=device))
     fsm.front_shoulder_body_indices = torch.tensor([0, 1], device=device)
     fsm.hinge_world = torch.zeros(1, 3, device=device)
     fsm.door_normal = -fsm.door_forward
@@ -283,9 +294,16 @@ def test_through_builds_start_only_when_motion_is_released(device, pull_door):
     root[:, :2] = torch.tensor([[.25, .2]], device=device)
     fsm.through_motion_ready[:] = True
     fsm.command_pass_through_doorway(state, SimpleNamespace())
+    # Motion readiness requests stage planning; command tracking never invents a route.
+    assert fsm.through_trajectory.length.item() == 0
+    start = torch.cat((root[:, :2], torch.zeros(1, 1, device=device)), -1)
+    goal = torch.cat((fsm.through_command_xy, fsm.through_command_yaw[:, None]), -1)
+    fsm.through_trajectory.install(torch.tensor([0], device=device), start, goal[:, None], .02)
+    fsm.command_pass_through_doorway(state, SimpleNamespace())
+    torch.testing.assert_close(fsm.through_lateral_offset, torch.tensor([.04], device=device))
     torch.testing.assert_close(fsm.through_trajectory.poses[:, 0, :2], root[:, :2])
     assert fsm.through_trajectory.index.item() == 1
-    expected = state["dof_pos"].clone() if pull_door else fsm.middle_arm_joint_target
+    expected = state["dof_pos"].clone()
     torch.testing.assert_close(arm_targets[-1], expected)
     state["dof_pos"] += .05
     fsm.command_pass_through_doorway(state, SimpleNamespace())
@@ -296,7 +314,7 @@ def test_through_builds_start_only_when_motion_is_released(device, pull_door):
     torch.testing.assert_close(arm_targets[-1], expected)
     assert torch.equal(fsm.through_trajectory.index, boundary)
     fsm.command_pass_through_doorway(state, SimpleNamespace())
-    torch.testing.assert_close(arm_targets[-1], fsm.middle_arm_joint_target)
+    torch.testing.assert_close(arm_targets[-1], expected)
     fsm._tail_clearance = lambda state, rows: torch.full((len(rows),), .94, device=device)
     fsm.command_pass_through_doorway(state, SimpleNamespace())
     torch.testing.assert_close(arm_targets[-1], fsm.middle_arm_joint_target)

@@ -10,23 +10,8 @@ from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M
 from gr00t.rl.pick.lift import LIFT_TARGET_MIN_M, LIFT_HEIGHT_TARGET_MIN_M, plan_continuous_lift
 from gr00t.rl.robot_control.motion_math import _quat_multiply
 from gr00t.rl.pick.whole_body_reachability import validate_pick_pose_path
+from gr00t.rl.robot_control.path_acceptance import contact_departure as _lift_contact_departure
 
-
-LIFT_INITIAL_CONTACT_GRACE_S = 1.0
-
-
-def _lift_contact_departure(gaps, active, dt):
-    """Allow predicted initial contact only during a bounded time window.
-
-    After separation, reject renewed penetration. A clear starting state has
-    no inherited-contact allowance. Endpoint clearance is checked by the caller.
-    """
-    initial_contact = gaps[:, :1] <= 0
-    separated = ((gaps > 0) & active).cummax(1).values
-    sample_time = torch.arange(gaps.shape[1], device=gaps.device, dtype=gaps.dtype) * dt
-    within_grace = sample_time[None] < LIFT_INITIAL_CONTACT_GRACE_S
-    inherited_contact = initial_contact & ~separated & within_grace
-    return ((((gaps >= 0) | inherited_contact) & torch.isfinite(gaps)) | ~active).all(1)
 
 @planning_precision
 def plan_reachable_lift(state, command, physical, orientation, ground_z, dt, *,

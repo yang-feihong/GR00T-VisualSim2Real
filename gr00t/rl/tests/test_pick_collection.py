@@ -250,7 +250,7 @@ def test_pick_writer_quarantines_false_lift_even_when_controller_reports_success
         {"accepted": True},
     )
     assert report["accepted_episodes"] == 0
-    assert "actual_object_final_height_below_0.29m" in report["quarantine"][0]["reasons"]
+    assert "actual_object_final_height_below_0.28m" in report["quarantine"][0]["reasons"]
     assert not (tmp_path / "data").exists()
     assert (tmp_path / "quarantine/raw_audit/chunk-000/episode_000000.parquet").exists()
 

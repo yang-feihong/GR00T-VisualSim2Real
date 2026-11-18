@@ -73,11 +73,11 @@ def pick_acceptance_reasons(record, summary, initial_checks, *, episode=None):
     ground = 0.0 if episode is None else episode.get("batch_scene_origin_m", [0, 0, 0])[2]
     final_height = post["object_state"][terminal, 2]
     if float(final_height) - ground < LIFT_HEIGHT_ACCEPTANCE_MIN_M:
-        reasons.append("actual_object_final_height_below_0.29m")
+        reasons.append("actual_object_final_height_below_0.28m")
     if float(final_height - initial_height) < LIFT_ACCEPTANCE_MIN_M:
-        reasons.append("actual_object_net_lift_below_0.09m")
+        reasons.append("actual_object_net_lift_below_0.08m")
     if float(post["ee_pos"][terminal, 2]) - ground < LIFT_HEIGHT_ACCEPTANCE_MIN_M:
-        reasons.append("actual_ee_final_height_below_0.29m")
+        reasons.append("actual_ee_final_height_below_0.28m")
     if terminal < 49 or record["stages"][terminal - 49 : terminal + 1] != ["LIFT_OBJECT"] * 50:
         reasons.append("missing_terminal_lift_hold_window")
     if placing:

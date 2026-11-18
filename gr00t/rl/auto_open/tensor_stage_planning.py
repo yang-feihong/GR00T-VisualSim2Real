@@ -424,13 +424,14 @@ class GPUStagePlanningMixin:
         return plan_pregrasp_route(
             self.pregrasp_obstacles, state, rows, self.gpu_stage_constants["geometry"],
             end, end_q, self.arm_joint_ids, self.joint_limits,
+            dt=self.pregrasp_environment.dt,
         )
 
     def _pregrasp_route_clear(self, state, rows, positions, orientations, lengths):
         from gr00t.rl.auto_open.pregrasp_routes import sampled_pregrasp_route_clear
         return sampled_pregrasp_route_clear(
             self.pregrasp_obstacles, state, rows, self.gpu_stage_constants["geometry"],
-            positions, orientations, lengths,
+            positions, orientations, lengths, dt=self.pregrasp_environment.dt,
         )
 
     def plan_pregrasp(self, fsm, device_state, rows):
@@ -780,6 +781,7 @@ class GPUStagePlanningMixin:
             PANEL_CANDIDATE_REACH_RADIUS_M,
             PANEL_PUSH_JOINT_MARGIN_RAD,
             panel_candidate_bank,
+            fit_panel_surface,
             select_panel_arc,
         )
 
@@ -806,6 +808,8 @@ class GPUStagePlanningMixin:
             sign,
             height_upper_offset_m=0.20 if pull_door else 0.30,
         )
+        self.joint_grasp_scene.update(state)
+        fit_panel_surface(bank, self.joint_grasp_scene, rows, normal, fsm.panel_body_idx)
         targets, quats = bank["targets"], bank["quats"]
         tip_offset, tip_surface = bank["tip_offset"], bank["tip_surface"]
         candidate_valid, parameters = bank["geometry_valid"], bank["parameters"]
@@ -959,11 +963,31 @@ class GPUStagePlanningMixin:
             normal[accepted],
         )
 
+    def _retract_geometry(self, state, rows):
+        from gr00t.rl.auto_open.pregrasp_routes import PregraspRouteGeometry
+        self.retract_scene.update(state)
+        return PregraspRouteGeometry.from_state(
+            self.retract_scene, state, rows, self.gpu_stage_constants["geometry"])
+
+    def _retract_route(self, state, rows, end, end_q):
+        from gr00t.rl.auto_open.pregrasp_routes import plan_pregrasp_route
+        self.retract_scene.update(state)
+        return plan_pregrasp_route(
+            self.retract_scene, state, rows, self.gpu_stage_constants["geometry"],
+            end, end_q, self.arm_joint_ids, self.joint_limits, dt=self.pregrasp_environment.dt)
+
+    def _retract_route_clear(self, state, rows, positions, orientations, lengths):
+        from gr00t.rl.auto_open.pregrasp_routes import sampled_pregrasp_route_clear
+        return sampled_pregrasp_route_clear(
+            self.retract_scene, state, rows, self.gpu_stage_constants["geometry"],
+            positions, orientations, lengths, dt=self.pregrasp_environment.dt)
+
     def _sample_gpu_retract(self, fsm, state, rows):
         from gr00t.rl.auto_open.planning_ik import solve_candidate_ik
         from gr00t.rl.robot_control.kinematics import quaternion_xyzw_to_matrix
 
         cache = self.gpu_stage_constants
+        endpoint_geometry = self._retract_geometry(state, rows)
         entries = cache["retract_entries"][rows].clone()
         cache["retract_entries"][rows] += 1
         accepted = torch.zeros(len(rows), dtype=torch.bool, device=fsm.device)
@@ -1011,6 +1035,10 @@ class GPUStagePlanningMixin:
             reachable = (
                 (position_error <= PLANNING_POSITION_TOLERANCE_M) & (orientation_error <= 2.0e-4) & (margin >= 0.002)
             ).reshape(-1, 64)
+            gap = endpoint_geometry.select(active).clearance(
+                world.reshape(-1, 64, 3), quat.reshape(-1, 64, 4), .0061, reachable)
+            collision_clear = gap >= .006
+            feasible = reachable & collision_clear
             self.gpu_stage_metadata.append(
                 (
                     "retract_candidates",
@@ -1022,20 +1050,21 @@ class GPUStagePlanningMixin:
                         "orientation_error": orientation_error.reshape(-1, 64),
                         "joint_margin": margin.reshape(-1, 64),
                         "reachable": reachable,
+                        "collision_clear": collision_clear,
                         "candidate_start": torch.full_like(ids, start),
                     },
                 )
             )
-            found = reachable.any(-1)
-            first, _ = first_feasible(reachable)
+            found = feasible.any(-1)
+            first, _ = first_feasible(feasible)
             from gr00t.rl.data_collection.planning import record_search
             record_search(rows=ids, parameters={"local_pose_xyz_rpy_m_rad": local},
-                          checks={"reachable": reachable},
+                          checks={"reachable": reachable, "collision_clear": collision_clear},
                           scores={"position_error_m": position_error.reshape(-1, 64),
                                   "orientation_error_rad": orientation_error.reshape(-1, 64),
                                   "joint_margin_rad": margin.reshape(-1, 64)},
                           candidate_ids=torch.arange(start, start + 64, device=ids.device)[None].expand(len(ids), -1),
-                          selected_index=torch.where(found, first, -1), policy="first_reachable_retract_pose")
+                          selected_index=torch.where(found, first, -1), policy="first_reachable_collision_free_retract_pose")
             selected = active[found]
             poses[selected] = local[found, first[found]]
             accepted[selected] = True
@@ -1095,36 +1124,49 @@ class GPUStagePlanningMixin:
             fsm.ee_orientation_command[rows]
             if continue_push_target else device_state["ee_orn"][rows]
         )
-        steps = (
-            torch.ceil(torch.linalg.vector_norm(end - start, dim=-1) / 0.004)
-            .long()
-            .clamp_min(50)
-        )
+        points, quats, waypoint_lengths, found = self._retract_route(
+            device_state, rows, end, end_q)
+        self.path_diagnostics.append(("retract_route", rows.clone(), {
+            "route_found": found.clone(), "waypoint_lengths": waypoint_lengths.clone()}))
+        fsm.fail(rows[~found], 44)
+        rows, end, end_q = rows[found], end[found], end_q[found]
+        start, start_q = start[found], start_q[found]
+        if not len(rows):
+            return
+        positions, orientations, lengths, overflow = self.pull_geometry._sample(
+            points[found], quats[found], waypoint_lengths[found])
+        capacity = fsm.release_restore_path.capacity
+        clear = (~overflow) & (lengths <= capacity)
+        clear &= self._retract_route_clear(device_state, rows, positions, orientations, lengths)
+        fsm.fail(rows[~clear], 44)
+        rows, end, end_q = rows[clear], end[clear], end_q[clear]
+        start, start_q = start[clear], start_q[clear]
+        if not len(rows):
+            return
         planned, valid = self._stage_path(
-            fsm,
-            device_state,
-            rows,
-            "release_restore_path",
-            "release_restore_path",
-            end,
-            end_q,
-            steps=steps,
-            samples=path_samples(
-                start, end, start_q, end_q, fsm.release_restore_path.capacity, steps=steps
-            ),
-        )
+            fsm, device_state, rows, "release_restore_path", "release_restore_path", end, end_q,
+            samples=(positions[clear, :capacity], orientations[clear, :capacity], lengths[clear]),
+            inverse_tolerance_m=PLANNING_POSITION_TOLERANCE_M)
         if continue_push_target:
             # Preserve the exact boundary command even if the inverse maps
             # this first sample to a slightly different reachable pose.
             fsm.release_restore_path.positions[planned, 0] = start[valid]
             fsm.release_restore_path.orientations[planned, 0] = start_q[valid]
-        fsm.release_endpoint_world[planned] = end[valid]
-        fsm.release_endpoint_quat[planned] = end_q[valid]
+        published_clear = self._retract_route_clear(
+            device_state, planned, fsm.release_restore_path.positions[planned],
+            fsm.release_restore_path.orientations[planned], fsm.release_restore_path.length[planned])
+        fsm.fail(planned[~published_clear], 44)
+        end, end_q = end[valid][published_clear], end_q[valid][published_clear]
+        planned = planned[published_clear]
+        fsm.release_endpoint_world[planned] = end
+        fsm.release_endpoint_quat[planned] = end_q
         fsm.release_stable_steps[planned] = 0
         fsm.arm_stability.clear(planned)
         pull = fsm.stage[planned] == int(fsm.Stage.STOW_ARM_AFTER_PULL)
+        push = fsm.stage[planned] == int(fsm.Stage.STOW_ARM_AFTER_PUSH)
         fsm.transition(planned[pull], fsm.Stage.STOW_ARM_AFTER_PULL)
-        fsm.transition(planned[~pull], fsm.Stage.STOW_ARM_AND_CLOSE_GRIPPER)
+        fsm.transition(planned[push], fsm.Stage.STOW_ARM_AFTER_PUSH)
+        fsm.transition(planned[~pull & ~push], fsm.Stage.STOW_ARM_AND_CLOSE_GRIPPER)
         fsm.stage_steps[planned] = 1
 
     def plan_push_retract(self, fsm, device_state, rows):
@@ -1134,11 +1176,10 @@ class GPUStagePlanningMixin:
             fsm.transition(rows, fsm.Stage.STOW_ARM_AFTER_PULL)
             self.plan_restore(fsm, device_state, rows, continue_push_target=True)
             return
-        rows = self._sample_gpu_retract(fsm, device_state, rows)
+        fsm.transition(rows, fsm.Stage.STOW_ARM_AFTER_PUSH)
+        self.plan_restore(fsm, device_state, rows, continue_push_target=True)
         fsm.push_arm_detached[rows] = True
         fsm.push_recovery_settle_steps[rows] = 0
-        fsm.push_detached_ee_goal_local[rows] = device_state["ee_goal_cart_local"][rows]
-        fsm.transition(rows, fsm.Stage.STOW_ARM_AFTER_PUSH)
 
     def finalize_gpu_stage_diagnostics(self):
         """Output-only: materialize controller metadata after the run ends."""

@@ -32,6 +32,15 @@ def _root_triangles_cpu():
 def root_surface_triangles(device='cpu'):
     return torch.as_tensor(_root_triangles_cpu().copy(),device=device,dtype=torch.float32)
 
+
+@lru_cache(maxsize=8)
+def root_axial_support_vertices(device='cpu'):
+    """Exact projection extrema need only the fixed palm's convex-hull vertices."""
+    from scipy.spatial import ConvexHull
+    vertices = np.unique(_root_triangles_cpu().reshape(-1, 3), axis=0)
+    vertices = vertices[ConvexHull(vertices).vertices]
+    return torch.as_tensor(vertices.copy(), device=device, dtype=torch.float32)
+
 @wp.func
 def _edge_point(p:wp.vec3,a:wp.vec3,b:wp.vec3):
     e=b-a
@@ -113,6 +122,44 @@ def _surface_gap(meshes:wp.array(dtype=wp.uint64),origins:wp.array(dtype=wp.vec3
     wp.atomic_min(result,pose,wp.sqrt(best))
 
 _BOUNDS={}
+
+@lru_cache(maxsize=32)
+def _axial_target_points(geometries):
+    from gr00t.rl.pick.tensor_rows import pad_device_rows
+    return pad_device_rows([g.points for g in geometries])
+
+
+def root_axial_clearance(target, positions, orientations, axis):
+    """Signed projection gap along insertion, independent of transverse offset.
+
+    Compare the target's near support plane with the selected inner palm's
+    leading support plane. Negative means their axial intervals already overlap.
+    Subtract world origins before projecting to retain large-scene precision.
+    """
+    axis = axis / axis.norm(dim=-1, keepdim=True).clamp_min(1e-8)
+    shape = positions.shape[:-1]
+    expand = (len(target.origins),) + (1,) * (len(shape)-1)
+    inverse = target.orientations.to(positions).reshape(*expand, 4).clone()
+    inverse[..., 1:] *= -1
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+    local_axis = _quat_rotate(inverse, axis)
+    cloud, mask = _axial_target_points(tuple(target.geometries))
+    cloud = cloud[target.scene_indices].to(positions)
+    mask = mask[target.scene_indices]
+    # Keep vertices separate from pose dimensions, without materializing XYZ
+    # coordinates for every target vertex at every pose.
+    projection = torch.einsum('n...d,nvd->n...v', local_axis, cloud)
+    mask = mask.reshape(len(mask), *((1,)*(len(shape)-1)), mask.shape[-1])
+    near = projection.masked_fill(~mask, torch.inf).amin(-1)
+    offset = target.origins.to(positions).reshape(*expand, 3)-positions
+    near = near + (offset*axis).sum(-1)
+    inverse_q = orientations.clone(); inverse_q[..., 1:] *= -1
+    palm_axis = _quat_rotate(inverse_q, axis)
+    palm = root_axial_support_vertices(str(positions.device)).to(positions)
+    front = torch.einsum('...d,vd->...v', palm_axis, palm).amax(-1)
+    return near-front
+
+
 def _bounds(target):
     key=(tuple(int(g.mesh.id) for g in target.geometries),str(target.device))
     if key not in _BOUNDS:

@@ -4,8 +4,8 @@ import json
 import isaaclab.sim as sim_utils
 from legged_gym.envs.manip_loco.manip_loco import ManipLocoIsaacLab
 
-from gr00t.rl.scene.collision_grid import CollisionGrid
 from gr00t.rl.vlnverse_doors.runtime import robot_side
+from gr00t.rl.vlnverse_doors.room_geometry import load_room_grid
 
 
 class VlnverseDoorEnvironment(ManipLocoIsaacLab):
@@ -18,9 +18,10 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
         self.vlnverse_grids = []
         for record in self.vlnverse_doorways:
             path = record.get('body_only_collision_grid', record['collision_grid'])
-            if path not in grids:
-                grids[path] = CollisionGrid.load(path)
-            self.vlnverse_grids.append(grids[path])
+            key = (path, tuple(record.get('runtime_removed_prims', ())))
+            if key not in grids:
+                grids[key] = load_room_grid(record, path)
+            self.vlnverse_grids.append(grids[key])
 
     def _install_room_scene(self):
         from gr00t.rl.simulator.isaacsim.scene_assembly import SceneAssembly
@@ -34,8 +35,9 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
         compiled = getattr(self.cfg, 'scene_mechanism_targets', None) is not None
         self.scene_assembly.initialize(
             sim_utils, self.scene, self.cfg.terrain.prim_path,
-            replaced_prims=(None if compiled else
-                [(record['source_prim'].removeprefix('/Root'),) for record in self.vlnverse_doorways]),
+            replaced_prims=[tuple(path.removeprefix('/Root') for path in (
+                ([] if compiled else [record['source_prim']])
+                + record.get('runtime_removed_prims', []))) for record in self.vlnverse_doorways],
             dynamic_mechanisms=([[record['scene_mechanism_path']] for record in self.vlnverse_doorways]
                                 if compiled else None),
             episode_seeds=self.cfg.vlnverse_episode_seeds if compiled else None,

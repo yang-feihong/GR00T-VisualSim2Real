@@ -13,13 +13,13 @@ DEVICES=['cpu']+(['cuda'] if torch.cuda.is_available() else [])
 
 @pytest.mark.parametrize('device',DEVICES)
 @pytest.mark.parametrize('failed',[[False,True],[True,False],[True,True]])
-def test_endpoint_nonconvergence_does_not_abort_other_rows(monkeypatch,device,failed):
+def test_nonfinite_axial_geometry_does_not_abort_other_rows(monkeypatch,device,failed):
     simple_geometry(monkeypatch,device)
     s,points,mask=state(device,count=2)
     target=SimpleNamespace(failed=torch.tensor(failed,device=device))
-    def gap(target,p,q,maximum_distance_m,query_mask=None):
-        return torch.where(target.failed,p.new_full((len(p),),.08),(.05-p[:,0]).clamp_max(maximum_distance_m))
-    monkeypatch.setattr(line,'root_surface_clearance',gap)
+    def gap(target,p,q,axis):
+        return torch.where(target.failed,p.new_full((len(p),),torch.inf),.05-p[:,0])
+    monkeypatch.setattr(line,'root_axial_clearance',gap)
     path,report=line.plan_straight_insertion(s,points,mask,.02,collision=object(),target_geometry=target)
     torch.testing.assert_close(report['depth_search_found'],~target.failed)
     assert torch.isfinite(path[0]).all()

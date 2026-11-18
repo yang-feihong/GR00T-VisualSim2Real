@@ -53,6 +53,8 @@ def plan_approach(env, state, nominal_xy, normal_xy, hinge_xy, seeds, *,
         value.to(roots) for value in (nominal_xy,normal_xy,hinge_xy,standoff))
     start = torch.cat((roots[:, :2], _yaw_from_wxyz(roots[:, 3:7])[:, None]), -1)
     checker = RobotPoseCollision.from_env(env, state, approach_scene_collision(env))
+    from gr00t.rl.robot_control.pose_collision import approach_pose_collision_margin
+    checker.margin = approach_pose_collision_margin(roots)
     from gr00t.rl.auto_open.coupled_approach import arm_mask
     from gr00t.rl.auto_open.stance_sampling import JointStanceDistribution
     from gr00t.rl.robot_control.tensor_random import episode_uniform

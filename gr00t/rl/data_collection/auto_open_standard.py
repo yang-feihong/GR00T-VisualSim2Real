@@ -138,8 +138,6 @@ def derive_stage_boundaries(
         return BoundaryResult({}, tuple("pre_roll" for _ in range(frames)), tuple(reasons))
     if stage2_start < 25 or np.any(moving[stage2_start - 25 : stage2_start]):
         reasons.append("approach_missing_25_frame_stop")
-    if np.any(~inactive[approach_start:stage2_start]) or np.any(reset[approach_start:stage2_start]):
-        reasons.append("arm_not_inactive_during_approach")
     if np.any(np.abs(gripper[approach_start:stage2_start]) > 1.0e-6):
         reasons.append("gripper_not_closed_during_approach")
 

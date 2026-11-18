@@ -224,7 +224,7 @@ def _make_batched_geometry_cache(controllers, device):
     }
 
 
-def _batched_panel_finger_clearance_gpu(state, cache, env_ids, *, normal_sign=None):
+def _batched_panel_finger_clearance_gpu(state, cache, env_ids, *, normal_sign=None, surface_world=None):
     """Compute panel-to-finger clearance for selected rows on the GPU."""
     device = state["robot_body_state_w"].device
     rows = torch.as_tensor(env_ids, dtype=torch.long, device=device)
@@ -257,6 +257,8 @@ def _batched_panel_finger_clearance_gpu(state, cache, env_ids, *, normal_sign=No
     )
     if normal_sign is not None:
         panel_normal = panel_normal * normal_sign[:, None]
+    if surface_world is not None:
+        return fixed_dot(finger_points - surface_world[:, None], panel_normal[:, None]).amin(1)
     signed_distance = fixed_dot(finger_points - panel_center[:, None, :], panel_normal[:, None, :])
     return signed_distance.min(dim=1).values - cache["panel_half_thickness"][rows]
 

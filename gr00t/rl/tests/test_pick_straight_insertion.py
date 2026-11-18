@@ -1,4 +1,5 @@
 from types import SimpleNamespace as NS
+import math
 import pytest
 import torch
 
@@ -15,10 +16,9 @@ def simple_geometry(monkeypatch,device):
     fixed=torch.tensor([[.1,0,-.01],[.09,0,-.01]],device=device)
     moving=torch.tensor([[.06,0,.03],[.05,0,.03]],device=device)
     monkeypatch.setattr(line,'finger_surfaces',lambda *a:(fixed,moving))
-    def distance(target,pos,q,maximum_distance_m,query_mask=None):
-        axis=_quat_rotate(q,pos.new_tensor([1,0,0]))
-        return (.23-(pos*axis).sum(-1)-.03).clamp_max(maximum_distance_m)
-    monkeypatch.setattr(line,'root_surface_clearance',distance)
+    def distance(target,pos,q,axis):
+        return .23-(pos*axis).sum(-1)-.03
+    monkeypatch.setattr(line,'root_axial_clearance',distance)
 
 
 def state(device,top=False,count=1):
@@ -30,6 +30,29 @@ def state(device,top=False,count=1):
     p=torch.cartesian_prod(*[torch.tensor([-.02,.02],device=device)]*3)[None].expand(count,-1,-1)
     s=dict(ee_pos=start,ee_orn=q,object_state=obj,support_z=torch.full((count,),-1.,device=device),insertion_axis_world=axis)
     return s,p,torch.ones(p.shape[:2],device=device,dtype=torch.bool)
+
+
+@pytest.mark.parametrize('dt', [.01, .02, .03])
+def test_stall_qualifies_at_exact_control_tick_boundary_and_resets(device, dt):
+    f = line.StraightInsertionFeedback(1, device)
+    rows = torch.tensor([0], device=device)
+    actual = torch.zeros(1, 3, device=device)
+    orientation = torch.tensor([[1., 0, 0, 0]], device=device)
+    reference = actual + actual.new_tensor([.05, 0, 0])
+    f.begin(rows, actual, orientation)
+    ticks = math.ceil(1.5 / dt)
+    for _ in range(ticks - 1):
+        assert not f.observe(rows, actual, reference, dt, orientation, orientation).any()
+    assert f.observe(rows, actual, reference, dt, orientation, orientation).all()
+    # Actual motion must still reset the original 1 mm hold condition.
+    moved = actual + actual.new_tensor([.002, 0, 0])
+    assert not f.observe(rows, moved, reference, dt, orientation, orientation).any()
+    torch.testing.assert_close(f.still_time, torch.zeros_like(f.still_time))
+    f.begin(rows, moved, orientation)
+    assert not f.stalled.any()
+    for _ in range(ticks):
+        f.observe(rows, moved, moved, dt, orientation, orientation)
+    assert not f.stalled.any()  # No correction requested, so no stall.
 
 @pytest.mark.parametrize('top',[False,True])
 def test_only_root_or_top_tip_plane_ends_one_fixed_line(monkeypatch,device,top):
@@ -118,7 +141,8 @@ def test_fsm_contact_and_joint_errors_do_not_reject_blocked_insertion(monkeypatc
     goal=s['ee_pos']+s['ee_pos'].new_tensor([.1,0,0])
     fsm.arm_path.install_tensor(fsm.rows,goal[:,None],s['ee_orn'][:,None],torch.ones(2,dtype=torch.long))
     fsm.insertion_feedback.begin(fsm.rows,s['ee_pos']);fsm.axial_motion_started.fill_(True)
-    fsm.stage_steps.fill_(5000)
+    # Exercise blocked-line completion within the 700-step hard budget.
+    fsm.stage_steps.fill_(100)
     s['object_finger_forces'].fill_(100)
     # The first row is blocked. The second row is already at its endpoint.
     s['ee_pos'][1]=goal[1]
