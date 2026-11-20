@@ -141,10 +141,19 @@ def _gpu_pregrasp_case(fail_all=False,monkeypatch=None):
     coordinator.joint_grasp_model=None
     coordinator.joint_grasp_scene=SimpleNamespace(update=lambda state:None)
     coordinator.joint_grasp_lever=SimpleNamespace(update=lambda state:None)
+    waves=[]
     def joint(state,rows,*args,**kwargs):
-        selected=kwargs['state_rows'];p=state['ee_pos'][selected].clone();p[:,0]-=.15
-        return SimpleNamespace(valid=torch.ones(len(rows),dtype=torch.bool),positions=p[:,None],
-            orientations=state['ee_orn'][selected,None],lengths=torch.ones(len(rows),dtype=torch.long),diagnostics={})
+        pitch=len(waves);waves.append(rows.clone())
+        p=position[rows,pitch].clone();p[:,0]-=.15
+        q=state['ee_orn'][rows]
+        mask=kwargs['endpoint_filter'](p[:,None],q[:,None],
+            torch.ones(len(rows),1,dtype=torch.bool),state['dof_pos'][rows,None,:6])[:,0]
+        points=p[:,None].expand(-1,512,-1).clone();points[:,0]=state['ee_pos'][rows]
+        blocked=getattr(coordinator,'test_blocked_rows',torch.empty(0,dtype=torch.long))
+        mask &= ~torch.isin(rows,blocked)
+        return SimpleNamespace(valid=mask,positions=points,
+            orientations=q[:,None].expand(-1,512,-1),apertures=torch.zeros(len(rows),512),
+            lengths=torch.full((len(rows),),2,dtype=torch.long),diagnostics={})
     assert monkeypatch is not None
     monkeypatch.setattr('gr00t.rl.auto_open.joint_grasp_precheck.plan_joint_grasp',joint)
     failures, calls = [], []
@@ -152,8 +161,10 @@ def _gpu_pregrasp_case(fail_all=False,monkeypatch=None):
         device="cpu",
         env=SimpleNamespace(dt=.02),
         q_open=torch.full((2,),-1.04719755),q_closed=torch.zeros(2),
-        grasp_path=SimpleNamespace(capacity=512),
-        Stage=SimpleNamespace(MOVE_TO_PREGRASP=1),
+        grasp_path=PaddedPathBank(2,512,"cpu"),
+        grasp_feedback=SimpleNamespace(begin=lambda rows:None),grasp_closure_start=torch.zeros(2,dtype=torch.long),grasp_capture_seen=torch.zeros(2,dtype=torch.bool),grasp_aperture_path=torch.zeros(2,512),
+grasp_settle_steps=torch.zeros(2,dtype=torch.long),
+        Stage=SimpleNamespace(GRASP_HANDLE=5),
         panel_body_idx=0,
         handle_body_idx=1,
         handle_joint_idx=0,
@@ -204,10 +215,8 @@ def _gpu_pregrasp_case(fail_all=False,monkeypatch=None):
         owner, sample = torch.where(torch.arange(positions.shape[1])[None] < lengths[:, None])
         calls.append((rows.clone(), positions.clone(), orientations.clone(), lengths.clone()))
         error = torch.zeros((len(owner), 3))
-        if len(calls) == 1:
-            # Reject first candidate by one sample; or reject every sample.
-            error[:, 0] = 0.01 if fail_all else 0.0
-            error[0, 0] = 0.01
+        if fail_all:error[:,0]=.01
+        elif len(calls)==1:error[0,0]=.01
         result = SimpleNamespace(
             arm_joint_positions=state["dof_pos"][rows[owner]][:,:6],
             position_error=error,
@@ -230,14 +239,14 @@ def _gpu_pregrasp_case(fail_all=False,monkeypatch=None):
 def test_gpu_selection_submits_all_ragged_env_candidates_once(monkeypatch):
     coordinator, fsm, state, calls, failures = _gpu_pregrasp_case(monkeypatch=monkeypatch)
     coordinator.plan_pregrasp(fsm, state, torch.tensor([0, 1]))
-    assert len(calls) == 5  # FK, two pitch waves, alignment, quantized publication.
+    assert len(calls) == 2  # Two followup waves; no pregrasp FK or second plan.
     family_rows, family_positions, _, _ = calls[0]
     assert family_positions.shape[1:] == (1, 3)
     assert set(family_rows.tolist()) == {0, 1}
     assert coordinator.gpu_stage_constants["selected_pitch"].tolist() == [1, 0]
-    torch.testing.assert_close(
-        fsm.arm_align_desired_target_world, torch.tensor([[0.8, 0.3, 0.91], [0.7, 0.3, 0.9]])
-    )
+    torch.testing.assert_close(fsm.grasp_path.positions[:,0],state["ee_pos"])
+    torch.testing.assert_close(fsm.grasp_path.positions[:,1],torch.tensor([[.65,.3,.91],[.55,.3,.9]]))
+    assert fsm.arm_align_path.length.sum()==0
     assert not failures
 
 
@@ -245,8 +254,8 @@ def test_no_reachable_pitch_fails_without_installing_best_effort_path(monkeypatc
     coordinator, fsm, state, calls, failures = _gpu_pregrasp_case(fail_all=True,monkeypatch=monkeypatch)
     coordinator.plan_pregrasp(fsm, state, torch.tensor([0, 1]))
     assert failures == [(0, 47), (1, 47)]
-    assert len(calls) == 1
-    assert fsm.arm_align_path.length.sum() == 0
+    assert len(calls) == 2
+    assert fsm.grasp_path.length.sum() == 0
 
 
 def test_pregrasp_controller_metadata_is_materialized_offline_only(monkeypatch):
@@ -294,4 +303,4 @@ def test_door_pregrasp_candidate_and_selected_path_share_four_mm(residual, passe
     coordinator._inverse_pose_bank = inverse
     coordinator.plan_pregrasp(fsm, state, torch.tensor([0, 1]))
     assert (not failures) == passes
-    assert bool((fsm.arm_align_path.length > 0).all()) == passes
+    assert bool((fsm.grasp_path.length > 0).all()) == passes

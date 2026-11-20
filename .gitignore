@@ -227,3 +227,5 @@ data/door_assets/*
 /materials
 /models/b2z1_lowlevel
 **/.asset_hash
+# Installed object assets and host-specific legacy link live on the asset disk.
+/gr00t/rl/data/pick_assets

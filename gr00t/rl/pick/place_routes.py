@@ -149,6 +149,7 @@ def plan_release_search(
                 key: state[key][owner]
                 for key in ("root_states", "ee_pos", "ee_orn", "object_state")
             }
+            local['ee_pos'], local['ee_orn'] = fsm.ee_path_start(state, owner)
             local["arm_joint_positions"] = state["dof_pos"][owner][:, env.arm_joint_ids]
             carried_scene = CarriedScene(
                 geometry.select(owner), held[owner], runtime.point_mask[owner], aperture[owner]

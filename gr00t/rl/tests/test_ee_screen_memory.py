@@ -85,7 +85,7 @@ def test_full_direct_checks_share_bound_and_preserve_known_endpoints(monkeypatch
 
 @pytest.mark.parametrize('limit_by_points', [False, True])
 def test_pregrasp_batches_keep_all_candidates_and_geometry_owners(monkeypatch, limit_by_points):
-    from gr00t.rl.pick import rule_grasp, reference_placement
+    from gr00t.rl.pick import rule_grasp
     n = 9
     ids = torch.arange(n, dtype=torch.float64)
     roots = torch.zeros(n, 13, dtype=torch.float64); roots[:, 0] = ids; roots[:, 3] = 1
@@ -103,10 +103,6 @@ def test_pregrasp_batches_keep_all_candidates_and_geometry_owners(monkeypatch, l
                     preferred_mode=torch.zeros(len(points), dtype=torch.long))
     def orientation(state, *args):
         return roots.new_tensor([1, 0, 0, 0]).expand(len(state['ee_pos']), 4), {'mode':state['root_states'][:, 0].long()}
-    def start(state, *args, **kwargs):
-        detail = {}
-        if (state['root_states'][:, 0] >= 4).any(): detail['endpoint_centering_iterations'] = 6
-        return state['ee_pos'].clone(), detail
     def search(state, points, mask, ground, q, profile, limits, collision, geometry, dt, **kwargs):
         local_ids = state['root_states'][:, 0]
         assert torch.equal(geometry.owners, local_ids)
@@ -114,20 +110,17 @@ def test_pregrasp_batches_keep_all_candidates_and_geometry_owners(monkeypatch, l
         assert torch.equal(points[:, 0, 0], local_ids)
         # A complete per-environment candidate result survives regrouping.
         return (state['ee_pos'][:, None].expand(-1, 5, -1), q[:, None].expand(-1, 5, -1),
-                local_ids.long()+1), {'candidate_ids': local_ids[:, None].expand(-1, 135)}
+                local_ids.long()+1), {'candidate_ids': local_ids[:, None].expand(-1, rule_grasp.CANDIDATE_COUNT)}
     monkeypatch.setattr(rule_grasp, 'placement_profile', profile)
     monkeypatch.setattr(rule_grasp, 'grasp_orientation', orientation)
     monkeypatch.setattr(rule_grasp, 'search_pregrasp', search)
-    monkeypatch.setattr('gr00t.rl.pick.straight_insertion.insertion_start', start)
-    monkeypatch.setattr(reference_placement, 'target_volume_centers', lambda p,m,o:o[:, :3])
-    monkeypatch.setattr(reference_placement, 'center_reference_position', lambda p,q,c:(p, torch.zeros_like(p)))
     geometry = Geometry(ids)
     args = (state, points, torch.ones(n, 2, dtype=torch.bool), torch.zeros(n), None, None, geometry, .02)
     monkeypatch.setattr(rule_grasp, 'PREGRASP_BATCH_SIZE', n)
     expected = rule_grasp.plan_rule_grasp(*args, target_geometry=geometry, force_top_down=True)
     calls.clear()
     monkeypatch.setattr(rule_grasp, 'PREGRASP_BATCH_SIZE', n if limit_by_points else 4)
-    if limit_by_points:monkeypatch.setattr(rule_grasp, 'PREGRASP_POINT_BUDGET', 4*27*2)
+    if limit_by_points:monkeypatch.setattr(rule_grasp, 'PREGRASP_POINT_BUDGET', 4*rule_grasp.CANDIDATE_COUNT*2)
     actual = rule_grasp.plan_rule_grasp(*args, target_geometry=geometry, force_top_down=True)
     assert calls == [4, 4, 1]
     for a, b in zip(actual[0], expected[0]):torch.testing.assert_close(a, b, atol=0, rtol=0)

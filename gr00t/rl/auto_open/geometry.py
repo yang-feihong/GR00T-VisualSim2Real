@@ -192,6 +192,8 @@ def _make_batched_geometry_cache(controllers, device):
         "panel_body_idx": first.panel_body_idx,
         "hinge_idx": first.hinge_idx,
         "tcp_body_idx": tcp_idx,
+        "fixed_convex_parts": tuple(torch.as_tensor(p,device=device) for p in geometry.get('fixed_contact_surfaces',geometry['fixed_finger']).convex_parts_body),
+        "moving_convex_parts": tuple(torch.as_tensor(p,device=device) for p in geometry.get('moving_contact_surfaces',geometry['moving_finger']).convex_parts_body),
         "fixed_points": torch.as_tensor(geometry["fixed_finger"].points_body, device=device),
         "moving_points": torch.as_tensor(geometry["moving_finger"].points_body, device=device),
         "handle_center_local": stacked("handle_collider_center_local"),

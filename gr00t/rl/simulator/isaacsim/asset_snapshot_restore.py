@@ -117,6 +117,8 @@ def restore_asset_snapshot(stage, prim_path, snapshot, inherited_snapshot=None):
             prim.SetActive(True)
         if isinstance(expected.get("custom_data"), dict):
             prim.SetCustomData(custom_value(expected["custom_data"]))
+        if 'applied_schemas' in expected:
+            prim.SetMetadata('apiSchemas',Sdf.TokenListOp.CreateExplicit(expected['applied_schemas']))
         for name, value in expected["attributes"].items():
             attribute = prim.GetAttribute(name)
             if not attribute.IsValid():

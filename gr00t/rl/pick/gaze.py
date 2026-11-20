@@ -8,6 +8,7 @@ from pathlib import Path
 
 import torch
 from gr00t.rl.robot_control.precision import planning_precision
+from gr00t.rl.robot_control.path_acceptance import INITIAL_CONTACT_GRACE_S, contact_departure
 from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
 
 from gr00t.rl.robot_control.motion_math import _euler_xyz_quat, _quat_multiply
@@ -208,6 +209,8 @@ def natural_gaze_candidates(
     sample_times=None,
     candidate_indices=None,
     joint_sampling=False,
+    start_position=None,
+    start_orientation=None,
 ):
     """Raise through q2 and aim through q3; optical centers follow their FK arcs."""
     batch, count = roots.shape[:2]
@@ -251,7 +254,41 @@ def natural_gaze_candidates(
         else sample_times[:, None].expand(-1, candidates, -1).reshape(-1, count)
     )
     p, q = perturb_camera_aim(p, q, candidate_offsets.reshape(-1, 3), dt, sample_times=times)
+    if start_position is not None:
+        from gr00t.rl.robot_control.motion_math import _quat_multiply, _quat_conjugate
+        start_p = start_position[:, None].expand(-1, candidates, -1).reshape(-1, 3).to(p)
+        start_q = start_orientation[:, None].expand(-1, candidates, -1).reshape(-1, 4).to(q)
+        elapsed = (torch.arange(count, device=p.device, dtype=p.dtype)[None]*dt
+                   if times is None else times)
+        blend = (elapsed/INITIAL_CONTACT_GRACE_S).clamp(0,1)
+        p = p+(1-blend)[...,None]*(start_p-p[:,0])[:,None]
+        correction = _quat_multiply(start_q, _quat_conjugate(q[:,0]))
+        inherited = _quat_multiply(correction[:,None], q)
+        q = _slerp(inherited, q, blend)
+        # The continuation begins on the actual IK branch, not on a virtual
+        # shoulder/elbow candidate which can describe a different arm posture.
+        seed = initial_joints[:, None].expand(-1, candidates, -1).reshape(-1, 6)
+        template = seed[:, None] + blend[..., None] * (template - seed[:, None])
     return p, q, template, expanded_roots, shoulder, rolls
+
+
+def _gaze_departure_checks(position, clearance, target, active, times, *, inherited,
+                           height_clearance=0.):
+    """One real-start clock for sparse and dense continuation checks."""
+    height = position[..., 2] - target[:, None, None, 2] - height_clearance
+    if not inherited:
+        return (((clearance > .02) | ~active).all(-1)
+                & ((height >= 0) | ~active).all(-1))
+    shape = active.shape
+    clock = times[:, None].expand_as(active).flatten(0, 1)
+    mask = active.flatten(0, 1)
+    # Clearance deficits may only depart from the inherited start. Once clear,
+    # the shared predicate rejects reentry; a short route still has a strict end.
+    clear = contact_departure((clearance - .02).flatten(0, 1), mask, 0.,
+                              sample_times_s=clock, endpoint_clearance_m=0.)
+    high = contact_departure((height + 1e-9).flatten(0, 1), mask, 0.,
+                             sample_times_s=clock, endpoint_clearance_m=0.)
+    return (clear & high).reshape(shape[:2])
 
 
 @planning_precision
@@ -270,6 +307,8 @@ def _plan_approach_gaze_dense(
     config=ApproachGazeConfig(),
     lengths=None,
     max_requests=65536,
+    start_position=None,
+    start_orientation=None,
 ):
     """Plan padded scene-owned gaze paths without serializing diagnostics to the host."""
     batch, count = roots.shape[:2]
@@ -280,7 +319,8 @@ def _plan_approach_gaze_dense(
     torch._assert_async(((lengths > 0) & (lengths <= count)).all(), "Invalid gaze path lengths")
     active = torch.arange(count, device=roots.device)[None] < lengths[:, None]
     p, q, template, expanded_roots, shoulder, rolls = natural_gaze_candidates(
-        roots, initial_joints, target, limits, dt, offsets, roll_step_deg
+        roots, initial_joints, target, limits, dt, offsets, roll_step_deg,
+        start_position=start_position, start_orientation=start_orientation,
     )
     candidates = len(shoulder)
     pose_count = batch * candidates * count
@@ -359,17 +399,16 @@ def _plan_approach_gaze_dense(
         torch.arange(count, device=roots.device)[None]
         >= torch.minimum(lengths - 1, lengths.new_full((batch,), settled_start))[:, None]
     )
+    clock = (torch.arange(count, device=roots.device, dtype=roots.dtype) * dt)[None].expand(batch, -1)
+    departure = _gaze_departure_checks(
+        p.reshape(batch, candidates, count, 3), clearance, target,
+        active[:, None].expand(-1, candidates, -1), clock,
+        inherited=start_position is not None,
+        height_clearance=config.ee_object_height_clearance_m)
     valid = (
-        ((clearance > 0.02) | ~active[:, None]).all(-1)
+        departure
         & ((error < 0.02) | ~settled[:, None]).all(-1)
         & ((angle < 0.15) | ~settled[:, None]).all(-1)
-        & (
-            (
-                p.reshape(batch, candidates, count, 3)[..., 2]
-                >= target[:, None, None, 2] + config.ee_object_height_clearance_m
-            )
-            | ~active[:, None]
-        ).all(-1)
     )
     cost = (
         shoulder.abs()[None]
@@ -499,6 +538,8 @@ def plan_approach_gaze_batch(
     config=ApproachGazeConfig(),
     lengths=None,
     max_requests=65536,
+    start_position=None,
+    start_orientation=None,
 ):
     """Screen sparse anchors, then fully validate four complete candidate paths."""
     batch, count = roots.shape[:2]
@@ -517,12 +558,16 @@ def plan_approach_gaze_batch(
             config=config,
             lengths=lengths,
             max_requests=max_requests,
+            start_position=start_position, start_orientation=start_orientation,
         )
     if lengths is None:
         lengths = torch.full((batch,), count, device=roots.device, dtype=torch.long)
     torch._assert_async(((lengths > 0) & (lengths <= count)).all(), "Invalid gaze lengths")
     anchors = (torch.linspace(0, 1, 8, device=roots.device, dtype=roots.dtype)[None] * (lengths - 1)[:, None]).long()
     blend_end = (lengths - 1).clamp_max(int(1.5 / dt))[:, None]
+    if start_position is not None:
+        departure_end = (lengths - 1).clamp_max(int(math.ceil(INITIAL_CONTACT_GRACE_S / dt)))[:, None]
+        anchors = torch.cat((anchors, departure_end), 1)
     anchors = torch.cat((anchors, blend_end), 1).sort(-1).values
 
     times = anchors.to(roots.dtype) * dt
@@ -537,6 +582,7 @@ def plan_approach_gaze_batch(
         roll_step_deg,
         sample_times=times,
         joint_sampling=True,
+        start_position=start_position, start_orientation=start_orientation,
     )
     candidates = len(shoulder)
     _, elbow, _ = gaze_candidate_offsets(roots, roll_step_deg, joint_sampling=True)
@@ -564,15 +610,15 @@ def plan_approach_gaze_batch(
             geometry,
             settled,
         )
+        departure = _gaze_departure_checks(
+            position, clearance, target, active, times,
+            inherited=start_position is not None,
+            height_clearance=config.ee_object_height_clearance_m)
         valid = (
-            ((clearance > 0.02) | ~active).all(-1)
+            departure
             & ((error < 0.02) | ~settled).all(-1)
             & ((angle < 0.15) | ~settled).all(-1)
             & ((margin >= math.radians(2)) | ~settled).all(-1)
-            & (
-                (position[..., 2] >= target[:, None, None, 2] + config.ee_object_height_clearance_m)
-                | ~active
-            ).all(-1)
         )
         ranking_error = error.masked_fill(margin < math.radians(2), torch.inf)
         return joints, clearance, ranking_error, angle, valid, settled, error, margin
@@ -594,6 +640,7 @@ def plan_approach_gaze_batch(
         roll_step_deg,
         candidate_indices=choice,
         joint_sampling=True,
+        start_position=start_position, start_orientation=start_orientation,
     )
     position, orientation, seed, robot = (
         value.reshape(batch, choice.shape[1], count, -1) for value in dense[:4]

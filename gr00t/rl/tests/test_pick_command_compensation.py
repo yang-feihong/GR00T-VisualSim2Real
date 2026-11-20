@@ -97,7 +97,7 @@ def test_compensation_is_batch_independent_and_inactive_until_enabled():
         torch.testing.assert_close(command[order == row], expected)
 
 
-def test_low_alignment_feedback_runs_before_axial_extension(monkeypatch):
+def test_axial_alignment_preserves_reference_without_legacy_feedback(monkeypatch):
     from gr00t.rl.robot_control.execution import TensorCommandBuffers
     from gr00t.rl.pick.stages import PickStage
     from gr00t.rl.tests.test_pick_lift_retry import setup_lift
@@ -114,9 +114,8 @@ def test_low_alignment_feedback_runs_before_axial_extension(monkeypatch):
     )
     original = goal.clone()
     fsm.command(state, TensorCommandBuffers.from_env(env))
-    assert (fsm.command_compensation.bias < 0).all()
-    assert (fsm.target_tracking.offset[:, 0] < 0).all()
-    assert not fsm.target_tracking.offset[:, 2].any()
-    assert (fsm.last_ee_command_world[:, 2] < goal[:, 2]).all()
-    torch.testing.assert_close(fsm.command_compensation.intended, original)
+    assert not fsm.command_compensation.bias.any()
+    assert not fsm.target_tracking.offset.any()
+    torch.testing.assert_close(fsm.last_ee_command_world, original)
+    torch.testing.assert_close(fsm.arm_path.positions[:, 0], original)
     assert not fsm.axial_motion_started.any()

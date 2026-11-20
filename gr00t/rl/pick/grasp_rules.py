@@ -10,6 +10,10 @@ from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.grasp_size import GRASP_WIDTH_MAX_M, GRASP_WIDTH_MIN_M
 from gr00t.rl.pick.tensor_rows import pad_device_rows
 
+# Direction classification tolerates a small lower-bound projection error.
+# Source admission and physical geometry retain the shared 12--75mm limits.
+DIRECTION_MIN_WIDTH_TOLERANCE_M = 0.0005
+
 
 @lru_cache(maxsize=512)
 def _rule_hull(path):
@@ -154,8 +158,9 @@ def placement_profile(points, mask, object_position, object_orientation, ground_
     minimum_width, maximum_width = points.new_tensor(
         [GRASP_WIDTH_MIN_M, GRASP_WIDTH_MAX_M]
     ).unbind()
-    long_fits = (long_size >= minimum_width - 1e-6) & (long_size <= maximum_width + 1e-6)
-    short_fits = (short_size >= minimum_width - 1e-6) & (short_size <= maximum_width + 1e-6)
+    direction_minimum = minimum_width - DIRECTION_MIN_WIDTH_TOLERANCE_M
+    long_fits = (long_size >= direction_minimum - 1e-6) & (long_size <= maximum_width + 1e-6)
+    short_fits = (short_size >= direction_minimum - 1e-6) & (short_size <= maximum_width + 1e-6)
     only_one_axis_fits = long_fits ^ short_fits
     elongated = long_size + 1e-6 >= 2 * short_size
     # Ordered policy: unique feasible axis, then elongated short-axis grip,

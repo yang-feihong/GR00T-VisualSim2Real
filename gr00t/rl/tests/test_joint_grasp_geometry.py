@@ -9,6 +9,11 @@ class PoseResult:
     command_orientation_world_wxyz: torch.Tensor
     position_error: torch.Tensor
     orientation_error: torch.Tensor
+    arm_joint_positions: torch.Tensor = None
+
+    def __post_init__(self):
+        if self.arm_joint_positions is None:
+            self.arm_joint_positions=self.command_position_world.new_zeros((len(self.command_position_world),6))
 import pytest
 from types import SimpleNamespace
 
@@ -49,9 +54,12 @@ def test_coupled_path_and_environment_rejection(monkeypatch):
     options=dict(state=state,rows=torch.tensor([0],device=dev),model=model,scene=scene,center=torch.tensor([[.76,0.,.9]],device=dev,dtype=dtype),axis=torch.tensor([[0.,1.,0.]],device=dev,dtype=dtype),radius=torch.tensor([.012],device=dev,dtype=dtype),half=torch.tensor([.08],device=dev,dtype=dtype),q_open=torch.tensor([-1.04719755],device=dev,dtype=dtype),q_closed=torch.tensor([0.],device=dev,dtype=dtype),end_orientation=state['ee_orn'],joint_ids=torch.arange(6,device=dev),joint_limits=torch.tensor([[-3,3]]*6,device=dev,dtype=dtype),capacity=512,panel_body_index=0,door_normal=state['ee_pos'].new_tensor([-1.,0.,0.]).expand(len(state['ee_pos']),3))
     result=plan_joint_grasp(**options)
     assert result.valid[0], {k:v.tolist() for k,v in result.diagnostics.items()}
-    length=int(result.lengths[0]);middle=length//2
-    assert result.apertures[0,middle]>result.apertures[0,0]+.01
-    assert torch.linalg.vector_norm(result.positions[0,middle]-result.positions[0,length-1])>.01
+    length=int(result.lengths[0])
+    closing=torch.diff(result.apertures[0,:length])>1e-6
+    moving=torch.linalg.vector_norm(torch.diff(result.positions[0,:length],dim=0),dim=-1)>1e-6
+    # A long open approach may occupy more than half the references. Require
+    # actual simultaneous EE motion/closure, independent of its path index.
+    assert (closing&moving).any()
     scene.half[:]=1.
     impossible=plan_joint_grasp(**options)
     assert not impossible.valid.any()

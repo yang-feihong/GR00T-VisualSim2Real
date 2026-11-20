@@ -1,4 +1,4 @@
-"""Shared scene maps must retain doors, support, exclusion and cache semantics."""
+"""Shared runtime maps retain doors, support and exclusions without NPZ IO."""
 from types import SimpleNamespace
 
 import numpy as np
@@ -37,15 +37,46 @@ def occupied(grid, point):
 
 def test_full_map_keeps_door_and_exclusion_is_explicit(tmp_path):
     path = room(tmp_path)
-    full, support = occupancy.load_scene_occupancy(path, cache_root=tmp_path / 'cache')
-    excluded, _ = occupancy.load_scene_occupancy(path, excluded_prims=['/Root/door'],
-                                               cache_root=tmp_path / 'cache')
+    full, support = occupancy.load_scene_occupancy(path)
+    excluded, _ = occupancy.load_scene_occupancy(path, excluded_prims=['/Root/door'])
     assert occupied(full, [-1, 0])
     assert not occupied(excluded, [-1, 0])
     x, y = full.pixels([.25, 0])
     assert not support[y, x]
     x, y = full.pixels([-1.5, 0])
     assert support[y, x]
+
+
+def test_door_and_pick_share_runtime_map_without_npz(tmp_path, monkeypatch):
+    from gr00t.rl.vlnverse_doors.room_geometry import load_room_grid
+    path = room(tmp_path)
+    def forbidden(*args, **kwargs):
+        raise AssertionError('Runtime occupancy must not read or write NPZ')
+    monkeypatch.setattr(np, 'load', forbidden)
+    monkeypatch.setattr(np, 'savez', forbidden)
+    full, _ = occupancy.load_scene_occupancy(path)
+    removed, _ = occupancy.load_scene_occupancy(path, excluded_prims=['/Root/door'])
+    record = dict(source_usd=str(path), source_prim='/Root/door', center=[0, 0, 0])
+    assert load_room_grid(record) is removed
+    assert occupied(full, [-1, 0]) and not occupied(removed, [-1, 0])
+    assert not list(tmp_path.rglob('*.npz'))
+
+
+def test_parallel_duplicate_requests_generate_once_and_keep_failures_local(tmp_path, monkeypatch):
+    from threading import Lock
+    path = room(tmp_path)
+    original = occupancy.read_collision_surfaces
+    calls, lock = [], Lock()
+    def read(*args, **kwargs):
+        with lock:
+            calls.append(1)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(occupancy, 'read_collision_surfaces', read)
+    results = occupancy.prepare_scene_occupancies(
+        [dict(usd_path=path)] * 20 + [dict(usd_path=tmp_path / 'missing.usda')])
+    assert calls == [1]
+    assert all(item is results[0] for item in results[:20])
+    assert isinstance(results[-1], Exception)
 
 
 @pytest.mark.parametrize('device', ['cpu', 'cuda:0'])
@@ -73,19 +104,19 @@ def test_cache_reuses_and_invalidates_referenced_geometry(tmp_path, monkeypatch)
     root.DefinePrim('/Root').GetReferences().AddReference(str(referenced), '/floor')
     root.GetRootLayer().Save()
     source = tmp_path / 'scene.usda'
-    occupancy.load_scene_occupancy(source, cache_root=tmp_path / 'cache')
+    occupancy.load_scene_occupancy(source)
     original = occupancy.read_collision_surfaces
     calls = []
     def read(*args, **kwargs):
         calls.append(1)
         return original(*args, **kwargs)
     monkeypatch.setattr(occupancy, 'read_collision_surfaces', read)
-    occupancy.load_scene_occupancy(source, cache_root=tmp_path / 'cache')
+    occupancy.load_scene_occupancy(source)
     assert calls == []
     UsdGeom.Mesh(stage.GetPrimAtPath('/floor')).GetPointsAttr().Set(
         [(-2, -1, 0), (1, -1, 0), (1, 1, 0), (-2, 1, 0)])
     stage.GetRootLayer().Save()
-    occupancy.load_scene_occupancy(source, cache_root=tmp_path / 'cache')
+    occupancy.load_scene_occupancy(source)
     assert calls == [1]
 
 
@@ -123,7 +154,7 @@ def test_support_projection_clips_sloped_floor_to_height_band(tmp_path):
     stage = Usd.Stage.CreateNew(str(path))
     quad(stage, '/Root/floor', [(-2,-2,-.1), (2,-2,.1), (2,2,.1), (-2,2,-.1)])
     stage.GetRootLayer().Save()
-    grid, support = occupancy.load_scene_occupancy(path, cache_root=tmp_path / 'cache')
+    grid, support = occupancy.load_scene_occupancy(path)
     x, y = grid.pixels([0., 0.])
     assert support[y, x]
     x, y = grid.pixels([1.5, 0.])

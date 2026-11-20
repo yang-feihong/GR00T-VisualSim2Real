@@ -7,7 +7,9 @@ from gr00t.rl.auto_open.joint_grasp import rotate
 from gr00t.rl.pick.root_clearance import root_surface_clearance
 
 ENDPOINT_CLEARANCE_M = 0.006
-LATERAL_ENDPOINT_LEVELS = (.5, .25, .75, .01, .99, .375, .625)
+from gr00t.rl.auto_open.grasp_adjustment import (
+    LATERAL_HALF_WINDOW_M, ROOT_RESERVE_M, FREE_END_RESERVE_M, LATERAL_ENDPOINT_LEVELS,
+)
 
 
 def _tip_faces(triangles, pads, orientation, pivot):
@@ -51,8 +53,7 @@ def _world_tips(model,positions,orientations,angles):
 def endpoint_clearances(model, scene, rows, positions, orientations, angles,
                         lever, panel_body_index):
     """Reuse Pick's fixed inner-palm query; check distal caps against the panel."""
-    world=_world_tips(model,positions,orientations,angles)
-    panel_clear = scene.panel_clear(rows,world,world.new_full((3,),ENDPOINT_CLEARANCE_M),panel_body_index).all(-1)
+    panel_clear=tip_panel_clear(model,scene,rows,positions,orientations,angles,panel_body_index)
     target = lever.root_target_geometry(rows)
     # The shared query works in float32; subtract the door origin in float64
     # first, as Pick does for scenes with kilometre-scale environment offsets.
@@ -71,13 +72,11 @@ def _panel_coordinate(scene,rows,normal,reference,panel_body_index):
     translation=((pose[:,:3]-reference)*normal).sum(-1)
     for index,group in scene.mesh_groups:
         if index!=panel_body_index or not group.geometries:continue
-        if not hasattr(group,'_panel_bounds'):
-            group._panel_bounds=(torch.stack([m.points.amin(0) for m in group.geometries]).double(),
-                                 torch.stack([m.points.amax(0) for m in group.geometries]).double())
-        ids=group.scene_indices[rows];low,high=group._panel_bounds
-        selected=torch.where(local_normal>=0,high[ids.clamp_min(0)],low[ids.clamp_min(0)])
-        value=(selected*local_normal).sum(-1)+translation
-        support=torch.maximum(support,torch.where(ids>=0,value,-torch.inf))
+        ids=group.scene_indices[rows]
+        for mesh_index,mesh in enumerate(group.geometries):
+            vertices=mesh.points.to(local_normal)
+            value=(torch.einsum('ni,vi->nv',local_normal,vertices)).amax(-1)+translation
+            support=torch.maximum(support,torch.where(ids==mesh_index,value,-torch.inf))
     for index,center,axes,half in scene.box_groups:
         if index!=panel_body_index:continue
         local=(local_normal[:,None,None,:]*axes[rows].transpose(-1,-2)).sum(-1)
@@ -88,7 +87,7 @@ def _panel_coordinate(scene,rows,normal,reference,panel_body_index):
 
 
 def _tip_projection(model,orientation,angle,normal):
-    fixed,moving=_endpoint_tip_boxes(model)
+    fixed,moving=_endpoint_tip_vertices(model)
     mq=model.moving_pose(angle)
     tips=torch.cat((fixed.expand(len(angle),-1,-1),rotate(mq[:,None],moving)+model.pivot),1)
     return (rotate(orientation[:,None],tips)*normal[:,None]).sum(-1).amin(-1)
@@ -113,11 +112,11 @@ def lateral_endpoint_offsets(model,orientation,free,half,radius):
     levels=half.new_tensor(LATERAL_ENDPOINT_LEVELS)
     jaw_y=torch.cat((model.fixed_triangles[...,1].reshape(-1),model.moving_triangles[...,1].reshape(-1)+model.pivot[1]))
     lf=rotate(_quat_conjugate(orientation),free.double());sign=torch.where(lf[:,1]>=0,1.,-1.)
-    low=(.020-half-radius-torch.minimum(jaw_y.amin()*sign,jaw_y.amax()*sign))
-    high=half+radius-torch.maximum(jaw_y.amin()*sign,jaw_y.amax()*sign)-.010
+    low=(ROOT_RESERVE_M-half-radius-torch.minimum(jaw_y.amin()*sign,jaw_y.amax()*sign))
+    high=half+radius-torch.maximum(jaw_y.amin()*sign,jaw_y.amax()*sign)-FREE_END_RESERVE_M
     midpoint=(low+high)/2
-    window_low=torch.maximum(low,midpoint-.010)
-    window_high=torch.minimum(high,midpoint+.010)
+    window_low=torch.maximum(low,midpoint-LATERAL_HALF_WINDOW_M)
+    window_high=torch.minimum(high,midpoint+LATERAL_HALF_WINDOW_M)
     lateral=window_low[:,None]+(window_high-window_low)[:,None]*levels
     eligible=(low[:,None]<=lateral)&(lateral<=high[:,None])&(lf[:,1].abs()[:,None]>.995)
     return lateral,eligible,jaw_y
@@ -170,10 +169,9 @@ def solve_grasp_endpoints(model,scene,lever,rows,center,orientation,free,half,ra
         def environment_clear(position):
             from gr00t.rl.auto_open.joint_grasp import world_boxes
             command=_outward_command(position,norm)
-            tips=_world_tips(model,command,q,angle)
-            clear=scene.panel_clear(env,tips,tips.new_full((3,),ENDPOINT_CLEARANCE_M),panel_body_index).all(-1)
+            clear=tip_panel_clear(model,scene,env,command,q,angle,panel_body_index)
             boxes=world_boxes(model,command,q,angle)
-            return clear&scene.clear(env,boxes,command.new_full((3,),.003)).all(-1)
+            return clear&original_scene(model,scene).clear(env,boxes,command.new_full((3,),.003)).all(-1)
         blocked=~environment_clear(p)
         if blocked.any():
             lo=torch.zeros(len(p),device=device,dtype=p.dtype)
@@ -204,10 +202,13 @@ def solve_grasp_endpoints(model,scene,lever,rows,center,orientation,free,half,ra
     fg,mg,fn,mn,contacts=lever.gaps(env,model,p,q,angle,return_points=True)
     opposed,clamping=contact_pair_geometry(contacts,fn,mn)
     root,tip=lever_end_reserves(model,center[owner],p,q,f,half[owner],radius[owner])
-    candidate_ok &= contact&opposed&clamping&(fg.abs()<.0005)&(mg.abs()<.0002)&(root>=.020)&(tip>=.010)
+    from gr00t.rl.auto_open.grasp_capture import closed_handle_capture
+    enclosed=closed_handle_capture(model,lever,env,p,q,angle,q_closed.double()[owner],closed_tolerance_rad=1e-6)
+    held=(contact&opposed&clamping&(fg.abs()<.0005)&(mg.abs()<.0002))|enclosed
+    candidate_ok &= held&(root>=.020)&(tip>=.010)
     allowed,tip_clear,palm_gap=endpoint_clearances(model,scene,env,p,q,angle,lever,panel_body_index)
     from gr00t.rl.auto_open.joint_grasp import world_boxes
-    environment=scene.clear(env,world_boxes(model,p,q,angle),p.new_full((3,),.003)).all(-1)
+    environment=original_scene(model,scene).clear(env,world_boxes(model,p,q,angle),p.new_full((3,),.003)).all(-1)
     candidate_ok &= allowed&environment
     return p.reshape(n,k,3),q.reshape(n,k,4),angle.reshape(n,k),candidate_ok.reshape(n,k),tip_clear.reshape(n,k),palm_gap.reshape(n,k)
 
@@ -224,10 +225,10 @@ def _panel_ray_hits(meshes:wp.array(dtype=wp.uint64),origins:wp.array(dtype=wp.v
 def _panel_at_tips(model,scene,rows,p,q,angle,normal,reference,panel_body_index):
     """Panel faces along the actual fingertip rays, including local relief."""
     from gr00t.rl.auto_open.joint_grasp import _quat_conjugate
-    fixed,moving=_endpoint_tip_boxes(model)
+    fixed,moving=_endpoint_tip_vertices(model)
     moving=rotate(model.moving_pose(angle)[:,None],moving)+model.pivot
     tips=torch.cat((fixed.expand(len(rows),-1,-1),moving),1)
-    tips=torch.cat((tips,tips[:,:8].mean(1,keepdim=True),tips[:,8:].mean(1,keepdim=True)),1)
+    tips=torch.cat((tips,tips[:,:len(fixed)].mean(1,keepdim=True),tips[:,len(fixed):].mean(1,keepdim=True)),1)
     offset=rotate(q[:,None],tips)
     world=p[:,None]+offset
     outward=_panel_coordinate(scene,rows,normal,reference,panel_body_index)+.01
@@ -259,3 +260,40 @@ def _panel_at_tips(model,scene,rows,p,q,angle,normal,reference,panel_body_index)
     if any(i==panel_body_index for i,*_ in scene.box_groups):
         support=torch.maximum(support,_panel_coordinate(scene,rows,normal,reference,panel_body_index)-_tip_projection(model,q,angle,normal))
     return support+ENDPOINT_CLEARANCE_M
+
+
+def original_scene(model,scene):
+    from gr00t.rl.robot_control.convex_mesh_collision import OriginalMeshScene
+    return OriginalMeshScene(scene,model.original_mesh_spec)
+
+
+def _endpoint_tip_triangles(model):
+    if not hasattr(model,'_original_tip_triangles'):
+        identity=model.pivot.new_tensor([1.,0.,0.,0.])
+        fixed=_tip_faces(model.fixed.vertices.double().reshape(-1,3,3),model.fixed_triangles,identity,torch.zeros_like(model.pivot))
+        moving=_tip_faces(model.moving.vertices.double().reshape(-1,3,3),model.moving_triangles,model.moving_q,model.pivot)
+        model._original_tip_triangles=(fixed,moving)
+    return model._original_tip_triangles
+
+
+def _endpoint_tip_vertices(model):
+    fixed,moving=_endpoint_tip_triangles(model)
+    return fixed.reshape(-1,3),moving.reshape(-1,3)
+
+
+def tip_panel_clear(model,scene,rows,p,q,angles,panel_index):
+    """Distal caps are their original triangles, never enclosing tip boxes."""
+    from gr00t.rl.robot_control.convex_mesh_collision import ConvexParts,OriginalMeshScene
+    fixed,moving=_endpoint_tip_triangles(model)
+    if not hasattr(model,'_original_tip_spec'):
+        model._original_tip_spec=ConvexParts(list(fixed)+list(moving))
+        signs=p.new_tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)])
+        def carriers(triangles):
+            low=triangles.amin(1);high=triangles.amax(1)
+            return low[:,None]+signs[None]*(high-low)[:,None]
+        model._original_tip_carriers=(carriers(fixed),carriers(moving))
+    f,m=model._original_tip_carriers
+    turn=model.moving_pose(angles)
+    local=torch.cat((f[None].expand(len(p),-1,-1,-1),rotate(turn[:,None,None],m[None])+model.pivot),1)
+    world=p[:,None,None]+rotate(q[:,None,None],local)
+    return OriginalMeshScene(scene,model._original_tip_spec).panel_clear(rows,world,p.new_full((3,),ENDPOINT_CLEARANCE_M),panel_index).all(-1)

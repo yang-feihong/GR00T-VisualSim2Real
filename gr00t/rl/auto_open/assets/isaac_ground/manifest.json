@@ -1,0 +1,10 @@
+{
+  "source_base_url": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Environments/Grid/",
+  "purpose": "Exact IsaacLab default ground-plane asset and its three relative textures cached for reproducible Doorman startup; no geometry or physics edits.",
+  "sha256": {
+    "default_environment.usd": "8a21c317d638d33a4e6c20c958a7ed8f4d8c5195efd7e20f1b85178b4a15638a",
+    "Materials/Textures/WireframeBlur_basecolor.png": "deab39088eaf39ed7be951966c5e6bd5e58b90ab64743b0cdc8e5579fd5a99d9",
+    "Materials/Textures/WireframeBlur_blue.png": "44fc0e82007bb0bd94631cd7ec45986a71ed74b9413899fbffac13efe151be4b",
+    "Materials/Textures/Wireframe_blue.png": "940b96ee8c8e53bd1acbc770d4ca0ac98bed9c96439ab386d1b27dbc9790cc4e"
+  }
+}

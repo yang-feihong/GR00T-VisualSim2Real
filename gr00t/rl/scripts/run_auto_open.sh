@@ -507,20 +507,15 @@ if terminal_stage == os.environ["FULL_TERMINAL_STAGE"]:
     result_label = "strict_acceptance"
     seed_file = "accepted_seeds.txt"
 else:
-    result_file = "metadata.json" if os.environ["AUTO_OPEN_TASK"] == "door" else "summary.json"
-    metadata_paths = sorted(root.glob(f"logs/rank*-control/seed_*/{result_file}"))
-    metadata = [json.loads(path.read_text(encoding="utf-8")) for path in metadata_paths]
+    from gr00t.rl.data_collection.prefix_completion import requested_terminal_completion
+    prefix = requested_terminal_completion(root, terminal_stage,
+        [row['seed'] for row in report['episodes']])
     requested = int(os.environ["REQUESTED_DEBUG_EPISODES"])
-    if len(metadata) != requested:
+    if prefix['episodes'] != requested:
         raise SystemExit(
-            f"partial debug result count {len(metadata)} differs from requested {requested}"
+            f"partial debug result count {prefix['episodes']} differs from requested {requested}"
         )
-    completed = sorted(
-        int(row["seed"])
-        for row in metadata
-        if bool(row.get("success"))
-        and row.get("result", {}).get("requested_terminal_stage") == terminal_stage
-    )
+    completed = prefix['completed_terminal_seeds']
     result_label = "requested_terminal_completion"
     seed_file = "completed_terminal_seeds.txt"
 (root / seed_file).write_text(
@@ -646,20 +641,18 @@ else
     run_phase "${canonical_root}" none "" ALL_SEEDS
 fi
 if [[ "${STOP_AFTER_STAGE}" != "${FULL_TERMINAL_STAGE}" ]]; then
-    python - "${canonical_root}" "${STOP_AFTER_STAGE}" <<'PY'
+    python - "${canonical_root}" "${STOP_AFTER_STAGE}" "${ALL_SEEDS[@]}" <<'PY'
 import json
 import sys
 from pathlib import Path
 
 root, terminal = Path(sys.argv[1]), sys.argv[2]
-metadata = [json.loads(p.read_text()) for p in root.glob("logs/rank*-control/seed_*/metadata.json")]
-completed = sorted(m["seed"] for m in metadata if m.get("success") and
-                   m.get("result", {}).get("requested_terminal_stage") == terminal)
-report = {"requested_terminal_stage": terminal, "episodes": len(metadata),
-          "completed_terminal_seeds": completed, "not_full_workflow_acceptance": True}
+from gr00t.rl.data_collection.prefix_completion import requested_terminal_completion
+report = requested_terminal_completion(root, terminal, sys.argv[3:])
+completed = report['completed_terminal_seeds']
 (root / "partial_workflow_report.json").write_text(json.dumps(report, indent=2) + "\n")
 (root / "completed_terminal_seeds.txt").write_text("".join(f"{s}\n" for s in completed))
-print(f"[workflow] {terminal} prefix completion: {len(completed)}/{len(metadata)}; not full-task data acceptance")
+print(f"[workflow] {terminal} prefix completion: {len(completed)}/{report['episodes']}; not full-task data acceptance")
 PY
     rmdir "${work_root}"
     echo "[workflow] partial canonical validation completed: ${canonical_root}"

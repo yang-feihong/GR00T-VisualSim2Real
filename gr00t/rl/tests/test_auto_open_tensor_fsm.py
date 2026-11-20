@@ -19,6 +19,23 @@ from gr00t.rl.robot_control.motion_math import (
 from gr00t.rl.robot_control.acceptance import update_robot_stability
 
 
+def test_hold_diagnostics_follow_selected_stance_instead_of_initial_provisional_goal():
+    fsm=TensorDoorFSM.__new__(TensorDoorFSM)
+    fsm.station_xy=torch.zeros(1,2);fsm.station_yaw=torch.zeros(1)
+    fsm.base_hold_nominal_xy=torch.zeros(1,2);fsm.base_hold_nominal_yaw=torch.zeros(1)
+    fsm.base_command_previous=torch.zeros(1,3)
+    fsm.pending_station_distance=torch.zeros(1);fsm.pending_yaw_error=torch.zeros(1)
+    observed=[]
+    fsm._update_base_arrival=lambda state,rows,distance,yaw:observed.append((distance,yaw))
+    fsm.stop_base=lambda rows,buffers:None
+    fsm.install_approach_station(torch.tensor([[.1,-.2]]),torch.tensor([.4]))
+    root=torch.tensor([[.1,-.2,.5,math.cos(.2),0.,0.,math.sin(.2)]])
+    command,distance,yaw=fsm._base_hold_command({'root_states':root},torch.tensor([0]))
+    torch.testing.assert_close(distance,torch.zeros(1))
+    torch.testing.assert_close(yaw,torch.zeros(1),atol=1e-7,rtol=0)
+    assert observed and not command.any()
+
+
 def test_stage_timeout_is_hard_at_budget_even_with_long_approach_path():
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.Stage = SimpleNamespace(APPROACH_HANDLE=1, SUCCESS=3, FAILURE=4)
@@ -67,7 +84,7 @@ def test_press_handle_waits_for_random_latch_threshold(device):
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
-def test_initial_gap_settles_with_retracted_latch_requirement_removed(device):
+def test_initial_gap_settles_with_retracted_latch_requirement_removed(device, monkeypatch):
     if device == "cuda" and not torch.cuda.is_available():
         pytest.skip("CUDA unavailable")
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
@@ -82,12 +99,21 @@ def test_initial_gap_settles_with_retracted_latch_requirement_removed(device):
     fsm.turn_release_slow_steps = torch.zeros(4, dtype=torch.int64, device=device)
     fsm.turn_release_slow_steps_required = torch.full((4,), 100, device=device)
     fsm.grasp_bilateral_contact_seen = torch.ones(4, dtype=torch.bool, device=device)
+    fsm.grasp_capture_seen = torch.ones(4,dtype=torch.bool,device=device)
+    fsm.joint_grasp_lever=SimpleNamespace(update=lambda state:None)
+    fsm.joint_grasp_model=None
+    fsm.q_closed=torch.zeros(4,device=device)
+    monkeypatch.setattr('gr00t.rl.auto_open.grasp_capture.closed_handle_capture',
+        lambda model,lever,rows,*args,**kwargs:torch.zeros(len(rows),dtype=torch.bool,device=device))
     present = torch.tensor([[True], [True], [True], [False]], device=device)
     fsm._handle_contacts = lambda state, rows: (present[rows], None, None)
     recorded = {}
     fsm.record_acceptance = lambda stage, rows, conditions: recorded.update(conditions)
     # All latches have returned to zero. Rows 1/2/3 fail angle/speed/contact respectively.
     state = {
+        "ee_pos":torch.zeros(4,3,device=device),
+        "ee_orn":torch.tensor([[1.,0.,0.,0.]],device=device).expand(4,-1),
+        "gripper_position":torch.zeros(4,1,device=device),
         "door_joint_position": torch.tensor([[.15, 0.], [.10, 0.], [.15, 0.], [.15, 0.]], device=device),
         "door_joint_velocity": torch.tensor([[0., 0.], [0., 0.], [.04, 0.], [0., 0.]], device=device),
     }
@@ -674,12 +700,19 @@ def test_terminal_hold_dispatches_exact_zero_after_reversal_filter():
         gripper=torch.ones((1, 1)),
     )
 
+    original_base_target=fsm.base_target
+    tracking_options={}
+    def capture_tracking(*args,**kwargs):
+        tracking_options.update(kwargs)
+        return original_base_target(*args,**kwargs)
+    fsm.base_target=capture_tracking
     fsm.command_pass_through_doorway(state, buffers)
 
     torch.testing.assert_close(buffers.base, torch.zeros((1, 3)))
     assert fsm.through_stop_latched.tolist() == [True]
     torch.testing.assert_close(fsm.pending_station_distance, torch.zeros(1))
     torch.testing.assert_close(fsm.pending_yaw_error, torch.zeros(1))
+    assert tracking_options.get('toward_target_only') is True
 
 
 def test_checked_traversal_goal_is_not_extended_by_legacy_tail_distance():
@@ -731,3 +764,49 @@ def test_control_joint_speed_uses_control_frame_displacement_not_physx_spike():
     speed = fsm.control_joint_speed(state, torch.tensor([0]), 0)
 
     torch.testing.assert_close(speed, torch.tensor([0.05]))
+
+
+@pytest.mark.parametrize("pull_door", [False, True])
+def test_release_completion_dispatches_directly_to_restore_planner(pull_door):
+    from gr00t.rl.scripts.doorman_auto_open import Stage
+    from gr00t.rl.auto_open.tensor_planning import TensorPlanningCoordinator
+
+    fsm = TensorDoorFSM.__new__(TensorDoorFSM)
+    fsm.Stage = Stage
+    fsm.pull_door = pull_door
+    fsm.terminal_stage = None
+    fsm.stage = torch.tensor([int(Stage.RELEASE_HANDLE)] * 3)
+    fsm.stage_steps = torch.zeros(3, dtype=torch.int64)
+    fsm.through_motion_ready = torch.zeros(3, dtype=torch.bool)
+    fsm.through_trajectory = SimpleNamespace(length=torch.zeros(3, dtype=torch.int64))
+    fsm.mask = lambda stage: fsm.stage == int(stage)
+    fsm.update_control_joint_velocity = lambda state: None
+    empty = torch.empty(0, dtype=torch.int64)
+    # Exercise real dispatch; unrelated stages are idle in this release snapshot.
+    for name in (
+        "advance_pass_through_doorway", "advance_push_panel_open",
+        "advance_advance_to_next_push_station", "advance_stow_arm_after_push",
+        "advance_move_to_panel_standoff", "advance_move_to_panel_station",
+        "advance_pry_door_open", "advance_insert_into_door_gap",
+        "advance_follow_wall_to_panel", "advance_move_to_gap_station",
+        "advance_stow_arm_and_close_gripper", "advance_reset_handle",
+        "advance_open_door_with_handle", "advance_press_handle", "advance_joint_grasp",
+        "advance_approach_handle", "apply_timeouts",
+    ):
+        setattr(fsm, name, lambda *args: empty)
+    ready = torch.tensor([2, 0])
+    fsm.advance_release_handle = lambda state: ready
+    state = {"measured_release_snapshot": object()}
+    events = fsm.advance(state, finger_clearance=torch.ones(3))
+    assert "retreat_plan" not in events
+    torch.testing.assert_close(events["restore_plan"], ready)
+    planner = TensorPlanningCoordinator.__new__(TensorPlanningCoordinator)
+    calls = []
+    planner.execute_plan = lambda method, actual_fsm, actual_state, rows, **kw: calls.append(
+        (method, actual_fsm, actual_state, rows))
+    planner.plan_events(fsm, state, events)
+    assert len(calls) == 1
+    method, actual_fsm, actual_state, rows = calls[0]
+    assert method == "plan_restore" and actual_fsm is fsm and actual_state is state
+    torch.testing.assert_close(rows, ready)
+    assert not hasattr(Stage, "WITHDRAW_FROM_HANDLE")

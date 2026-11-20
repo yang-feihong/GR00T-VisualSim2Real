@@ -23,7 +23,6 @@ class SemanticTargetNoiseConfig:
     turn_gap_overtravel_rad: float = math.radians(2.0)
     panel_vertical_m: float = 0.03
     panel_roll_rad: float = math.radians(3.0)
-    release_retreat_normal_m: float = 0.01
     through_forward_m: float = 0.20  # Nonnegative extra distance along traversal.
 
     def __post_init__(self):

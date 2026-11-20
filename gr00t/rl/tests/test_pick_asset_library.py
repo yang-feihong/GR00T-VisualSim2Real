@@ -22,8 +22,27 @@ from gr00t.rl.pick.asset_library import (
     target_shape_eligible,
     variant_parameters,
 )
-from gr00t.rl.pick.assets import prepare_mesh_asset
+from gr00t.rl.pick.assets import prepare_mesh_asset, read_asset_metadata
 from gr00t.rl.pick.distractors import target_semantics
+
+
+def test_relocated_asset_rebinds_paths_without_changing_geometry_fingerprint(scan,tmp_path):
+    from gr00t.rl.pick.object_benchmark.protocol import source_fingerprint
+    old = Path(scan['usd_path']).parent
+    fingerprint = source_fingerprint(scan)
+    original = (old/'asset.json').read_bytes()
+    root = tmp_path/'maintained_assets'
+    root.mkdir()
+    directory = root/old.name
+    old.rename(directory)
+    relocated = read_asset_metadata(directory)
+    for key,name in [('usd_path','object.usda'),('collision_support_path','collision_support.npy'),
+                     ('collision_faces_path','collision_faces.npy')]:
+        assert relocated[key] == str(directory/name)
+        assert Path(relocated[key]).is_file()
+    assert source_fingerprint(relocated) == fingerprint
+    assert (directory/'asset.json').read_bytes() == original
+    assert installed_assets(root)[0]['usd_path'] == relocated['usd_path']
 
 
 @pytest.mark.parametrize(

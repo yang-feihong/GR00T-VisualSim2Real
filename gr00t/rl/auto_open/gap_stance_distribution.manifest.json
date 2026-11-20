@@ -1,0 +1,14 @@
+{
+  "source_study": "gap_exists_optimization_20261119",
+  "source_fingerprint": "7436615dc0cf24a29726f63d3f690d603b4ea962f1c9bf75dd3d6f741f6f51c1",
+  "source_table_sha256": "e89fcdb9a62e31d8e03075a9c7b6036f677494afcf83281f670d8490f5710dda",
+  "source_summary_sha256": "03ca202d316d1186bcd486358de715f7b35fa8e153c17d75c672a8908a5aec42",
+  "intersection_counts": [
+    277,
+    348,
+    404,
+    448
+  ],
+  "qualification": "both sides independently >=24/25; every sampled width exists fixed height/depth covering all remaining door angles with per-angle EE yaw",
+  "sha256": "e55b9b418e5653c68f99a2a6cdd4e11c37baa8327b79187336ca03be7eee7365"
+}

@@ -69,12 +69,16 @@ def test_local_station_coordinates_include_wall_and_frame_origin(side):
         torch.full((1, 2, 3), 0.5),
         config,
     )
-    torch.testing.assert_close(local[0, 0], torch.tensor([0.545, 0.640, -129.0]))
-    torch.testing.assert_close(xy[0, 0], torch.tensor([3.555, -2.0 + side * 1.840]))
+    from gr00t.rl.auto_open.gap_stance_sampling import sample_gap_stances
+    expected = sample_gap_stances(torch.tensor([0.5]))[0]
+    torch.testing.assert_close(local[0, 0], expected)
+    torch.testing.assert_close(
+        xy[0, 0], torch.stack((3.01 + expected[0], -2.0 + side * (1.2 + expected[1])))
+    )
     forward = torch.stack((yaw.cos(), yaw.sin()), -1)
     torch.testing.assert_close(
         forward[0, 0],
-        torch.tensor([math.cos(math.radians(-129)), side * math.sin(math.radians(-129))]),
+        torch.stack((torch.deg2rad(expected[2]).cos(), side * torch.deg2rad(expected[2]).sin())),
     )
 
 
@@ -114,12 +118,11 @@ def test_clearance_uses_limbs_not_only_trunk():
     torch.testing.assert_close(frame, torch.tensor([[0.8]]))
 
 
-@pytest.mark.parametrize("accepted", [True, False])
 @pytest.mark.parametrize("use_forecast", [True, False])
 @pytest.mark.parametrize("scene_safe", [True, False])
 @pytest.mark.parametrize("route_safe", [True, False])
-def test_coordinator_selects_only_path_valid_station_and_records_all_candidates(
-    monkeypatch, accepted, use_forecast, scene_safe, route_safe
+def test_coordinator_uses_offline_stances_without_manipulation_prechecks(
+    monkeypatch, use_forecast, scene_safe, route_safe
 ):
     from gr00t.rl.auto_open import tensor_planning
 
@@ -137,15 +140,16 @@ def test_coordinator_selects_only_path_valid_station_and_records_all_candidates(
         hinge_world=torch.zeros(1, 3),
         door_normal=torch.tensor([[1.0, 0.0, 0.0]]),
         pull_free_direction=torch.tensor([[0.0, 1.0]]),
-        pull_frame_edge=torch.ones(1),
-        pull_wall_front=torch.zeros(1),
+        pull_frame_edge=torch.full((1,), 1.2),
+        pull_wall_front=torch.full((1,), .1),
         sample_initial_pull_stations=lambda rows: torch.full((1, 3, 3), 0.5),
         pull_motion_points=None,
         pull_motion_body_indices=None,
         pull_cycle_pose_grid=torch.zeros(27, 2),
         pull_hardware_z=torch.zeros(1, 2),
         pull_panel_config=SimpleNamespace(position_tolerance_m=0.004),
-        hinge_axis_sign=torch.ones(1),
+        # A left door rotates about negative world Z, but still queries +5deg.
+        hinge_axis_sign=-torch.ones(1),
         hinge_idx=0,
         pull_free_edge=torch.ones(1),
         install_initial_pull_station=lambda rows, *args, **kwargs: installs.append(rows.clone()),
@@ -154,25 +158,20 @@ def test_coordinator_selects_only_path_valid_station_and_records_all_candidates(
         fail=lambda rows, code: failures.append((rows.clone(), code)),
     )
     monkeypatch.setattr(
-        tensor_planning, "station_clearances", lambda *args: (torch.ones(1, 3), torch.ones(1, 3))
+        tensor_planning, "station_clearances", lambda *args: (torch.full((1,3),.06), torch.full((1,3),.06))
     )
-    inverse_safe = torch.zeros(1, 6 if use_forecast else 3, 27, dtype=torch.bool)
-    inverse_safe[0, 1, 5] = accepted
-    monkeypatch.setattr(
-        tensor_planning,
-        "first_insertion_residuals",
-        lambda *args: (
-            inverse_safe,
-            torch.full_like(inverse_safe, torch.inf, dtype=torch.float32),
-            torch.full_like(inverse_safe, torch.inf, dtype=torch.float32),
-        ),
-    )
+    def forbidden(*args,**kwargs):
+        pytest.fail('station selection must not search insertion or pry feasibility')
+    monkeypatch.setattr(tensor_planning,'first_insertion_residuals',forbidden,raising=False)
     planner = TensorPlanningCoordinator.__new__(TensorPlanningCoordinator)
     planner._pull_station_scene_clear = lambda fsm, state, rows, xy, yaw: torch.full(
         xy.shape[:2], scene_safe, dtype=torch.bool)
     planner._pull_station_routes = lambda fsm, state, rows, xy, yaw, feasible, selected: (
         torch.cat((xy[:, 1:2], yaw[:, 1:2, None]), -1),
         feasible.any(-1) & route_safe, selected)
+    planner._plan_gap_insert=forbidden
+    planner._plan_pull_open=forbidden
+    planner._gap_prediction_model=forbidden
     planner.Stage, planner.pull_geometry, planner.arm_joint_ids, planner.joint_limits = (
         Stage,
         None,
@@ -180,12 +179,13 @@ def test_coordinator_selects_only_path_valid_station_and_records_all_candidates(
         None,
     )
     planner.stats = dict(batches=0, requests=0, errors=0, labels={})
+    planner.retract_scene = SimpleNamespace(update=lambda state: None)
     planner.plan_initial_pull_station(
         fsm,
         dict(
             root_states=torch.zeros(1, 13),
             robot_body_state_w=torch.zeros(1, 1, 13),
-            door_joint_position=torch.zeros(1, 1),
+            door_joint_position=torch.full((1, 1), math.radians(5.)),
             dof_pos=torch.zeros(1, 6),
         ),
         torch.tensor([0]),
@@ -196,11 +196,18 @@ def test_coordinator_selects_only_path_valid_station_and_records_all_candidates(
         ),
     )
     record = fsm.pull_initial_station_history[0][0]
-    accepted = accepted and scene_safe and route_safe
+    accepted = scene_safe and route_safe
+    # Runtime must use the offline closed-panel edge, not the old frame/wall origin.
+    assert record['sampling_origin_world_xy'] == [0., 1.]
+    assert abs(record['sampling_start_angle_deg'] - 5.) < 1e-5
+    local = torch.tensor(record['candidate_local_x_y_yaw_deg'])
+    world = torch.tensor(record['candidate_xy_world_m'])
+    torch.testing.assert_close(world, local[:, :2] + torch.tensor([0., 1.]))
     assert record["scene_collision_clear"] == [scene_safe] * 3
-    assert record["selected_attempt"] == (1 if accepted else -1)
-    assert len(record["path_max_position_error_m"]) == 3
-    assert len(record["forecast_path_max_position_error_m"]) == (3 if use_forecast else 0)
+    assert record["selected_attempt"] == (0 if accepted else -1)
+    assert record["manipulation_precheck_enabled"] is False
+    assert "path_max_position_error_m" not in record
+    assert "station_full_insertion_candidate_exists" not in conditions[0][2]
     assert installs[0].tolist() == ([0] if accepted else [])
     assert failures[0][0].tolist() == ([] if accepted else [0])
     assert failures[0][1] == 55
@@ -283,7 +290,7 @@ def test_retry_reuses_station_entry_preserves_other_cycles_and_passes_measured_e
 def test_first_insertion_residuals_accept_mixed_runtime_and_inverse_precision(monkeypatch, inverse_dtype):
     from gr00t.rl.auto_open import first_pull_station as station
     from gr00t.rl.auto_open.panel_motion import PullPanelConfig
-    cache = SimpleNamespace(max_samples=2, _sample=None)
+    cache = SimpleNamespace(max_samples=2, _sample=None, target_scene=None)
     for name in ("hinge_world", "door_normal", "tangent", "panel_width", "panel_center",
                  "panel_half_thickness", "hinge_axis_sign", "hinge_idx"):
         setattr(cache, name, torch.zeros(1, 3))
@@ -291,17 +298,19 @@ def test_first_insertion_residuals_accept_mixed_runtime_and_inverse_precision(mo
     state = dict(root_states=roots, dof_pos=torch.zeros(1, 6), door_joint_position=torch.zeros(1, 1))
     monkeypatch.setattr(station, "b2z1_gripper_pose_and_jacobian",
                         lambda p, q, joints: (p, torch.eye(3).expand(len(p), 3, 3), None))
-    def geometry(cache, state, rows, samples, **kwargs):
-        p = torch.zeros(len(rows), 1, 2, 3)
-        q = torch.zeros(len(rows), 1, 2, 4); q[..., 0] = 1
-        return dict(feasible=torch.ones(len(rows), 1, dtype=torch.bool),
-                    lengths=torch.full((len(rows), 1), 2), positions=p, orientations=q)
-    monkeypatch.setattr(station, "plan_first_pull_entry", geometry)
+    from gr00t.rl.auto_open import pull_insert_planning as insert
+    from gr00t.rl.robot_control import pose_planning
+    monkeypatch.setattr(insert, 'closed_geometry', lambda *args: (None, torch.zeros(2,3)))
+    def geometry(cache, state, rows, samples, *args, **kwargs):
+        p = torch.zeros(len(rows), 24, 3)
+        q = torch.zeros(len(rows), 24, 4); q[..., 0] = 1
+        return dict(feasible=torch.ones(len(rows),24,dtype=torch.bool),endpoint=p,orientation=q)
+    monkeypatch.setattr(insert, 'insertion_targets', geometry)
     def inverse(position, orientation, **kwargs):
         error = torch.zeros(len(position), 3, dtype=inverse_dtype)
-        error[:, 0] = torch.tensor([.002, .001, .005, .003], dtype=inverse_dtype)
+        error[:24,0]=.002;error[24:,0]=.005
         return SimpleNamespace(position_error=error, orientation_error=torch.zeros_like(error))
-    monkeypatch.setattr(station, "batched_steady_ee_inverse_no_gravity", inverse)
+    monkeypatch.setattr(pose_planning, 'solve_pose_targets', inverse)
     safe, error, angle = station.first_insertion_residuals(
         cache, state, torch.tensor([0]), torch.zeros(1, 3, 2), torch.zeros(1, 3),
         torch.tensor([[True, True, False]]), torch.zeros(1, 2), torch.arange(6),

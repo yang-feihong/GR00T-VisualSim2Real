@@ -4,6 +4,13 @@ import torch
 
 def install_endpoint_bank(monkeypatch,positions,angle=-.2):
     from gr00t.rl.auto_open import joint_grasp as planner,joint_grasp_endpoint as endpoint
+    from gr00t.rl.auto_open import grasp_routes
+    # These timing/ownership fixtures encode abstract scenes, not hand meshes.
+    monkeypatch.setattr(planner,"original_hand_scene",lambda model,scene:scene)
+    def no_detour(state,rows,state_rows,model,scene,start,start_q,end,end_q,initial,opened,closed,joint_ids,limits,*,dt,capacity):
+        p,q,a,length=grasp_routes.sample_grasp_route(start,start_q,end,end_q,initial,opened,closed,0,dt=dt,capacity=capacity)
+        return p,q,a,length,torch.zeros(len(rows),device=rows.device,dtype=torch.bool)
+    monkeypatch.setattr(grasp_routes,"plan_grasp_detour",no_detour)
     checked=[]
     def solve(model,scene,lever,rows,center,q,free,half,radius,opened,closed,normal,panel):
         p=positions.to(center).float().double().clone()

@@ -72,6 +72,7 @@ class PickEnvironment(ManipLocoIsaacLab):
         self._set_rgb_camera_world_poses_from_arrays(rig, positions, orientations)
 
     def __init__(self, cfg, episode):
+        self.target_contact_monitor = None
         self.pick_episode = episode
         if not isinstance(episode, list) or not episode:
             raise ValueError("Pick scenes require a nonempty list of environment descriptors")
@@ -166,6 +167,9 @@ class PickEnvironment(ManipLocoIsaacLab):
             )
             self.scene.sensors[f"pick_contact_{name}"] = sensor
             self.pick_contact_sensors.append(sensor)
+        from gr00t.rl.pick.retention import make_target_contact_sensor
+        self.target_contact_sensor = make_target_contact_sensor(stage, episode, device=self.device)
+        self.scene.sensors['pick_target_contacts'] = self.target_contact_sensor
         self.basket_support_sensors = []
         if (
             episode[0].get("task_type") == "pick_basket"
@@ -281,6 +285,10 @@ class PickEnvironment(ManipLocoIsaacLab):
 
     def get_control_state(self):
         state = super().get_control_state()
+        if self.target_contact_monitor is None:
+            from gr00t.rl.pick.retention import TargetContactMonitor
+            self.target_contact_monitor = TargetContactMonitor(self.target_contact_sensor, self.physics_dt)
+        state.update(self.target_contact_monitor.read())
         state["object_state"] = self.pick_object.data.root_state_w.clone()
         state["distractor_states"] = (
             torch.stack([obj.data.root_state_w for obj in self.pick_distractors], dim=1).clone()

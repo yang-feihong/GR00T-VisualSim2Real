@@ -1,6 +1,7 @@
 import inspect
 
 import numpy as np
+import pytest
 import torch
 
 from gr00t.rl.robot_control import execution
@@ -321,3 +322,32 @@ def test_door_prim_path_uses_scene_resolver_instead_of_guessing_name():
     )()
     env = type("Env", (), {"door": door})()
     assert _resolved_door_prim_path(env, 3) == "/env/3/door_left"
+
+
+@pytest.mark.parametrize('gate',['motion_allowed','arrival','task_stop','final_allowed'])
+def test_mandatory_stop_beats_reversal_lock_and_resets_dispatched_history(monkeypatch,gate):
+    controller=StageExecutionMixin()
+    previous=torch.tensor([[.2,-.2,.2]]).expand(3,-1).clone()
+    controller.base_command_previous=previous.clone()
+    controller.base_reversal_pending_sign=torch.ones(3,3,dtype=torch.int8)
+    controller.base_reversal_pending_steps=torch.ones(3,3,dtype=torch.int32)
+    controller.base_reversal_lock_steps=torch.full((3,3),5,dtype=torch.int32)
+    desired=torch.tensor([[.3,.1,-.2]])
+    monkeypatch.setattr(execution,'track_base_pose',lambda roots,*a,**kw:
+        (desired.expand(len(roots),-1).clone(),torch.zeros(len(roots)),torch.zeros(len(roots))))
+    controller._update_base_arrival=lambda *a,**kw:torch.tensor([True,False])
+    kwargs={gate:True if gate=='arrival' else torch.tensor([gate=='task_stop',gate!='task_stop'])}
+    rows=torch.tensor([2,0]);state={'root_states':torch.zeros(3,13)}
+    buffers=type('Buffers',(),{'base':torch.ones(3,3)})()
+    command=controller.base_target(state,rows,torch.zeros(2,2),torch.zeros(2),buffers,**kwargs)[0]
+    torch.testing.assert_close(command[0],torch.zeros(3))
+    torch.testing.assert_close(buffers.base[2],torch.zeros(3))
+    torch.testing.assert_close(controller.base_command_previous[2],torch.zeros(3))
+    assert not controller.base_reversal_lock_steps[2].any()
+    assert not controller.base_reversal_pending_steps[2].any()
+    assert not controller.base_reversal_pending_sign[2].any()
+    torch.testing.assert_close(controller.base_command_previous[1],previous[1])
+    torch.testing.assert_close(buffers.base[1],torch.ones(3))
+    # Once moving is allowed, no unsent pre-stop command may be replayed.
+    resumed=controller.base_target(state,torch.tensor([2]),torch.zeros(1,2),torch.zeros(1))[0]
+    torch.testing.assert_close(resumed,desired)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import tarfile
 import urllib.request
 from pathlib import Path
@@ -14,8 +15,21 @@ import numpy as np
 from gr00t.rl.pick.grasp_size import has_two_graspable_dimensions
 
 OBJECTS = ("014_lemon", "015_peach", "018_plum", "012_strawberry")
-ASSET_ROOT = Path(__file__).resolve().parents[1] / "data/pick_assets"
+# Objects share the maintained scene asset volume with scenes and doors.
+ASSET_ROOT = Path(os.environ.get("VLNVERSE_SCENES_ROOT", "/datasets/vlnverse_scenes")) / "pick_assets"
 SOURCE = "https://ycb-benchmarks.s3.amazonaws.com/data/google/{name}_google_16k.tgz"
+
+
+def read_asset_metadata(directory):
+    """Resolve relocated resources without rewriting archived metadata or USD."""
+    directory = Path(directory)
+    metadata = json.loads((directory / "asset.json").read_text())
+    for key, name in (("usd_path", "object.usda"),
+                      ("collision_support_path", "collision_support.npy"),
+                      ("collision_faces_path", "collision_faces.npy")):
+        if (directory / name).is_file():
+            metadata[key] = str(directory / name)
+    return metadata
 
 
 def prepare_collision_support(directory):

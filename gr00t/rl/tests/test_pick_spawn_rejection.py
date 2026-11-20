@@ -10,6 +10,14 @@ from gr00t.rl.pick.randomization import NoSafeRobotSpawn
 from gr00t.rl.pick.scene_selection import select_pick_scene
 
 
+@pytest.fixture(autouse=True)
+def synthetic_scene_preparation(monkeypatch):
+    # These tests inject their sampling failure and do not construct USD scenes.
+    from gr00t.rl.scene import occupancy
+    monkeypatch.setattr(occupancy, 'prepare_scene_occupancies',
+                        lambda requests: [None for _ in requests])
+
+
 def test_external_rejects_selected_group_scene_without_switching_rooms(monkeypatch, tmp_path):
     monkeypatch.setattr(external_preparation, 'target_asset_eligible', lambda asset: True)
     records = [SimpleNamespace(scene_id=name, usd_path=tmp_path / name) for name in ("a", "b")]

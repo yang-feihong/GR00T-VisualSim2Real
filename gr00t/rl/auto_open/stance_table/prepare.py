@@ -171,3 +171,27 @@ def prepare_inputs(args, directory):
 
 if __name__ == '__main__':
     main()
+
+
+def kinematic_orientation(case):
+    """Run the production wrist-frame selection using pivot/side metadata only.
+
+    No handle mesh, radius, section, cached contact target or legacy capture
+    frame is read. The AST boundary is the same reset block used above.
+    """
+    tree=ast.parse(Path(lifecycle.__file__).read_text())
+    reset=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='reset_controller')
+    block=next(n for n in reset.body if isinstance(n,ast.If) and
+               ast.unparse(n.test).startswith('robot_bodies is not None'))
+    def assigns(node,name):
+        return isinstance(node,ast.Assign) and any(ast.unparse(t)==name for t in node.targets)
+    begin=next(i for i,n in enumerate(block.body) if assigns(n,'desired_axis_world'))
+    end=next(i for i,n in enumerate(block.body) if assigns(n,'self.grasp_orientation_quat'))
+    code=compile(ast.Module(body=block.body[begin:end+1],type_ignores=[]),str(lifecycle.__file__),'exec')
+    q=np.array([1.,0,0,0] if case['robot_side']=='positive_x' else [0.,0,0,1.],np.float32)
+    controller=SimpleNamespace(door_normal=np.array([1.,0,0],np.float32),
+        handle_axis_local=np.array([0.,1.,0],np.float32),hinge_world=np.asarray(case['hinge'],np.float32))
+    namespace=dict(vars(lifecycle));namespace.update(self=controller,
+        handle_state=np.r_[case['axle'],q],door_root=np.r_[np.zeros(3),q],ee_quat=np.array([1.,0,0,0],np.float32))
+    exec(code,namespace)
+    return controller.grasp_orientation_quat

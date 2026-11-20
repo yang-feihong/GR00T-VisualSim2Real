@@ -253,6 +253,8 @@ def _run_tensor_fsm_loop(
     geometry_cache,
     device_state,
     approach_command_targets,
+    approach_fsm,
+    approach_planner,
     approach_noise_record,
     coupled_approach_plan,
     initial_root_states,
@@ -268,15 +270,8 @@ def _run_tensor_fsm_loop(
     Stage = stage_enum
     env = runner.env
     num_envs = len(controllers)
-    fsm = TensorDoorFSM(
-        stage_enum=Stage,
-        controllers=controllers,
-        env=env,
-        approach_command_xy=approach_command_targets[0],
-        approach_command_yaw=approach_command_targets[1],
-        terminal_stage=Stage[args.terminal_stage],
-        pull_door=(args.door_motion == "pull" if getattr(args,"door_motion",None) else args.doorman_door_open_io == "out"),
-    )
+    fsm = approach_fsm
+    fsm.install_approach_station(*approach_command_targets[:2])
     root = device_state["root_states"]
     initial_control_roots = root.detach().clone()
     timeline, arm_commands, arm_valid, arm_report = coupled_approach_plan
@@ -287,9 +282,13 @@ def _run_tensor_fsm_loop(
         env.coupled_approach_ee_positions,env.coupled_approach_ee_orientations,timeline.length)
     body_available = arm_report['body_route_available']
     fsm.fail(torch.where(~body_available)[0], 56)
-    fsm.fail(torch.where(body_available & ~arm_valid)[0], 57)
+    arm_available = arm_report['arm_route_available']
+    fsm.fail(torch.where(body_available & ~arm_available)[0], 57)
+    fsm.fail(torch.where(arm_available & ~arm_valid)[0], 47)
     buffers = TensorCommandBuffers.from_env(env)
-    planner = TensorPlanningCoordinator(controllers, Stage)
+    planner = approach_planner
+    from gr00t.rl.data_collection.progress import CompletedPlanningWork
+    planner.planning_work_progress = CompletedPlanningWork(args.output_dir)
     planner.planning_journal = env.planning_journal
     timing = {
         "command_s": 0.0,
@@ -410,7 +409,7 @@ def _run_tensor_fsm_loop(
         post_state = dict(result["state"])
         separating = torch.zeros((num_envs, 2), dtype=torch.bool, device=env.device)
         release_rows = torch.where(
-            fsm.mask(Stage.RELEASE_HANDLE) | fsm.mask(Stage.WITHDRAW_FROM_HANDLE)
+            fsm.mask(Stage.RELEASE_HANDLE) | fsm.mask(Stage.STOW_ARM_AND_CLOSE_GRIPPER)
         )[0]
         if len(release_rows):
             separating[release_rows] = fsm.release_separating_handle_contacts(post_state, release_rows)
@@ -609,6 +608,7 @@ def _run_tensor_fsm_loop(
         55: "pull_initial_station_no_clearance_and_full_insertion_feasible_candidate",
         56: "approach_no_body_route_in_height_conditioned_ideal_region",
         57: "approach_no_collision_free_arm_retraction_on_fixed_base_route",
+        58: "doorway_clear_endpoint_exists_but_no_certified_body_route",
     }
 
     def failure_reason(code, origin):
@@ -652,7 +652,21 @@ def _run_tensor_fsm_loop(
             controller.failure_stage = Stage(origin).name if origin else Stage.FAILURE.name
         root, root_frame, root_source = standard_collectors[env_id].recorded_root_state(
             initial_control_roots_host[env_id])
+        if int(fsm.stage_visit[env_id,int(Stage.GRASP_HANDLE)].item()):
+            feedback=fsm.grasp_feedback
+            controller.last_acceptance_diagnostics['joint_grasp_feedback']={
+                'rejections':dict(zip(feedback.rejection_names,feedback.rejection_counts[env_id].detach().cpu().tolist())),
+                'actuator_lag_recovery_steps':int(feedback.recovery_steps[env_id].item()),
+                'lost_contact_recenter_steps':int(feedback.recenter_steps[env_id].item()),
+                'last_segment_target_gaps_m':[v if math.isfinite(v) else None
+                    for v in feedback.last_segment_gaps[env_id].detach().cpu().tolist()],
+                'route_index':int(fsm.grasp_path.index[env_id].item()),
+                'route_length':int(fsm.grasp_path.length[env_id].item()),
+                'last_aperture_command_rad':float(feedback.angle[env_id].item()),
+            }
         if fsm.pull_door and int(fsm.stage_visit[env_id, int(Stage.MOVE_TO_GAP_STATION)].item()):
+            from gr00t.rl.auto_open.gap_stance_sampling import distribution_metadata
+
             controller.last_acceptance_diagnostics["pull_clear_sweep_plan"] = {
                 "target_xy_world_m": fsm.pull_initial_station_xy[env_id].detach().cpu().tolist(),
                 "target_yaw_rad": float(fsm.pull_initial_station_yaw[env_id].item()),
@@ -667,9 +681,7 @@ def _run_tensor_fsm_loop(
                 ),
                 "required_wall_clearance_m": fsm.pull_station_config.wall_clearance_m,
                 "extra_planning_margin_m": fsm.pull_station_config.planning_margin_m,
-                "sampling_local_x_range_m": fsm.pull_station_config.first_x_range_m,
-                "sampling_local_y_range_m": fsm.pull_station_config.first_y_range_m,
-                "sampling_local_yaw_range_deg": fsm.pull_station_config.first_yaw_range_deg,
+                "sampling_joint_distribution": distribution_metadata(),
                 "candidate_planning": fsm.pull_initial_station_history[env_id],
                 "required_clearance_m": fsm.pull_station_config.clearance_m,
             }
@@ -945,8 +957,9 @@ def _run_batched(args, *, controller_cls, stage_enum):
             reset_env=False,
             close_gripper=False,
         )
-        if hasattr(env,'vlnverse_doorways'):
-            controller.push_goal_hinge_angle = math.radians(env.vlnverse_doorways[env_id]['goal_open_angle_deg'])
+        from gr00t.rl.auto_open.scene_adapters import opening_goal_from_asset
+        controller.push_goal_hinge_angle=opening_goal_from_asset(
+            env.sim.stage,controller._door_prim_path(),controller.push_goal_hinge_angle)
         controllers.append(controller)
         if shared_robot_geometry is None:
             shared_robot_geometry = controller.center_geometry
@@ -1047,6 +1060,16 @@ def _run_batched(args, *, controller_cls, stage_enum):
     handle_center = handle_body[:,:3]+_quat_rotate(handle_body[:,3:7],geometry_cache['handle_center_local'].to(handle_body))
     from gr00t.rl.data_collection.planning import PlanningJournal, record_trajectory
     env.planning_journal = PlanningJournal()
+    # Build these once so target qualification and stage execution share models,
+    # pitch targets, joint limits and the complete grasp/followup planner.
+    approach_fsm = TensorDoorFSM(
+        stage_enum=Stage, controllers=controllers, env=env,
+        terminal_stage=Stage[args.terminal_stage],
+        pull_door=(args.door_motion == "pull" if getattr(args, "door_motion", None)
+                   else args.doorman_door_open_io == "out"))
+    approach_planner = TensorPlanningCoordinator(controllers, Stage)
+    from gr00t.rl.auto_open.approach_grasp import ApproachGraspAcceptance
+    grasp_acceptor = ApproachGraspAcceptance(approach_planner, approach_fsm, device_state)
     rows = torch.arange(env.num_envs, device=env.device)
     with env.planning_journal.decision(
         rows=rows, stage=torch.full_like(rows, int(Stage.APPROACH_HANDLE)),
@@ -1059,6 +1082,7 @@ def _run_batched(args, *, controller_cls, stage_enum):
             hinge_xy, approach_seeds,
             standoff=approach_clearance['approach_distance_m'], handle_center=handle_center, motion=(getattr(args, 'door_motion', None) or
                     ('pull' if args.doorman_door_open_io == 'out' else 'push')),
+            grasp_acceptor=grasp_acceptor,
         )
         timeline, joints, valid, _ = coupled_approach_plan
         record_trajectory(channels={"base_pose_world_xy_yaw_rad": timeline.poses,
@@ -1080,6 +1104,8 @@ def _run_batched(args, *, controller_cls, stage_enum):
         geometry_cache=geometry_cache,
         device_state=device_state,
         approach_command_targets=(approach_xy, approach_yaw, approach_routes),
+        approach_fsm=approach_fsm,
+        approach_planner=approach_planner,
         approach_noise_record=approach_noise_record,
         coupled_approach_plan=coupled_approach_plan,
         initial_root_states=initial_root_states,

@@ -200,7 +200,6 @@ def _parser() -> argparse.ArgumentParser:
             "GRASP_HANDLE",
             "PASS_THROUGH_DOORWAY",
             "APPROACH_HANDLE",
-            "MOVE_TO_PREGRASP",
             "STOW_ARM_AND_CLOSE_GRIPPER",
             "MOVE_TO_GAP_STATION",
             "INSERT_INTO_DOOR_GAP",

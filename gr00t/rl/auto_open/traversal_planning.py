@@ -22,6 +22,21 @@ class SupportedScene:
         result[:, 0] &= self.support(rows, corners[:, self.foot_mask])
         return result
 
+    def clear_pairs(self, rows, corners, margin):
+        # Preserve collider identities through the support adapter so the
+        # shared real-start departure rule can recognize inherited contacts.
+        if hasattr(self.scene, 'clear_pairs'):
+            result = self.scene.clear_pairs(rows, corners, margin)
+            if isinstance(result, tuple):
+                pairs, strict = result
+            else:
+                pairs, strict = result, result.new_ones(result.shape[:2])
+        else:
+            strict = self.scene.clear(rows, corners, margin)
+            pairs = strict.new_ones((*strict.shape, 0))
+        strict[:, 0] &= self.support(rows, corners[:, self.foot_mask])
+        return pairs, strict
+
 
 def crossing_clearance(corners_world, plane_origin, forward):
     """Signed clearance of the last point of the entire collision envelope."""
@@ -86,6 +101,13 @@ class _PassageSide:
 
     def clear(self, rows, poses, *, sampling_margin=0.):
         result = self.source.clear(rows, poses, sampling_margin=sampling_margin)
+        return result & self._allowed_side(rows, poses)
+
+    def clear_pairs(self, rows, poses, *, sampling_margin=0.):
+        pairs, strict = self.source.clear_pairs(rows, poses, sampling_margin=sampling_margin)
+        return pairs, strict & self._allowed_side(rows, poses)
+
+    def _allowed_side(self, rows, poses):
         owner = self.lookup[rows]
         relative = poses[:, :2] - self.origin[owner, :2]
         forward = self.forward[owner, :2]
@@ -93,7 +115,7 @@ class _PassageSide:
         depth = (relative * forward).sum(-1)
         side = (relative * tangent).sum(-1) * self.away[owner]
         baseline = torch.minimum(self.offset[owner]*self.away[owner], torch.zeros_like(side))
-        return result & (self.pull[owner] | (depth <= 0.) | (side >= baseline-1e-6))
+        return self.pull[owner] | (depth <= 0.) | (side >= baseline-1e-6)
 
 
 @planning_precision
@@ -112,7 +134,7 @@ def select_traversal_goal(middle_checker, rows, plane_origin, forward, away_sign
 
 @planning_precision
 def plan_traversal(checker, middle_checker, rows, start, plane_origin, forward,
-                   away_sign, pull, seeds, *, lateral_offset=None):
+                   away_sign, pull, seeds, *, lateral_offset=None, frame_points=None, body_mask=None):
     """Select a valid target, then reuse the shared SE(2) route planners."""
     goal, goals, feasible, available, choice = select_traversal_goal(
         middle_checker, rows, plane_origin, forward, away_sign, pull, seeds,
@@ -120,6 +142,7 @@ def plan_traversal(checker, middle_checker, rows, start, plane_origin, forward,
     checker = _PassageSide(checker, rows, plane_origin, forward, away_sign, pull, lateral_offset)
     routes = goal[:, None].expand(-1, 64, -1).clone()
     found = torch.zeros_like(available)
+    ray_detail = {}
     active = torch.where(available)[0]
     if len(active):
         local, valid, _ = plan_pose_routes(checker, rows[active], start[active], goal[active])
@@ -132,6 +155,23 @@ def plan_traversal(checker, middle_checker, rows, start, plane_origin, forward,
                 goal_candidates=goals[pending], goal_candidate_mask=feasible[pending])
             routes[pending] = detour
             found[pending] = valid
+        ray_detail = {}
+        optimized = torch.where(found)[0]
+        if frame_points is not None and body_mask is not None and len(optimized):
+            from gr00t.rl.auto_open.traversal_cost import FrameRayCost, improve_traversal_routes
+            objective = FrameRayCost(checker.corners[rows[optimized]], body_mask,
+                                     frame_points[optimized], forward[optimized], start[optimized])
+            previous, _ = objective.score(torch.arange(len(optimized), device=rows.device),
+                                           start[optimized], routes[optimized])
+            better, metrics = improve_traversal_routes(checker, rows[optimized],
+                start[optimized], routes[optimized], objective)
+            routes[optimized] = better
+            for name, value in dict(ray_path_cost_before=previous, **metrics).items():
+                full = start.new_full((len(rows),), float('nan'))
+                full[optimized] = value
+                ray_detail[name] = full
+            ray_detail['frame_ray_origins_world_xy'] = frame_points
+            ray_detail['quadruped_cost_collider_count'] = int(body_mask.sum())
         # Search can select another goal. Check the published endpoint and path.
         routes = command_tensor(routes).to(start)
         goal = routes[:, -1]
@@ -143,4 +183,4 @@ def plan_traversal(checker, middle_checker, rows, start, plane_origin, forward,
             found[accepted] &= crossing_clearance(corners, plane_origin[accepted], forward[accepted]) >= EXIT_GOAL_CLEARANCE_M
             found[accepted] &= route_is_clear(checker, rows[accepted], start[accepted], routes[accepted])
     return goal, routes, found, dict(candidate_feasible=feasible,
-                                    endpoint_available=available, selected_candidate=choice)
+                                    endpoint_available=available, selected_candidate=choice, **ray_detail)

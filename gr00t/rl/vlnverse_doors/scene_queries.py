@@ -2,7 +2,6 @@
 import numpy as np
 import torch
 from scipy.ndimage import distance_transform_edt
-from gr00t.rl.scene.collision_grid import CollisionGrid
 
 
 class RoomClearance:
@@ -12,35 +11,20 @@ class RoomClearance:
         prepared = take_prepared_rooms(records, device)
         if prepared is not None:
             self._geometry_groups = prepared
-        from pathlib import Path
-        from gr00t.rl.vlnverse_doors.room_geometry import room_triangles, load_room_grid
-        # A scene/door grid is immutable across episodes. Read it and compute
-        # its distance transform once, in parallel across distinct grid files.
+        from gr00t.rl.vlnverse_doors.room_geometry import load_room_grid
+        from .runtime import scene_door_exclusions
         from concurrent.futures import ThreadPoolExecutor
         jobs={}
         keys=[]
         for record in records:
-            source=Path(record['collision_grid'])
-            derived=not record.get('low_obstacles_included') and 'source_usd' in record
-            destination=source.with_name(source.stem+'_ground015_v1.npz') if derived else source
-            key=(str(destination.resolve()), tuple(record.get('runtime_removed_prims', ())))
-            jobs.setdefault(key,(source,destination,record,derived))
+            key=(record.get('collision_scene_usd', record['source_usd']),
+                 scene_door_exclusions(record), float(record['center'][2]),
+                 float(record.get('resolution_m', .02)))
+            jobs.setdefault(key,record)
             keys.append(key)
-            if derived:
-                record['body_only_collision_grid']=str(source)
-                record['collision_grid']=str(destination)
-                record['low_obstacles_included']=True
 
-        def prepare(job):
-            source,destination,record,derived=job
-            if record.get('runtime_removed_prims'):
-                grid=load_room_grid(record, destination if destination.is_file() else source)
-            elif not derived or destination.is_file():
-                grid=CollisionGrid.load(destination)
-            else:
-                grid=CollisionGrid.load(source)
-                grid.paint(room_triangles(record),lower_z=.015,upper_z=.08)
-                grid.save(destination)
+        def prepare(record):
+            grid=load_room_grid(record)
             return grid,distance_transform_edt(1-grid.occupied)*grid.resolution
 
         with ThreadPoolExecutor(max_workers=min(8,len(jobs))) as pool:

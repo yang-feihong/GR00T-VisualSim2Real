@@ -14,7 +14,6 @@ class PickStage(IntEnum):
     SUCCESS = 7
     FAILURE = 8
     AXIAL_INSERT = 14
-    RECOVER_DROPPED_OBJECT = 15
     PREPARE_BASKET = 16
     TRANSFER_PRESET = 17
     MOVE_TO_PLACE = 18
@@ -38,31 +37,26 @@ def stage_definitions(*, basket, place=False):
             "follow the pregrasp path with jaws closed",
             "actual EE stable at the pregrasp pose",
             700,
-            (S.AXIAL_INSERT, S.MOVE_TO_GRASP),
+            (S.AXIAL_INSERT, S.MOVE_TO_GRASP, S.LIFT_OBJECT),
         ),
         S.AXIAL_INSERT: StageSpec(
             "open jaws, follow the fixed horizontal/vertical insertion line with axial and lateral feedback",
-            "reach the line endpoint or finish after persistent no-motion under correction",
+            "reach or pass the insertion endpoint, stop after persistently blocked progress, or meet the target AF-corridor closing condition",
             700,
-            (S.GRASP_OBJECT,),
+            (S.GRASP_OBJECT, S.LIFT_OBJECT),
         ),
         S.GRASP_OBJECT: StageSpec(
             "close gradually with lateral contact relief",
             "recent opposed 1N contacts and stable control-rate jaw speed",
-            1200,
+            400,
             (S.LIFT_OBJECT,),
         ),
         S.LIFT_OBJECT: StageSpec(
             "hold base and lift along a continuous EE trajectory, then retain the grasp",
-            "lift path complete; EE, bilateral grasp and lifted object stable for 50 frames",
+            "target contacts a jaw and clears its original support for 50 frames; retry an empty grasp only after lift arrival",
             700,
-            (S.TRANSFER_PRESET if place else S.SUCCESS, S.RECOVER_DROPPED_OBJECT),
-        ),
-        S.RECOVER_DROPPED_OBJECT: StageSpec(
-            "close jaws, hold actual arm joints and stop base while the fallen object settles",
-            "closed gripper and stable fallen object; approach only if its current station is not reached",
-            1500,
-            ((S.MOVE_TO_GRASP,) if basket else (S.APPROACH_OBJECT, S.MOVE_TO_GRASP)),
+            ((S.TRANSFER_PRESET if place else S.SUCCESS), S.MOVE_TO_GRASP)
+            + (() if basket else (S.APPROACH_OBJECT,)),
         ),
         S.SUCCESS: StageSpec("stop base and retain object", "terminal success", None, ()),
         S.FAILURE: StageSpec("stop base", "terminal failure", None, ()),
@@ -78,13 +72,13 @@ def stage_definitions(*, basket, place=False):
             "carry object along a checked preset trajectory",
             "preset reached with object retained",
             1500,
-            (S.MOVE_TO_PLACE, S.RECOVER_DROPPED_OBJECT),
+            (S.MOVE_TO_PLACE, S.LIFT_OBJECT),
         ),
         S.MOVE_TO_PLACE: StageSpec(
             "prepare placement pose with carried-object collision checks",
             "stable at release pose with object retained",
             1500,
-            (S.RELEASE_OBJECT, S.RECOVER_DROPPED_OBJECT),
+            (S.RELEASE_OBJECT, S.LIFT_OBJECT),
         ),
         S.RELEASE_OBJECT: StageSpec(
             "open jaws and wait for physical support",
@@ -139,7 +133,7 @@ def stage_definitions(*, basket, place=False):
             None
             if stage == S.FAILURE
             else ArmMode.JOINT
-            if stage in (S.RECOVER_DROPPED_OBJECT, S.PREPARE_BASKET, S.TRANSFER_PRESET, S.RETURN_MIDDLE, S.CLEAR_FOR_RESET)
+            if stage in (S.PREPARE_BASKET, S.TRANSFER_PRESET, S.RETURN_MIDDLE, S.CLEAR_FOR_RESET)
             else ArmMode.TRAJECTORY
             if stage in paths
             else ArmMode.TARGET,

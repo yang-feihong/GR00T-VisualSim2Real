@@ -102,3 +102,18 @@ def test_forward_margin_checks_yaw_at_target_and_braking_positions(monkeypatch):
     assert count > 0
     assert (values[:, 2] == 0.).all()
     assert (values[:, 0] == .05).all()
+
+
+def test_unconditioned_joint_field_reuses_runtime_margin_without_eroding_rates():
+    axes=[torch.linspace(0.,.2,5),torch.tensor([-.1,0.,.1]),torch.tensor([-4.,0.,4.])]
+    points=torch.cartesian_prod(*axes)
+    field=torch.zeros(5,3,3);field[1:4,:,:]=1.
+    distribution=s.JointStanceDistribution.from_tuple_rates(points,field.flatten(),
+        batch_size=2,grid_axes=axes,grid_rates=field)
+    original=distribution.rates.clone()
+    distribution.prefer_forward_margin(torch.tensor([[.3,0.],[-.1,0.]]))
+    # Incoming direction changes the runtime subset, not the raw joint field.
+    torch.testing.assert_close(distribution.rates,original)
+    rows=torch.tensor([0,1]);values,_,_=distribution.sample(rows,torch.tensor([.5,.5]))
+    torch.testing.assert_close(values[:,0],torch.tensor([.15,.05]))
+    assert distribution.forward_margin_preferred.all()

@@ -167,12 +167,20 @@ def test_basket_world_mesh_tracks_measured_root_pose(basket):
     assert torch.equal(faces, basket.faces)
 
 
-def test_prepare_basket_episode_in_vlnverse_is_stationary_and_semantic(basket, tmp_path):
+def test_prepare_basket_episode_in_vlnverse_is_stationary_and_semantic(basket, tmp_path, monkeypatch):
+    from gr00t.rl.pick import basket_preparation
+    original = basket_preparation.materialize_variant
+    monkeypatch.setattr(basket_preparation, "materialize_variant",
+        lambda *args, **kwargs: original(*args, root=tmp_path / "assets", **kwargs))
     scenes = Path("/datasets/vlnverse_scenes")
     if not scenes.is_dir():
         pytest.skip("Local VLNVerse scenes not installed")
     path = tmp_path / "basket.json"
-    episode = prepare_basket_episode(1700, scenes, path, scene_id="kujiale_0005", count=3)
+    from gr00t.rl.pick.scene_selection import PreparationSceneCache
+    cache = PreparationSceneCache()
+    original_get = cache.get
+    cache.get = lambda record, cache_root: original_get(record, tmp_path / "geometry")
+    episode = prepare_basket_episode(1700, scenes, path, scene_id="kujiale_0005", count=3, scene_cache=cache)
     assert json.loads(path.read_text()) == episode
     assert episode["task_type"] == "pick_basket"
     assert episode["base_xy"] == episode["station_xy"]
@@ -214,7 +222,8 @@ def test_basket_command_publishes_zero_base_and_shared_ee_path(monkeypatch):
     assert torch.equal(buffers.base, torch.zeros(1, 3))
     assert calls[0][0] is controller.arm_path
     assert calls[0][1]["advance"] is True
-    torch.testing.assert_close(calls[0][1]["command_offset_world"], torch.zeros(1, 3))
+    # Alignment publishes the stored path without Cartesian feedback offsets.
+    assert "command_offset_world" not in calls[0][1]
     assert float(calls[1][0]) == 0.0
 
 

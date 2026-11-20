@@ -78,6 +78,7 @@ def test_pry_completion_obeys_shared_budget_without_overwriting_failure(device):
     fsm.push_command_hinge_angle = torch.full((5,), .1)
     fsm.push_comfort_reach_radius = torch.full((5,), .6)
     fsm.push_goal_hinge_angle = torch.full((5,), math.pi / 2)
+    fsm.pull_open_end_hinge_angle = torch.full((5,), math.pi / 6)
     fsm.pull_open_path = PaddedPathBank(5, 256, device)
     fsm.pull_open_path.length[:] = 181
     fsm.ee_command_world = torch.zeros(5, 3)

@@ -256,6 +256,8 @@ def _clearance_fsm():
     fsm.door_normal = torch.tensor([[0.0, 1.0, 0.0]])
     fsm.pull_free_direction = torch.tensor([[1.0, 0.0]])
     fsm.pull_base_points = _base_points()
+    fsm.pull_motion_points=_base_points()[None]
+    fsm.pull_motion_body_indices=torch.tensor([0])
     fsm.pull_station_config = PullStationConfig()
     fsm.pull_frame_clear_steps = torch.zeros(1, dtype=torch.int32)
     fsm.base_arrival_confirmed = torch.ones(1, dtype=torch.bool)
@@ -264,12 +266,18 @@ def _clearance_fsm():
     fsm.base_stability_steps = fsm.base_arrival_settle_steps.clone()
     fsm.base_arrival_required_frames = fsm.base_arrival_settle_steps.clone()
     fsm.record_acceptance = lambda *args, **kwargs: None
+    # These tests isolate geometric clearance and arrival, not physical limits.
+    fsm._terminal_physical_conditions = lambda state, rows: (
+        torch.ones(len(rows), dtype=torch.bool), {})
+    fsm._gap_station_scene_clear = lambda state, rows: torch.full(
+        (len(rows),),state.get('scene_clear',True),dtype=torch.bool)
     return fsm
 
 
 def test_completion_requires_continuous_whole_robot_clearance_and_shared_stability():
     fsm = _clearance_fsm()
     state = {"root_states": torch.tensor([[1.5, 0.0, 0.5, 1.0, 0.0, 0.0, 0.0]])}
+    state['robot_body_state_w']=state['root_states'][:,None]
     for _ in range(24):
         assert not len(fsm.advance_move_to_gap_station(state))
     assert fsm.advance_move_to_gap_station(state).tolist() == [0]
@@ -279,11 +287,14 @@ def test_completion_requires_continuous_whole_robot_clearance_and_shared_stabili
 def test_clearance_window_resets_and_cannot_override_base_stability():
     fsm = _clearance_fsm()
     fsm.pull_frame_clear_steps[:] = 24
-    unsafe = {"root_states": torch.tensor([[1.1, 0.0, 0.5, 1.0, 0.0, 0.0, 0.0]])}
+    unsafe = {"root_states": torch.tensor([[1.1, 0.0, 0.5, 1.0, 0.0, 0.0, 0.0]]),
+              'scene_clear':False}
+    unsafe['robot_body_state_w']=unsafe['root_states'][:,None]
     assert not len(fsm.advance_move_to_gap_station(unsafe))
     assert fsm.pull_frame_clear_steps.item() == 0
     fsm.base_stability_confirmed[:] = False
     safe = {"root_states": torch.tensor([[1.5, 0.0, 0.5, 1.0, 0.0, 0.0, 0.0]])}
+    safe['robot_body_state_w']=safe['root_states'][:,None]
     for _ in range(30):
         assert not len(fsm.advance_move_to_gap_station(safe))
 
@@ -293,8 +304,30 @@ def test_wall_overlap_blocks_completion_even_when_frame_projection_is_clear():
     fsm.pull_wall_front[:] = 0.0
     fsm.pull_frame_clear_steps[:] = 24
     state = {"root_states": torch.tensor([[1.5, 0.0, 0.5, 1.0, 0.0, 0.0, 0.0]])}
+    state['robot_body_state_w']=state['root_states'][:,None]
     assert not len(fsm.advance_move_to_gap_station(state))
     assert fsm.pull_frame_clear_steps.item() == 0
+
+
+def test_finite_jamb_clear_station_need_not_cross_infinite_lateral_plane():
+    fsm=_clearance_fsm();fsm.pull_frame_clear_steps[:]=24
+    state={'root_states':torch.tensor([[1.1,0.,.5,1.,0.,0.,0.]])}
+    state['robot_body_state_w']=state['root_states'][:,None]
+    # The trunk projects inside the old width half-plane, but the actual
+    # scene checker certifies the finite jamb with the shared padded geometry.
+    assert fsm.advance_move_to_gap_station(state).tolist()==[0]
+
+
+def test_arrival_wall_clearance_includes_limbs_with_same_five_cm_margin():
+    fsm=_clearance_fsm();fsm.pull_frame_clear_steps[:]=24
+    fsm.pull_motion_points=_base_points()[None].expand(2,-1,-1)
+    fsm.pull_motion_body_indices=torch.tensor([0,1])
+    root=torch.tensor([[1.5,0.,.5,1.,0.,0.,0.]])
+    bodies=root[:,None].expand(-1,2,-1).clone();bodies[:,1,1]=-.82
+    state={'root_states':root,'robot_body_state_w':bodies}
+    # The trunk has 85cm; the limb has only 3.25cm to the wall plane.
+    assert not len(fsm.advance_move_to_gap_station(state))
+    assert fsm.pull_frame_clear_steps.item()==0
 
 
 def test_push_does_not_run_pull_geometry_or_tracker():
@@ -367,6 +400,8 @@ def test_frame_bounds_follow_hinge_body0_not_panel_frames(monkeypatch):
 def test_restore_routes_pull_to_clear_sweep_without_another_arm_inverse():
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.Stage, fsm.pull_door = Stage, True
+    fsm._terminal_physical_conditions = lambda state, rows: (
+        torch.ones(len(rows), dtype=torch.bool), {})
     fsm.terminal_stage, fsm.device = Stage.MOVE_TO_GAP_STATION, torch.device("cpu")
     fsm.stage = torch.tensor([int(Stage.STOW_ARM_AND_CLOSE_GRIPPER)])
     fsm.stage_steps = torch.tensor([50], dtype=torch.int32)

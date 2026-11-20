@@ -189,7 +189,7 @@ def check_edges(
 
 @planning_precision
 def plan_ee_path(
-    state, end, end_q, limits, collision, geometry, *, clearance_m=0.006, node_sampler=sample_pose_nodes, node_refiner=refine_pose_nodes, dt=.02
+    state, end, end_q, limits, collision, geometry, *, clearance_m=0.006, node_sampler=sample_pose_nodes, node_refiner=refine_pose_nodes, dt=.02, edge_budget=256, neighbors=8, max_pose_nodes=128
 ):
     """Try direct motion, then connect a bounded deterministic pose roadmap.
 
@@ -220,19 +220,22 @@ def plan_ee_path(
     connected = direct.clone()
     return _lazy_pose_roadmap(state,end,end_q,limits,collision,geometry,node_sampler,
                               positions,orientations,lengths,connected,clearance_m,
-                              node_refiner=node_refiner, dt=dt)
+                              node_refiner=node_refiner, dt=dt, edge_budget=edge_budget, neighbors=neighbors, max_pose_nodes=max_pose_nodes)
 
 def _lazy_pose_roadmap(state, end, end_q, limits, collision, geometry, node_sampler,
-                       positions, orientations, lengths, connected, clearance_m, *, node_refiner=None, dt=.02):
-    """Use 128 intermediates, 1024 geometry screens and 256 full edge checks."""
+                       positions, orientations, lengths, connected, clearance_m, *, node_refiner=None, dt=.02,
+                       edge_budget=256, neighbors=8, max_pose_nodes=128):
+    """Lazy bounded edges; task-specific larger budgets are opt-in."""
+    if not 1 <= edge_budget <= 2048 or not 1 <= max_pose_nodes <= 256 or not 1 <= neighbors <= 32:
+        raise ValueError("Invalid bounded EE roadmap budget")
     rows = torch.where(~connected)[0]
     if not len(rows):
         return positions, orientations, lengths, connected
     local = {key: value[rows] for key, value in state.items()}
     scene = select_geometry(geometry, rows)
     pp, qq = node_sampler(local, end[rows], end_q[rows], limits)
-    if pp.shape[1] > 128 or qq.shape[1] != pp.shape[1]:
-        raise ValueError("EE node samplers must preserve the 128-intermediate-node budget")
+    if pp.shape[1] > max_pose_nodes or qq.shape[1] != pp.shape[1]:
+        raise ValueError("EE node sampler exceeds its configured intermediate-node budget")
     p = torch.cat((local['ee_pos'][:, None], pp, end[rows, None]), 1)
     q = torch.cat((local['ee_orn'][:, None], qq, end_q[rows, None]), 1)
     count, nodes = p.shape[:2]
@@ -254,7 +257,7 @@ def _lazy_pose_roadmap(state, end, end_q, limits, collision, geometry, node_samp
     valid &= (gap >= clearance_m) | inherited
     metric = torch.cdist(p, p) + .15*2*torch.einsum('bni,bmi->bnm',q,q).abs().clamp_max(1).acos()
     eye = torch.eye(nodes, device=p.device, dtype=torch.bool)[None]
-    candidate = metric.masked_fill(~valid[:, None] | eye, torch.inf).topk(8, largest=False).indices
+    candidate = metric.masked_fill(~valid[:, None] | eye, torch.inf).topk(min(neighbors, nodes-1), largest=False).indices
     allowed = torch.zeros_like(metric, dtype=torch.bool)
     allowed.scatter_(2, candidate, True)
     allowed[:, :, 0] = True
@@ -271,7 +274,10 @@ def _lazy_pose_roadmap(state, end, end_q, limits, collision, geometry, node_samp
     bridge_mode = torch.zeros_like(solved)
     batch = torch.arange(count, device=p.device)
     # Sixteen connections bound route complexity; only requested edges are solved.
-    for _ in range(32):
+    # Preserve the default 32 rounds; only larger task budgets add screen rounds.
+    rounds = (edge_budget+7)//8 + (8 if edge_budget > 256 else 0)
+    for _ in range(rounds):
+        completed_queries = 0
         costs = p.new_full((count, nodes), torch.inf); costs[:, 0] = 0
         parent = torch.zeros(count, nodes, device=p.device, dtype=torch.long)
         # Known reachability excludes redundant directed connections.
@@ -279,7 +285,7 @@ def _lazy_pose_roadmap(state, end, end_q, limits, collision, geometry, node_samp
         for _ in range((nodes-1).bit_length()):
             links = reachable.to(torch.float32)
             reachable = torch.bmm(links, links) > 0
-        bridge_mode |= ~solved & (used >= 192)
+        bridge_mode |= ~solved & (used >= 3*edge_budget//4)
         bridge_phase = ~solved & bridge_mode
         frontier = reachable[:,0,:,None] & reachable[:,:,-1][:,None,:] & ~checked & ~reachable
         frontier[:,0,-1] = False
@@ -320,13 +326,14 @@ def _lazy_pose_roadmap(state, end, end_q, limits, collision, geometry, node_samp
         bridge_score = torch.where(joining[:,None,None], metric, bridge_score)
         bridge_score.masked_fill_(~eligible,torch.inf)
         scores,pairs = bridge_score.flatten(1).topk(32,largest=False)
-        keep = torch.isfinite(scores)&(torch.arange(32,device=p.device)[None] < 256-used[:,None])
+        keep = torch.isfinite(scores)&(torch.arange(32,device=p.device)[None] < edge_budget-used[:,None])
         owner,slot = torch.where(keep)
         a,b = pairs[owner,slot]//nodes,pairs[owner,slot]%nodes
         if len(owner):
             screened = screened_cache[owner,a,b].clone()
             need = torch.where(~screened)[0]
             if len(need):
+                completed_queries += len(need)
                 no,na,nb = owner[need],a[need],b[need]
                 screened[need] = check_edges({key:value[no] for key,value in local.items()},
                     p[no,na],q[no,na],p[no,nb],q[no,nb],limits,collision,select_geometry(scene,no),
@@ -340,6 +347,7 @@ def _lazy_pose_roadmap(state, end, end_q, limits, collision, geometry, node_samp
             take=(survivors.cumsum(-1)[owner,slot] <= 8) & screened
             owner,a,b=owner[take],a[take],b[take]
         if len(owner):
+            completed_queries += len(owner)
             for begin in range(0,len(owner),EDGE_QUERY_BATCH_SIZE):
                 sl=slice(begin,begin+EDGE_QUERY_BATCH_SIZE);oo,aa,bb=owner[sl],a[sl],b[sl]
                 clear=check_edges({key:value[oo] for key,value in local.items()},
@@ -365,8 +373,14 @@ def _lazy_pose_roadmap(state, end, end_q, limits, collision, geometry, node_samp
             lengths[rows[accepted]]=route_length[accepted]
             connected[rows[accepted]]=True
             solved[accepted]=True
-        reopen = ~solved & ~found & ~bridge_mode & (used < 256)
+        reopen = ~solved & ~found & ~bridge_mode & (used < edge_budget)
         bridge_mode |= reopen
-        if not ((~solved)&(found|reopen)&(used<256)).any():
+        continuing = bool(((~solved)&(found|reopen)&(used<edge_budget)).any())
+        # The existing host decision above waits for the new screens/edge
+        # certificates. Each counted request changed this finite search's
+        # checked/cache state; repeating a log or idle timer cannot count.
+        from gr00t.rl.data_collection.progress import completed_planning_work
+        completed_planning_work('ee_roadmap_checked_requests', completed_queries)
+        if not continuing:
             break
     return positions,orientations,lengths,connected

@@ -2,39 +2,11 @@
   "schema": "reviewed_pick_host_boundaries_v1",
   "entries": [
     {
-      "file": "auto_open/acceptance.py",
-      "scope": "acceptance_diagnostics.scalar",
+      "file": "pick/approach_collision.py",
+      "scope": "scene_collision",
       "operation": "item",
       "count": 1,
-      "reason": "debug_trace_or_legacy_scalar_diagnostic_accessor_not_control"
-    },
-    {
-      "file": "auto_open/acceptance.py",
-      "scope": "acceptance_frame_rows",
-      "operation": "cpu",
-      "count": 8,
-      "reason": "debug_trace_or_legacy_scalar_diagnostic_accessor_not_control"
-    },
-    {
-      "file": "auto_open/acceptance.py",
-      "scope": "acceptance_frame_rows",
-      "operation": "tolist",
-      "count": 8,
-      "reason": "debug_trace_or_legacy_scalar_diagnostic_accessor_not_control"
-    },
-    {
-      "file": "auto_open/tensor_metadata.py",
-      "scope": "to_host",
-      "operation": "cpu",
-      "count": 1,
-      "reason": "one_bulk_final_metadata_transfer_per_dtype"
-    },
-    {
-      "file": "auto_open/tensor_metadata.py",
-      "scope": "to_host",
-      "operation": "tolist",
-      "count": 1,
-      "reason": "one_bulk_final_metadata_transfer_per_dtype"
+      "reason": "cached_static_mesh_support_instance_count_during_scene_adapter_construction"
     },
     {
       "file": "pick/asset_library.py",
@@ -54,7 +26,7 @@
       "file": "pick/asset_library.py",
       "scope": "variant_parameters",
       "operation": "tolist",
-      "count": 3,
+      "count": 2,
       "reason": "native_usd_asset_input_and_variant_baking"
     },
     {
@@ -94,10 +66,10 @@
     },
     {
       "file": "pick/dataset.py",
-      "scope": "write_pick_dataset",
-      "operation": "numpy",
-      "count": 4,
-      "reason": "parquet_output_and_post_capture_data_validation"
+      "scope": "load_control_record",
+      "operation": "tolist",
+      "count": 2,
+      "reason": "offline_dataset_record_deserialization_not_control"
     },
     {
       "file": "pick/environment.py",
@@ -119,6 +91,20 @@
       "operation": "tolist",
       "count": 1,
       "reason": "offline_asset_materialization_not_control"
+    },
+    {
+      "file": "pick/grasp_sampling.py",
+      "scope": "surface_base_frames",
+      "operation": "cpu",
+      "count": 2,
+      "reason": "geometry_free_offline_fallback_only_production_uses_batched_target_rays"
+    },
+    {
+      "file": "pick/grasp_sampling.py",
+      "scope": "surface_base_frames",
+      "operation": "numpy",
+      "count": 2,
+      "reason": "geometry_free_offline_fallback_only_production_uses_batched_target_rays"
     },
     {
       "file": "pick/inspect_run.py",
@@ -177,11 +163,60 @@
       "reason": "offline_probe_and_report"
     },
     {
+      "file": "pick/reference_placement.py",
+      "scope": "_open_gripper_points",
+      "operation": "numpy",
+      "count": 1,
+      "reason": "cached_static_open_hand_convex_support_preprocessing"
+    },
+    {
+      "file": "pick/reference_placement.py",
+      "scope": "target_volume_centers",
+      "operation": "cpu",
+      "count": 2,
+      "reason": "local_collision_hull_centroid_preprocessing_with_cached_hull_topology_world_transform_stays_batched"
+    },
+    {
+      "file": "pick/reference_placement.py",
+      "scope": "target_volume_centers",
+      "operation": "numpy",
+      "count": 2,
+      "reason": "local_collision_hull_centroid_preprocessing_with_cached_hull_topology_world_transform_stays_batched"
+    },
+    {
+      "file": "pick/replay.py",
+      "scope": "state_restore_validation",
+      "operation": "tolist",
+      "count": 1,
+      "reason": "bulk_replay_restore_validation_report_after_tensor_comparisons_not_planning"
+    },
+    {
+      "file": "pick/rule_grasp.py",
+      "scope": "plan_rule_grasp",
+      "operation": "cpu",
+      "count": 1,
+      "reason": "one_bulk_shape_transfer_for_point_budgeted_batch_grouping_not_per_candidate_spatial_decisions"
+    },
+    {
+      "file": "pick/rule_grasp.py",
+      "scope": "plan_rule_grasp",
+      "operation": "tolist",
+      "count": 1,
+      "reason": "one_bulk_shape_transfer_for_point_budgeted_batch_grouping_not_per_candidate_spatial_decisions"
+    },
+    {
       "file": "pick/scene.py",
       "scope": "run_shared_rank",
       "operation": "cpu",
       "count": 4,
       "reason": "immutable_model_snapshot_or_image_render_metadata"
+    },
+    {
+      "file": "pick/scene.py",
+      "scope": "run_shared_rank",
+      "operation": "numpy",
+      "count": 1,
+      "reason": "final_initialization_diagnostics_serialization_after_control"
     },
     {
       "file": "pick/scene.py",
@@ -247,18 +282,39 @@
       "reason": "offline_probe_and_report"
     },
     {
-      "file": "pick/basket_appearance.py",
-      "scope": "prepare_appearance",
-      "operation": "tolist",
+      "file": "robot_control/acceptance.py",
+      "scope": "acceptance_diagnostics.scalar",
+      "operation": "item",
       "count": 1,
-      "reason": "seed_local_numpy_color_serialization_before_physics_not_device_control"
+      "reason": "debug_trace_or_legacy_scalar_diagnostic_accessor_not_control"
     },
     {
-      "file": "pick/replay.py",
-      "scope": "state_restore_validation",
+      "file": "robot_control/acceptance.py",
+      "scope": "acceptance_frame_rows",
+      "operation": "cpu",
+      "count": 8,
+      "reason": "debug_trace_or_legacy_scalar_diagnostic_accessor_not_control"
+    },
+    {
+      "file": "robot_control/acceptance.py",
+      "scope": "acceptance_frame_rows",
+      "operation": "tolist",
+      "count": 8,
+      "reason": "debug_trace_or_legacy_scalar_diagnostic_accessor_not_control"
+    },
+    {
+      "file": "robot_control/tensor_metadata.py",
+      "scope": "to_host",
+      "operation": "cpu",
+      "count": 1,
+      "reason": "one_bulk_final_metadata_transfer_per_dtype"
+    },
+    {
+      "file": "robot_control/tensor_metadata.py",
+      "scope": "to_host",
       "operation": "tolist",
       "count": 1,
-      "reason": "bulk_replay_restore_validation_report_after_tensor_comparisons_not_planning"
+      "reason": "one_bulk_final_metadata_transfer_per_dtype"
     }
   ]
 }

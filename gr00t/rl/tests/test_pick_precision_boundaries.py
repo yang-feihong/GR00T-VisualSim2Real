@@ -6,6 +6,58 @@ import torch
 import pytest
 
 
+@pytest.mark.parametrize('device', ['cpu','cuda'])
+def test_tilt_geometry_stays_double_before_command_quantization(device):
+    if device == 'cuda' and not torch.cuda.is_available():
+        pytest.skip('CUDA required')
+    from gr00t.rl.pick.tensor_fsm import TensorPickFSM
+    from gr00t.rl.pick.motion_frame import PickMotionFrame
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+    from gr00t.rl.robot_control.precision import command_tensor
+    fsm = TensorPickFSM.__new__(TensorPickFSM)
+    rows = torch.tensor([0],device=device)
+    origin = torch.tensor([[634.4775,0.,0.]],device=device)
+    q = origin.new_tensor([[1.,0.,0.,0.]])
+    fsm.motion_frame = PickMotionFrame(NS(get_goal_reference_origin=lambda:origin,
+        get_goal_reference_quat=lambda:q),lambda rows:torch.ones_like(rows,dtype=torch.bool))
+    fsm.basket = NS()
+    body = torch.tensor([[.1,-.05,.3]],device=device,dtype=torch.float64)
+    fsm.pregrasp_anchor_body = body.clone()
+    fsm.pregrasp_anchor_native = body.clone()
+    fsm.pregrasp_tilt_ready = torch.ones(1,device=device,dtype=torch.bool)
+    root = torch.zeros(1,13,device=device)
+    root[:,:3] = origin
+    angle = origin.new_tensor(.003)
+    root[:,3] = angle.cos();root[:,4] = angle.sin()
+    state = {'root_states':root}
+    offset = fsm.pregrasp_tilt_offset(state,rows)
+    assert offset.dtype == torch.float64
+    torch.testing.assert_close(offset,_quat_rotate(root[:,3:7].double(),body)-body,atol=1e-12,rtol=0)
+    target = body.float()
+    published = command_tensor(target.double()+offset)
+    assert published.dtype == root.dtype == torch.float32
+    assert fsm.pregrasp_anchor_body.dtype == fsm.pregrasp_anchor_native.dtype == torch.float64
+
+
+def test_geometric_frame_uses_double_frame_before_large_world_subtraction():
+    from gr00t.rl.pick.motion_frame import PickMotionFrame
+    origin = torch.tensor([[634.4775,-512.625,0.]])
+    angle = torch.tensor(.413)
+    q = torch.tensor([[angle.cos(),0.,0.,angle.sin()]])
+    frame = PickMotionFrame(NS(get_goal_reference_origin=lambda:origin,
+        get_goal_reference_quat=lambda:q),lambda rows:torch.ones_like(rows,dtype=torch.bool))
+    rows = torch.tensor([0])
+    delta = torch.tensor([[.000001,.00002,.004]],dtype=torch.float64)
+    world = origin.double()+delta
+    _,rotation = frame.pose(rows,dtype=torch.float64)
+    assert rotation.dtype == torch.float64
+    local = frame.point(rows,world)
+    reconstructed = frame.point(rows,local,to_world=True)
+    assert local.dtype == reconstructed.dtype == torch.float64
+    torch.testing.assert_close(reconstructed,world,atol=1e-12,rtol=0)
+    torch.testing.assert_close(local.norm(dim=-1),delta.norm(dim=-1),atol=1e-12,rtol=0)
+
+
 def test_approach_installs_double_station_and_gaze_in_float_commands(monkeypatch):
     from gr00t.rl.pick import tensor_planning as planning
     from gr00t.rl.pick.tensor_fsm import TensorPickFSM

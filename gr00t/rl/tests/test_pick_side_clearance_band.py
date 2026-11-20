@@ -1,4 +1,4 @@
-"""Side clearance uses only the first50mm and stays6mm above top-grasp support."""
+"""Side clearance uses only the first20mm and stays6mm above top-grasp support."""
 import math
 from types import SimpleNamespace
 import pytest
@@ -36,12 +36,12 @@ def place(monkeypatch, device, geometry, *, bottom=-.048, top=.055, support=-.04
     return result-start, detail
 
 
-def test_seed4_height_example_is_only_5_to55mm(monkeypatch, device):
+def test_seed4_height_example_is_only_35_to55mm(monkeypatch, device):
     below = box(device, [-.5, -.5, -.1], [.5, .5, -.043])
     wall = box(device, [.035, .015, .006], [.04, .017, .05])
     shift, d = place(monkeypatch, device, BatchedCompositeGeometry([below, wall]))
     interval = d['start_prism_axial_interval_m']
-    torch.testing.assert_close(interval, interval.new_tensor([[-.055, -.005]]), atol=1e-9, rtol=0)
+    torch.testing.assert_close(interval, interval.new_tensor([[-.055, -.035]]), atol=1e-9, rtol=0)
     gaps = d['start_plane_side_gaps_m']
     assert torch.isinf(gaps[0, 0])
     torch.testing.assert_close(gaps[0, 1], gaps.new_tensor(.015), atol=2e-6, rtol=0)
@@ -51,7 +51,7 @@ def test_seed4_height_example_is_only_5_to55mm(monkeypatch, device):
 
 @pytest.mark.parametrize('below_top', [-.05, -.048, -.043, -.03, .003])
 def test_lower_bumps_cannot_zero_side_gaps(monkeypatch, device, below_top):
-    # Below the requested5mm search floor, including bumps above the support.
+    # Below the requested35mm search floor, including bumps above the support.
     below = box(device, [-.5, -.5, -.1], [.5, .5, below_top])
     shift, d = place(monkeypatch, device, below)
     assert torch.isinf(d['start_plane_side_gaps_m']).all()
@@ -78,7 +78,7 @@ def test_too_short_for6mm_has_no_search_volume(monkeypatch, device):
 def test_side_grasp_caps_depth_without_applying_top_support_rule(monkeypatch, device):
     geom = box(device, [-.1, -.1, -.1], [-.09, .1, .1])
     _, d = place(monkeypatch, device, geom, support=10, downward=False)
-    torch.testing.assert_close(d['start_prism_axial_interval_m'], d['start_prism_axial_interval_m'].new_tensor([[-.02, .02]]), atol=1e-9, rtol=0)
+    torch.testing.assert_close(d['start_prism_axial_interval_m'], d['start_prism_axial_interval_m'].new_tensor([[-.02, 0.]]), atol=1e-9, rtol=0)
 
 
 def test_tilted_support_uses_existing_support_plane(monkeypatch, device):

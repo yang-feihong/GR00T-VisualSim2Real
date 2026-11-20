@@ -20,7 +20,7 @@ class Model:
         return center,torch.eye(3).expand(len(q),1,3,3)
 
 
-def fixture(monkeypatch, obstacle):
+def fixture(monkeypatch, obstacle, *, inputs=False):
     def fk(p,q,j):
         return p+p.new_tensor([.7,0.,.3]),torch.eye(3).double().expand(len(p),3,3),None
     def ik(p,q,**kw):
@@ -37,6 +37,8 @@ def fixture(monkeypatch, obstacle):
     routes = goals[:,None].clone()
     boxes = BoxSceneCollision(torch.tensor([[[obstacle,0.,.8]]]*2),
         torch.eye(3).expand(2,1,3,3),torch.tensor([[[.02,.1,.1]]]*2))
+    if inputs:
+        return env, state, goals, routes, boxes
     return c.plan_arm(env,state,goals,routes,torch.ones(2,dtype=torch.bool),boxes)
 
 
@@ -58,9 +60,24 @@ def test_minimal_required_retraction_with_clearance_and_fixed_route(monkeypatch)
     torch.testing.assert_close(commands[0,timeline.length[0]-1,0],planning_tensor(torch.tensor(-.04)))
 
 
-def test_no_endpoint_causes_explicit_failure(monkeypatch):
+def test_initial_contact_can_depart_within_one_second(monkeypatch):
     _,_,valid,report = fixture(monkeypatch,.7)
-    assert not valid.any()  # initially blocked, no invented contact escape
+    assert valid.all()
+    assert not report["arm_initial_clear"].any()  # Diagnostic is not a hard gate.
+
+
+def test_retimed_approach_uses_same_original_contact_departure(monkeypatch):
+    from gr00t.rl.auto_open import coupled_timing
+    from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
+    env,state,goals,routes,boxes = fixture(monkeypatch,.7,inputs=True)
+    monkeypatch.setattr(coupled_timing,'b2z1_gripper_pose_and_jacobian',c.b2z1_gripper_pose_and_jacobian)
+    monkeypatch.setattr(coupled_timing,'solve_pose_targets',c.solve_pose_targets)
+    timeline = BasePoseTrajectory(2,'cpu')
+    rows = torch.arange(2)
+    timeline.install(rows,torch.zeros(2,3),routes,env.dt)
+    result = coupled_timing.plan_local_timing(env,state,rows,timeline.poses,timeline.length,boxes)
+    assert result.valid.all()
+    assert not result.extra_time_s.any()
 
 
 def test_base_and_ee_publish_same_preplanned_clock_without_joint_mode():

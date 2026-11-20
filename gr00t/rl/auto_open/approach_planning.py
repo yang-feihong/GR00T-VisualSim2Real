@@ -47,7 +47,7 @@ def approach_scene_collision(env, *, include_panel=False):
 
 
 def plan_approach(env, state, nominal_xy, normal_xy, hinge_xy, seeds, *,
-                  standoff, handle_center, motion):
+                  standoff, handle_center, motion, grasp_acceptor):
     roots = state["root_states"]
     nominal_xy,normal_xy,hinge_xy,standoff = (
         value.to(roots) for value in (nominal_xy,normal_xy,hinge_xy,standoff))
@@ -84,7 +84,8 @@ def plan_approach(env, state, nominal_xy, normal_xy, hinge_xy, seeds, *,
 
     # A target is accepted only after both planners succeed on the same route.
     from gr00t.rl.auto_open.coupled_approach import CoupledRouteAcceptance
-    acceptance = CoupledRouteAcceptance(env, state, approach_scene_collision(env, include_panel=True))
+    acceptance = CoupledRouteAcceptance(env, state, approach_scene_collision(env, include_panel=True),
+                                        grasp_acceptor=grasp_acceptor)
     goal, routes, valid, record = sample_pose_routes(
         checker, rows, start, sample, max_attempts=APPROACH_TARGET_BUDGET,
         route_acceptor=acceptance)

@@ -10,6 +10,11 @@ class PoseResult:
     command_orientation_world_wxyz: torch.Tensor
     position_error: torch.Tensor
     orientation_error: torch.Tensor
+    arm_joint_positions: torch.Tensor = None
+
+    def __post_init__(self):
+        if self.arm_joint_positions is None:
+            self.arm_joint_positions=self.command_position_world.new_zeros((len(self.command_position_world),6))
 
 
 def test_delayed_closure_respects_unilateral_actuator_speed(monkeypatch):

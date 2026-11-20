@@ -14,9 +14,9 @@ class Scene:
 
 
 @pytest.mark.parametrize('basket_task', [False, True])
-@pytest.mark.parametrize('budget,expected_calls', [(6_000_000, 1), (8*100, 3)])
+@pytest.mark.parametrize('budget,expected_calls', [(6_000_000, 1), (8*100, 14)])
 def test_independent_placement_masks_adjustments_and_bounded_parallel_dispatch(monkeypatch,budget,expected_calls,basket_task):
-    n,count=2,135
+    n,count=2,search.CANDIDATE_COUNT
     p=torch.zeros(n,count,3,dtype=torch.float64)
     p[:,:,0]=torch.arange(n*count).reshape(n,count)
     q=p.new_tensor([1.,0,0,0]).expand(n,count,4)
@@ -32,11 +32,13 @@ def test_independent_placement_masks_adjustments_and_bounded_parallel_dispatch(m
         assert kwargs["obstacle_geometry"] is geometry
         assert kwargs["basket"] is basket_model
         ids=start[:,0].long();calls.append(len(ids))
-        # P0 conflicts, P4 does not, even though both share a wrist.
+        # Some global candidate IDs conflict; other rows retain their own mask.
         conflict=ids.remainder(5)==0
         shift=torch.zeros_like(start);shift[:,1]=.007
         return start+shift,dict(start_plane_side_conflict=conflict,
-            start_plane_side_gaps_m=start.new_ones(len(ids),2),
+            start_plane_side_gaps_m=torch.stack((torch.where(conflict,.005,.020),start.new_full((len(ids),),.020)),-1),
+            start_plane_side_object_edge_m=start.new_tensor([[-.020,.020]]).expand(len(ids),-1),
+            start_plane_tip_coordinates_m=start.new_tensor([[-.030,.030]]).expand(len(ids),-1),
             start_plane_shift_interval_m=start.new_zeros(len(ids),2),
             start_wall_adjustment_world_m=shift,
             start_prism_axial_interval_m=start.new_zeros(len(ids),2))
@@ -44,36 +46,36 @@ def test_independent_placement_masks_adjustments_and_bounded_parallel_dispatch(m
     monkeypatch.setattr(search,'SIDE_QUERY_POINT_BUDGET',budget)
     diagnostics={}
     adjusted,valid=search.candidate_side_placement(state,points,mask,p,q,axis,allowed,geometry,basket_model,diagnostics)
-    assert len(calls)==expected_calls and sum(calls)==270
-    assert not valid[:,0].any() and valid[:,4].all()
-    torch.testing.assert_close(adjusted[:,:,1][valid],p.new_full((int(valid.sum()),),.007))
-    torch.testing.assert_close(adjusted[~valid],p[~valid])
+    assert len(calls)==expected_calls and sum(calls)==2*search.CANDIDATE_COUNT
+    torch.testing.assert_close(valid,p[:,:,0].long().remainder(5)!=0)
+    torch.testing.assert_close(adjusted,p)
     assert diagnostics['pregrasp_candidate_side_evaluated'].all()
-    assert diagnostics['pregrasp_candidate_side_conflict'].shape==(2,135)
+    assert diagnostics['pregrasp_candidate_side_conflict'].shape==(2,search.CANDIDATE_COUNT)
     applied=diagnostics['pregrasp_candidate_start_wall_adjustment_world_m']
-    assert not applied[~valid].any()  # Rejected midpoints were never applied.
+    assert not applied.any()  # Rejected midpoints were never applied.
 
 
 def test_empty_bank_does_not_dispatch_side_queries(monkeypatch):
     def forbidden(*a,**kw):raise AssertionError('Empty bank must not query')
     monkeypatch.setattr(search,'plane_side_placement',forbidden)
-    p=torch.zeros(1,135,3);allowed=torch.zeros(1,135,dtype=torch.bool)
+    p=torch.zeros(1,search.CANDIDATE_COUNT,3);allowed=torch.zeros(1,search.CANDIDATE_COUNT,dtype=torch.bool)
     result,valid=search.candidate_side_placement({},p[:,:8],allowed[:,:8],p,None,None,allowed,Scene(),None,{})
     assert result is p and not valid.any()
 
 
 def test_selection_uses_centering_even_when_current_ee_is_at_other_candidate(monkeypatch):
     from gr00t.rl.pick.reference_placement import _open_fingertips
-    p=-_open_fingertips().float().mean(0).expand(1,135,3).clone()
+    p=-_open_fingertips().float().mean(0).expand(1,search.CANDIDATE_COUNT,3).clone()
     p[:,0,1]+=.1
-    q=torch.tensor([1.,0,0,0]).expand(1,135,4)
-    allowed=torch.zeros(1,135,dtype=torch.bool);allowed[:,[0,4]]=True
+    q=torch.tensor([1.,0,0,0]).expand(1,search.CANDIDATE_COUNT,4)
+    allowed=torch.zeros(1,search.CANDIDATE_COUNT,dtype=torch.bool);allowed[:,[0,4]]=True
     obj=torch.zeros(1,13);obj[:,3]=1
     state=dict(ee_pos=p[:,0].clone(),ee_orn=q[:,0],root_states=torch.zeros(1,13),arm_joint_positions=torch.zeros(1,6),object_state=obj)
-    monkeypatch.setattr(search,'pose_candidates',lambda *a,**kw:(p,q,allowed))
+    from gr00t.rl.tests.pick_search_test_support import install_pose_bank
+    install_pose_bank(monkeypatch,p,q,allowed)
     def solve(*a,query_mask,**kw):
         assert torch.equal(query_mask,allowed)
-        return SimpleNamespace(position_error=torch.zeros_like(p),orientation_error=torch.zeros_like(p),arm_joint_positions=torch.zeros(1,135,6))
+        return SimpleNamespace(position_error=torch.zeros_like(p),orientation_error=torch.zeros_like(p),arm_joint_positions=torch.zeros(1,search.CANDIDATE_COUNT,6))
     monkeypatch.setattr(search,'solve_pose_grid',solve)
     monkeypatch.setattr(search,'plan_ee_path',lambda local,end,end_q,*a,**kw:(torch.stack((local['ee_pos'],end),1),torch.stack((local['ee_orn'],end_q),1),torch.full((len(end),),2),torch.ones(len(end),dtype=torch.bool)))
     monkeypatch.setattr(search,'validate_pick_pose_path',lambda p,*a,**kw:(torch.ones(len(p),dtype=torch.bool),{}))
@@ -99,7 +101,7 @@ def test_geometry_score_trades_center_offset_against_both_side_gaps():
     p=-_open_fingertips().double().mean(0).expand(1,4,3).clone()
     p[0,1,1]+=.010
     q=p.new_tensor([1.,0,0,0]).expand(1,4,4)
-    gaps=p.new_tensor([[[.015,.075],[.075,.075],[.025,.065],[float('inf'),float('inf')]]])
+    gaps=p.new_tensor([[[.015,.030],[.030,.030],[.025,.020],[float('inf'),float('inf')]]])
     cost,center,deficit=search.grasp_geometry_cost(p,q,p.new_zeros(1,3),gaps)
     # A 10mm off-center grip beats a centered one losing 30mm of mean clearance.
     assert cost[0,1]<cost[0,0]
@@ -126,11 +128,11 @@ def test_geometry_score_only_penalizes_afc_plane_normal_offset():
 
 
 @pytest.mark.parametrize('device', ['cpu', 'cuda'])
-def test_wrist_ranking_does_not_compare_absolute_center_offsets_between_banks(device):
+def test_wrist_ranking_compares_absolute_center_offsets_between_banks(device):
     local=torch.tensor([[.03,.04,.05,.06,.07, 0.,.01,.02,.03,.04]], device=device)
     side=torch.zeros_like(local);valid=torch.ones_like(local,dtype=torch.bool)
-    cost,regret,penalty=search.pregrasp_selection_cost(local,side,valid,side)
-    torch.testing.assert_close(cost[0,0],cost[0,5])
+    cost,penalty=search.pregrasp_selection_cost(local,side,valid,side)
+    assert cost[0,0]>cost[0,5]
     assert cost[0,0]<cost[0,1] and cost[0,5]<cost[0,6]
     assert not penalty.any()
 
@@ -140,17 +142,17 @@ def test_tilt_is_allowed_only_when_its_clearance_gain_pays_for_lean(device):
     local=torch.zeros(1,10,device=device,dtype=torch.float64)
     side=local.clone();tilt=local.clone();tilt[:,5:]=torch.pi/6
     valid=torch.ones_like(local,dtype=torch.bool)
-    cost,_,penalty=search.pregrasp_selection_cost(local,side,valid,tilt)
+    cost,penalty=search.pregrasp_selection_cost(local,side,valid,tilt)
     torch.testing.assert_close(penalty[0,5],local.new_tensor(.030))
     assert cost[0,0]<cost[0,5]  # same clearance: do not lean 30 degrees
     side[:,:5]=.04
-    cost,_,_=search.pregrasp_selection_cost(side,side,valid,tilt)
+    cost,_=search.pregrasp_selection_cost(side,side,valid,tilt)
     assert cost[0,5]<cost[0,0]  # sufficient clearance gain still allows leaning
     valid[:,:5]=False
-    cost,_,_=search.pregrasp_selection_cost(local,local,valid,tilt)
+    cost,_=search.pregrasp_selection_cost(local,local,valid,tilt)
     assert torch.isinf(cost[:,:5]).all() and torch.isfinite(cost[:,5:]).all()
     valid[:]=False
-    cost,_,_=search.pregrasp_selection_cost(local,local,valid,tilt)
+    cost,_=search.pregrasp_selection_cost(local,local,valid,tilt)
     assert torch.isinf(cost).all() and not torch.isnan(cost).any()
 
 
@@ -163,7 +165,7 @@ def test_wrist_penalty_counts_full_rotation_including_gratuitous_flips(device):
 
 
 @pytest.mark.parametrize('device', ['cpu', 'cuda'])
-def test_route_fallback_keeps_centering_local_to_its_own_wrist(device):
+def test_route_fallback_keeps_absolute_centering_across_wrists(device):
     # Wrist 0's centered route fails. Its offset route is still preferred to
     # wrist 1: their gaps are equal and wrist 1 would add 30deg of rotation.
     choice=torch.tensor([[0,4,5]],device=device)
@@ -176,4 +178,4 @@ def test_route_fallback_keeps_centering_local_to_its_own_wrist(device):
     valid[:]=True
     cost=search.pregrasp_route_cost(choice,valid,local,side,angle)
     assert cost.argmin(-1).tolist()==[0]
-    assert torch.isinf(cost[0,1])
+    torch.testing.assert_close(cost[0,1],local.new_tensor(.016))

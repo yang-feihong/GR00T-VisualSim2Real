@@ -21,7 +21,7 @@ def test_pick_graphs_have_the_existing_stage_specs_and_closed_control_contracts(
     stage, specs, interfaces = stage_definitions(basket=basket)
     assert set(specs) == set(stage) == set(interfaces)
     assert all(isinstance(spec, StageSpec) for spec in specs.values())
-    assert specs[stage.LIFT_OBJECT].successors == (stage.SUCCESS, stage.RECOVER_DROPPED_OBJECT)
+    assert specs[stage.LIFT_OBJECT].successors == ((stage.SUCCESS,stage.MOVE_TO_GRASP) if basket else (stage.SUCCESS,stage.MOVE_TO_GRASP,stage.APPROACH_OBJECT))
     missing = dict(interfaces)
     del missing[stage.GRASP_OBJECT]
     with pytest.raises(ValueError, match="Every stage"):
@@ -43,7 +43,10 @@ def test_planning_events_fail_on_unknown_labels_and_ignore_empty_stage_entries()
     planner.plan_grasp = lambda *args: calls.append(args)
     planner.plan_events(None, {}, {"grasp_plan": torch.empty(0, dtype=torch.long)})
     assert not calls
-    planner.plan_events(None, {}, {"grasp_plan": torch.tensor([1, 3])})
+    from types import SimpleNamespace
+    from gr00t.rl.pick.stages import PickStage
+    fsm = SimpleNamespace(stage=torch.full((4,),int(PickStage.GRASP_OBJECT)),Stage=PickStage)
+    planner.plan_events(fsm, {}, {"grasp_plan": torch.tensor([1, 3])})
     assert calls[0][-1].tolist() == [1, 3]
     with pytest.raises(ValueError, match="Unregistered"):
         planner.plan_events(None, {}, {"new_private_request_protocol": torch.tensor([0])})

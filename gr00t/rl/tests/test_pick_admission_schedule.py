@@ -25,7 +25,9 @@ def plane(device):
 
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
 @pytest.mark.parametrize("seeds", [[7, 9], [2**63 - 3, 2**32 + 9]])
-def test_gpu_layout_seed_override_and_mixed_attempts_match_scalar_calls(device, seeds):
+def test_gpu_layout_seed_override_and_mixed_attempts_match_scalar_calls(monkeypatch, device, seeds):
+    # This fixture checks counter-keyed layout sampling, not catalog admission.
+    monkeypatch.setattr("gr00t.rl.pick.basket_layout.target_asset_eligible", lambda asset: True)
     if device == "cuda" and not torch.cuda.is_available():
         pytest.skip("GPU layouts")
     basket = plane(device)
@@ -43,6 +45,7 @@ def test_gpu_layout_seed_override_and_mixed_attempts_match_scalar_calls(device, 
     actual = sample_layouts(
         source, basket, seeds, config, counts=[1, 1], randomization_seeds=random_seeds
     )
+    assert all(not isinstance(value, Exception) for value in actual + expected)
     assert actual == expected
     episodes = [
         {

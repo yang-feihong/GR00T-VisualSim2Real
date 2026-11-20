@@ -110,14 +110,6 @@ def install_protocol():
             conditions = {**conditions, 'controlled_two_second_hold': (frames >= minimum, frames, '>=', minimum)}
         return original_acceptance(self, stage, rows, conditions, required_streak=required_streak)
     TensorPickFSM.record_acceptance = held_acceptance
-    original_transition = TensorPickFSM.transition
-
-    def no_drop_retry(self, rows, stage):
-        if int(stage) == int(self.Stage.RECOVER_DROPPED_OBJECT):
-            self.workflow_retries[rows] -= 1
-            return
-        return original_transition(self, rows, stage)
-    TensorPickFSM.transition = no_drop_retry
     original_step = TensorPickFSM.advance
 
     def filter_terminal_events(self, *args, **kwargs):
@@ -150,17 +142,12 @@ def install_protocol():
         self.grasp_object_relative[rows] = relative[rows]
         events = original_step(self, *args, **kwargs)
         self.grasp_object_relative[torch.where(held)[0]] = old[torch.where(held)[0]]
+        if len(events.get('retry_pick_plan', [])):
+            self.workflow_retries[events['retry_pick_plan']] -= 1
+            self.fail(events['retry_pick_plan'], 3)
         return {key: rows if key in ('success', 'timeout') else rows[self.active_mask()[rows]] for key, rows in events.items()}
     TensorPickFSM.advance = filter_terminal_events
     from gr00t.rl.pick.tensor_planning import TensorPickPlanningCoordinator
-    import gr00t.rl.pick.tensor_planning as planning
-    original_rule_grasp = planning.plan_rule_grasp
-
-    def compact_staging(*args, **kwargs):
-        kwargs['pregrasp_standoff_m'] = 0.04
-        return original_rule_grasp(*args, **kwargs)
-    planning.plan_rule_grasp = compact_staging
-
     def start_at_pregrasp(self, fsm, state, rows):
         fsm.stage[rows] = int(fsm.Stage.MOVE_TO_GRASP)
         fsm.stage_entry_from[rows] = int(fsm.Stage.MOVE_TO_GRASP)

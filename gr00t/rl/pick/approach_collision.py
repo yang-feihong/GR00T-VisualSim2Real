@@ -23,6 +23,8 @@ def scene_collision(geometry, ground_z):
             if hasattr(mesh, "mesh"):
                 cached = TriangleCollision.__new__(TriangleCollision)
                 cached.mesh, cached.device = mesh.mesh, mesh.device
+                cached.face_groups=torch.empty(0,device=mesh.device,dtype=torch.int32)
+                cached.group_count=0
             else:
                 triangles = mesh.points[mesh.faces.long().reshape(-1, 3)]
                 cached = TriangleCollision(triangles, mesh.device)
@@ -31,6 +33,12 @@ def scene_collision(geometry, ground_z):
                 torch.empty(0, device=mesh.device, dtype=torch.int32)
                 if labels is None else (labels == 0).to(dtype=torch.int32).reshape(-1).contiguous()
             )
+            identities=getattr(mesh,'support_ids',None)
+            if identities is not None and (identities>0).any():
+                # Static scene loading already retains object-instance IDs.
+                # Reuse them; an unlabelled all-zero mesh remains strict.
+                cached.face_groups=identities.to(dtype=torch.int32).reshape(-1).contiguous()
+                cached.group_count=int(cached.face_groups.max().item())+1
             mesh._pose_collision = cached
         meshes.append(cached)
     return MeshSceneCollision(

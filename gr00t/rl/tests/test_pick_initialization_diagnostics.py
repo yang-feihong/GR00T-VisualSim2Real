@@ -96,9 +96,14 @@ def test_initialization_video_is_a_passive_throttled_observer(monkeypatch, tmp_p
     recorder.close()
     assert len(render_calls) == 2 and len(encoders) == 2
     assert all(len(encoder.frames) == 2 and encoder.closed for encoder in encoders)
-    assert (
-        json.loads((tmp_path / "initialization_video_frames.json").read_text())["playback_speed"]
-        == 5
-    )
-    trace = torch.load(tmp_path / "initialization_states.pt", weights_only=True)
-    assert len(trace["frames"]) == 3
+    # The dataset writer owns persistence; the observer exposes aligned buffers.
+    assert recorder.sampling_stride == 5
+    assert recorder.frames == [
+        {"frame_index": 0, "cohort": 0, "cohort_step": 0},
+        {"frame_index": 1, "cohort": 0, "cohort_step": 10},
+    ]
+    assert [frame["cohort_step"] for frame in recorder.state_frames] == [0, 1, 10]
+    for frame in recorder.state_frames:
+        for key, value in state.items():
+            assert frame[key].device.type == "cpu"
+            torch.testing.assert_close(frame[key], value)

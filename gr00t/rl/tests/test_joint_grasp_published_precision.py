@@ -12,6 +12,11 @@ class PoseResult:
     command_orientation_world_wxyz: torch.Tensor
     position_error: torch.Tensor
     orientation_error: torch.Tensor
+    arm_joint_positions: torch.Tensor = None
+
+    def __post_init__(self):
+        if self.arm_joint_positions is None:
+            self.arm_joint_positions=self.command_position_world.new_zeros((len(self.command_position_world),6))
 
 
 @pytest.mark.parametrize("ik_error", [0., .002, .005])

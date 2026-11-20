@@ -147,6 +147,7 @@ def test_alignment_opposite_parallel_and_oblique_match_reference(device):
 
 class Planner(GPUStagePlanningMixin):
     def __init__(self, device):
+        self.pregrasp_environment = SimpleNamespace(dt=.02)
         self.path_diagnostics = []
         self.calls = []
         from gr00t.rl.auto_open.pull_entry_gpu import PullEntryGPU
@@ -166,7 +167,6 @@ class Planner(GPUStagePlanningMixin):
             world_height_bounds=lambda rows: self.handle_height_bounds[rows],
         )
         self.gpu_stage_constants = {
-            "retreat_delta": torch.zeros((3, 3), device=device),
         }
 
     def _retract_route(self, state, rows, end, end_q):
@@ -174,8 +174,15 @@ class Planner(GPUStagePlanningMixin):
                 torch.stack((state['ee_orn'][rows], end_q), 1),
                 torch.full_like(rows, 2), torch.ones_like(rows, dtype=torch.bool))
 
-    def _retract_route_clear(self, state, rows, positions, orientations, lengths):
+    def _retract_route_clear(self, state, rows, positions, orientations, lengths, **kwargs):
         return torch.ones_like(rows, dtype=torch.bool)
+
+    def _closing_retract_clear(self, fsm, state, rows, positions, orientations, lengths):
+        return self._retract_route_clear(state, rows, positions, orientations, lengths,
+                                         measured_start=True)
+
+    def _release_path_clear(self, state, rows, *args):
+        return torch.ones_like(rows,dtype=torch.bool)
 
     def _record_stats(self, label, requests, errors=None):
         self.calls.append((label, requests, errors))
@@ -199,7 +206,6 @@ class Planner(GPUStagePlanningMixin):
 def make_fsm(device):
     stage = SimpleNamespace(
         RELEASE_HANDLE=1,
-        WITHDRAW_FROM_HANDLE=2,
         STOW_ARM_AND_CLOSE_GRIPPER=3,
         STOW_ARM_AFTER_PULL=4,
         STOW_ARM_AFTER_PUSH=5,
@@ -216,16 +222,16 @@ def make_fsm(device):
         initial_door_root=torch.zeros((3, 3), device=device),
         door_forward=torch.tensor([[-1., 0., 0.]], device=device).expand(3, -1),
         door_normal=torch.tensor([[1.0, 0, 0]], device=device).expand(3, -1),
-        release_retreat_target_world=torch.zeros((3, 3), device=device),
     )
     fsm.failed = []
     fsm.fail = lambda rows, code: fsm.failed.append((rows.clone(), code))
     fsm.transition = lambda rows, stage: fsm.stage.index_fill_(0, rows, stage)
-    for name in ("release_open_path", "release_retreat_path", "release_restore_path"):
+    for name in ("release_open_path", "release_restore_path"):
         setattr(fsm, name, PaddedPathBank(3, 512, device))
     state = {
-        "ee_pos": torch.zeros((3, 3), device=device),
+        "ee_pos": torch.tensor([[0.,0.,.8],[0.,0.,.9],[0.,0.,1.]],device=device),
         "ee_orn": torch.tensor([[1.0, 0, 0, 0]], device=device).expand(3, -1),
+        "gripper_position": torch.zeros(3,1,device=device),
     }
     return fsm, state
 
@@ -238,9 +244,8 @@ def test_pull_push_retraction_reuses_entry_inverse_restore(device):
     rows = torch.tensor([2, 0], device=device)
     calls = []
 
-    def restore(selected_fsm, selected_state, selected_rows, *, continue_push_target=False):
+    def restore(selected_fsm, selected_state, selected_rows):
         assert selected_fsm is fsm and selected_state is state
-        assert continue_push_target
         assert (fsm.stage[selected_rows] == fsm.Stage.STOW_ARM_AFTER_PULL).all()
         calls.append(selected_rows.clone())
 
@@ -252,11 +257,11 @@ def test_pull_push_retraction_reuses_entry_inverse_restore(device):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("continue_push_target", [True, False])
+@pytest.mark.parametrize("entry_stage", ["RELEASE_HANDLE","STOW_ARM_AND_CLOSE_GRIPPER","STOW_ARM_AFTER_PULL","STOW_ARM_AFTER_PUSH"])
 @pytest.mark.parametrize("drop_candidate", [True, False])
-@pytest.mark.parametrize("reject_at", [None, "route", "published"])
-def test_restore_preserves_push_boundary_command_after_sampling(
-    device, continue_push_target, drop_candidate, reject_at
+@pytest.mark.parametrize("reject_at", [None, "route", "sampled", "published"])
+def test_restore_publishes_certified_measured_start_without_old_push_command(
+    device, entry_stage, drop_candidate, reject_at
 ):
     planner = Planner(device)
     fsm, state = make_fsm(device)
@@ -282,7 +287,7 @@ def test_restore_preserves_push_boundary_command_after_sampling(
     fsm.release_endpoint_world = torch.zeros((3, 3), device=device)
     fsm.release_endpoint_quat = torch.zeros((3, 4), device=device)
     fsm.arm_stability = SimpleNamespace(clear=lambda rows: None)
-    fsm.stage[:] = fsm.Stage.STOW_ARM_AFTER_PULL
+    fsm.stage[:] = getattr(fsm.Stage,entry_stage)
     previous_position = fsm.ee_command_world.clone()
     previous_orientation = fsm.ee_orientation_command.clone()
     if reject_at == "route":
@@ -291,35 +296,31 @@ def test_restore_preserves_push_boundary_command_after_sampling(
             points, quats, lengths, found = route(*args)
             return points, quats, lengths, torch.zeros_like(found)
         planner._retract_route = blocked_route
-    elif reject_at == "published":
-        checks = []
-        def reject_published(state, rows, positions, orientations, lengths):
-            checks.append(positions.clone())
-            return torch.full_like(rows, len(checks) == 1, dtype=torch.bool)
-        planner._retract_route_clear = reject_published
-    planner.plan_restore(fsm, state, rows, continue_push_target=continue_push_target)
+    checks = []
+    def check_sampled(state, rows, positions, orientations, lengths, *, measured_start=False):
+        checks.append(positions.clone())
+        assert measured_start == (len(checks) == 2)
+        rejected = "published" if measured_start else "sampled"
+        return torch.full_like(rows, reject_at != rejected, dtype=torch.bool)
+    planner._retract_route_clear = check_sampled
+    planner.plan_restore(fsm, state, rows)
     path = fsm.release_restore_path
     if reject_at:
         assert any(code == 44 and torch.equal(failed, selected)
                    for failed, code in fsm.failed)
         assert not fsm.release_endpoint_world.any()
         assert not fsm.stage_steps.any()
-        if reject_at == "route":
+        if reject_at != "published":
             assert not path.length.any()
-        else:
-            assert len(checks) == 2
-            expected_start = (previous_position[selected] if continue_push_target
-                              else state["ee_pos"][selected] + .001)
-            torch.testing.assert_close(checks[1][:, 0], expected_start)
+        assert len(checks) == {"route":0,"sampled":1,"published":2}[reject_at]
         return
-    if continue_push_target:
-        # The fake inverse perturbs positions by 1 mm. The boundary must
-        # still retain the exact published command, including orientation.
-        torch.testing.assert_close(path.positions[selected, 0], previous_position[selected], rtol=0, atol=0)
-        torch.testing.assert_close(path.orientations[selected, 0], previous_orientation[selected], rtol=0, atol=0)
-    else:
-        torch.testing.assert_close(path.positions[selected, 0], state["ee_pos"][selected] + .001)
-        torch.testing.assert_close(path.orientations[selected, 0], state["ee_orn"][selected])
+    assert len(checks) == 2
+    expected_stage = fsm.Stage.STOW_ARM_AND_CLOSE_GRIPPER if entry_stage == "RELEASE_HANDLE" else getattr(fsm.Stage, entry_stage)
+    assert (fsm.stage[selected] == expected_stage).all()
+    # The fake inverse perturbs positions by 1 mm. Retain that published,
+    # rechecked reference, never an unrelated old pushing command.
+    torch.testing.assert_close(path.positions[selected, 0], state["ee_pos"][selected] + .001)
+    torch.testing.assert_close(path.orientations[selected, 0], state["ee_orn"][selected])
     assert path.length[1] == 0
     if drop_candidate:
         assert path.length[0] == 0
@@ -328,7 +329,7 @@ def test_restore_preserves_push_boundary_command_after_sampling(
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_release_and_retreat_install_tensor_banks_without_legacy_installers(device, monkeypatch):
+def test_release_installs_tensor_bank_without_legacy_installers(device, monkeypatch):
     planner = Planner(device)
     fsm, state = make_fsm(device)
     rows = torch.tensor([2, 0], device=device)
@@ -345,15 +346,6 @@ def test_release_and_retreat_install_tensor_banks_without_legacy_installers(devi
     )
     torch.testing.assert_close(fsm.release_open_target_world[rows, 2], planner.handle_height_bounds[rows].mean(-1))
     assert fsm.stage.tolist() == [1, 0, 1]
-    planner.plan_retreat(fsm, state, rows)
-    torch.testing.assert_close(
-        fsm.release_retreat_target_world[rows],
-        torch.tensor([[0.1, 0, 0.0]], device=device).expand(2, -1),
-    )
-    assert fsm.stage.tolist() == [2, 0, 2]
-    assert fsm.release_retreat_path.length[rows].min() >= 51
-
-
 @pytest.mark.parametrize("device", DEVICES)
 def test_path_capacity_failure_does_not_truncate(device):
     planner = Planner(device)
@@ -373,7 +365,7 @@ def test_release_centers_on_current_handle_despite_ee_height_drift(device):
     expected = planner.handle_height_bounds.mean(-1)
     torch.testing.assert_close(fsm.release_open_target_world[:, 2], expected)
     torch.testing.assert_close(fsm.release_open_target_world[:, :2], state["ee_pos"][:, :2])
-    torch.testing.assert_close(fsm.release_open_path.positions[:, 35, 2], expected + 0.001)
+    torch.testing.assert_close(fsm.release_open_path.positions[torch.arange(3,device=device),fsm.release_open_path.length-1,2], expected + 0.001)
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -476,3 +468,48 @@ def test_pitch_increment_is_added_before_grasp_geometry(device, increment):
     for key, value in expected.items():
         np.testing.assert_allclose(result[key].cpu()[0], value, atol=1.0e-7)
     np.testing.assert_allclose(result["actual_pitch_deg"].cpu()[0], np.rad2deg(angle), atol=2e-6)
+
+
+def test_release_bypasses_collision_gates_before_and_after_ik():
+    planner=Planner('cpu')
+    fsm,state=make_fsm('cpu')
+    def forbidden(*args,**kwargs):
+        pytest.fail('release must not query collision or contact-departure gates')
+    planner._release_path_clear=forbidden
+    planner._retract_route_clear=forbidden
+    planner._retract_route=forbidden
+    rows=torch.tensor([2,0])
+    planner.plan_release_open(fsm,state,rows)
+    assert all(not rejected.numel() for rejected,_ in fsm.failed)
+    assert fsm.release_open_path.length.tolist()==[36,0,36]
+    assert fsm.stage.tolist()==[1,0,1]
+
+
+def test_diagnostic_export_accepts_shared_scalars_and_preserves_selected_row_ownership():
+    import json
+    from gr00t.rl.auto_open.tensor_planning import TensorPlanningCoordinator
+    planner=TensorPlanningCoordinator.__new__(TensorPlanningCoordinator)
+    planner.finalize_gpu_stage_diagnostics=lambda:None
+    planner.controllers=[SimpleNamespace(last_acceptance_diagnostics={}) for _ in range(3)]
+    planner.path_diagnostics=[('route',torch.tensor([2,0]),dict(
+        capacity=512,shared_zero_dim=torch.tensor(.02),lengths=torch.tensor([36,42])))]
+    planner.stats={'errors':torch.tensor(0)}
+    planner.finalize_diagnostics()
+    assert planner.controllers[2].last_acceptance_diagnostics['route_inverse']['lengths']==36
+    assert planner.controllers[0].last_acceptance_diagnostics['route_inverse']['lengths']==42
+    assert planner.controllers[2].last_acceptance_diagnostics['route_inverse']['capacity']==512
+    assert not planner.controllers[1].last_acceptance_diagnostics
+    json.dumps([c.last_acceptance_diagnostics for c in planner.controllers])
+
+
+def test_release_stage_diagnostics_export_after_planning_without_losing_records():
+    from gr00t.rl.auto_open.tensor_planning import TensorPlanningCoordinator
+    planner=Planner('cpu');fsm,state=make_fsm('cpu')
+    planner.plan_release_open(fsm,state,torch.tensor([2,0]))
+    planner.finalize_gpu_stage_diagnostics=lambda:None
+    planner.controllers=[SimpleNamespace(last_acceptance_diagnostics={}) for _ in range(3)]
+    planner.stats={'errors':torch.tensor(0)}
+    TensorPlanningCoordinator.finalize_diagnostics(planner)
+    for row in [2,0]:
+        data=planner.controllers[row].last_acceptance_diagnostics['release_open_path_route_admission_inverse']
+        assert data['admitted'] and data['capacity']==fsm.release_open_path.capacity

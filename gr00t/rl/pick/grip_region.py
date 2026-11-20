@@ -6,13 +6,28 @@ from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
 @lru_cache(maxsize=8)
 def contact_vertices(device, dtype):
-    from gr00t.rl.pick.pocket import _contact_colliders
-    clouds = []
-    for name, triangles in _contact_colliders().items():
-        p = torch.as_tensor(triangles, device=device, dtype=dtype).reshape(-1, 3)
-        if name == 'fixed_contact_surfaces':
-            p = (p-p.new_tensor([.1, 0, 0])) @ p.new_tensor([[1,0,0],[0,0,1],[0,-1,0]])
-        clouds.append(p.unique(dim=0))
+    # The pocket ray maps intentionally read the full mechanism to discover
+    # curved surfaces. Their bounding vertex cloud is NOT a finger footprint.
+    # Use the authored finger pieces and the same60-degree transforms as A/F.
+    import numpy as np
+    from pxr import Usd
+    from gr00t.rl.utils.b2z1_asset import ROBOT_USD
+    from gr00t.rl.robot_control.geometry import ROBOT_COLLIDER_SPECS, _read_collider_points
+    from gr00t.rl.robot_control.kinematics import _arm_offset_tensors
+    from gr00t.rl.pick.collision import moving_jaw_in_wrist
+    stage=Usd.Stage.Open(str(ROBOT_USD))
+    offsets=_arm_offset_tensors(torch.float64,'cpu')
+    shift=offsets[7]+offsets[8]
+    tool=torch.tensor([[1.,0.,0.],[0.,0.,1.],[0.,-1.,0.]],dtype=torch.float64)
+    clouds=[]
+    for label in ('fixed_finger','moving_finger'):
+        body_name,_,tokens=next(v for v in ROBOT_COLLIDER_SPECS if v[1]==label)
+        body=next(p for p in stage.Traverse() if p.GetName()==body_name)
+        geom=_read_collider_points(stage,body,tokens)
+        raw=torch.from_numpy(np.unique(geom.triangles_body.reshape(-1,3),axis=0)).double()
+        if label=='moving_finger':
+            raw=moving_jaw_in_wrist(raw,aperture_rad=torch.pi/3)
+        clouds.append(((raw-shift)@tool).to(device=device,dtype=dtype))
     return tuple(clouds)
 
 
@@ -20,8 +35,7 @@ def grip_width_interval(points, mask, object_state, positions, orientations, wid
     """Keep the object center inside both effective contact footprints.
 
     Bounds describe EE translations along width, perpendicular to insertion and
-    closing. A small object may straddle the edge of the jaw footprint. Large objects
-    receive a stronger centering preference while their center stays supported.
+    closing. A small object may straddle the edge of the jaw footprint. The permitted interval keeps the center supported.
     The center is a geometric proxy, not a measured center of mass.
     """
     world = _quat_rotate(object_state[:, None, 3:7], points)
@@ -33,25 +47,9 @@ def grip_width_interval(points, mask, object_state, positions, orientations, wid
     inverse = orientations.clone(); inverse[...,1:] *= -1
     local_width = _quat_rotate(inverse, width)
     lower, upper = torch.full_like(low, -torch.inf), torch.full_like(high, torch.inf)
-    contact_span = torch.full_like(high, torch.inf)
     for cloud in contact_vertices(str(points.device), points.dtype):
         contact = torch.einsum('nji,vi->njv', local_width, cloud)
         a, b = contact.amin(-1), contact.amax(-1)
-        contact_span = torch.minimum(contact_span, b-a)
         lower = torch.maximum(lower, center-b)
         upper = torch.minimum(upper, center-a)
-    centering_weight = ((high-low)/contact_span.clamp_min(1e-6)).clamp_min(1)
-    return lower, upper, centering_weight
-
-
-def intersect_height(lower, upper, positions, width, required_height, enabled):
-    """Intersect the grip interval with a half-space before selecting positions."""
-    dz = width[...,2]
-    need = required_height-positions[...,2]
-    safe = torch.where(dz.abs() > 1e-7, dz, torch.ones_like(dz))
-    boundary = need/safe
-    lower = torch.where(enabled & (dz>1e-7), torch.maximum(lower, boundary), lower)
-    upper = torch.where(enabled & (dz<-1e-7), torch.minimum(upper, boundary), upper)
-    impossible = enabled & (dz.abs()<=1e-7) & (need>1e-6)
-    lower = torch.where(impossible, torch.full_like(lower, torch.inf), lower)
     return lower, upper

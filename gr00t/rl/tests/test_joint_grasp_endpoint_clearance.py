@@ -22,6 +22,7 @@ def test_shared_palm_distance_is_six_mm_and_panel_is_independently_required(monk
         assert index==7
         torch.testing.assert_close(margin,torch.full((3,),.006,dtype=dtype))
         return torch.tensor([[True,True],[True,True],[True,True],[False,True]])
+    monkeypatch.setattr(endpoint,"tip_panel_clear",lambda model,scene,rows,p,q,a,index:panel(rows,None,p.new_full((3,),ENDPOINT_CLEARANCE_M),index).all(-1))
     positions=lever.pose[:,:3].expand(4,3).clone();positions[:,0]+=torch.tensor([.0001,0.,-.0001,-.0001],dtype=dtype)
     ok,clear,gap=endpoint_clearances(model,SimpleNamespace(panel_clear=panel),torch.zeros(4,dtype=torch.long),positions,identity.expand(4,4),torch.zeros(4,dtype=dtype),lever,7)
     assert ENDPOINT_CLEARANCE_M==.006

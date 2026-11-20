@@ -21,7 +21,6 @@ def test_both_tasks_use_the_complete_current_stage_graph(basket):
         "AXIAL_INSERT",
         "GRASP_OBJECT",
         "LIFT_OBJECT",
-        "RECOVER_DROPPED_OBJECT",
         "SUCCESS",
         "FAILURE",
         "PREPARE_BASKET",
@@ -35,10 +34,10 @@ def test_both_tasks_use_the_complete_current_stage_graph(basket):
     }
     assert set(specs) == set(interfaces) == set(stage)
     assert specs[stage.MOVE_TO_GRASP].successors[0] == stage.AXIAL_INSERT
-    assert specs[stage.AXIAL_INSERT].successors == (stage.GRASP_OBJECT,)
+    assert specs[stage.AXIAL_INSERT].successors == (stage.GRASP_OBJECT, stage.LIFT_OBJECT)
     assert specs[stage.LIFT_OBJECT].successors[0] == stage.SUCCESS
-    restart = ((stage.MOVE_TO_GRASP,) if basket else (stage.APPROACH_OBJECT, stage.MOVE_TO_GRASP))
-    assert specs[stage.RECOVER_DROPPED_OBJECT].successors == restart
+    assert specs[stage.LIFT_OBJECT].successors[1:] == ((stage.MOVE_TO_GRASP,) if basket else (stage.MOVE_TO_GRASP,stage.APPROACH_OBJECT))
+
 
 
 def test_every_pick_module_is_reachable_from_the_shared_entry_or_supported_tools():

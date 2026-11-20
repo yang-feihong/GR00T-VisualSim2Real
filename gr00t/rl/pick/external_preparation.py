@@ -81,11 +81,15 @@ def prepare_external_batch(
         groups.setdefault(record.scene_id, (record, []))[1].append(
             (seed, asset, pool, eligible, random)
         )
-    for record, group in groups.values():
+    from gr00t.rl.scene.occupancy import prepare_scene_occupancies
+    maps = prepare_scene_occupancies(dict(usd_path=r.usd_path) for r, _ in groups.values())
+    for (record, group), scene_map in zip(groups.values(), maps, strict=True):
         geometry = scene_cache.get(record, cache_root)
         group_seeds = [seed for seed, *_ in group]
         assets = [asset for _, asset, *_ in group]
         try:
+            if isinstance(scene_map, Exception):
+                raise scene_map
             candidates = sample_candidates_batch(record, assets, geometry, group_seeds, config)
             spawn = SpawnCollision(geometry, group_seeds, config)
             spawn.filter_candidates(candidates, assets)

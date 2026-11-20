@@ -8,7 +8,6 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-import numpy as np
 import pytest
 import torch
 
@@ -120,6 +119,8 @@ def proposal_fixture(monkeypatch, device):
         lambda assets, device: real_rule_support([{"size_m": a["size_m"]} for a in assets], device),
     )
     monkeypatch.setattr(randomization, "Occupancy", Occupancy)
+    monkeypatch.setattr("gr00t.rl.scene.occupancy.prepare_scene_occupancies",
+        lambda requests: [None for _ in requests])
     monkeypatch.setattr(
         randomization, "_furniture_edges", lambda geometry, config: (
             torch.empty(0, 2, 3, device=device), torch.empty(0, 2, device=device),
@@ -442,6 +443,6 @@ def test_basket_prepares_small_and_large_seeds_in_room_with_shared_spawn_clearan
     prepared = basket_preparation.prepare_basket_batch(seeds, None, cache)
     assert all(isinstance(value, dict) for value in prepared.values())
     shared_occupancy = Occupancy(record, device, randomization.PickRandomizationConfig())
-    for seed, episode in prepared.items():
-        assert bool(shared_occupancy.free(torch.tensor(episode["base_xy"], device=device)))
-        assert basket_preparation.prepare_basket_batch([seed], None, cache)[seed] == episode
+    for seed, descriptor in prepared.items():
+        assert bool(shared_occupancy.free(torch.tensor(descriptor["base_xy"], device=device)))
+        assert basket_preparation.prepare_basket_batch([seed], None, cache)[seed] == descriptor

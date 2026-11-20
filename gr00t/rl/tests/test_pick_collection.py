@@ -179,6 +179,8 @@ def dataset_record(frames=60):
         "object_finger_friction_forces": torch.zeros(frames, 2, 3),
         "object_finger_contact_points": torch.zeros(frames, 2, 3),
         "contact_forces_w": torch.zeros(frames, 26, 3),
+        "object_gripper_contact": torch.ones(frames, dtype=torch.bool),
+        "object_support_contact": torch.zeros(frames, dtype=torch.bool),
     }
     state["root_states"][:, 2:4] = torch.tensor([0.52, 1])
     state["ee_orn"][:, 0] = 1
@@ -233,11 +235,11 @@ def test_pick_writer_uses_shared_parquet_contract_without_door_fields(tmp_path):
     assert (tmp_path / "raw_contacts/chunk-000/episode_000000.parquet").exists()
 
 
-def test_pick_writer_quarantines_false_lift_even_when_controller_reports_success(tmp_path):
+def test_pick_writer_quarantines_external_contact_even_when_controller_reports_success(tmp_path):
     from gr00t.rl.tests.episode_fixtures import export_pick_episode
 
     record = dataset_record()
-    record["post"]["object_state"][:, 2] = 0.2
+    record["post"]["object_support_contact"][-1] = True
     report = export_pick_episode(
         tmp_path,
         {
@@ -250,7 +252,7 @@ def test_pick_writer_quarantines_false_lift_even_when_controller_reports_success
         {"accepted": True},
     )
     assert report["accepted_episodes"] == 0
-    assert "actual_object_final_height_below_0.28m" in report["quarantine"][0]["reasons"]
+    assert "object_contacted_original_support_during_hold" in report["quarantine"][0]["reasons"]
     assert not (tmp_path / "data").exists()
     assert (tmp_path / "quarantine/raw_audit/chunk-000/episode_000000.parquet").exists()
 

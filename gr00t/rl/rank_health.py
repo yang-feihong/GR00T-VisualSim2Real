@@ -1,6 +1,7 @@
 """Wall-clock liveness supervision, independent of simulation/task acceptance."""
 
 import math
+import json
 import os
 import re
 from dataclasses import dataclass
@@ -53,6 +54,19 @@ def progress_token(text):
     return None
 
 
+def _planning_work_token(path):
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    session, completed = data.get('session'), data.get('completed_batches')
+    if not isinstance(session, str) or not session or type(completed) is not int or completed <= 0:
+        return None
+    return session, completed
+
+
 class RankHealth:
     def __init__(self, directory, now, timeouts):
         self.directory = Path(directory)
@@ -62,6 +76,9 @@ class RankHealth:
         self.token = None
         self.initial_summary = _signature(self.directory / "summary.json")
         self.progress_signature = _signature(self.directory / "progress.txt")
+        prior = _planning_work_token(self.directory / 'planning_progress.json')
+        self.prior_planning_session = None if prior is None else prior[0]
+        self.planning_token = None
 
     def observe(self, now):
         summary = _signature(self.directory / "summary.json")
@@ -80,6 +97,17 @@ class RankHealth:
             )):
                 self.token = token
                 self.last_progress = now
+        work = _planning_work_token(self.directory / 'planning_progress.json')
+        if work is not None and work[0] != self.prior_planning_session and (
+            self.planning_token is None or (
+                work[0] == self.planning_token[0] and work[1] > self.planning_token[1]
+            )
+        ):
+            self.planning_token = work
+            # Work during startup cannot move its absolute deadline, and
+            # neither planning nor simulation can extend cleanup.
+            if self.token is not None and self.cleanup_started is None:
+                self.last_progress = now
         if self.cleanup_started is not None:
             phase, since, limit = "cleanup", self.cleanup_started, self.timeouts.cleanup_s
         elif self.token is not None:
@@ -90,6 +118,7 @@ class RankHealth:
             "phase": phase, "elapsed_s": now - self.started,
             "inactive_s": now - since, "limit_s": limit,
             "timed_out": now - since >= limit, "progress_token": self.token,
+            "planning_progress_token": self.planning_token,
         }
 
 

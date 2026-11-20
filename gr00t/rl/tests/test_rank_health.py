@@ -183,3 +183,109 @@ def test_logging_and_a_healthy_peer_do_not_hide_stalled_rank(tmp_path, monkeypat
         run_rank_batches(tmp_path, [0, 1], [0, 1], entry="task.py", popen=popen,
                          timeouts=RankTimeouts(1, 1, 1))
     assert not (tmp_path / "logs/rank1.watchdog_error.json").exists()
+
+
+def _write_planning_work(directory, completed, session='current', **extra):
+    (directory/'planning_progress.json').write_text(json.dumps(dict(
+        session=session,completed_batches=completed,**extra)))
+
+
+def test_completed_planning_batches_refresh_execution_but_rewrites_do_not(tmp_path):
+    health=RankHealth(tmp_path,0,RankTimeouts(1800,600,300))
+    (tmp_path/'progress.txt').write_text('episode_step=1234')
+    health.observe(10)
+    _write_planning_work(tmp_path,1)
+    assert not health.observe(500)['timed_out']
+    _write_planning_work(tmp_path,1,label='heartbeat',elapsed_s=9999)
+    assert not health.observe(1099)['timed_out']
+    assert health.observe(1100)['timed_out']
+
+
+def test_new_completed_batches_can_progress_without_simulation_steps(tmp_path):
+    health=RankHealth(tmp_path,0,RankTimeouts(1800,600,300))
+    (tmp_path/'progress.txt').write_text('episode_step=1234')
+    health.observe(10)
+    _write_planning_work(tmp_path,58)
+    health.observe(500)
+    _write_planning_work(tmp_path,71)
+    assert not health.observe(1000)['timed_out']
+    _write_planning_work(tmp_path,70)
+    assert not health.observe(1599)['timed_out']
+    assert health.observe(1600)['timed_out']
+    assert health.token==('episode_step',(1234,))
+
+
+def test_planning_reports_do_not_extend_initialization_or_cleanup(tmp_path):
+    health=RankHealth(tmp_path,0,RankTimeouts(1800,600,300))
+    _write_planning_work(tmp_path,1)
+    assert health.observe(1700)['phase']=='initialization'
+    _write_planning_work(tmp_path,2)
+    assert health.observe(1800)['timed_out']
+    (tmp_path/'summary.json').write_text('{}')
+    assert health.observe(1801)['phase']=='cleanup'
+    (tmp_path/'progress.txt').write_text('episode_step=1234')
+    _write_planning_work(tmp_path,3)
+    assert health.observe(2101)['timed_out']
+
+
+def test_old_wave_planning_session_cannot_refresh_new_wave(tmp_path):
+    _write_planning_work(tmp_path,5,session='old')
+    health=RankHealth(tmp_path,0,RankTimeouts(1800,600,300))
+    (tmp_path/'progress.txt').write_text('episode_step=0')
+    health.observe(10)
+    _write_planning_work(tmp_path,6,session='old')
+    assert health.observe(610)['timed_out']
+    _write_planning_work(tmp_path,1,session='new')
+    assert not health.observe(611)['timed_out']
+    _write_planning_work(tmp_path,50,session='another')
+    assert health.observe(1211)['timed_out']
+
+
+@pytest.mark.parametrize('payload',['[]','{',json.dumps(dict(session='x',completed_batches=True)),
+                                    json.dumps(dict(session='x',completed_batches=-1))])
+def test_invalid_planning_reports_do_not_refresh_deadline(tmp_path,payload):
+    health=RankHealth(tmp_path,0,RankTimeouts(1800,600,300))
+    (tmp_path/'progress.txt').write_text('episode_step=0')
+    health.observe(10)
+    (tmp_path/'planning_progress.json').write_text(payload)
+    assert health.observe(610)['timed_out']
+
+
+def test_completed_work_reporter_has_no_timer_heartbeat_and_does_not_leak_context(tmp_path):
+    from gr00t.rl.data_collection.progress import CompletedPlanningWork,reporting_planning_work,completed_planning_work
+    now=[0.]
+    work=CompletedPlanningWork(tmp_path,clock=lambda:now[0])
+    with reporting_planning_work(work):
+        completed_planning_work('certified_edges',8)
+        now[0]=.1
+        completed_planning_work('certified_edges',4)
+        assert json.loads(work.path.read_text())['completed_batches']==1
+        now[0]=2.
+        completed_planning_work('certified_edges',2)
+    data=json.loads(work.path.read_text())
+    assert data['completed_batches']==3 and data['completed_queries']==14
+    now[0]=10000.
+    completed_planning_work('outside_active_planner',50)
+    assert json.loads(work.path.read_text())==data
+    work.completed('no_new_queries',0)
+    assert json.loads(work.path.read_text())==data
+
+
+def test_stage_entry_records_completed_search_work_in_rank_directory(tmp_path):
+    import torch
+    from enum import IntEnum
+    from gr00t.rl.robot_control.stages import StagePlanningEvents
+    from gr00t.rl.data_collection.progress import CompletedPlanningWork,completed_planning_work
+    class Stage(IntEnum):ONE=1
+    class Planner(StagePlanningEvents):
+        def search(self,fsm,state,rows):
+            completed_planning_work('newly_checked_edges',8)
+            return 'finished'
+    planner=Planner();planner.planning_work_progress=CompletedPlanningWork(tmp_path)
+    fsm=SimpleNamespace(Stage=Stage,stage=torch.tensor([1]),recording_frame=1234)
+    assert planner.execute_plan('search',fsm,{},torch.tensor([0]))=='finished'
+    data=json.loads((tmp_path/'planning_progress.json').read_text())
+    assert data['completed_batches']==1 and data['completed_queries']==8
+    assert data['label']=='newly_checked_edges'
+    completed_planning_work('outside_stage',10)
+    assert json.loads((tmp_path/'planning_progress.json').read_text())==data

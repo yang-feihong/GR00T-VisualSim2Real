@@ -42,6 +42,80 @@ def contact_departure(gaps, active, dt, *, sample_times_s=None, allow_escape=Non
     return valid & ((last < 0) | (endpoint >= endpoint_clearance_m))
 
 
+class SceneContactDeparture:
+    """Carry measured contact identities through a sampled motion search.
+
+    Search probes are only screens: the existing dense selected-path check
+    supplies every timed sample and certifies separation/recontact history.
+    Anonymous mesh queries remain strict rather than inheriting other pairs.
+    """
+
+    def __init__(self, scene, rows, corners, margin, capacity):
+        self.scene, self.rows = scene, rows
+        self.initial_pairs, self.initial_strict = self._query(
+            torch.arange(len(rows), device=rows.device), corners, margin)
+        self.initial_clear = self.initial_strict & self.initial_pairs.all(-1)
+        shape = (len(rows), capacity)
+        self.pairs = self.initial_pairs.new_ones((*shape, self.initial_pairs.shape[-1]))
+        self.strict = self.initial_strict.new_ones(shape)
+        self.observed = self.initial_strict.new_zeros(shape)
+
+    def _query(self, owners, corners, margin):
+        rows = self.rows[owners]
+        if hasattr(self.scene, 'clear_pairs'):
+            result = self.scene.clear_pairs(rows, corners, margin)
+            if isinstance(result, tuple):
+                pairs, strict = result
+            else:
+                pairs, strict = result, result.new_ones(result.shape[:2])
+        else:
+            strict = self.scene.clear(rows, corners, margin)
+            pairs = strict.new_ones((*strict.shape, 0))
+        return pairs.reshape(len(owners), -1), strict.reshape(len(owners), -1).all(-1)
+
+    def screen(self, owners, corners, margin, times_s):
+        pairs, strict = self._query(owners, corners, margin)
+        inherited = ~self.initial_pairs[owners] & (times_s[:, None] < INITIAL_CONTACT_GRACE_S-1e-9)
+        return strict & (pairs | inherited).all(-1)
+
+    def observe(self, owners, samples, corners, margin, dt, *, sample_times_s=None):
+        pairs, strict = self._query(owners, corners, margin)
+        self.pairs[owners, samples], self.strict[owners, samples] = pairs, strict
+        self.observed[owners, samples] = True
+        times = samples*dt if sample_times_s is None else sample_times_s
+        inherited = ~self.initial_pairs[owners] & (times[:, None] < INITIAL_CONTACT_GRACE_S-1e-9)
+        return strict & (pairs | inherited).all(-1)
+
+    def finish(self, lengths, dt, *, sample_times_s=None):
+        return self.sample_acceptance(lengths,dt,sample_times_s=sample_times_s).all(-1)
+
+    def sample_acceptance(self, lengths, dt, *, sample_times_s=None):
+        """Expose the same history predicate to lazy searches without resetting it."""
+        times = torch.arange(self.observed.shape[1], device=lengths.device)[None]
+        active = times < lengths[:, None]
+        valid = ~active | (self.observed & self.strict)
+        count = self.initial_pairs.shape[-1]
+        if count:
+            # Reduce bounded batches of collider pairs. Materializing every
+            # pair x time float field and cummax index at once cost GiB for
+            # 100 environments, although the final result is only [env,time].
+            failures = torch.zeros_like(valid, dtype=torch.int32)
+            for begin in range(0, len(lengths)*count, 256):
+                flat = torch.arange(begin, min(begin+256,len(lengths)*count),device=lengths.device)
+                owner, pair = flat//count, flat%count
+                pairs = self.pairs[owner, :, pair]
+                gaps = torch.where(pairs, 1., -1.)
+                okay = contact_departure_mask(gaps, active[owner], dt,
+                    allow_escape=~self.initial_pairs[owner,pair],
+                    sample_times_s=None if sample_times_s is None else sample_times_s[owner])
+                failures.scatter_add_(0,owner[:,None].expand_as(okay),(~okay).to(torch.int32))
+            valid &= failures == 0
+            last = (lengths-1).clamp(0, self.pairs.shape[1]-1).long()
+            batch=torch.arange(len(lengths),device=lengths.device)
+            valid[batch,last] &= self.pairs[batch,last].all(-1)
+        return valid
+
+
 def packed_contact_departure(gaps, positions, owner, sample, dt, *, allow_escape=None,
                              endpoint_clearance_m=0., sample_times_s=None):
     """Same predicate for packed IK collision queries; preserve original indices."""

@@ -102,13 +102,14 @@ def validate_panel_arrivals(
     lengths,
     angles,
     candidate_valid,
-    *,
-    _yaw_first=False,
 ):
     from gr00t.rl.auto_open.first_pull_wall import FirstPullArmWallGPU, retime_first_pull_paths
     from gr00t.rl.auto_open.panel_push_forecast import select_panel_arc
-    from gr00t.rl.auto_open.pull_entry_gpu import _matrix_quat
-    from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
+    from gr00t.rl.auto_open.ee_stage_routes import sample_target_route
+    import math
+
+    minimum_progress = math.radians(5.) if fsm.pull_door else 0.
+    coordinator.retract_scene.update(state)
 
     if not hasattr(coordinator, "_panel_arrival_envelope"):
         coordinator._panel_arrival_envelope = FirstPullArmWallGPU(device=fsm.device)
@@ -122,7 +123,7 @@ def validate_panel_arrivals(
         lengths.flatten()[:, None],
         angles.flatten(0, 1)[:, None],
         candidate_valid.flatten()[:, None],
-        minimum_progress_rad=0.0,
+        minimum_progress_rad=minimum_progress,
     )
     preferred &= has_arc.reshape_as(preferred)
     accepted = torch.zeros(len(rows), device=fsm.device, dtype=torch.bool)
@@ -131,7 +132,6 @@ def validate_panel_arrivals(
     selected_complete = torch.zeros_like(accepted)
     min_gap = torch.full((len(rows),), torch.inf, device=fsm.device, dtype=angles.dtype)
     attempts = torch.zeros(len(rows), device=fsm.device, dtype=torch.int64)
-    yaw_first_selected = torch.zeros_like(accepted)
     rejection = {
         key: torch.zeros_like(attempts)
         for key in (
@@ -159,7 +159,7 @@ def validate_panel_arrivals(
                 lengths[pending],
                 angles[pending],
                 priority,
-                minimum_progress_rad=0.0,
+                minimum_progress_rad=minimum_progress,
                 prefer_longest=False,
             )
             order.append(selected)
@@ -173,53 +173,19 @@ def validate_panel_arrivals(
         candidate_owner = pending[:, None].expand(-1, 8).flatten()
         candidate_id = order.flatten()
         env_rows = rows[candidate_owner]
-        start = state["ee_pos"][env_rows].double()
-        start_q = state["ee_orn"][env_rows].double()
         target = bank["targets"][candidate_owner, candidate_id]
         orientation = bank["quats"][candidate_owner, candidate_id]
         normal = bank["normal"][candidate_owner]
-        p, q, count = panel_arrival_path(
-            start,
-            start_q,
-            target,
-            orientation,
-            normal,
-            bank["jaw_local"][candidate_owner],
-            capacity=capacity,
-        )
-        arms = state["dof_pos"][env_rows][:, coordinator.arm_joint_ids].double()
-        end_arms = bank["entry_joints"][candidate_owner, candidate_id]
-        joint_route, joint_count = panel_joint_route(arms, end_arms, capacity, yaw_first=_yaw_first)
-        tick = torch.arange(capacity, device=fsm.device)[None]
-        roots = (
-            state["root_states"][env_rows].double()[:, None].expand(-1, capacity, -1).flatten(0, 1)
-        )
-        joint_p, joint_r, _ = b2z1_gripper_pose_and_jacobian(
-            roots[:, :3], roots[:, [4, 5, 6, 3]], joint_route.flatten(0, 1)
-        )
-        joint_p = joint_p.reshape(-1, capacity, 3)
-        joint_q = _matrix_quat(joint_r).reshape(-1, capacity, 4)
-        fraction = (tick / (count - 1).clamp_min(1)[:, None]).clamp_max(1.0)
-        initial = arms[:, None] + fraction[..., None] * (end_arms - arms)[:, None]
-        initial = torch.stack((joint_route, initial), 1).flatten(0, 1)
-        p, q = (
-            torch.stack((joint_p, p), 1).flatten(0, 1),
-            torch.stack((joint_q, q), 1).flatten(0, 1),
-        )
-        count = torch.stack((joint_count, count), 1).flatten()
-        candidate_owner, candidate_id, env_rows, normal = (
-            value.repeat_interleave(2, 0)
-            for value in (candidate_owner, candidate_id, env_rows, normal)
-        )
-        eligible = eligible.repeat_interleave(2, 1)
-        feasible = eligible.flatten() & (count <= capacity - 24)
+        p, q, count, route_found = sample_target_route(
+            coordinator, state, env_rows, target, orientation, capacity)
+        feasible = eligible.flatten() & route_found & (count <= capacity - 24)
         rejection["duration"].scatter_add_(
             0, candidate_owner, (eligible.flatten() & ~feasible).long()
         )
         count = torch.where(feasible, count, torch.zeros_like(count))
         attempts.scatter_add_(0, candidate_owner, feasible.long())
         result, owner, sample = coordinator._inverse_pose_bank(
-            fsm, state, env_rows, p, q, count, initial_arm_joint_positions=initial
+            fsm, state, env_rows, p, q, count
         )
         if not len(owner):
             continue
@@ -303,16 +269,19 @@ def validate_panel_arrivals(
         rejection["retiming"].scatter_add_(
             0, candidate_owner, (overflow | (timed_count > capacity - 24)).long()
         )
-        feasible = feasible.reshape(-1, 16)
+        checked = torch.where(feasible)[0]
+        if len(checked):
+            feasible[checked] &= coordinator._retract_route_clear(
+                state, env_rows[checked], timed_p[checked], timed_q[checked], timed_count[checked])
+        feasible = feasible.reshape(-1, 8)
         success = feasible.any(-1)
         slot = feasible.long().argmax(-1)
-        selected_path = torch.arange(len(pending), device=fsm.device)[success] * 16 + slot[success]
+        selected_path = torch.arange(len(pending), device=fsm.device)[success] * 8 + slot[success]
         done = pending[success]
         accepted[done] = True
-        yaw_first_selected[done] = _yaw_first
         chosen[done] = candidate_id[selected_path]
-        selected_stop[done] = torch.stack(stops, 1).repeat_interleave(2, 1)[success, slot[success]]
-        selected_complete[done] = torch.stack(completes, 1).repeat_interleave(2, 1)[
+        selected_stop[done] = torch.stack(stops, 1)[success, slot[success]]
+        selected_complete[done] = torch.stack(completes, 1)[
             success, slot[success]
         ]
         min_gap[done] = path_gap[selected_path].to(min_gap.dtype)
@@ -322,34 +291,6 @@ def validate_panel_arrivals(
             timed_q[selected_path].float(),
             timed_count[selected_path],
         )
-    retry = torch.where(~accepted & has_arc.reshape_as(candidate_valid).any(-1))[0]
-    if not _yaw_first and len(retry):
-        retry_bank = {key: value[retry] for key, value in bank.items()}
-        picked, passed, stop, complete = validate_panel_arrivals(
-            coordinator,
-            fsm,
-            state,
-            rows[retry],
-            retry_bank,
-            valid[retry],
-            lengths[retry],
-            angles[retry],
-            candidate_valid[retry],
-            _yaw_first=True,
-        )
-        diagnostics = coordinator.path_diagnostics[-1][2]
-        attempts[retry] += diagnostics["candidates_checked"]
-        for key in rejection:
-            rejection[key][retry] += diagnostics["rejected_" + key]
-        done = retry[passed]
-        accepted[done] = True
-        yaw_first_selected[done] = True
-        chosen[done], selected_stop[done], selected_complete[done] = (
-            picked[passed],
-            stop[passed],
-            complete[passed],
-        )
-        min_gap[done] = diagnostics["min_arm_plane_clearance_m"][passed]
     coordinator.path_diagnostics.append(
         (
             "panel_arrival_path",
@@ -361,7 +302,7 @@ def validate_panel_arrivals(
                 standing_height_candidates=preferred.sum(-1),
                 selected_standing_height_preferred=accepted
                 & preferred.gather(1, chosen[:, None]).squeeze(1),
-                yaw_first_fallback=yaw_first_selected,
+                shared_ee_route=accepted.clone(),
                 length=fsm.panel_arrival_path.length[rows].clone(),
                 **{"rejected_" + key: value for key, value in rejection.items()},
             ),

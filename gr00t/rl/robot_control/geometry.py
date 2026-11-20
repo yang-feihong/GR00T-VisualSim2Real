@@ -198,7 +198,8 @@ def _read_collider_points(stage, body_prim, tokens):
             stride = max(1, len(transformed) // 1024)
             part = np.asarray(transformed[::stride], dtype=np.float32)
             points.extend(part)
-            parts.append(part)
+            # Preserve every authored collision vertex for exact hand queries.
+            parts.append(np.asarray(transformed, dtype=np.float32))
             paths.append(path_text)
     if not points:
         return None

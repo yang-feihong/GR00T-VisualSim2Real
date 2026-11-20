@@ -94,8 +94,8 @@ def test_pick_place_export_checks_lift_before_release_and_final_middle_return():
         record, summary, {"accepted": True}, episode=episode
     )
     record["stages"] = stages.copy()
-    record["post"]["object_state"][5:55, 2] = 0.21
-    assert "actual_object_net_lift_below_0.08m" in pick_acceptance_reasons(
+    record["post"]["object_support_contact"][5:54] = True
+    assert "object_contacted_original_support_during_hold" in pick_acceptance_reasons(
         record, summary, {"accepted": True}, episode=episode
     )
 
@@ -424,10 +424,10 @@ def test_carry_and_place_loss_use_one_shared_retry_budget(monkeypatch):
     state["object_state"][:, 0] += .05
     for _ in range(10):
         events = fsm.advance(state)
-    assert fsm.stage.tolist() == [int(S.RECOVER_DROPPED_OBJECT), int(S.FAILURE)]
-    assert fsm.workflow_retries.tolist() == [1, 1]
-    assert events["recover_dropped_object_plan"].tolist() == [0]
-    assert fsm.failure_code.tolist() == [0, 3]
+    assert fsm.stage.tolist() == [int(S.LIFT_OBJECT), int(S.LIFT_OBJECT)]
+    assert fsm.workflow_retries.tolist() == [0, 1]
+    assert events["lift_object_plan"].tolist() == [0, 1]
+    assert fsm.failure_code.tolist() == [0, 0]
 
 
 def test_reset_arrival_restarts_after_braking_drift_outside_25mm():

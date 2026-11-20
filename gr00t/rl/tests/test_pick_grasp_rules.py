@@ -59,12 +59,14 @@ def test_width_limit_makes_nearly_square_footprints_direction_sensitive(device):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_direction_size_boundaries_use_the_source_asset_width_limits(device):
+def test_direction_lower_bound_tolerance_keeps_upper_and_nominal_limits(device):
     sizes = [
         [0.075, 0.06, 0.03],
         [0.075002, 0.06, 0.03],
         [0.018, 0.012, 0.03],
         [0.018, 0.011998, 0.03],
+        [0.018, 0.0115, 0.03],
+        [0.018, 0.01149, 0.03],
     ]
     points = boxes(sizes, device)
     q = points.new_tensor([[1, 0, 0, 0]]).expand(len(sizes), -1)
@@ -75,13 +77,29 @@ def test_direction_size_boundaries_use_the_source_asset_width_limits(device):
         q,
         points.new_zeros(len(sizes)),
     )
-    assert profile["direction_sensitive"].tolist() == [False, True, False, True]
+    assert profile["direction_sensitive"].tolist() == [False, True, False, False, False, True]
     torch.testing.assert_close(
         profile["gripper_capture_width_min_m"], points.new_full((len(sizes),), 0.012)
     )
     torch.testing.assert_close(
         profile["gripper_capture_width_max_m"], points.new_full((len(sizes),), 0.075)
     )
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_seed53_projected_short_edge_remains_graspable_and_selects_short_axis(device):
+    points = boxes([[.0512303158, .0119723564, .0122058277]], device)
+    q = points.new_tensor([[1., 0, 0, 0]])
+    profile = placement_profile(points, torch.ones(points.shape[:2], dtype=torch.bool, device=device),
+                                points.new_zeros(1, 3), q, points.new_zeros(1))
+    assert profile['top_short_axis_graspable_size'].item()
+    assert not profile['direction_sensitive_by_gripper_width'].item()
+    root = points.new_zeros(1, 13); root[:, 3] = 1
+    state = dict(root_states=root, object_state=root.clone(), ee_orn=q)
+    orientation, _ = grasp_orientation(state, profile, torch.ones(1, dtype=torch.bool, device=device))
+    closing = _quat_rotate(orientation, points.new_tensor([0., 0, 1]))[:, :2]
+    closing /= closing.norm(dim=-1, keepdim=True)
+    assert (closing * profile['top_short_axis_world_xy']).sum(-1).abs().item() > .9999
 
 
 @pytest.mark.parametrize("device", DEVICES)

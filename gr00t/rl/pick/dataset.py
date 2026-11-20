@@ -12,7 +12,7 @@ from gr00t.rl.data_collection.ee_commands import (
 
 from gr00t.rl.data_collection.schema import ee_recording_metadata, read_ee_recording_mode
 from gr00t.rl.data_collection.episode import EpisodeData
-from gr00t.rl.pick.lift import LIFT_ACCEPTANCE_MIN_M, LIFT_HEIGHT_ACCEPTANCE_MIN_M
+from gr00t.rl.pick.retention import HOLD_FRAMES
 
 
 def scene_descriptor_path(run):
@@ -63,23 +63,17 @@ def pick_acceptance_reasons(record, summary, initial_checks, *, episode=None):
     placing = episode is not None and places_object(episode)
     lift = [i for i, stage in enumerate(record["stages"]) if stage == "LIFT_OBJECT"]
     terminal = lift[-1] if placing and lift else frames - 1
-    initial_height = record["pre"]["object_state"][0, 2]
-    # Each attempt uses its own entry state, independent of the attempt counter.
-    starts = [i for i, stage in enumerate(record["stages"])
-              if i > 0 and record["stages"][i - 1] == "RECOVER_DROPPED_OBJECT"
-              and stage in ("APPROACH_OBJECT", "MOVE_TO_GRASP")]
-    if starts:
-        initial_height = record["pre"]["object_state"][starts[-1], 2]
-    ground = 0.0 if episode is None else episode.get("batch_scene_origin_m", [0, 0, 0])[2]
-    final_height = post["object_state"][terminal, 2]
-    if float(final_height) - ground < LIFT_HEIGHT_ACCEPTANCE_MIN_M:
-        reasons.append("actual_object_final_height_below_0.28m")
-    if float(final_height - initial_height) < LIFT_ACCEPTANCE_MIN_M:
-        reasons.append("actual_object_net_lift_below_0.08m")
-    if float(post["ee_pos"][terminal, 2]) - ground < LIFT_HEIGHT_ACCEPTANCE_MIN_M:
-        reasons.append("actual_ee_final_height_below_0.28m")
-    if terminal < 49 or record["stages"][terminal - 49 : terminal + 1] != ["LIFT_OBJECT"] * 50:
+    if terminal < HOLD_FRAMES - 1 or record["stages"][terminal - HOLD_FRAMES + 1:terminal + 1] != ["LIFT_OBJECT"] * HOLD_FRAMES:
         reasons.append("missing_terminal_lift_hold_window")
+    else:
+        window = slice(terminal - HOLD_FRAMES + 1, terminal + 1)
+        if 'object_gripper_contact' not in post or 'object_support_contact' not in post:
+            reasons.append('missing_target_contact_evidence')
+        else:
+            if not bool(post['object_gripper_contact'][window].all()):
+                reasons.append('missing_continuous_object_gripper_contact')
+            if bool(post['object_support_contact'][window].any()):
+                reasons.append('object_contacted_original_support_during_hold')
     if placing:
         cursor = 0
         pickup = ["APPROACH_OBJECT"]
@@ -191,6 +185,7 @@ def build_episode(
         "object_finger_friction_forces_world": post["object_finger_friction_forces"],
         "object_finger_contact_points_world": post["object_finger_contact_points"],
         "robot_body_contact_forces_world": post["contact_forces_w"],
+        **{key: post[key] for key in ('object_gripper_contact', 'object_support_contact') if key in post},
     }
     if action_version == ACTION_SEMANTICS_VERSION and "ee_goal_cart_world" in post and "ee_goal_orn_quat_world" in post:
         raw.update(
@@ -265,6 +260,9 @@ def load_control_record(run, *, map_location="cpu"):
         "ee_goal_cart_world": "ee_goal_cart_world", "ee_goal_orn_quat_world": "ee_goal_orn_quat_world"}.items():
         if channel in raw:
             post[runtime] = tensor(raw[channel]).reshape(-1, 1) if runtime == "gripper_command" else tensor(raw[channel])
+    for key in ('object_gripper_contact', 'object_support_contact'):
+        if key in raw:
+            post[key] = tensor(raw[key])
     post.update({key.split(".", 1)[1]: tensor(value) for key, value in raw.items()
                  if key.startswith("post_diagnostic.")})
     provenance = reader.provenance()

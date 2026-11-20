@@ -86,6 +86,7 @@ class StagePlanningEvents:
     def execute_plan(self, method, fsm, state, rows, *, label=None):
         """The common recording boundary for every stage-entry planning request."""
         from gr00t.rl.data_collection.planning import PlanningJournal
+        from gr00t.rl.data_collection.progress import reporting_planning_work
         if not len(rows):
             return
         if not hasattr(self, "planning_journal"):
@@ -94,8 +95,10 @@ class StagePlanningEvents:
                 for name in ("carry_diagnostics", "path_diagnostics")]
         inputs = {key: value[rows] for key, value in state.items()
                   if value is not None and key in ("root_states", "dof_pos", "ee_pos", "ee_orn",
-                             "object_state", "distractor_states", "door_joint_position")}
-        with self.planning_journal.decision(
+                             "object_state", "distractor_states", "door_joint_position",
+                             "ee_goal_cart_world", "ee_goal_orn_quat_world",
+                             "gripper_command", "gripper_position")}
+        with reporting_planning_work(getattr(self, 'planning_work_progress', None)), self.planning_journal.decision(
             rows=rows, stage=fsm.stage[rows], stage_names={int(s): s.name for s in fsm.Stage},
             frame_index=getattr(fsm, "recording_frame", 0), label=label or method, inputs=inputs,
             sim_time_s=state.get("sim_time"),

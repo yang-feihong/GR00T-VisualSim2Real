@@ -20,7 +20,8 @@ def test_scene_uses_environment_specific_body_names(monkeypatch):
     monkeypatch.setattr(geometry, 'collider_boxes', parts)
     env = SimpleNamespace(num_envs=2, device='cpu', sim=SimpleNamespace(stage=stage),
         door=SimpleNamespace(body_names_for_env=lambda row: [('panel_A', 'panel_B')[row]]))
-    controllers = [SimpleNamespace(robot_side=1, handle_collider_path='') for _ in range(2)]
+    controllers = [SimpleNamespace(robot_side=1, handle_collider_path='', panel_body_idx=0)
+                   for _ in range(2)]
     pose = torch.tensor([[[0., 0., 0., 1., 0., 0., 0.]]]).expand(2, 1, 7).clone()
     scene = GraspScene(env, controllers, {'door_body_state_w': pose})
     assert observed == ['/World/envs/env_0/door/panel_A', '/World/envs/env_1/door/panel_B']

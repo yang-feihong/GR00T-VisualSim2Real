@@ -113,7 +113,7 @@ def test_preparation_entry_defaults(tmp_path, monkeypatch, task, replay, enabled
         assert "basket_appearance" not in episode
     else:
         assert episode["basket_appearance"]["enabled"] is expected
-    assert json.loads((tmp_path / "seed_300000/episode.json").read_text()) == episode
+    assert json.loads((tmp_path / "seed_300000/scene.json").read_text()) == episode
 
 
 def test_per_environment_materials_do_not_leak(tmp_path):

@@ -1,19 +1,16 @@
-"""Synchronized EE/aperture publication and force-qualified grasp acceptance."""
+"""Execute the admitted EE/aperture plan and accept clamping or closed capture."""
 import torch
 from gr00t.rl.auto_open.joint_grasp import world_boxes,rotate,_quat_conjugate,contact_pair_geometry
 from gr00t.rl.robot_control.acceptance import consecutive_steps
 
-GRASP_FORCE_BIAS_SPEED_RAD_S = 0.05
-GRASP_FORCE_BIAS_LIMIT_RAD = 0.08
-
-
 def initialize(fsm):
     from gr00t.rl.robot_control.motion_targets import PaddedPathBank
-    fsm.grasp_path=PaddedPathBank(fsm.num_envs,512,fsm.device)
-    fsm.grasp_aperture_path=torch.zeros((fsm.num_envs,512),device=fsm.device)
-    fsm.grasp_force_offset=torch.zeros((fsm.num_envs,3),device=fsm.device)
-    fsm.grasp_force_angle_offset=torch.zeros(fsm.num_envs,device=fsm.device)
+    fsm.grasp_path=PaddedPathBank(fsm.num_envs,1024,fsm.device)
+    fsm.grasp_aperture_path=torch.zeros((fsm.num_envs,1024),device=fsm.device)
     fsm.grasp_scene_clear=torch.ones(fsm.num_envs,device=fsm.device,dtype=torch.bool)
+    from gr00t.rl.auto_open.grasp_feedback import CoupledGraspFeedback
+    fsm.grasp_feedback=CoupledGraspFeedback(fsm.num_envs,fsm.device)
+    fsm.grasp_closure_start=torch.zeros(fsm.num_envs,device=fsm.device,dtype=torch.long)
 
 
 def command(fsm,state,buffers):
@@ -24,34 +21,35 @@ def command(fsm,state,buffers):
     bank=fsm.grasp_path;index=torch.minimum(bank.index[rows],bank.length[rows]-1).long()
     target,orientation=bank.current(rows,advance=False)
     aperture=fsm.grasp_aperture_path[rows,index]
-    present,norms,points=fsm._handle_contacts(state,rows)
-    forces=state.get('handle_finger_contact_forces_w')
-    if forces is not None:
-        active=present.any(-1)
-        resultant=(forces[rows]*present[...,None]).sum(1)
-        step=(resultant*.00001).clamp(-.00015,.00015)
-        proposed=(fsm.grasp_force_offset[rows]+torch.where(active[:,None],step,0)).clamp(-.008,.008)
-        end=bank.complete(rows)
-        # The planned endpoint is first opposed contact. A bounded force bias
-        # builds clamping preload around that aperture.
-        increase=(norms.amin(-1)<3.)&end
-        decrease=(norms.amax(-1)>15.)&active
-        bias_step=GRASP_FORCE_BIAS_SPEED_RAD_S*float(state['dt'])
-        bias=(fsm.grasp_force_angle_offset[rows]+bias_step*increase-bias_step*decrease).clamp(-GRASP_FORCE_BIAS_LIMIT_RAD,GRASP_FORCE_BIAS_LIMIT_RAD)
-        candidate_angle=(aperture+bias).clamp(fsm.q_open[rows],fsm.q_closed[rows])
-        fsm.joint_grasp_scene.update(state)
-        boxes=world_boxes(fsm.joint_grasp_model,(target+proposed).double(),orientation.double(),candidate_angle.double())
-        allowed=fsm.joint_grasp_scene.clear(rows,boxes,boxes.new_full((3,),.001)).all(-1)
-        # Admit EE and aperture feedback as one geometric adjustment.
-        # Rejected adjustments publish the checked nominal path reference.
-        fsm.grasp_force_offset[rows]=torch.where(allowed[:,None],proposed,0.)
-        fsm.grasp_force_angle_offset[rows]=torch.where(allowed,bias,0.)
-    target=target+fsm.grasp_force_offset[rows]
-    aperture=(aperture+fsm.grasp_force_angle_offset[rows]).clamp(fsm.q_open[rows],fsm.q_closed[rows])
-    fsm.arm_pose_target(rows,target,orientation,buffers)
-    fsm.gripper_target(rows,aperture,buffers)
+    feedback=fsm.grasp_feedback
+    feedback.observe(fsm,state,rows)
+    present,forces,points=fsm._handle_contacts(state,rows)
+    dt=float(state['dt'])
+    nominal=target.double()
+    nominal_orientation=orientation.double()
+    local=dict(state,_grasp_route_complete=bank.complete(rows))
+    target,orientation,aperture,changed,accepted=feedback.propose(rows,local,target,orientation,aperture,
+        index>=fsm.grasp_closure_start[rows],fsm.q_closed[rows],fsm.q_open[rows],
+        present,forces,points,fsm.joint_grasp_model,dt)
+    target,orientation,aperture=(value.float().double() for value in (target,orientation,aperture))
+    check=torch.where(changed&accepted)[0]
+    if len(check):
+        # Advanced-indexed tensors are copies: publish the certified shortened
+        # references as well as their admission bits.
+        checked_target,checked_orientation,checked_aperture=target[check],orientation[check],aperture[check]
+        accepted[check] &= feedback.certify(fsm,state,rows[check],checked_target,
+            checked_orientation,checked_aperture,dt)
+        target[check]=checked_target;orientation[check]=checked_orientation;aperture[check]=checked_aperture
+    feedback.commit(rows,target,orientation,aperture,nominal,accepted,dt)
+    target,orientation,aperture=feedback.position[rows],feedback.orientation[rows],feedback.angle[rows]
+    fsm.arm_pose_target(rows,target.float(),orientation.float(),buffers)
+    fsm.gripper_target(rows,aperture.float(),buffers)
     tracking=(state['ee_pos'][rows]-target).norm(dim=-1)<.010
-    bank.index[rows]=torch.minimum(index+tracking.long(),bank.length[rows]-1).to(bank.index.dtype)
+    tracking &= (state['ee_orn'][rows]*orientation).sum(-1).abs()>0.9992
+    tracking &= (state['gripper_position'][rows,0]-aperture).abs()<.04
+    rotation_dot=(orientation*nominal_orientation).sum(-1).abs()/(orientation.norm(dim=-1)*nominal_orientation.norm(dim=-1)).clamp_min(1e-12)
+    rotation_complete=rotation_dot>1.-1e-8
+    bank.index[rows]=torch.minimum(index+(tracking&accepted&rotation_complete&~feedback.pause_route[rows]).long(),bank.length[rows]-1).to(bank.index.dtype)
 
 
 def advance(fsm,state):
@@ -73,11 +71,18 @@ def advance(fsm,state):
     actual_boxes=world_boxes(fsm.joint_grasp_model,state['ee_pos'][rows].double(),state['ee_orn'][rows].double(),state['gripper_position'][rows,0].double())
     fsm.grasp_scene_clear[rows]=fsm.joint_grasp_scene.clear(rows,actual_boxes,actual_boxes.new_zeros(3)).all(-1)
     scene_clear=fsm.grasp_scene_clear[rows]
-    ready=path_complete&bilateral&opposed&clamping&(speed<.08)&(norms.amax(-1)<=50.)&scene_clear&stable
-    conditions=dict(path_complete=(path_complete,path_complete.float(),'==',1.),bilateral_contact_current=(bilateral,bilateral.float(),'==',1.),opposed_contact_geometry=(opposed,opposed.float(),'==',1.),clamping_surface_contact=(clamping,clamping.float(),'==',1.),gripper_speed_rad_s=(speed<.08,speed,'<',.08),peak_handle_contact_force_n=(norms.amax(-1)<=50.,norms.amax(-1),'<=',50.),environment_clear=(scene_clear,scene_clear.float(),'==',1.),arm_stable=(stable,stable.float(),'==',1.))
+    from gr00t.rl.auto_open.grasp_capture import closed_handle_capture
+    fsm.joint_grasp_lever.update(state)
+    enclosed=closed_handle_capture(fsm.joint_grasp_model,fsm.joint_grasp_lever,rows,
+        state['ee_pos'][rows].double(),state['ee_orn'][rows].double(),
+        state['gripper_position'][rows,0].double(),fsm.q_closed[rows].double())
+    held=(bilateral&opposed&clamping)|enclosed
+    ready=path_complete&held&(speed<.08)&(norms.amax(-1)<=50.)&scene_clear&stable
+    conditions=dict(path_complete=(path_complete,path_complete.float(),'==',1.),grasp_endpoint_held=(held,held.float(),'==',1.),gripper_speed_rad_s=(speed<.08,speed,'<',.08),peak_handle_contact_force_n=(norms.amax(-1)<=50.,norms.amax(-1),'<=',50.),environment_clear=(scene_clear,scene_clear.float(),'==',1.),arm_stable=(stable,stable.float(),'==',1.))
     fsm.record_acceptance(fsm.Stage.GRASP_HANDLE,rows,conditions,required_streak=10)
     count=consecutive_steps(ready,fsm.grasp_settle_steps[rows]);fsm.grasp_settle_steps[rows]=count
     complete=rows[count>=10]
-    fsm.grasp_bilateral_contact_seen[complete]=True
+    fsm.grasp_bilateral_contact_seen[complete] |= bilateral[count>=10]
+    fsm.grasp_capture_seen[complete]=True
     fsm.stage_steps[rows]+=1
     return complete

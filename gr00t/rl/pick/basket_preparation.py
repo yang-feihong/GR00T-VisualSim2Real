@@ -98,9 +98,13 @@ def prepare_basket_batch(
     limits = basket.boxes.new_tensor(read_arm_joint_limits(ROBOT_URDF).copy())
     from gr00t.rl.robot_control.tensor_random import episode_uniform
 
-    for record, group in groups.values():
+    from gr00t.rl.scene.occupancy import prepare_scene_occupancies
+    maps = prepare_scene_occupancies(dict(usd_path=r.usd_path) for r, _ in groups.values())
+    for (record, group), scene_map in zip(groups.values(), maps, strict=True):
         geometry = scene_cache.get(record, cache_root)
         try:
+            if isinstance(scene_map, Exception):
+                raise scene_map
             occupancy = Occupancy(record, device, PickRandomizationConfig())
         except NoSafeRobotSpawn as error:
             for seed in group:

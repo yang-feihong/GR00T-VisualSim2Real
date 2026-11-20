@@ -16,11 +16,13 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
         self.vlnverse_robot_sides=[robot_side(r,self.cfg.vlnverse_door_motion) for r in self.vlnverse_doorways]
         grids = {}
         self.vlnverse_grids = []
+        from gr00t.rl.vlnverse_doors.runtime import scene_door_exclusions
         for record in self.vlnverse_doorways:
-            path = record.get('body_only_collision_grid', record['collision_grid'])
-            key = (path, tuple(record.get('runtime_removed_prims', ())))
+            key = (record.get('collision_scene_usd', record['source_usd']),
+                   scene_door_exclusions(record), float(record['center'][2]),
+                   float(record.get('resolution_m', .02)))
             if key not in grids:
-                grids[key] = load_room_grid(record, path)
+                grids[key] = load_room_grid(record)
             self.vlnverse_grids.append(grids[key])
 
     def _install_room_scene(self):

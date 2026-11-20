@@ -18,7 +18,11 @@ def test_door_terminal_checks_joint_stops_using_physical_joint_ids():
     ids = torch.tensor([1, 3, 4, 6, 7, 8])
     fsm.env = SimpleNamespace(
         arm_joint_ids=ids, hard_dof_pos_limits=torch.tensor([[-1., 1.]]*9))
-    state = {'dof_pos': torch.zeros(3, 9)}
+    position=torch.zeros(3,3)
+    orientation=torch.tensor([[1.,0.,0.,0.]]).expand(3,-1)
+    fsm.coupled_approach_ee=SimpleNamespace(positions=position[:,None],
+        orientations=orientation[:,None],length=torch.ones(3,dtype=torch.long))
+    state = {'dof_pos': torch.zeros(3, 9),'ee_pos':position,'ee_orn':orientation}
     state['dof_pos'][0, ids[3]] = 1.000023
     state['dof_pos'][1, ids[3]] = 1.001
     observed = {}

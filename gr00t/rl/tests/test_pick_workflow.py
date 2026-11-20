@@ -13,7 +13,7 @@ import torch
 from gr00t.rl.robot_control.acceptance import TensorContactWindow, TensorJointStabilityWindow
 from gr00t.rl.robot_control.execution import StageExecutionMixin, TensorCommandBuffers
 from gr00t.rl.robot_control.motion_math import _euler_xyz_quat
-from gr00t.rl.pick import asset_grasp_sampling, controller, planning
+from gr00t.rl.pick import asset_grasp_sampling, controller
 from gr00t.rl.pick.controller import PickController, PickStage
 
 
@@ -375,6 +375,8 @@ def fake_controller(monkeypatch, **options):
         "ee_pos": torch.tensor([[0.4, 0, 0.8]]),
         "ee_orn": torch.tensor([[1.0, 0, 0, 0]]),
         "object_finger_forces": torch.zeros(1, 2, 3),
+        "object_gripper_contact": torch.zeros(1, dtype=torch.bool),
+        "object_support_contact": torch.zeros(1, dtype=torch.bool),
     }
     env = SimpleNamespace(
         device="cpu",
@@ -438,38 +440,17 @@ def test_pick_approach_uses_real_shared_base_and_arm_execution(monkeypatch):
     assert int(task.stage[0]) == int(PickStage.APPROACH_OBJECT)
 
 
-@pytest.mark.parametrize(
-    "initial_height,final_height,lift_pass,height_pass",
-    [
-        (0.10, 0.21, True, False),
-        (0.10, 0.305, True, True),
-        (0.82, 0.905, False, True),
-        (0.82, 0.915, True, True),
-    ],
-)
-def test_retention_requires_both_object_world_height_and_net_lift(
-    monkeypatch, initial_height, final_height, lift_pass, height_pass
-):
-    task, state = fake_controller(monkeypatch)
+@pytest.mark.parametrize('grip,external', [(True,False),(False,False),(True,True)])
+def test_retention_requires_jaw_contact_and_external_clearance(monkeypatch,grip,external):
+    task,state=fake_controller(monkeypatch)
     task.current_stage = PickStage.LIFT_OBJECT
     task.stage.fill_(int(PickStage.LIFT_OBJECT))
-    task.initial_object_z.fill_(initial_height)
-    state["object_state"][:, 2] = final_height
-    task.grasp_object_relative = state["object_state"][:, :3] - state["ee_pos"]
-    task = tensor_task(task, state)
+    state['object_gripper_contact'].fill_(grip)
+    state['object_support_contact'].fill_(external)
+    task=tensor_task(task,state)
     task.advance(state)
-    assert (
-        bool(task._acceptance[(int(PickStage.LIFT_OBJECT), "object_lift_m")]["current"])
-        == lift_pass
-    )
-    assert (
-        bool(
-            task._acceptance[(int(PickStage.LIFT_OBJECT), "object_height_above_ground_m")][
-                "current"
-            ]
-        )
-        == height_pass
-    )
+    assert bool(task._acceptance[(int(PickStage.LIFT_OBJECT),'object_gripper_contact')]['current']) == grip
+    assert bool(task._acceptance[(int(PickStage.LIFT_OBJECT),'object_support_contact_absent')]['current']) == (not external)
 
 
 def test_invalid_approach_gaze_fails_before_any_motion_command(monkeypatch):

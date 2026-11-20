@@ -210,3 +210,25 @@ def test_separate_convex_parts_do_not_fill_empty_jaw_space():
     assert _free(points, [_halfspaces(torch.cat((lower, upper), 1), rectangle)]).tolist() == [
         [False, False]
     ]
+
+
+@pytest.mark.parametrize('side',[-1.,1.])
+def test_reentry_target_search_has_no_routes_or_robot_yaw_constraint(monkeypatch,side):
+    cache,state,_=fixture(side=side)
+    monkeypatch.setattr('gr00t.rl.auto_open.pull_entry_gpu._route',lambda *a,**k:pytest.fail('goal generation invoked legacy route'))
+    monkeypatch.setattr(cache,'_sample',lambda *a,**k:pytest.fail('goal generation sampled a route'))
+    offsets=torch.deg2rad(torch.tensor([[0.,30.,90.,180.]]))
+    result=cache.plan(state,torch.tensor([0]),dict(height_m=torch.full((1,4),.8),
+        insertion_m=torch.full((1,4),.04),yaw_offset_rad=offsets),frame_edge_m=torch.tensor([.5]),
+        wall_front_m=torch.tensor([.01]),targets_only=True)
+    assert result['feasible'].all()
+    assert 'positions' not in result
+    shaft=quat_rotate(result['orientation'],result['orientation'].new_tensor([1.,0.,0.]).expand(1,4,3))
+    torch.testing.assert_close(shaft[...,2],torch.zeros(1,4,dtype=shaft.dtype),atol=1e-8,rtol=0)
+    assert not torch.allclose(shaft[:,0],shaft[:,2])
+    face=result['endpoint']+quat_rotate(result['orientation'],result['face_offset_local'])
+    angle=cache.hinge_axis_sign*state['door_joint_position'][:,0]
+    from gr00t.rl.auto_open.pull_entry_gpu import _yaw_rotate
+    normal=_yaw_rotate(angle,cache.door_normal)
+    gap=((result['contact_point']-face)*normal[:,None]).sum(-1)
+    torch.testing.assert_close(gap,torch.full_like(gap,.003),atol=1e-7,rtol=0)

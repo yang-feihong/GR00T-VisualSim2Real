@@ -12,6 +12,10 @@ def create_door_environment(args, configure_cfg=None):
         cfg.seed = int(args.seed)
     if bool(cfg.env.teleop_mode):
         cfg.episode_length_s = 10000.0
+    if getattr(args, "door_scene", "doorman") == "doorman" and cfg.terrain.terrain_type == "plane":
+        from gr00t.rl.auto_open.local_ground import LocalGroundPlaneImporter
+
+        cfg.terrain.class_type = LocalGroundPlaneImporter
     environment_type = ManipLocoIsaacLab
     if getattr(args, "door_scene", "doorman") == "vlnverse":
         from gr00t.rl.vlnverse_doors.environment import VlnverseDoorEnvironment

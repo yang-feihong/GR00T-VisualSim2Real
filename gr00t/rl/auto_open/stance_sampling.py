@@ -19,6 +19,20 @@ def _distribution_data():
 
 
 class JointStanceDistribution:
+    @classmethod
+    def from_tuple_rates(cls, points, rates, *, batch_size=1, grid_axes=None, grid_rates=None):
+        """Use the same whole-tuple sampler for a prior without height axes."""
+        result = cls.__new__(cls)
+        result.points = points
+        result.rates = rates[None].expand(batch_size,-1)
+        result.grid_axes = grid_axes
+        result.margin_rates = (None if grid_rates is None else
+                               grid_rates.reshape(1,-1).expand(batch_size,-1))
+        result.cumulative = (result.rates >= .95-1e-7).long().cumsum(-1)
+        result.count = result.cumulative[:, -1]
+        result.valid = result.count > 0
+        return result
+
     def __init__(self, height, motion):
         data = _distribution_data()
         modes = data['motions'].tolist()
@@ -31,6 +45,8 @@ class JointStanceDistribution:
         upper = torch.searchsorted(heights, height.contiguous(), right=True).clamp(1, len(heights)-1)
         fraction = ((height-heights[upper-1])/(heights[upper]-heights[upper-1])).clamp(0, 1)
         self.rates = torch.lerp(rates[upper-1], rates[upper], fraction[:, None])
+        self.grid_axes = [height.new_tensor(data[k]) for k in ('x','y','yaw')]
+        self.margin_rates = self.rates
         supported = torch.isfinite(height) & (height >= heights[0]) & (height <= heights[-1])
         eligible = (self.rates >= .95-1e-7) & supported[:, None]
         self.cumulative = eligible.long().cumsum(-1)
@@ -41,8 +57,9 @@ class JointStanceDistribution:
         """Prefer 6cm forward room with ±2° yaw tolerance; sample uniformly."""
         from torch.nn.functional import grid_sample
 
-        data = _distribution_data()
-        axes = [self.points.new_tensor(data[k]) for k in ('x', 'y', 'yaw')]
+        axes = self.grid_axes
+        if axes is None or self.margin_rates is None:
+            raise ValueError('Forward-margin selection requires the original joint rate field')
         lower, upper = (torch.stack([a[i] for a in axes]) for i in (0, -1))
         direction = self.points[None, :, :2] - start_xy[:, None]
         direction /= direction.norm(dim=-1, keepdim=True).clamp_min(1e-6)
@@ -51,12 +68,13 @@ class JointStanceDistribution:
         probe[..., 2] += self.points.new_tensor([-1., 0., 1.])[None, None, None, :] * yaw_margin_deg
         probe = probe.flatten(2, 3)
         grid = (2*(probe-lower)/(upper-lower)-1).flip(-1)
-        field = self.rates.reshape(len(start_xy), 1, *(len(a) for a in axes))
+        field = self.margin_rates.reshape(len(start_xy), 1, *(len(a) for a in axes))
         rates = grid_sample(field, grid.clamp(-1, 1).unsqueeze(-2),
                             align_corners=True, mode='bilinear')[:, 0, :, :, 0]
         eligible = (self.rates >= .95-1e-7) & self.valid[:, None]
         preferred = eligible & ((rates >= .95-1e-7) & (grid.abs() <= 1+1e-6).all(-1)).all(-1)
         selected = torch.where(preferred.any(-1, keepdim=True), preferred, eligible)
+        self.forward_margin_preferred = preferred.any(-1)
         self.cumulative = selected.long().cumsum(-1)
         self.count = self.cumulative[:, -1]
 

@@ -93,6 +93,8 @@ class PickEpisodeCollector:
         "object_finger_friction_forces",
         "object_finger_contact_points",
         "contact_forces_w",
+        "object_gripper_contact",
+        "object_support_contact",
     )
 
     DEBUG_POST_KEYS = (

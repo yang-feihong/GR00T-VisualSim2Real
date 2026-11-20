@@ -132,7 +132,7 @@ def plan_local_timing(env, state, rows, base, lengths, obstacles):
         points = _quat_rotate(quat.reshape(-1, 4), points.reshape(-1, 3)).reshape_as(points)
         return rotate_z(points, -yaw[owners, None, None])
 
-    def check(owners, joints, poses, padding):
+    def check(owners, joints, poses, padding, *, times_s=None, observations=None):
         valid = torch.empty(len(owners), device=device, dtype=torch.bool)
         for begin in range(0, len(owners), 512):
             end = begin + 512
@@ -150,15 +150,23 @@ def plan_local_timing(env, state, rows, base, lengths, obstacles):
             half = widths / 2 + padding[begin:end, None, None]
             corners = center[:, :, None] + torch.einsum(
                 'nbij,nbkj->nbki', axes, signs[None, None] * half[:, :, None])
-            valid[begin:end] = obstacles.clear(rows[owner], corners,
-                                               margin=roots.new_full((3,), .006)).all(-1)
+            margin = roots.new_full((3,), .006)
+            if observations is not None:
+                valid[begin:end] = departure.observe(owner, observations[begin:end], corners, margin, dt)
+            elif times_s is not None:
+                valid[begin:end] = departure.screen(owner, corners, margin, times_s[begin:end])
+            else:
+                valid[begin:end] = obstacles.clear(rows[owner], corners, margin=margin).all(-1)
         return valid
 
     owners = torch.arange(n, device=device)
     bank_owners = owners[:, None].expand(-1, RETRACTIONS).flatten()
     local = cloud(bank_owners, q.flatten(0, 1)).reshape(n, RETRACTIONS, -1, 8, 3)
     radius = local.norm(dim=-1).amax((1, 2, 3))
-    initial_clear = check(owners, q0, base[:, 0], roots.new_zeros(n))
+    from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
+    initial_world = rotate_z(local[:, 0], yaw[:, None, None]) + roots[:, None, None, :3]
+    departure = SceneContactDeparture(obstacles, rows, initial_world,
+        roots.new_full((3,), .006), capacity)
     # One batch extent read controls dispatch, never an individual environment.
     max_length = int(lengths.max())
     layers = (max_length - 1 + STRIDE - 1) // STRIDE
@@ -166,7 +174,7 @@ def plan_local_timing(env, state, rows, base, lengths, obstacles):
     budgets = ((lengths - 1) // 4).int().contiguous()
     multiplier = 61 * MAX_FACTOR * capacity + 1
     costs = torch.full((n, RETRACTIONS, width, 4), INFINITY, device=device, dtype=torch.int64)
-    costs[:, 0, 0, 0] = torch.where(initial_clear, 0, INFINITY)
+    costs[:, 0, 0, 0] = torch.where(departure.initial_strict, 0, INFINITY)
     targets = torch.arange(RETRACTIONS, device=device)
     sources = targets[:, None] + torch.arange(-MAX_JUMP, MAX_JUMP + 1, device=device)
     boundary = (sources >= 0) & (sources < RETRACTIONS)
@@ -210,7 +218,9 @@ def plan_local_timing(env, state, rows, base, lengths, obstacles):
             step_delta[..., 2] = torch.atan2(step_delta[..., 2].sin(), step_delta[..., 2].cos())
             bound = (step_delta[..., :2].norm(dim=-1) + radius[:, None] * step_delta[..., 2].abs()).amax(-1)
             padding = .5 * (bound[owner] * steps[owner] / dd + joint_sweep[owner, target_index, edge] / dd)
-            safe = check(rr, joints, poses, padding[sample_owner])
+            # Nominal time is an optimistic screen; the existing dense check
+            # below uses the selected route's actual retimed clock.
+            safe = check(rr, joints, poses, padding[sample_owner], times_s=progress*dt)
             failures = torch.zeros(len(owner), device=device, dtype=torch.int32)
             failures.scatter_add_(0, sample_owner, (~safe).int())
             accepted[owner, target_index, edge] = torch.where(failures == 0, dd.int(), 0)
@@ -277,10 +287,11 @@ def plan_local_timing(env, state, rows, base, lengths, obstacles):
     bound = torch.cat((bound * .5, roots.new_zeros(n, 1)), -1)
     rr, tt = torch.where((torch.arange(capacity, device=device)[None] < out_lengths[:, None]) & valid[:, None])
     if len(rr):
-        safe = check(rr, joints[rr, tt], poses[rr, tt], bound[rr, tt])
+        safe = check(rr, joints[rr, tt], poses[rr, tt], bound[rr, tt], observations=tt)
         failures = torch.zeros(n, device=device, dtype=torch.int32)
         failures.scatter_add_(0, rr, (~safe).int())
         valid &= failures == 0
+    valid &= departure.finish(out_lengths, dt)
     return TimingPlan(valid, poses, joints, out_lengths,
                       (out_lengths - lengths).to(roots) * dt, endpoint.to(roots) * .01,
                       peak, slowed_frames / (lengths - 1).clamp_min(1), speed)

@@ -28,6 +28,11 @@ def prepare_initialized_records(records, candidates, seeds, cfg, motion):
     pool = [copy.deepcopy(record) for record in candidates if record['scene_id'] in scene_ids]
     from .runtime import resolve_records, robot_side
     pool = resolve_records(pool)
+    from gr00t.rl.scene.occupancy import prepare_scene_occupancies
+    from .room_geometry import room_grid_request
+    for result in prepare_scene_occupancies(room_grid_request(record) for record in records):
+        if isinstance(result, Exception):
+            raise result
     groups = grouped_room_geometries(pool, device)
     rooms = {room_variant_key(pool[row]): geometry for geometry, owners in groups for row in owners}
     names = list(cfg.default_joint_angles)

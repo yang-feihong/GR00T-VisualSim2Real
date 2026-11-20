@@ -5,6 +5,16 @@ import torch
 from gr00t.rl.robot_control.precision import planning_tensor, planning_precision
 
 
+def paired_scene_clear(scene,rows,corners,margin):
+    """Normalize collider-aware queries; unidentified obstacles remain strict."""
+    if hasattr(scene,'clear_pairs'):
+        result=scene.clear_pairs(rows,corners,margin)
+        if isinstance(result,tuple):return result
+        return result, result.new_ones(result.shape[:-1])
+    strict=scene.clear(rows,corners,margin)
+    return strict.new_ones((*strict.shape,0)),strict
+
+
 def authored_subtree_collision(stage, roots, origins, *, predicate=None):
     """Snapshot authored initial obstacles, preserving holes in mesh colliders.
 
@@ -22,7 +32,7 @@ def authored_subtree_collision(stage, roots, origins, *, predicate=None):
     geometries, indices, lookup, primitives = [], [], {}, []
     offsets = origins.detach().cpu().numpy()
     for row, root in enumerate(roots):
-        points, faces, offset = [], [], 0
+        points, faces, labels, offset = [], [], [], 0
         for prim in enabled_collision_meshes(stage, root=root):
             if predicate is not None and not predicate(prim):
                 continue
@@ -31,13 +41,16 @@ def authored_subtree_collision(stage, roots, origins, *, predicate=None):
                 continue
             points.append((vertices - offsets[row]).astype(np.float32))
             faces.append(triangles + offset)
+            labels.append(np.full(len(triangles),len(labels),dtype=np.int32))
             offset += len(vertices)
         if points:
             vertices, triangles = np.concatenate(points), np.concatenate(faces)
-            key = hashlib.sha256(vertices.tobytes() + triangles.tobytes()).digest()
+            face_groups=np.concatenate(labels)
+            key = hashlib.sha256(vertices.tobytes() + triangles.tobytes()+face_groups.tobytes()).digest()
             if key not in lookup:
                 lookup[key] = len(geometries)
-                geometries.append(TriangleCollision(vertices, origins.device, indices=triangles))
+                geometries.append(TriangleCollision(vertices, origins.device, indices=triangles,
+                    face_groups=face_groups,group_count=len(labels)))
             indices.append(lookup[key])
         else:
             indices.append(-1)
@@ -98,6 +111,32 @@ class MeshSceneCollision:
             result[selected] = geometry.clear(local, margin=margin, ground_z=floor)
         return result
 
+    @planning_precision
+    def clear_pairs(self,rows,corners,margin):
+        """Retain authored collider identities inside a shared mesh BVH."""
+        count=max((getattr(g,'group_count',0)for g in self.geometries),default=0)
+        pairs=torch.ones((*corners.shape[:-2],count),device=corners.device,dtype=torch.bool)
+        strict=torch.ones(corners.shape[:-2],device=corners.device,dtype=torch.bool)
+        for index,geometry in enumerate(self.geometries):
+            selected=torch.where(self.scene_indices[rows]==index)[0]
+            if not len(selected):continue
+            owner=rows[selected]
+            local=corners[selected]-self.origins[owner,None,None]
+            if self.orientations is not None:
+                q=self.orientations[owner,None,None].expand(*local.shape[:-1],4)
+                local=_quat_rotate_inverse(q.reshape(-1,4),local.reshape(-1,3)).reshape_as(local)
+            floor=(None if self.ground_z is None else
+                (self.ground_z[owner]-self.origins[owner,2])[:,None].expand(local.shape[:2]))
+            size=getattr(geometry,'group_count',0)
+            if size:
+                result=geometry.clear_pairs(local,margin=margin,ground_z=floor)
+                if isinstance(result,tuple):
+                    result,required=result;strict[selected]&=required
+                pairs[selected,:,:size]=result
+            else:
+                strict[selected]&=geometry.clear(local,margin=margin,ground_z=floor)
+        return pairs,strict
+
 
 class BoxSceneCollision:
     def __init__(self, centers, axes, half):
@@ -156,3 +195,21 @@ class CompositeSceneCollision:
         for component in self.components:
             result &= component.clear(rows, corners, margin)
         return result
+
+    def clear_pairs(self, rows, corners, margin):
+        """Keep analytic collider identities across scene composition."""
+        strict = torch.ones(corners.shape[:-2], device=corners.device, dtype=torch.bool)
+        parts = []
+        for component in self.components:
+            if hasattr(component, 'clear_pairs'):
+                result = component.clear_pairs(rows, corners, margin)
+                if isinstance(result, tuple):
+                    pairs, required = result
+                    strict &= required
+                else:
+                    pairs = result
+                parts.append(pairs)
+            else:
+                strict &= component.clear(rows, corners, margin)
+        pairs = torch.cat(parts, -1) if parts else strict.new_ones((*strict.shape, 0))
+        return pairs, strict

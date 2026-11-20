@@ -4,7 +4,6 @@ The source door is omitted, but all other enabled scene collision meshes remain.
 Floor contacts are evaluated by the task acceptance rather than this route query.
 """
 import hashlib
-from functools import lru_cache
 
 import numpy as np
 import torch
@@ -73,26 +72,16 @@ class NativeFloorSupport:
         return result
 
 
-def load_room_grid(record, path=None):
-    """Episode overlays use an in-memory projection; source grids stay intact."""
-    from gr00t.rl.scene.collision_grid import CollisionGrid
-    path = str(record['collision_grid'] if path is None else path)
-    if not record.get('runtime_removed_prims'):
-        return CollisionGrid.load(path)
-    from gr00t.rl.simulator.isaacsim.scene_assets import resolved_vlnverse_scene_path
-    source = resolved_vlnverse_scene_path(record.get('collision_scene_usd', record['source_usd']))
-    return _removed_furniture_grid(path, str(source), scene_door_exclusions(record),
-                                   float(record['center'][2]))
+def room_grid_request(record):
+    return dict(usd_path=record.get('collision_scene_usd', record['source_usd']),
+                excluded_prims=scene_door_exclusions(record), ground_z=float(record['center'][2]),
+                resolution=float(record.get('resolution_m', .02)))
 
 
-@lru_cache(maxsize=64)
-def _removed_furniture_grid(path, source, exclusions, ground):
-    from gr00t.rl.scene.collision_grid import CollisionGrid, collision_triangles
-    grid = CollisionGrid.load(path)
-    grid.occupied.fill(0)
-    grid.paint(collision_triangles(source, excluded_prims=exclusions,
-                                  ground_z=ground, cache=False),
-               lower_z=ground + .015, upper_z=ground + 1.60)
+def load_room_grid(record):
+    """Task adapter to the same runtime scene map used by picking."""
+    from gr00t.rl.scene.occupancy import load_scene_occupancy
+    grid, _ = load_scene_occupancy(**room_grid_request(record))
     return grid
 
 
@@ -140,12 +129,22 @@ class SharedRoomGeometry:
     """An exact union of immutable common surfaces and variant-only surfaces."""
     def __init__(self, components):
         self.components = tuple(components)
+        self.group_count=sum(getattr(c,'group_count',0)for c in self.components)
 
     def clear(self, corners, margin=.02, ground_z=None):
         result = torch.ones(corners.shape[:-2], device=corners.device, dtype=torch.bool)
         for component in self.components:
             result &= component.clear(corners, margin=margin, ground_z=ground_z)
         return result
+
+    def clear_pairs(self,corners,margin=.02,ground_z=None):
+        parts=[];strict=torch.ones(corners.shape[:-2],device=corners.device,dtype=torch.bool)
+        for component in self.components:
+            if getattr(component,'group_count',0):
+                parts.append(component.clear_pairs(corners,margin=margin,ground_z=ground_z))
+            else:
+                strict &= component.clear(corners,margin=margin,ground_z=ground_z)
+        return (torch.cat(parts,-1) if parts else strict.new_ones((*strict.shape,0))),strict
 
 
 def _ground_filtered_faces(points, faces, ceiling):
@@ -166,13 +165,15 @@ def _indexed_geometry(keys, parts, device):
     """Upload one indexed BVH; no full triangle-coordinate expansion."""
     if not keys:
         return None
-    points, faces, offset = [], [], 0
+    points, faces, labels, offset = [], [], [], 0
     for key in sorted(keys):
         vertices, indices = parts[key]
         points.append(vertices)
         faces.append(indices + offset)
+        labels.append(np.full(len(indices),len(labels),dtype=np.int32))
         offset += len(vertices)
-    return RoomGeometry(np.concatenate(points), device, indices=np.concatenate(faces))
+    return RoomGeometry(np.concatenate(points), device, indices=np.concatenate(faces),
+                        face_groups=np.concatenate(labels),group_count=len(labels))
 
 
 def grouped_room_geometries(records, device):

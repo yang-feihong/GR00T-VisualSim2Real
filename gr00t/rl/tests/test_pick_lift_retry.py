@@ -72,6 +72,7 @@ def test_lift_starts_at_published_target_and_releases_bias_uniformly(device):
 
 
 def set_bilateral_grasp(state):
+    state["object_gripper_contact"].fill_(True)
     state["object_finger_forces"].fill_(2.0)
     closing = _quat_rotate(state["ee_orn"], state["ee_pos"].new_tensor([0, 0, 1]).expand_as(state["ee_pos"]))
     state["object_finger_contact_points"] = state["object_state"][:, None, :3] + (
@@ -101,6 +102,7 @@ def setup_lift(monkeypatch, count=1, basket=False):
     fsm.stage.fill_(int(PickStage.LIFT_OBJECT))
     fsm.command_compensation.intended[:] = state["ee_pos"]
     fsm.last_ee_command_world[:] = state["ee_pos"] - state["ee_pos"].new_tensor([0, 0, 0.025])
+    fsm.remember_world_command(fsm.rows,fsm.last_ee_command_world.clone(),state["ee_orn"])
     planner.plan_lift(fsm, state, fsm.rows)
     return env, controls, state, fsm, planner
 
@@ -122,26 +124,27 @@ def test_lift_does_not_apply_height_feedback_or_jump_to_measured_state(monkeypat
 
 
 @pytest.mark.parametrize("basket", [False, True])
-def test_first_drop_recovers_and_second_drop_fails_without_another_retry(monkeypatch, basket):
+def test_lost_object_finishes_lift_then_retries_only_once(monkeypatch, basket):
     env, _, state, fsm, planner = setup_lift(monkeypatch, basket=basket)
-    state["object_state"][:, 0] += 0.05
-    for _ in range(10):
+    state['object_gripper_contact'].fill_(False)
+    for _ in range(20):
         events = fsm.advance(state)
-    assert fsm.stage.tolist() == [int(PickStage.RECOVER_DROPPED_OBJECT)]
-    assert fsm.workflow_retries.tolist() == [1] and fsm.failure_code.tolist() == [0]
-    assert events["recover_dropped_object_plan"].tolist() == [0]
-    planner.plan_events(fsm, state, events)
-    torch.testing.assert_close(fsm.arm_path.positions[:, 0], state["ee_pos"])
-    torch.testing.assert_close(fsm.recovery_hold_joints, state["dof_pos"][:, env.arm_joint_ids])
-    # A subsequent full attempt gets no second workflow restart.
-    fsm.stage.fill_(int(PickStage.LIFT_OBJECT))
-    fsm.drop_steps.zero_()
-    for _ in range(10):
-        fsm.advance(state)
-    assert fsm.stage.tolist() == [int(PickStage.FAILURE)]
-    assert fsm.failure_code.tolist() == [3] and fsm.workflow_retries.tolist() == [1]
-
-
+    assert fsm.stage.item() == int(PickStage.LIFT_OBJECT)
+    assert fsm.workflow_retries.item() == 0
+    assert not len(events.get('retry_pick_plan', []))
+    # Reaching the actual endpoint, not just losing contact, permits retry.
+    fsm.arm_path.index[:] = fsm.arm_path.length - 1
+    state['ee_pos'] = fsm.arm_path.positions[fsm.rows, fsm.arm_path.index].clone()
+    state['ee_orn'] = fsm.arm_path.orientations[fsm.rows, fsm.arm_path.index].clone()
+    for _ in range(40):
+        events = fsm.advance(state)
+        if len(events.get('retry_pick_plan', [])): break
+    assert events['retry_pick_plan'].tolist() == [0]
+    assert fsm.workflow_retries.item() == 1
+    # The next attempt cannot restart again.
+    events = fsm.advance(state)
+    assert fsm.stage.item() == int(PickStage.FAILURE)
+    assert fsm.failure_code.item() == 3
 
 
 def test_retry_reclassifies_current_pose_and_recomputes_station_and_gaze(monkeypatch):
@@ -199,7 +202,7 @@ def test_successful_lift_holds_grasp_then_advances_without_an_extra_stage(monkey
     state["ee_pos"] = fsm.arm_path.positions[fsm.rows, fsm.arm_path.index].clone()
     state["object_state"][:, 2] += state["ee_pos"][:, 2] - before[:, 2]
     set_bilateral_grasp(state)
-    # Wait for measured pose stability, then check the consecutive hold window.
+    # Count only contact retention; path progress must not reset this window.
     for _ in range(60):
         fsm.advance(state)
         if fsm.settled[0] == 1:
@@ -208,9 +211,11 @@ def test_successful_lift_holds_grasp_then_advances_without_an_extra_stage(monkey
     for _ in range(20):
         fsm.advance(state)
     fsm.arm_path.index[:] = fsm.arm_path.length - 2
+    state["object_support_contact"].fill_(True)
     fsm.advance(state)
     assert fsm.stage.tolist() == [int(PickStage.LIFT_OBJECT)]
     assert fsm.settled.tolist() == [0]
+    state["object_support_contact"].fill_(False)
     fsm.arm_path.index[:] = fsm.arm_path.length - 1
     for _ in range(49):
         fsm.advance(state)
@@ -230,7 +235,7 @@ def test_dataset_counts_success_after_retry_from_the_new_grasp_height():
     record = dataset_record(frames=70)
     record["stages"] = (
         ["LIFT_OBJECT"] * 3
-        + ["RECOVER_DROPPED_OBJECT"] * 3
+        + ["LIFT_OBJECT"] * 3
         + ["APPROACH_OBJECT"] * 3
         + ["LIFT_OBJECT"] * 11
         + ["LIFT_OBJECT"] * 50
@@ -242,7 +247,7 @@ def test_dataset_counts_success_after_retry_from_the_new_grasp_height():
     summary = {"success": True, "workflow_retries": 1}
     assert not pick_acceptance_reasons(record, summary, {"accepted": True})
     record["post"]["object_state"][-1, 2] = 0.08
-    assert "actual_object_net_lift_below_0.08m" in pick_acceptance_reasons(
+    assert not pick_acceptance_reasons(
         record, summary, {"accepted": True}
     )
 
@@ -258,7 +263,7 @@ def test_basket_retry_replans_current_pose_without_base_approach(monkeypatch):
     env, controls, state, fsm, planner = setup_lift(monkeypatch, basket=True)
     fsm.workflow_retries[:] = 1
     fsm.stage.fill_(int(PickStage.MOVE_TO_GRASP))
-    fsm.stage_entry_from.fill_(int(PickStage.RECOVER_DROPPED_OBJECT))
+    fsm.stage_entry_from.fill_(int(PickStage.LIFT_OBJECT))
     fsm.grasp_retries[:] = 2
     fsm.axial_phase[:] = 2
     fsm.axial_motion_started[:] = True
@@ -339,8 +344,8 @@ def test_external_insertion_refreshes_support_height_after_target_falls(monkeypa
     torch.testing.assert_close(captured[0], torch.zeros(1), atol=1e-7, rtol=0)
 
 
-@pytest.mark.parametrize("rise, accepted", [(0.085, True), (0.075, False)])
-def test_online_lift_acceptance_has_20mm_margin_from_planned_rise(monkeypatch, rise, accepted):
+@pytest.mark.parametrize("rise, accepted", [(0.085, True), (0.075, True), (0.0, True)])
+def test_online_retention_does_not_require_net_rise(monkeypatch, rise, accepted):
     _, _, state, fsm, _ = setup_lift(monkeypatch)
     before = state["ee_pos"].clone()
     fsm.arm_path.index[:] = fsm.arm_path.length - 1
@@ -358,8 +363,8 @@ def test_online_lift_acceptance_has_20mm_margin_from_planned_rise(monkeypatch, r
     assert (fsm.min_lift_m >= 0.10).all()
 
 
-@pytest.mark.parametrize("rise, accepted", [(0.085, True), (0.075, False)])
-def test_dataset_net_lift_uses_same_80mm_acceptance(rise, accepted):
+@pytest.mark.parametrize("rise, accepted", [(0.085, True), (0.075, True), (0.0, True)])
+def test_dataset_retention_does_not_require_net_rise(rise, accepted):
     from gr00t.rl.pick.dataset import pick_acceptance_reasons
     from gr00t.rl.tests.test_pick_collection import dataset_record
 
@@ -368,11 +373,11 @@ def test_dataset_net_lift_uses_same_80mm_acceptance(rise, accepted):
     record["post"]["object_state"][:, 2] = 0.4 + rise
     record["post"]["ee_pos"][:, 2] = 0.6
     reasons = pick_acceptance_reasons(record, {"success": True}, {"accepted": True})
-    assert ("actual_object_net_lift_below_0.08m" not in reasons) == accepted
+    assert (not reasons) == accepted
 
 
-@pytest.mark.parametrize("height, accepted", [(0.285, True), (0.275, False)])
-def test_online_lift_ground_height_has_20mm_acceptance_margin(monkeypatch, height, accepted):
+@pytest.mark.parametrize("height, accepted", [(0.285, True), (0.275, True), (0.1, True)])
+def test_online_retention_does_not_require_ground_height(monkeypatch, height, accepted):
     _, _, state, fsm, _ = setup_lift(monkeypatch)
     before = state["ee_pos"].clone()
     fsm.arm_path.index[:] = fsm.arm_path.length - 1
@@ -388,8 +393,8 @@ def test_online_lift_ground_height_has_20mm_acceptance_margin(monkeypatch, heigh
 
 
 @pytest.mark.parametrize("key", ["object_state", "ee_pos"])
-@pytest.mark.parametrize("height, accepted", [(0.285, True), (0.275, False)])
-def test_dataset_ground_height_uses_280mm_acceptance(key, height, accepted):
+@pytest.mark.parametrize("height, accepted", [(0.285, True), (0.275, True), (0.1, True)])
+def test_dataset_retention_does_not_require_ground_height(key, height, accepted):
     from gr00t.rl.pick.dataset import pick_acceptance_reasons
     from gr00t.rl.tests.test_pick_collection import dataset_record
 
@@ -399,8 +404,7 @@ def test_dataset_ground_height_uses_280mm_acceptance(key, height, accepted):
     record["post"]["ee_pos"][:, 2] = 0.5
     record["post"][key][:, 2] = height
     reasons = pick_acceptance_reasons(record, {"success": True}, {"accepted": True})
-    label = "object" if key == "object_state" else "ee"
-    assert (f"actual_{label}_final_height_below_0.28m" not in reasons) == accepted
+    assert (not reasons) == accepted
 
 
 def test_retry_inside_high_threshold_keeps_body_and_arm_without_gaze_replan(monkeypatch):
@@ -475,3 +479,24 @@ def test_lift_without_any_collision_free_candidate_fails_before_publication(monk
     assert fsm.stage.tolist() == [int(PickStage.FAILURE)]
     torch.testing.assert_close(fsm.arm_path.positions, before)
     assert not planner.carry_diagnostics[-1][-1]["lift_route_search_found"].any()
+
+
+def test_lift_retry_does_not_require_actual_closed_jaws_or_20n_clearance(monkeypatch):
+    env, _, state, fsm, _ = setup_lift(monkeypatch)
+    state['object_gripper_contact'].fill_(False)
+    state['object_finger_forces'].zero_()
+    state['dof_pos'][:,env.gripper_joint_ids] = -.6
+    state['contact_forces_w'].fill_(100.)
+    buffers = TensorCommandBuffers.from_env(env)
+    fsm.command(state,buffers)
+    assert buffers.gripper.eq(0).all()
+    assert not buffers.arm_joint_mode.any()
+    fsm.arm_path.index[:] = fsm.arm_path.length - 1
+    state['ee_pos'] = fsm.arm_path.positions[fsm.rows,fsm.arm_path.index].clone()
+    state['ee_orn'] = fsm.arm_path.orientations[fsm.rows,fsm.arm_path.index].clone()
+    for _ in range(40):
+        events = fsm.advance(state)
+        if len(events.get('retry_pick_plan',[])):break
+    assert events['retry_pick_plan'].tolist() == [0]
+    assert fsm.failure_code.item() == 0
+    assert fsm.workflow_retries.item() == 1

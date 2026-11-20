@@ -146,9 +146,10 @@ def test_contact_execution_uses_exact_cached_samples_then_holds_endpoint():
     torch.testing.assert_close(received[2], p[:, 1])
 
 
+@pytest.mark.parametrize("pull_door", [True, False])
 @pytest.mark.parametrize("preferred", [True, False])
 def test_arrival_accepts_production_float32_inverse_into_double_planning_buffers(
-    monkeypatch, preferred
+    monkeypatch, preferred, pull_door
 ):
     from gr00t.rl.auto_open.panel_arrival import validate_panel_arrivals
 
@@ -160,6 +161,8 @@ def test_arrival_accepts_production_float32_inverse_into_double_planning_buffers
     )
 
     coordinator = SimpleNamespace(
+        retract_scene=SimpleNamespace(update=lambda state:None),
+        _retract_route_clear=lambda state, rows, *args: torch.ones_like(rows,dtype=torch.bool),
         arm_joint_ids=torch.arange(6),
         joint_limits=torch.tensor([[-3.0, 3.0]] * 6),
         path_diagnostics=[],
@@ -184,9 +187,15 @@ def test_arrival_accepts_production_float32_inverse_into_double_planning_buffers
             sample,
         )
 
+    def shared_route(planner,state,rows,end,end_q,capacity,**kwargs):
+        from gr00t.rl.auto_open.tensor_stage_planning import path_samples
+        p,q,n=path_samples(state['ee_pos'][rows].double(),end,state['ee_orn'][rows].double(),end_q,capacity,steps=torch.full_like(rows,80))
+        return p,q,n,torch.ones_like(rows,dtype=torch.bool)
+    monkeypatch.setattr('gr00t.rl.auto_open.ee_stage_routes.sample_target_route',shared_route)
     coordinator._inverse_pose_bank = inverse
     fsm = SimpleNamespace(
         device="cpu",
+        pull_door=pull_door,
         dt=.02,
         hinge_world=torch.zeros(1, 3),
         panel_arrival_path=PaddedPathBank(1, 384, "cpu"),
@@ -214,7 +223,7 @@ def test_arrival_accepts_production_float32_inverse_into_double_planning_buffers
         torch.tensor([0]),
         bank,
         torch.ones(1, 1, 92, dtype=torch.bool),
-        torch.tensor([[2]]),
+        torch.tensor([[10]]),
         torch.deg2rad(torch.arange(91.0) + 8.0)[None, None],
         torch.ones(1, 1, dtype=torch.bool),
     )

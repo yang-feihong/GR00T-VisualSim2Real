@@ -1,5 +1,7 @@
 # 抓取资产与采样规则
 
+物体资产统一维护在宿主机 `/mnt/data2/yangfeihong/vlnverse_scenes/pick_assets/`，与场景及 `door_assets/` 共用资产区；容器路径为 `/datasets/vlnverse_scenes/pick_assets/`。基础物体、`.variants/` 和下载源文件均在此目录。默认根目录由 `VLNVERSE_SCENES_ROOT/pick_assets` 确定；源码内原 `gr00t/rl/data/pick_assets` 仅作历史引用的兼容链接，不再维护第二份资产。读取旧元数据时按其实际目录定位USD及碰撞文件，保持已审核USD和历史记录字节不变。
+
 外部和筐内共用唯一的几何预筛：**物体三个原始维度中，至少两个在1.2～7.5cm闭区间内。** 不再额外限制第三维长度、最短/中间维比例，也不依据夹爪候选、离线支撑面间隙或筐内5mm中心深度排除物体。
 
 - `grasp_size.py`定义统一尺寸判据，导入转换和采样共用；旧离线审计的`enabled=false`不再代表不能参加抓取。

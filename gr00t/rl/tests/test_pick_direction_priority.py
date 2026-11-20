@@ -62,11 +62,11 @@ def test_seed8_candidate_bank_does_not_reopen_long_axis(monkeypatch):
     profile = placement_profile(points, mask, obj[:, :3], obj[:, 3:7], root[:, 2],
                                 prefer_planar_capture=True)
     nominal, _ = grasp_orientation(state, profile, torch.ones(1, dtype=torch.bool))
-    monkeypatch.setattr(search, 'insertion_start',
-                        lambda local, *a, **kw: (local['object_state'][:, :3].clone(), {}))
     _, q, allowed = search.pose_candidates(state, points, mask, root[:, 2], nominal,
-                                           profile, None, None, .08)
-    # Slots 6/7 are the extra orthogonal face pair (five placements each).
-    assert not allowed[:, 30:40].any()
-    close = _quat_rotate(q[:, 125], points.new_tensor([0., 0., 1.]))
-    assert close[0, 1].abs() > .96  # 15-degree local roll stays near short, not long
+                                           profile, None, None)
+    from gr00t.rl.pick.grasp_sampling import sampling_base_indices,uniform_pose_grid
+    base=sampling_base_indices(points)
+    assert not allowed[:,base>=2].any()
+    zero=(uniform_pose_grid(points)==0).all(-1)
+    close = _quat_rotate(q[:,zero], points.new_tensor([0., 0., 1.]))
+    assert (close[0,:2,1].abs()>.999).all()

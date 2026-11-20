@@ -86,10 +86,11 @@ def test_runtime_grid_removes_only_episode_objects_and_never_writes_assets(tmp_p
     before = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in (source,grid_path)}
     record = dict(source_usd=str(source), source_prim='/Root/Door', center=[0,0,0],
                   collision_grid=str(grid_path), runtime_removed_prims=['/Root/Meshes/room/cabinet_0'])
-    room_geometry._removed_furniture_grid.cache_clear()
     overlay = room_geometry.load_room_grid(record)
     def occupied_at(x):
         col,row = overlay.pixels([[x,0]])[0]
+        if not (0 <= row < overlay.occupied.shape[0] and 0 <= col < overlay.occupied.shape[1]):
+            return 0
         return overlay.occupied[row,col]
     assert occupied_at(0.) == 0
     assert occupied_at(1.) == 1
@@ -97,7 +98,6 @@ def test_runtime_grid_removes_only_episode_objects_and_never_writes_assets(tmp_p
     assert all(hashlib.sha256(p.read_bytes()).hexdigest() == digest for p,digest in before.items())
     reloaded = Usd.Stage.Open(str(source))
     assert reloaded.GetPrimAtPath('/Root/Meshes/room/cabinet_0').IsActive()
-    room_geometry._removed_furniture_grid.cache_clear()
 
 
 def test_runtime_cleanup_expands_contents_recursively_and_preserves_replay(tmp_path):

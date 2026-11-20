@@ -513,7 +513,8 @@ def test_through_contact_diagnostics_require_push_continuity_and_stowing(prior_c
 
 
 @pytest.mark.parametrize("body,finger", [("link06", 0), ("gripperMover", 1)])
-def test_handle_retreat_only_inherits_separating_rear_contact(body, finger):
+@pytest.mark.parametrize("next_stage", ["STOW_ARM_AND_CLOSE_GRIPPER", "WITHDRAW_FROM_HANDLE"])
+def test_handle_retreat_only_inherits_separating_rear_contact(body, finger, next_stage):
     from types import SimpleNamespace
 
     def contact(frame, penetration=.001):
@@ -527,7 +528,7 @@ def test_handle_retreat_only_inherits_separating_rear_contact(body, finger):
         raw_audit={"release_separating_handle_contacts": flags},
         raw_contacts=[contact(0), contact(1), contact(2, .004), contact(4)],
     )
-    stages = np.array(["RELEASE_HANDLE"] + ["WITHDRAW_FROM_HANDLE"] * 4)
+    stages = np.array(["RELEASE_HANDLE"] + [next_stage] * 4)
     summary = _contact_acceptance_summary(episode, stages)
     assert [r["frame"] for r in summary["handle_release_separating_contacts"]] == [1, 2]
     assert [r["frame"] for r in summary["abnormal"]] == [4]
@@ -544,7 +545,8 @@ def test_handle_retreat_only_inherits_separating_rear_contact(body, finger):
     ([[True, False], [True, False]], "RELEASE_HANDLE", False),
     ([[True, False], [True, False]], "STOW_ARM_AFTER_PULL", True),
 ])
-def test_handle_retreat_requires_prior_rear_classification_and_contact(flags, previous_stage, previous_contact):
+@pytest.mark.parametrize("next_stage", ["STOW_ARM_AND_CLOSE_GRIPPER", "WITHDRAW_FROM_HANDLE"])
+def test_handle_retreat_requires_prior_rear_classification_and_contact(flags, previous_stage, previous_contact, next_stage):
     from types import SimpleNamespace
 
     def contact(frame):
@@ -555,7 +557,7 @@ def test_handle_retreat_requires_prior_rear_classification_and_contact(flags, pr
         raw_audit={} if flags is None else {"release_separating_handle_contacts": flags},
         raw_contacts=([contact(0)] if previous_contact else []) + [contact(1)],
     )
-    summary = _contact_acceptance_summary(episode, np.array([previous_stage, "WITHDRAW_FROM_HANDLE"]))
+    summary = _contact_acceptance_summary(episode, np.array([previous_stage, next_stage]))
     assert not summary["handle_release_separating_contacts"]
     assert any(r["frame"] == 1 for r in summary["abnormal"])
 
@@ -578,7 +580,8 @@ def test_contact_aggregation_drops_zero_rows_and_merges_mirrors():
     assert aggregated[0].contact_normal_world == (1.0, 0.0, 0.0)
 
 
-def test_physical_validator_requires_standard_full_open_target():
+@pytest.mark.parametrize("merged_grasp",[False,True])
+def test_physical_validator_requires_standard_full_open_target(merged_grasp):
     frames = 145
     base = np.zeros((frames, 3), dtype=np.float32)
     base[10:40, 0] = 0.2
@@ -626,6 +629,7 @@ def test_physical_validator_requires_standard_full_open_target():
     stages[65:68] = "MOVE_TO_PREGRASP"
     stages[68:72] = "OPEN_GRIPPER"
     stages[72:78] = "GRASP_HANDLE"
+    if merged_grasp:stages[65:78]="GRASP_HANDLE"
     stages[78:84] = "RELEASE_HANDLE"
     stages[84:90] = "STOW_ARM_AND_CLOSE_GRIPPER"
     audit["autoopen_stage"] = stages

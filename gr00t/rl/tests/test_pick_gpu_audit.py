@@ -69,7 +69,7 @@ class Inventory(ast.NodeVisitor):
 def test_inventory_every_pick_host_boundary_and_loop(tmp_path):
     report = {}
     shared = [
-        ROOT / "auto_open" / f"{name}.py"
+        ROOT / ("auto_open" if name in {"control", "planning_ik"} else "robot_control") / f"{name}.py"
         for name in (
             "acceptance",
             "execution",

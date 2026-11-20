@@ -2,7 +2,7 @@
 import hashlib
 import numpy as np
 import torch
-from gr00t.rl.robot_control.scene_collision import MeshSceneCollision, BoxSceneCollision
+from gr00t.rl.robot_control.scene_collision import MeshSceneCollision, BoxSceneCollision, paired_scene_clear
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
 
@@ -25,6 +25,22 @@ class GraspScene:
         roots=[stage.GetPrimAtPath(_resolved_door_prim_path(env,row)) for row in range(env.num_envs)]
         bodies=[{p.GetName():p for p in Usd.PrimRange(root)
                  if p.HasAPI(UsdPhysics.RigidBodyAPI)} for root in roots]
+        # Physical descendants of the panel rotate with its hinge, independent
+        # of scene/asset naming. This is passive geometry-query metadata.
+        moving = []
+        for root, names, controller in zip(roots, names_by_row, controllers):
+            children = {}
+            for prim in Usd.PrimRange(root):
+                if prim.IsA(UsdPhysics.Joint):
+                    joint = UsdPhysics.Joint(prim)
+                    parent, child = joint.GetBody0Rel().GetTargets(), joint.GetBody1Rel().GetTargets()
+                    if parent and child:
+                        children.setdefault(parent[0].name, []).append(child[0].name)
+            found = {names[controller.panel_body_idx]}
+            for _ in names:
+                found |= {child for parent in tuple(found) for child in children.get(parent, ())}
+            moving.append([name in found for name in names])
+        self.moving_with_panel = torch.tensor(moving, device=device, dtype=torch.bool)
         allowed_by_row=[]
         for root,c in zip(roots,controllers):
             paths = (() if include_handle else selected_handle_surface_paths(
@@ -43,8 +59,10 @@ class GraspScene:
                 mesh=[mesh_triangles(p,xc) for p in enabled_collision_meshes(stage,root=body) if predicate(p)]
                 if mesh:
                     tri=np.concatenate(mesh)@inverse[:3,:3]+inverse[3,:3]
-                    tri=tri.astype(np.float32);key=hashlib.sha256(tri.tobytes()).digest()
-                    if key not in lookup:lookup[key]=TriangleCollision(tri,device)
+                    labels=np.concatenate([np.full(len(part),i,dtype=np.int32)for i,part in enumerate(mesh)])
+                    tri=tri.astype(np.float32);key=hashlib.sha256(tri.tobytes()+labels.tobytes()).digest()
+                    if key not in lookup:lookup[key]=TriangleCollision(tri,device,
+                        face_groups=labels,group_count=len(mesh))
                     obj=lookup[key]
                     if obj not in geometries:geometries.append(obj)
                     indices[row]=geometries.index(obj)
@@ -86,6 +104,41 @@ class GraspScene:
             result &= BoxSceneCollision(world,rot,half).clear(rows,corners,margin)
         return result
 
+    def clear_at_panel_angle(self, rows, corners, margin, hinge, delta, panel_body_index):
+        pairs, strict = self.clear_pairs_at_panel_angle(
+            rows, corners, margin, hinge, delta, panel_body_index)
+        return strict & pairs.all(-1)
+
+    def clear_pairs_at_panel_angle(self, rows, corners, margin, hinge, delta, panel_body_index):
+        """Check room/frame and rotated hardware; panel contact is checked by caller.
+
+        Inverse-rotate queries for panel descendants; never edit scene poses.
+        """
+        from gr00t.rl.auto_open.pull_entry_gpu import _yaw_rotate
+        strict = torch.ones(corners.shape[:-2],device=corners.device,dtype=torch.bool)
+        parts = []
+        if self.room is not None:
+            pairs,required=paired_scene_clear(self.room,rows,corners,margin)
+            parts.append(pairs);strict &= required
+        rotated = hinge[:,None,None]+_yaw_rotate(
+            -delta[:,None,None].expand(corners.shape[:-1]),corners-hinge[:,None,None])
+        for index,group in self.mesh_groups:
+            if index == panel_body_index or not group.geometries:
+                continue
+            query = torch.where(self.moving_with_panel[rows,index,None,None,None],rotated,corners)
+            pairs,required=paired_scene_clear(group,rows,query,margin)
+            parts.append(pairs);strict &= required
+        for index,center,axes,half in self.box_groups:
+            if index == panel_body_index:
+                continue
+            pose = self.body[:,index,:7]
+            world = pose[:,None,:3]+_quat_rotate(pose[:,None,3:7],center)
+            rot = _quat_rotate(pose[:,None,None,3:7],axes.transpose(-1,-2)).transpose(-1,-2)
+            query = torch.where(self.moving_with_panel[rows,index,None,None,None],rotated,corners)
+            parts.append(BoxSceneCollision(world,rot,half).clear_pairs(rows,query,margin))
+        pairs = (torch.cat(parts,-1) if parts else strict.new_ones((*strict.shape,0)))
+        return pairs, strict
+
     def panel_clear(self,rows,corners,margin,panel_body_index):
         """Check only the panel; other obstacles keep their existing margins."""
         result=torch.ones(corners.shape[:-2],device=corners.device,dtype=torch.bool)
@@ -101,18 +154,16 @@ class GraspScene:
         return result
 
     def clear_pairs(self, rows, corners, margin):
-        """Retain individual analytic colliders; mesh BVHs keep strict checks.
-
-        A room BVH combines many objects, so it must never inherit an exemption
-        that could hide contact with a different object in that BVH.
-        """
+        """Retain authored analytic and mesh collider identities through motion."""
         parts = []
         strict = torch.ones(corners.shape[:-2], device=corners.device, dtype=torch.bool)
         if self.room is not None:
-            strict &= self.room.clear(rows, corners, margin)
+            pairs,required=paired_scene_clear(self.room,rows,corners,margin)
+            parts.append(pairs);strict &= required
         for _, group in self.mesh_groups:
             if group.geometries:
-                strict &= group.clear(rows, corners, margin)
+                pairs,required=paired_scene_clear(group,rows,corners,margin)
+                parts.append(pairs);strict &= required
         for index, center, axes, half in self.box_groups:
             pose = self.body[:, index, :7]
             world = pose[:, None, :3] + _quat_rotate(pose[:, None, 3:7], center)

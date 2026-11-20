@@ -46,6 +46,12 @@ def plan_arm(env, state, goal, routes, body_valid, obstacles, *, rows=None):
             def clear(self, owners, corners, **kwargs):
                 return source_obstacles.clear(source_rows[owners], corners, **kwargs)
 
+            def clear_pairs(self, owners, corners, margin):
+                if hasattr(source_obstacles, 'clear_pairs'):
+                    return source_obstacles.clear_pairs(source_rows[owners], corners, margin)
+                strict = self.clear(owners, corners, margin=margin)
+                return strict.new_ones((*strict.shape, 0)), strict
+
         obstacles = SelectedObstacles()
     n, device = len(roots), roots.device
     rows = torch.arange(n, device=device)
@@ -100,48 +106,56 @@ def plan_arm(env, state, goal, routes, body_valid, obstacles, *, rows=None):
     radii = model.joint_motion_radii[env.arm_joint_ids]
     joint_motion = ((next_q-previous_q).abs()*radii).sum(-1)
     arm_radius = local.norm(dim=-1).amax((1,2,3))
-    # Precompute all joint-edge geometries once. Durations 1..5 cover shortened
-    # final layers exactly; each edge is subsequently checked at EVERY control
-    # frame, before it is admitted to the dynamic program.
-    edge_cache = {}
-    def edge_geometry(duration):
-        if duration in edge_cache:
-            return edge_cache[duration]
+    # Materialize only edges admitted by the current graph frontier. The full
+    # environment x 61 x 3 x 6 x collider bank used GiB for unused edges.
+    def edge_geometry(duration, owner, target, edge):
         fraction = torch.arange(stride+1,device=device).to(roots).clamp_max(duration)/duration
-        edge_q = torch.lerp(previous_q[:,:,:,None],next_q[:,:,:,None],fraction[None,None,None,:,None])
-        owners = rows[:,None,None,None].expand(edge_q.shape[:-1]).reshape(-1)
+        edge_q = torch.lerp(previous_q[owner,target,edge,None],
+                            next_q[owner,target,edge,None],fraction[None,:,None])
+        owners = owner[:,None].expand(edge_q.shape[:-1]).reshape(-1)
         flat = edge_q.reshape(-1,6)
         pieces = []
-        for begin in range(0,len(flat),2048):
-            owner = owners[begin:begin+2048]
-            joints = allq[owner].clone(); joints[:,env.arm_joint_ids] = flat[begin:begin+2048]
+        for begin in range(0,len(flat),1024):
+            selected = owners[begin:begin+1024]
+            joints = allq[selected].clone(); joints[:,env.arm_joint_ids] = flat[begin:begin+1024]
             center, ax = model.local_boxes(joints)
             center, ax = center.to(roots), ax.to(roots)
             cloud = center[:,mask,None]+torch.einsum('nbij,bkj->nbki',ax[:,mask],signs[None]*model.half.to(roots)[mask,None])
-            quat = roots[owner,None,None,3:7].expand(*cloud.shape[:-1],4)
+            quat = roots[selected,None,None,3:7].expand(*cloud.shape[:-1],4)
             cloud = _quat_rotate(quat.reshape(-1,4),cloud.reshape(-1,3)).reshape_as(cloud)
-            pieces.append(rotate_z(cloud,-yaw[owner,None,None]))
-        result = torch.cat(pieces).reshape(n,k,3,stride+1,*local.shape[2:])
-        edge_cache[duration] = result
-        return result
+            pieces.append(rotate_z(cloud,-yaw[selected,None,None]))
+        return torch.cat(pieces).reshape(len(owner),stride+1,*local.shape[2:])
 
-    def query(owner,cloud,poses,padding):
-        world = rotate_z(cloud,poses[:,None,None,2])
-        world += torch.cat((poses[:,:2],roots[owner,2:3]),-1)[:,None,None]
-        center = world.mean(-2)
-        vectors = torch.stack((world[:,:,4]-world[:,:,0],world[:,:,2]-world[:,:,0],world[:,:,1]-world[:,:,0]),-1)
-        widths = vectors.norm(dim=-2).clamp_min(1e-8)
-        axes = vectors/widths[...,None,:]
-        half = widths/2+padding[:,None,None]
-        world = center[:,:,None]+torch.einsum('nbij,nbkj->nbki',axes,signs[None,None]*half[:,:,None])
+    initial_world = rotate_z(local[:, 0], yaw[:, None, None]) + roots[:, None, None, :3]
+    from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
+    departure = SceneContactDeparture(obstacles, rows, initial_world,
+        roots.new_full((3,), .006), timeline.capacity)
+
+    def query(owner,cloud,poses,padding, times_s=None):
         result = torch.ones(len(owner),device=device,dtype=torch.bool)
+        # Chunk before transforms/padding too, rather than only chunking the
+        # final collision call while retaining whole-batch world-space arrays.
         for begin in range(0,len(owner),1024):
-            result[begin:begin+1024] = obstacles.clear(owner[begin:begin+1024],world[begin:begin+1024],margin=roots.new_full((3,),.006)).all(-1)
+            group = slice(begin, begin+1024)
+            pose = poses[group]
+            world = rotate_z(cloud[group],pose[:,None,None,2])
+            world += torch.cat((pose[:,:2],roots[owner[group],2:3]),-1)[:,None,None]
+            center = world.mean(-2)
+            vectors = torch.stack((world[:,:,4]-world[:,:,0],world[:,:,2]-world[:,:,0],world[:,:,1]-world[:,:,0]),-1)
+            widths = vectors.norm(dim=-2).clamp_min(1e-8)
+            axes = vectors/widths[...,None,:]
+            half = widths/2+padding[group,None,None]
+            world = center[:,:,None]+torch.einsum('nbij,nbkj->nbki',axes,signs[None,None]*half[:,:,None])
+            if times_s is None:
+                result[group] = obstacles.clear(owner[group], world, margin=roots.new_full((3,),.006)).all(-1)
+            else:
+                result[group] = departure.screen(owner[group], world,
+                    roots.new_full((3,), .006), times_s[group])
         return result
 
-    initial_clear = query(rows,local[:,0],start,roots.new_zeros(n))
+    initial_clear = departure.initial_clear
     costs = roots.new_full((n,k),float('inf'))
-    costs[:,0] = torch.where(body_valid & initial_clear,0.,float('inf'))
+    costs[:,0] = torch.where(body_valid & departure.initial_strict,0.,float('inf'))
     parents = torch.zeros(n,ticks,k,device=device,dtype=torch.long)
     endpoint_poses = goal.to(roots)
     endpoint_poses = torch.where(body_valid[:,None],endpoint_poses,start)
@@ -159,7 +173,7 @@ def plan_arm(env, state, goal, routes, body_valid, obstacles, *, rows=None):
             owner,target,edge = torch.where(candidate & (duration==steps)[:,None,None])
             if not len(owner):
                 continue
-            cloud = edge_geometry(steps)[owner,target,edge]
+            cloud = edge_geometry(steps,owner,target,edge)
             time = before[owner,None]+torch.arange(stride+1,device=device)[None].clamp_max(steps)
             poses = timeline.poses[owner[:,None],time]
             # The same sweep bound used by the final selected-route validator.
@@ -167,7 +181,8 @@ def plan_arm(env, state, goal, routes, body_valid, obstacles, *, rows=None):
             sweep = float(env.dt)*(velocity[...,:2].norm(dim=-1)+arm_radius[owner,None]*velocity[...,2].abs())
             sweep += joint_motion[owner,target,edge,None]/steps
             padding = .5*sweep.amax(-1,keepdim=True).expand_as(time)
-            ok = query(owner[:,None].expand_as(time).flatten(),cloud.flatten(0,1),poses.flatten(0,1),padding.flatten())
+            ok = query(owner[:,None].expand_as(time).flatten(),cloud.flatten(0,1),poses.flatten(0,1),padding.flatten(),
+                       time.flatten().to(roots)*float(env.dt))
             edge_clear[owner,target,edge] = ok.reshape(len(owner),stride+1).all(-1)
         alternatives = costs[:,predecessors].masked_fill(~edge_clear,float('inf'))
         best, parent = alternatives.min(-1)
@@ -211,7 +226,7 @@ def plan_arm(env, state, goal, routes, body_valid, obstacles, *, rows=None):
         after = (tt+1).minimum(length[rr]-1)
         bound = ((commands[rr,after]-commands[rr,tt]).abs()*radii).sum(-1)
         velocity = timeline.velocities[rr,tt]
-        radius = local[rr].norm(dim=-1).amax((1,2,3))
+        radius = arm_radius[rr]
         bound += float(env.dt)*(velocity[:,:2].norm(dim=-1)+radius*velocity[:,2].abs())
         # Scene API accepts shared xyz margin; per-query sweep represented in OBB corners.
         center_world = corners.mean(-2)
@@ -220,8 +235,9 @@ def plan_arm(env, state, goal, routes, body_valid, obstacles, *, rows=None):
         world_axes = vectors/lengths[...,None,:]
         half = lengths/2+.5*bound[:,None,None]
         corners = center_world[:,:,None]+torch.einsum('nbij,nbkj->nbki',world_axes,signs[None,None]*half[:,:,None])
-        ok = obstacles.clear(rr,corners,margin=roots.new_full((3,),.006)).all(-1)
+        ok = departure.observe(rr, tt, corners, roots.new_full((3,), .006), float(env.dt))
         bad = rr[~ok]; dense_ok[bad] = False
+    dense_ok &= departure.finish(length, float(env.dt))
     commands = published_tensor(commands)
     positions, orientations = ee_paths(roots, timeline, commands)
     env.coupled_approach_ee_positions = positions
@@ -266,8 +282,9 @@ class CoupledRouteAcceptance:
     obstacle owners always refer back to the original environment batch.
     """
 
-    def __init__(self, env, state, obstacles):
+    def __init__(self, env, state, obstacles, *, grasp_acceptor=None):
         self.env, self.state, self.obstacles = env, state, obstacles
+        self.grasp_acceptor = grasp_acceptor
         roots = state['root_states']
         n = len(roots)
         self.timeline = BasePoseTrajectory(n, roots.device)
@@ -281,6 +298,8 @@ class CoupledRouteAcceptance:
         self.report = {}
         self.body_candidates = torch.zeros(n, device=roots.device, dtype=torch.long)
         self.arm_rejections = torch.zeros_like(self.body_candidates)
+        self.grasp_rejections = torch.zeros_like(self.body_candidates)
+        self.arm_candidates = torch.zeros_like(self.body_candidates)
         self.timing_attempts = torch.zeros_like(self.body_candidates)
         self.timing_successes = torch.zeros_like(self.body_candidates)
         self.timing_extra_s = roots.new_zeros(n)
@@ -294,7 +313,7 @@ class CoupledRouteAcceptance:
         # the existing bounded local rhythm search, before resampling the target.
         from gr00t.rl.auto_open.coupled_timing import plan_local_timing
         nominal_valid = valid.clone()
-        eligible = torch.where(~valid & report['arm_initial_clear'] & report['arm_endpoint_available'])[0]
+        eligible = torch.where(~valid & report['arm_endpoint_available'])[0]
         if len(eligible):
             owners = rows[eligible]
             self.timing_attempts[owners] += 1
@@ -324,8 +343,25 @@ class CoupledRouteAcceptance:
             positions, orientations = ee_paths(self.state['root_states'][rows],timeline,commands)
             self.env.coupled_approach_ee_positions = positions
             self.env.coupled_approach_ee_orientations = orientations
+        arm_valid = valid.clone()
+        # A navigable stance is only a candidate until the actual grasp planner
+        # accepts its planned terminal state. The IK distribution is a prior.
+        report['grasp_checked'] = torch.zeros_like(valid)
+        report['grasp_valid'] = torch.zeros_like(valid)
+        if self.grasp_acceptor is not None:
+            selected = torch.where(valid)[0]
+            if len(selected):
+                qualified = self.grasp_acceptor(
+                    rows[selected], timeline, commands, selected,
+                    self.env.coupled_approach_ee_positions,
+                    self.env.coupled_approach_ee_orientations)
+                report['grasp_checked'][selected] = True
+                report['grasp_valid'][selected] = qualified
+                valid[selected] &= qualified
+        self.arm_candidates[rows] += arm_valid.long()
+        self.grasp_rejections[rows] += (arm_valid & ~valid).long()
         self.body_candidates[rows] += 1
-        self.arm_rejections[rows] += (~valid).long()
+        self.arm_rejections[rows] += (~arm_valid).long()
         # Retain the last rejected plan for diagnostics only. It is never executed.
         for name in ('poses','velocities','length','index','first_segment_end'):
             getattr(self.timeline,name)[rows] = getattr(timeline,name)
@@ -344,6 +380,8 @@ class CoupledRouteAcceptance:
         self.env.coupled_approach_ee_orientations = self.orientations
         self.report.update(body_route_candidates=self.body_candidates,
                            arm_plan_rejections=self.arm_rejections,
+                           grasp_plan_rejections=self.grasp_rejections,
+                           arm_route_available=self.arm_candidates>0,
                            body_route_available=self.body_candidates>0,
                            local_timing_attempts=self.timing_attempts,
                            local_timing_successes=self.timing_successes,

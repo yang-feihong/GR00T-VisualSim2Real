@@ -78,7 +78,7 @@ def test_planner_samples_full_joint_distribution_with_body_only_geometry_and_ful
     monkeypatch.setattr(planning,'approach_scene_collision',lambda env,**kwargs:None)
     monkeypatch.setattr(coupled_approach,'arm_mask',lambda model,env:torch.tensor([False,True]))
     monkeypatch.setattr(coupled_approach,'CoupledRouteAcceptance',
-        lambda env,state,obstacles:SimpleNamespace(finish=lambda:(None,None,None,{})))
+        lambda env,state,obstacles,*,grasp_acceptor:SimpleNamespace(finish=lambda:(None,None,None,{})))
     def sample(checker,rows,start,sampler,*,max_attempts,route_acceptor):
         assert max_attempts==50
         assert checker.corners.shape==(2,1,8,3)
@@ -105,6 +105,6 @@ def test_planner_samples_full_joint_distribution_with_body_only_geometry_and_ful
     _,_,valid,record,_=planning.plan_approach(env,state,torch.tensor([[1.,0.]]*2),
         torch.tensor([[1.,0.]]*2),torch.tensor([[0.,1.]]*2),torch.arange(2),
         standoff=torch.tensor([.85,.85],dtype=torch.float64),
-        handle_center=torch.tensor([[0.,0.,1.]]*2),motion='push')
+        handle_center=torch.tensor([[0.,0.,1.]]*2),motion='push',grasp_acceptor=object())
     assert valid.tolist()==[True,False]
     torch.testing.assert_close(state['dof_pos'],joints)

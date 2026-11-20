@@ -152,6 +152,13 @@ class LeverSurfaces:
                 meshes.append(SceneGeometry(points,faces,device=str(self.points.device)))
             indices[row]=lookup[key]
         self.root_target_meshes=meshes;self.root_target_indices=indices
+        triangles=[mesh.points[mesh.faces.long()].reshape(-1,3,3).double() for mesh in meshes]
+        width=max(len(value) for value in triangles)
+        self.capture_triangles=self.points.new_zeros((len(meshes),width,3,3))
+        self.capture_triangle_mask=torch.zeros((len(meshes),width),device=self.points.device,dtype=torch.bool)
+        for i,value in enumerate(triangles):
+            self.capture_triangles[i,:len(value)]=value
+            self.capture_triangle_mask[i,:len(value)]=True
         # Exact authored vertices, shared per mesh, for release-height support.
         vertices=[torch.unique(mesh.points.double(), dim=0) for mesh in meshes]
         width=max(len(points) for points in vertices)
@@ -262,4 +269,6 @@ class LeverSurfaces:
             mid=(low+high)/2
             gap=moving_gap(mid)
             low=torch.where(gap>0,mid,low);high=torch.where(gap>0,high,mid)
-        return (low+high)/2,(opened>.001)&(closed<=0)
+        # A thin handle may never stop closure. Keep the exact fully closed
+        # goal; endpoint containment is checked separately, not assumed here.
+        return torch.where(closed>0,q_closed,(low+high)/2),opened>.001

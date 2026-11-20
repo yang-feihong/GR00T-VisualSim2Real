@@ -40,6 +40,7 @@ def test_endpoints_are_pruned_before_bounded_routes(monkeypatch, path_free, clea
         num_envs=n,
         arm_path=NS(capacity=4096),
         command_compensation=NS(ground_z=torch.zeros(n)),
+        ee_path_start=lambda measured, rows:(measured['ee_pos'][rows]+measured['ee_pos'].new_tensor([.01,0,0]), measured['ee_orn'][rows]),
     )
 
     class Geometry:
@@ -82,6 +83,7 @@ def test_endpoints_are_pruned_before_bounded_routes(monkeypatch, path_free, clea
 
     def route(state, end, q, limits, collision, scene, **kw):
         calls.append(end.clone())
+        torch.testing.assert_close(state['ee_pos'][:,0],state['ee_pos'].new_full((len(end),),.01))
         p = torch.stack((state["ee_pos"], end), 1)
         qs = torch.stack((state["ee_orn"], q), 1)
         return p, qs, torch.full((len(end),), 2), torch.full((len(end),), path_free)

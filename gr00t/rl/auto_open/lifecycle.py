@@ -578,7 +578,7 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
     _initialize_panel_push_tcp(self)
     # Geometry above is intentionally measured at q_open.  Once that
     # template is cached, start the actual episode with the jaw closed;
-    # MOVE_TO_PREGRASP opens it only after the arm is aligned and stationary.
+    # The unified GRASP_HANDLE trajectory opens it late during approach.
     gripper_joint_id = int(self.env.gripper_joint_ids[0].item())
     if close_gripper:
         joint_pos = self.env.robot.data.joint_pos.clone()

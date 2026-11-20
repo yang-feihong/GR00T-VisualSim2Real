@@ -141,6 +141,7 @@ class StageExecutionMixin:
             minimum_speed_toward_target_only=toward_target_only,
             reference_velocity_world=reference_velocity_world,
         )
+        mandatory_stop = torch.zeros(len(rows),device=command.device,dtype=torch.bool)
         if arrival:
             stability_kwargs = (
                 {} if stability_condition is None else {"stability_condition": stability_condition}
@@ -156,10 +157,14 @@ class StageExecutionMixin:
             if rolling is not None:
                 stop = stop & ~rolling
             command[stop] = 0.0
+            mandatory_stop |= stop
         if task_stop is not None:
             command[task_stop] = 0.0
+            if enforce_task_stop:
+                mandatory_stop |= task_stop
         if motion_allowed is not None:
             command = torch.where(motion_allowed[:, None], command, 0.0)
+            mandatory_stop |= ~motion_allowed
         if zero_crossing:
             previous = self.base_command_previous[rows]
             crossing = (previous * command < 0.0) & (
@@ -169,10 +174,15 @@ class StageExecutionMixin:
             self.base_command_previous[rows] = command
         else:
             command = self._stabilize_base(rows, command)
-        if task_stop is not None and enforce_task_stop:
-            command = torch.where(task_stop[:, None], 0.0, command)
         if final_allowed is not None:
-            command = torch.where(final_allowed[:, None], command, 0.0)
+            mandatory_stop |= ~final_allowed
+        # Reversal filtering cannot restore movement forbidden by a task gate.
+        # Its history must describe dispatched commands, including exact stops.
+        command = torch.where(mandatory_stop[:,None],0.0,command)
+        self.base_command_previous[rows] = command
+        stopped = rows[mandatory_stop]
+        if len(stopped):
+            self.stop_base(stopped,None)
         if buffers is not None:
             buffers.base[rows] = command
         return command, distance, yaw_error
@@ -182,9 +192,11 @@ class StageExecutionMixin:
         if buffers is not None:
             buffers.base[rows] = 0.0
         self.base_command_previous[rows] = 0.0
-        self.base_reversal_pending_sign[rows] = 0
-        self.base_reversal_pending_steps[rows] = 0
-        self.base_reversal_lock_steps[rows] = 0
+        # Zero-crossing-only callers need no reversal-lock buffers.
+        for name in ('base_reversal_pending_sign','base_reversal_pending_steps','base_reversal_lock_steps'):
+            history = getattr(self,name,None)
+            if history is not None:
+                history[rows] = 0
 
     def configure_base_arrival(self, rows: torch.Tensor, profile) -> None:
         self.base_arrival_inner_distance[rows] = profile.inner_distance_m

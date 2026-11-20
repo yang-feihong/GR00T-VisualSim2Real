@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from gr00t.rl.pick.assets import ASSET_ROOT, prepare_mesh_asset
+from gr00t.rl.pick.assets import ASSET_ROOT, prepare_mesh_asset, read_asset_metadata
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M
 from gr00t.rl.pick.grasp_size import has_two_graspable_dimensions
 
@@ -44,7 +44,7 @@ def installed_assets(root=ASSET_ROOT, *, include_disabled=False):
     for path in sorted(Path(root).glob("*/asset.json")):
         if path.parent.name.startswith("."):
             continue
-        asset = json.loads(path.read_text())
+        asset = read_asset_metadata(path.parent)
         if include_disabled or (
             not asset.get("exclude_reason") and target_shape_eligible(asset["size_m"])
         ):
@@ -156,7 +156,7 @@ def materialize_variant(asset, seed, slot=0, *, root=ASSET_ROOT, placement_profi
         fcntl.flock(lock, fcntl.LOCK_EX)
         metadata_path = directory / "asset.json"
         if metadata_path.exists():
-            return json.loads(metadata_path.read_text())
+            return read_asset_metadata(directory)
         scale = np.asarray(params["scale_xyz"])
         rotation = np.asarray(params["canonical_rotation"])
         source = Usd.Stage.Open(asset["usd_path"])
@@ -295,7 +295,7 @@ def acquire(entry, root=ASSET_ROOT):
     directory = root / name
     if (directory / "asset.json").exists():
         path = directory / "asset.json"
-        asset = json.loads(path.read_text())
+        asset = read_asset_metadata(path.parent)
         # Override category metadata while preserving asset geometry.
         for key in (
             "category",

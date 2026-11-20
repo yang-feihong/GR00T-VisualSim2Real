@@ -54,6 +54,8 @@ def _planner(contacts):
     fsm.base_advance_closest_fallback = torch.zeros(count, dtype=torch.bool)
     fsm.base_advance_target_longitudinal = torch.full((count,), -torch.inf)
     fsm.env = SimpleNamespace(
+        arm_joint_ids=torch.arange(6),
+        hard_dof_pos_limits=torch.tensor([[-3., 3.]] * 6),
         get_goal_reference_origin=lambda: root[:, :3],
         get_goal_reference_quat=lambda: root[:, 3:7],
         get_goal_center_offset_local=lambda: torch.zeros(count, 3),
@@ -61,6 +63,7 @@ def _planner(contacts):
     contact = torch.tensor(contacts)
     fsm._tracked_push_contact = lambda state, rows: contact[rows]
     state = {
+        'dof_pos': torch.zeros(count, 6),
         'root_states': root,
         'door_joint_position': torch.zeros(count, 1),
         'door_joint_velocity': torch.zeros(count, 1),

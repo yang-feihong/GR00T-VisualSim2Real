@@ -44,6 +44,8 @@ def boxes_clear(
     result: wp.array(dtype=wp.int32),
     ground: wp.array(dtype=wp.float32),
     floor_faces: wp.array(dtype=wp.int32),
+    face_groups: wp.array(dtype=wp.int32),
+    pair_result: wp.array2d(dtype=wp.int32),
 ):
     i = wp.tid()
     center, half = centers[i], halves[i]
@@ -74,11 +76,15 @@ def boxes_clear(
         c = wp.vec3(wp.dot(cv, x), wp.dot(cv, y), wp.dot(cv, z))
         if triangle_box(a, b, c, half):
             result[i] = 0
-            break
+            if pair_result.shape[1] > 0:
+                pair_result[i, face_groups[face]] = 0
+            else:
+                break
 
 
 class TriangleCollision:
-    def __init__(self, triangles, device, *, indices=None, floor_faces=None):
+    def __init__(self, triangles, device, *, indices=None, floor_faces=None,
+                 face_groups=None, group_count=None):
         wp.init()
         self.device = torch.device(device)
         self.points = torch.as_tensor(
@@ -95,8 +101,15 @@ class TriangleCollision:
         ).reshape(-1).contiguous()
         if self.floor_faces.numel() not in (0, self.indices.numel() // 3):
             raise ValueError("Floor mask must identify every mesh triangle")
+        self.face_groups=torch.as_tensor([] if face_groups is None else face_groups,
+            device=device,dtype=torch.int32).reshape(-1).contiguous()
+        self.group_count=(0 if not self.face_groups.numel() else
+            int(self.face_groups.max().item())+1) if group_count is None else int(group_count)
+        if self.group_count and (self.face_groups.numel()!=self.indices.numel()//3
+                or (self.face_groups<0).any() or (self.face_groups>=self.group_count).any()):
+            raise ValueError('Every triangle must identify an authored collider')
 
-    def clear(self, corners, margin=0.02, ground_z=None):
+    def clear(self, corners, margin=0.02, ground_z=None, *, _pairs=False):
         """Exact triangle/OBB SAT for eight corners ordered x, y, z."""
         shape = corners.shape[:-2]
         corners = planning_tensor(corners.reshape(-1, 8, 3))
@@ -127,6 +140,8 @@ class TriangleCollision:
             else ground_z.reshape(-1).float().contiguous()
         )
         result = torch.ones(len(center), device=self.device, dtype=torch.int32)
+        pairs=torch.ones((len(center),self.group_count if _pairs else 0),
+                         device=self.device,dtype=torch.int32)
         kwargs = {}
         if self.device.type == "cuda":
             kwargs["stream"] = wp.stream_from_torch(torch.cuda.current_stream(self.device))
@@ -141,8 +156,15 @@ class TriangleCollision:
                 wp.from_torch(result),
                 wp.from_torch(ground),
                 wp.from_torch(self.floor_faces),
+                wp.from_torch(self.face_groups),
+                wp.from_torch(pairs),
             ],
             device=str(self.device),
             **kwargs,
         )
-        return result.bool().reshape(shape)
+        return pairs.bool().reshape(*shape,self.group_count) if _pairs else result.bool().reshape(shape)
+
+    def clear_pairs(self,corners,margin=.02,ground_z=None):
+        if not self.group_count:
+            raise ValueError('Anonymous mesh has no authored collider identities')
+        return self.clear(corners,margin,ground_z,_pairs=True)

@@ -37,6 +37,8 @@ def test_common_bvh_preserves_each_omitted_door_and_changed_wall(tmp_path):
         baseline=RoomGeometry(room_triangles(record,cache=False),'cpu')
         torch.testing.assert_close(shared.clear(boxes,margin=0.),baseline.clear(boxes,margin=0.))
         assert shared.clear(boxes,margin=0.).tolist()==values
+        pairs,strict=shared.clear_pairs(boxes,margin=0.)
+        torch.testing.assert_close(pairs.all(-1)&strict,shared.clear(boxes,margin=0.))
     # Query sharing must not change either source layer or its active door.
     assert Usd.Stage.Open(str(source)).GetPrimAtPath('/Root/D1').IsActive()
 
@@ -51,3 +53,20 @@ def test_indexed_triangle_query_matches_expanded_vertices():
     boxes=centers[:,None]+.06*signs
     torch.testing.assert_close(indexed.clear(boxes),expanded.clear(boxes))
     assert indexed.points.numel()<expanded.points.numel()
+
+
+def test_two_meshes_in_one_bvh_keep_independent_departure_pairs():
+    from gr00t.rl.robot_control.scene_collision import MeshSceneCollision
+    from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
+    vertices=np.array([[[x,-.5,.1],[x,.5,.1],[x,.5,1.5]] for x in (0.,.2)],dtype=np.float32)
+    mesh=RoomGeometry(vertices,'cpu',face_groups=[0,1],group_count=2)
+    scene=MeshSceneCollision([mesh],torch.tensor([0]),torch.zeros(1,3))
+    signs=torch.tensor([[x,y,z]for x in(-1,1)for y in(-1,1)for z in(-1,1)],dtype=torch.float64)
+    boxes=signs[None,None]*.02+torch.tensor([0.,0.,.8])
+    history=SceneContactDeparture(scene,torch.tensor([0]),boxes,torch.zeros(3),4)
+    assert history.initial_pairs.tolist()==[[False,True]]
+    moved=boxes.expand(4,-1,-1,-1).clone();moved[:,:,:,0]+=torch.tensor([0.,.08,.2,.3])[:,None,None]
+    history.observe(torch.zeros(4,dtype=torch.long),torch.arange(4),moved,torch.zeros(3),.02)
+    # The second mesh was never part of the initial contact, despite one BVH.
+    assert history.sample_acceptance(torch.tensor([4]),.02).tolist()==[[True,True,False,True]]
+    torch.testing.assert_close(mesh.clear_pairs(moved[:,0],margin=0.).all(-1),mesh.clear(moved[:,0],margin=0.))

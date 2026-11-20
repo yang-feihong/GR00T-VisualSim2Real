@@ -19,6 +19,7 @@ def test_drift_and_weak_or_one_sided_contact_do_not_mean_detachment(monkeypatch,
     fsm.transfer = SimpleNamespace(joint_goal=torch.ones(3, 6))
     # Large relative drift, including contact far below the 1 N grasp threshold.
     fsm.grasp_object_relative.fill_(1.)
+    state['object_gripper_contact'].fill_(True)
     state['object_finger_forces'][:] = 0
     state['object_finger_forces'][0, :, 2] = 2
     state['object_finger_forces'][1, 0, 2] = .01
@@ -30,20 +31,17 @@ def test_drift_and_weak_or_one_sided_contact_do_not_mean_detachment(monkeypatch,
     assert not fsm.workflow_retries.any()
 
 
-def test_detachment_requires_ten_consecutive_ticks_and_is_independent_per_row(monkeypatch):
+def test_loss_during_lift_does_not_interrupt_its_path(monkeypatch):
     env, controls, state = batch(monkeypatch, count=2)
     fsm = TensorPickFSM(env, controls)
     fsm.stage.fill_(int(PickStage.LIFT_OBJECT))
-    # No displacement is required when physical target contact is gone.
-    fsm.grasp_object_relative[:] = state['object_state'][:, :3] - state['ee_pos']
+    state['object_gripper_contact'].zero_()
+    endpoint = state['ee_pos'].clone(); endpoint[:,2] += .1
+    fsm.arm_path.install_tensor(fsm.rows,endpoint[:,None],state['ee_orn'][:,None],torch.ones(2,dtype=torch.long))
     state['object_finger_forces'].zero_()
-    for _ in range(9):
-        fsm.advance(state)
-    assert fsm.drop_steps.tolist() == [9, 9]
+    for _ in range(20):
+        events = fsm.advance(state)
     assert fsm.stage.eq(int(PickStage.LIFT_OBJECT)).all()
-    state['object_finger_forces'][1, 0, 2] = .01
-    events = fsm.advance(state)
-    assert fsm.stage.tolist() == [int(PickStage.RECOVER_DROPPED_OBJECT), int(PickStage.LIFT_OBJECT)]
-    assert events['recover_dropped_object_plan'].tolist() == [0]
-    assert int(fsm.drop_steps[1]) == 0
-    assert fsm.workflow_retries.tolist() == [1, 0]
+    assert fsm.drop_steps.tolist() == [20,20]
+    assert not fsm.workflow_retries.any()
+    assert not len(events.get('retry_pick_plan',[]))

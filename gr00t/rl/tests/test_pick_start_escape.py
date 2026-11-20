@@ -6,7 +6,7 @@ from gr00t.rl.pick.grasp_clearance import path_clearance_with_escape
 from gr00t.rl.tests.test_pick_batched_grasp_inverse import fake_inverse
 
 
-@pytest.mark.parametrize("label", ["pregrasp", "lift", "axial_extension"])
+@pytest.mark.parametrize("label", ["pregrasp", "lift", "approach_gaze", "axial_extension"])
 def test_pick_stage_publication_preserves_continuous_start_rule(monkeypatch, label):
     from types import SimpleNamespace
     from gr00t.rl.pick import tensor_planning
@@ -24,6 +24,8 @@ def test_pick_stage_publication_preserves_continuous_start_rule(monkeypatch, lab
         env=SimpleNamespace(arm_joint_ids=list(range(6)), dof_pos_limits=p.new_tensor([[-3., 3.]]*6)),
         command_compensation=SimpleNamespace(ground_z=p.new_zeros(1)),
         arm_path=SimpleNamespace(install_tensor=lambda *args: installed.append(args)),
+        hold_physical_ready=torch.zeros(1, dtype=torch.bool),
+        clear_command_calibration=lambda rows: None,
         fail=lambda rows, code: None,
     )
     planner = object.__new__(tensor_planning.TensorPickPlanningCoordinator)

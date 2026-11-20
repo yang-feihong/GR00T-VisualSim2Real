@@ -6,14 +6,15 @@ from gr00t.rl.scene.prism_clearance import prism_clearance
 from gr00t.rl.robot_control.precision import planning_precision
 from gr00t.rl.robot_control.motion_math import _quat_distance
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
-from gr00t.rl.pick.insertion import tool_cloud, nominal_insertion_direction
-from gr00t.rl.pick.pocket import gripper_pocket_geometry
+from gr00t.rl.pick.insertion import nominal_insertion_direction
 from gr00t.rl.pick.root_clearance import root_axial_clearance
 from gr00t.rl.pick.planning import retime_grasp_approach_batch
 
+from gr00t.rl.pick.grasp_band import (
+    TIP_SUPPORT_DISTANCE_M, target_band, target_edges,
+)
+
 ROOT_DISTANCE_M = .006
-TIP_SUPPORT_DISTANCE_M = .006
-SIDE_CLEARANCE_DEPTH_M = .05
 
 
 def finger_surfaces(collision, reference):
@@ -23,107 +24,12 @@ def finger_surfaces(collision, reference):
     return fixed, moving
 
 
-@planning_precision
-def insertion_start(state, points, mask, q, standoff, collision, *, basket=None, target_geometry=None, preview_mask=None, target_center=None, obstacle_geometry=None, apply_wall_adjustment=True):
-    """Choose lateral placement ONCE, before approaching the line's start."""
-    local_state = dict(state, ee_orn=q)
-    # This is solely a geometric centering seed, never a minimum-entry rule.
-    local, _ = tool_cloud(local_state, points, mask)
-    lo = local.masked_fill(~mask[..., None], torch.inf).amin(1)
-    hi = local.masked_fill(~mask[..., None], -torch.inf).amax(1)
-    pocket = gripper_pocket_geometry(str(points.device), points.dtype)
-    center = points.new_zeros(len(points), 1, 1, 3)
-    center[:, 0, 0, 0] = pocket['front_x'] - (hi[:, 0]-lo[:, 0])/2
-    center[:, 0, 0, 1] = -(lo[:, 1]+hi[:, 1])/2
-    from gr00t.rl.pick.reference_placement import target_volume_centers, center_reference_position
-    if target_center is None:
-        target_center = target_volume_centers(points, mask, state['object_state'])
-    capture = state['object_state'][:, :3] - _quat_rotate(q, center[:, 0, 0])
-    axis = nominal_insertion_direction(q)
-    # Same axial standoff as pregrasp; only its transverse placement changes.
-    relative = center[:, 0, 0].clone()
-    relative[:, 0] = pocket['front_x'] + standoff - lo[:, 0]
-    start = state['object_state'][:, :3] - _quat_rotate(q, relative)
-    # CG' alignment replaces equal jaw margins as the nominal placement.
-    # It is a baseline, not a constraint to reapply after wall accommodation.
-    start, reference_shift = center_reference_position(start, q, target_center)
-    capture = capture + reference_shift
-    preview_found = torch.ones(len(points), device=points.device, dtype=torch.bool)
-    diagnostic = {}
-    if target_geometry is not None:
-        # A tilted wrist does not make the insertion line tilt: top translation
-        # stays world-down, side translation stays horizontal. Center the chosen
-        # capture section at the actual geometric stop, not at the staging pose.
-        # This is a bounded preplanning solve, never execution feedback.
-        preview = {key: state[key] for key in ('object_state', 'root_states')}
-        preview.update(ee_orn=q, insertion_axis_world=axis)
-        world = _quat_rotate(state['object_state'][:,None,3:7], points) + state['object_state'][:,None,:3]
-        preview['support_z'] = world[...,2].masked_fill(~mask, torch.inf).amin(-1)
-        if basket is not None:
-            roots = state['root_states']
-            point = basket.floor_upper.to(roots).expand(len(roots),-1).clone()
-            point[:,:2] = 0
-            preview['support_point_world'] = roots[:,:3] + _quat_rotate(roots[:,3:7],point)
-            preview['support_normal_world'] = _quat_rotate(roots[:,3:7], roots.new_tensor([0,0,1]))
-        # Parallel tool/translation axes already keep the transverse section.
-        tool_axis = _quat_rotate(q, q.new_tensor([1,0,0]))
-        needs_preview = (tool_axis-axis).norm(dim=-1) > 1e-5
-        if preview_mask is not None:
-            needs_preview &= preview_mask
-        tilted = torch.where(needs_preview)[0]
-        if len(tilted):
-            selected = {k:v[tilted] for k,v in preview.items()}
-            target = target_geometry.select(tilted)
-            for iteration in range(6):
-                selected['ee_pos'] = start[tilted]
-                end, extent = insertion_endpoint(selected,
-                                                  collision=collision, target_geometry=target)
-                found = extent['endpoint_found']
-                preview_found[tilted] &= found
-                # Keep successful candidates in the batched centering solve.
-                tilted = tilted[found]
-                if not len(tilted):
-                    break
-                selected = {k: v[found] for k, v in selected.items()}
-                target = target.select(torch.where(found)[0])
-                end = end[found]
-                inverse = q[tilted].clone(); inverse[:,1:] *= -1
-                relative_end = _quat_rotate(inverse, state['object_state'][tilted,:3]-end)
-                # Correct only the third coordinate. Preserve the existing
-                # closing-direction placement and the axial staging budget.
-                direction = axis[tilted]
-                closing = _quat_rotate(q[tilted], q.new_tensor([0,0,1]))
-                width = torch.linalg.cross(direction, closing)
-                width = width / width.norm(dim=-1,keepdim=True).clamp_min(1e-8)
-                tool_width = _quat_rotate(q[tilted], q.new_tensor([0,1,0]))
-                error = relative_end[:,1] + (lo[tilted,1]+hi[tilted,1])/2
-                projection = (width*tool_width).sum(-1)
-                delta = width * (error/projection)[:,None]
-                start[tilted] += delta
-                if bool((delta.norm(dim=-1) < 1e-5).all()):
-                    break
-            diagnostic['endpoint_centering_iterations'] = iteration+1
-    # Endpoint previews can change transverse placement. Complete the nominal
-    # reference before applying the wall exception; never recenter after it.
-    start, preview_shift = center_reference_position(start, q, target_center)
-    capture = capture + preview_shift
-    diagnostic['reference_centering_shift_world_m'] = reference_shift + preview_shift
-    if apply_wall_adjustment and (basket is not None or obstacle_geometry is not None):
-        start, wall_detail = plane_side_placement(
-            state, world_points=None, points=points, mask=mask, q=q,
-            start=start, axis=axis, basket=basket, obstacle_geometry=obstacle_geometry)
-        diagnostic.update(wall_detail)
-    diagnostic['endpoint_preview_found'] = preview_found
-    diagnostic['lateral_placement_world_m'] = start
-    return start, diagnostic
-
-
 def plane_side_placement(state, *, world_points, points, mask, q, start, axis,
-                         basket=None, obstacle_geometry=None):
+                         basket=None, obstacle_geometry=None, target_topology=None):
     """Expand the target's projection along both transverse sides of AFC.
 
     Query each outside side over the full gripper width, not isolated planes.
-    Search at most 50 mm from the target entry end, with 6 mm support clearance
+    Search at most 20 mm from the target entry end, with 6 mm support clearance
     for top grasps. Retain both side bounds;
     a closer wall outside this plane cannot suppress a constraining side.
     This is an ideal fingertip placement, not a full-gripper collision proof.
@@ -141,31 +47,15 @@ def plane_side_placement(state, *, world_points, points, mask, q, start, axis,
     if world is None:
         world = (_quat_rotate(state['object_state'][:, None, 3:7], points)
                  + state['object_state'][:, None, :3])
-    projected = world - ((world-c[:, None])*normal[:, None]).sum(-1, keepdim=True)*normal[:, None]
-    projected = torch.where(mask[..., None], projected, c[:, None])
     directions = transverse[:, None] * start.new_tensor([-1., 1.])[None, :, None]
     # Conservative transverse bounds of the target projection.
     # Each side is one continuous OUTSIDE prism. The target's central body is
     # not shared by both queries: an obstruction below it must not zero both
     # side gaps. There are no sampled width planes.
-    coordinate = ((projected-c[:, None])*transverse[:, None]).sum(-1)
-    axial = ((projected-c[:, None])*axis[:, None]).sum(-1)
-    low = axial.masked_fill(~mask, torch.inf).amin(-1, keepdim=True)
-    high = axial.masked_fill(~mask, -torch.inf).amax(-1, keepdim=True)
-    high = torch.minimum(high, low + SIDE_CLEARANCE_DEPTH_M)
-    # A top grasp only needs the upper grasping band, never the whole height
-    # down to the support. Use the same support plane and 6 mm margin as the
-    # insertion endpoint; do not classify or remove obstacle mesh faces.
-    support_normal = state.get('support_normal_world', start.new_tensor([0., 0., 1.]).expand_as(start))
-    support_z = state.get('support_z', world[..., 2].masked_fill(~mask, torch.inf).amin(-1))
-    support_point = state.get('support_point_world', torch.cat((c[:, :2], support_z[:, None]), -1))
-    denominator = (axis * support_normal).sum(-1, keepdim=True)
-    support_limit = (TIP_SUPPORT_DISTANCE_M - ((c-support_point)*support_normal).sum(-1, keepdim=True)) / denominator.clamp_max(-1e-8)
-    top = (axis[:, 2:3] < -.7) & (denominator < -1e-8)
-    high = torch.where(top, torch.minimum(high, support_limit), high)
-    high = torch.maximum(low, high)  # No usable band: zero-volume query.
-    edge = torch.stack((coordinate.masked_fill(~mask, torch.inf).amin(-1),
-                        coordinate.masked_fill(~mask, -torch.inf).amax(-1)), -1)
+    if target_topology is None:
+        target_topology = target_edges(world if points is None else points, mask)
+    low, high, edge = target_band(world, mask, c, axis, transverse, target_topology, state)
+    low, high = low[:, None], high[:, None]
     origins = (c[:, None]+edge[:, :, None]*transverse[:, None]
                + ((low+high)/2)[:, :, None]*axis[:, None])[:, :, None]
     from gr00t.rl.pick.reference_placement import _open_gripper_points
@@ -363,6 +253,10 @@ def retime_straight_insertion(start, goal, orientation, dt, *, capacity=4096, ca
     return positions,orientation[:,None].expand(-1,capacity,-1).clone(),length
 
 
+BLOCKED_INSERTION_WINDOW_S = 1.5
+BLOCKED_INSERTION_MIN_PROGRESS_M = .003
+
+
 class StraightInsertionFeedback:
     """Correct axial and transverse error; stalled tracking completes insertion."""
     def __init__(self,count,device):
@@ -376,15 +270,29 @@ class StraightInsertionFeedback:
         self.still_steps=torch.zeros(count,device=device,dtype=torch.int32)
         self.correction_steps=torch.zeros_like(self.still_steps)
         self.stalled=torch.zeros(count,device=device,dtype=torch.bool)
+        self.progress_origin=torch.zeros_like(self.offset)
+        self.progress_steps=torch.zeros_like(self.still_steps)
+        self.axial_correction_steps=torch.zeros_like(self.still_steps)
+        self.axial_window_progress=torch.zeros_like(self.still_time)
+        self.axial_blocked=torch.zeros_like(self.stalled)
+        self.progress_samples=None
 
-    def begin(self,rows,actual,orientation=None):
+    def begin(self,rows,actual,orientation=None,*,axis=None):
         self.offset[rows]=0;self.anchor[rows]=actual
         if orientation is not None:
             self.orientation_anchor[rows]=orientation
             self.axis[rows]=nominal_insertion_direction(orientation)
+        if axis is not None:
+            self.axis[rows]=axis/axis.norm(dim=-1,keepdim=True).clamp_min(1e-8)
+        if orientation is not None or axis is not None:
             self.top[rows]=self.axis[rows,2]<-.7
         self.still_time[rows]=0;self.correction_time[rows]=0;self.stalled[rows]=False
         self.still_steps[rows]=0;self.correction_steps[rows]=0
+        self.progress_origin[rows]=actual
+        self.progress_steps[rows]=0;self.axial_correction_steps[rows]=0
+        self.axial_window_progress[rows]=0;self.axial_blocked[rows]=False
+        if self.progress_samples is not None:
+            self.progress_samples[rows]=0
 
     def command(self,rows,reference,actual,dt):
         error=reference-actual
@@ -415,6 +323,34 @@ class StraightInsertionFeedback:
         self.correction_steps[rows]=torch.where(correcting,self.correction_steps[rows]+1,0)
         self.still_time[rows]=self.still_steps[rows]*dt
         self.correction_time[rows]=self.correction_steps[rows]*dt
-        required_steps=math.ceil(1.5/dt)
-        self.stalled[rows]=(self.still_steps[rows]>=required_steps)&(self.correction_steps[rows]>=required_steps)
+        required_steps=math.ceil(BLOCKED_INSERTION_WINDOW_S/dt)
+        no_motion=(self.still_steps[rows]>=required_steps)&(self.correction_steps[rows]>=required_steps)
+        # Sideways rocking and wrist rotation are not insertion progress. A
+        # rolling axial window also catches slow creep that repeatedly resets
+        # the old 1mm instantaneous anchor, without treating contact as blockage.
+        capacity=required_steps+1
+        if self.progress_samples is None or self.progress_samples.shape[1]!=capacity:
+            self.progress_samples=self.offset.new_zeros(len(self.offset),capacity)
+            self.progress_steps.zero_()
+        steps=self.progress_steps[rows]+1
+        self.progress_steps[rows]=steps
+        index=(steps%capacity).long()
+        progress=((actual-self.progress_origin[rows])*self.axis[rows]).sum(-1)
+        self.progress_samples[rows,index]=progress
+        previous=((steps-required_steps).clamp_min(0)%capacity).long()
+        window_progress=progress-self.progress_samples[rows,previous]
+        self.axial_window_progress[rows]=window_progress
+        # Arrival is a full-position gate. The axial component may already
+        # be within tolerance while lateral error keeps this stage active.
+        # Use the actual advancing command, including accumulated correction,
+        # rather than requiring another 4mm of nominal insertion depth.
+        remaining=(reference-actual).norm(dim=-1)>.004
+        axial_command_error=((reference+self.offset[rows]-actual)*self.axis[rows]).sum(-1)
+        pushing=remaining&(axial_command_error>.004)
+        self.axial_correction_steps[rows]=torch.where(
+            pushing,self.axial_correction_steps[rows]+1,0)
+        blocked=(steps>=required_steps)&(self.axial_correction_steps[rows]>=required_steps)
+        blocked &= window_progress<BLOCKED_INSERTION_MIN_PROGRESS_M
+        self.axial_blocked[rows]=blocked
+        self.stalled[rows]=no_motion|blocked
         return self.stalled[rows]

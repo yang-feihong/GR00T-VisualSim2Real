@@ -16,21 +16,22 @@ from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
 from gr00t.rl.pick.task_config import APPROACH_ARRIVAL
 from gr00t.rl.robot_control.execution import StageExecutionMixin
 from gr00t.rl.robot_control.motion_math import _quat_distance
-from gr00t.rl.robot_control.motion_targets import PaddedPathBank
+from gr00t.rl.pick.motion_frame import PickMotionFrame, PickPathBank
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.precision import PLANNING_DTYPE, command_tensor, planning_tensor
 from gr00t.rl.robot_control.stages import TensorStageLifecycle
 from gr00t.rl.pick.closing import BilateralClosingFeedback
 from gr00t.rl.pick.command_compensation import LowTargetCommandCompensation
 from gr00t.rl.pick.controller import PickStage, pose_window_speed
 from gr00t.rl.pick.gaze import gaze_from_actual_camera
 from gr00t.rl.pick.lift import (
-    LIFT_ACCEPTANCE_MIN_M,
-    LIFT_HEIGHT_ACCEPTANCE_MIN_M,
     LIFT_TARGET_MIN_M,
 )
+from gr00t.rl.pick.retention import HOLD_FRAMES, retention_conditions
 from gr00t.rl.pick.stages import stage_definitions
 from gr00t.rl.pick.target_tracking import CartesianTargetTracking
 from gr00t.rl.pick.straight_insertion import StraightInsertionFeedback
+from gr00t.rl.pick.preclose_recovery import PrecloseRecoveryGuard
 
 FAILURES = {
     1: "unexpected_nonfoot_scene_contact_over_20N_for_3_frames",
@@ -52,7 +53,12 @@ FAILURES = {
     24: "no_reachable_collision_free_lift_route",
     25: "insertion_root_or_support_endpoint_not_found",
     26: "nonzero_base_command_during_axial_insert",
+    27: "target_not_entered_AF_and_outside_insertion_corridor_after_retry",
+    28: "empty_gripper_closed_after_retry",
 }
+
+# A completed empty close, rather than an obstructed or still-moving jaw.
+EMPTY_CLOSE_TOLERANCE_RAD = .01
 
 
 class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMixin):
@@ -98,9 +104,15 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.axial_open_previous = torch.zeros(self.num_envs, device=self.device)
         self.axial_open_still_time = torch.zeros_like(self.axial_open_previous)
         self.insertion_feedback = StraightInsertionFeedback(self.num_envs,self.device)
+        self.preclose_recovery = PrecloseRecoveryGuard(self.num_envs,self.device)
         self.axial_phase = torch.zeros(self.num_envs, device=self.device, dtype=torch.long)
         self.axial_translation_axis = torch.zeros(self.num_envs, 3, device=self.device)
         self.axial_reference_ready = torch.zeros(self.num_envs,device=self.device,dtype=torch.bool)
+        self.pregrasp_tilt_ready = torch.zeros_like(self.axial_reference_ready)
+        # Geometric anchors are not controller targets: retain double precision
+        # through rigid transforms and subtraction in the native frame.
+        self.pregrasp_anchor_body = torch.zeros(self.num_envs,3,device=self.device,dtype=PLANNING_DTYPE)
+        self.pregrasp_anchor_native = torch.zeros_like(self.pregrasp_anchor_body)
         self.axial_reference_object = torch.zeros(self.num_envs,13,device=self.device)
         self.axial_reference_root = torch.zeros(self.num_envs,13,device=self.device)
         self.axial_start = torch.zeros(self.num_envs,3,device=self.device)
@@ -122,8 +134,8 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             min_force_n=BILATERAL_CONTACT_FORCE_N,
             inclusive=True,
         )
-        self.recovery_hold_joints = torch.zeros(self.num_envs, len(env.arm_joint_ids), device=self.device)
-        self.arm_path = PaddedPathBank(self.num_envs, 4096, self.device)
+        self.motion_frame = PickMotionFrame(env, self.height_invariant_rows)
+        self.arm_path = PickPathBank(self.num_envs, 4096, self.device, self.motion_frame)
         self.base_path = BasePoseTrajectory(self.num_envs, self.device)
         for name, value in vars(controllers[0]).items():
             if name.startswith("base_") or name in ("arm_induced_pitch", "through_min_base_height"):
@@ -159,7 +171,19 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.last_ee_command_orientation = torch.cat(
             [c.arm_path.orientations[:, :1] for c in controllers]
         )[:, 0].clone()
-        self.lift_physical_path = PaddedPathBank(self.num_envs, 4096, self.device)
+        self.last_ee_native_position = self.last_ee_command_world.clone()
+        self.last_ee_native_orientation = self.last_ee_command_orientation.clone()
+        self.last_ee_physical_native = self.last_ee_native_position.clone()
+        self.hold_physical_native = self.last_ee_native_position.clone()
+        self.hold_physical_ready = torch.zeros(self.num_envs, device=self.device, dtype=torch.bool)
+        self.closing_reference_native = self.last_ee_native_position.clone()
+        self.closing_inherited_offset = torch.zeros_like(self.last_ee_native_position)
+        self.last_ee_native_following = torch.zeros(self.num_envs, device=self.device, dtype=torch.bool)
+        # Joint targets invalidate Cartesian command history. Only that mode
+        # boundary may initialize a new EE reference from a measurement.
+        self.ee_command_valid = ~env.teleop_arm_joint_control_mask.clone()
+        self.lift_physical_path = PickPathBank(self.num_envs, 4096, self.device, self.motion_frame)
+        self.axial_physical_path = PickPathBank(self.num_envs, 4096, self.device, self.motion_frame)
         self.grasp_retries = torch.zeros_like(self.stage_steps)
         self.nonfoot_contact_ids = controllers[0].nonfoot_contact_ids
         self.contact_body_names = controllers[0].contact_body_names
@@ -179,9 +203,6 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         if self.basket is not None:
             from gr00t.rl.pick.tensor_rows import pad_device_rows
 
-            self.basket_target_sizes = self.target.new_tensor(
-                [c.episode["asset"]["size_m"] for c in controllers]
-            )
             self.object_support, self.object_support_mask = pad_device_rows(
                 [c.object_support_points for c in controllers]
             )
@@ -228,11 +249,126 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                 )
         self.failure_from_stage[rows[failed]] = old[failed]
 
+    def height_invariant_rows(self, rows):
+        stage = self.stage[rows]
+        grasp = (stage == 2) | (stage == 3) | (stage == 4) | (stage == 14)
+        grasp |= (stage == 7) & ~torch.full_like(stage, self.place_enabled, dtype=torch.bool)
+        place = (stage == 18) | (stage == 19) | (stage == 20) | (stage == 22)
+        to_basket = self.place_enabled and self.basket is None
+        return (grasp & (self.basket is not None)) | (place & to_basket)
+
+    def pregrasp_tilt_offset(self, state, rows):
+        """Basket-only translation of the planned anchor under body tilt."""
+        if self.basket is None:
+            return self.pregrasp_anchor_native[rows] * 0
+        root = self.motion_frame.rigid_state(rows, planning_tensor(state['root_states'][rows]))
+        anchor = root[:,:3] + _quat_rotate(root[:,3:7], self.pregrasp_anchor_body[rows])
+        offset = anchor - self.pregrasp_anchor_native[rows]
+        return torch.where(self.pregrasp_tilt_ready[rows,None], offset, 0.)
+
+    def arm_trajectory(self, rows, path, buffers, *, advance=True, command_offset_native=None,
+                       physical_native=None):
+        # Feedback offsets use the same native frame as the stored path.
+        position, orientation = path.native_current(rows, advance=advance)
+        if physical_native is None:
+            physical_native = torch.where(self.hold_physical_ready[rows, None],
+                                           self.hold_physical_native[rows], position)
+        physical_native = command_tensor(physical_native)
+        if command_offset_native is not None:
+            # The complete corrected native target crosses the command boundary
+            # here; never truncate the geometric anchor to fit a control buffer.
+            position = command_tensor(planning_tensor(position) + command_offset_native)
+        relative = path.following[rows]
+        world_rows = rows[~relative]
+        if len(world_rows):
+            self.arm_pose_target(world_rows, position[~relative], orientation[~relative], buffers)
+            self.last_ee_physical_native[world_rows] = physical_native[~relative]
+        local_rows = rows[relative]
+        if not len(local_rows):
+            return
+        local_position, local_orientation = position[relative], orientation[relative]
+        world_orientation = self.motion_frame.orientation(
+            local_rows, local_orientation, to_world=True, following=relative[relative])
+        self.arm_pose_target(
+            local_rows, self.motion_frame.command_position(local_rows, local_position),
+            world_orientation, buffers, frame="goal_reference_local")
+        # World values are only for provenance and subsequent world geometry.
+        self.last_ee_command_world[local_rows] = self.motion_frame.point(
+            local_rows, local_position, to_world=True, following=relative[relative])
+        self.last_ee_command_orientation[local_rows] = world_orientation
+        self.last_ee_native_position[local_rows] = local_position
+        self.last_ee_native_orientation[local_rows] = local_orientation
+        self.last_ee_native_following[local_rows] = True
+        self.ee_command_valid[local_rows] = True
+        self.last_ee_physical_native[local_rows] = physical_native[relative]
+
+    def last_command_in_world(self, rows):
+        following = self.last_ee_native_following[rows]
+        position = self.motion_frame.point(rows, self.last_ee_native_position[rows],
+                                           to_world=True, following=following)
+        orientation = self.motion_frame.orientation(rows, self.last_ee_native_orientation[rows],
+                                                     to_world=True, following=following)
+        return (torch.where(following[:, None], position, self.last_ee_command_world[rows]),
+                torch.where(following[:, None], orientation, self.last_ee_command_orientation[rows]))
+
+    def ee_path_start(self, state, rows):
+        """Continue EE commands; a joint-to-EE handoff starts at measurement."""
+        position, orientation = self.last_command_in_world(rows)
+        valid = self.ee_command_valid[rows, None]
+        return (torch.where(valid, position, state['ee_pos'][rows]),
+                torch.where(valid, orientation, state['ee_orn'][rows]))
+
+    def physical_path_start(self, state, rows):
+        """Geometric reference stays separate from the corrected EE command."""
+        physical = self.motion_frame.point(rows, self.last_ee_physical_native[rows],
+            to_world=True, following=self.last_ee_native_following[rows])
+        return torch.where(self.ee_command_valid[rows, None], physical, state['ee_pos'][rows])
+
+    def axial_physical_reference(self, rows):
+        reference, _ = self.arm_path.native_current(rows, advance=False)
+        physical = self.axial_physical_path.positions[rows, self.arm_path.index[rows]]
+        # Preinstalled uncompensated paths have identical command/geometry.
+        return torch.where((self.axial_physical_path.length[rows] > 0)[:, None], physical, reference)
+
+    def hold_ee_target(self, state, rows):
+        """Retain the complete dispatched target, including its native frame."""
+        position, orientation = self.ee_path_start(state, rows)
+        physical = self.physical_path_start(state, rows)
+        native_position = self.motion_frame.point(rows, position)
+        native_orientation = self.motion_frame.orientation(rows, orientation)
+        following = self.height_invariant_rows(rows)
+        same_frame = self.ee_command_valid[rows] & (self.last_ee_native_following[rows] == following)
+        native_position = torch.where(same_frame[:,None], self.last_ee_native_position[rows], native_position)
+        native_orientation = torch.where(same_frame[:,None], self.last_ee_native_orientation[rows], native_orientation)
+        self.arm_path.install_native_tensor(
+            rows, native_position[:,None], native_orientation[:,None],
+            torch.ones(len(rows),device=self.device,dtype=torch.long), following)
+        self.hold_physical_native[rows] = command_tensor(self.motion_frame.point(rows, physical))
+        self.hold_physical_ready[rows] = True
+
+    def arm_joint_target(self, rows, target, buffers, **options):
+        super().arm_joint_target(rows, target, buffers, **options)
+        self.ee_command_valid[rows] = False
+
+    def clear_command_calibration(self, rows):
+        """A new path already contains its inherited complete command offset."""
+        self.command_compensation.bias[rows] = 0
+        self.command_compensation.applied[rows] = 0
+        self.target_tracking.offset[rows] = 0
+
+    def remember_world_command(self, rows, position, orientation):
+        self.ee_command_valid[rows] = True
+        self.last_ee_command_world[rows] = position
+        self.last_ee_command_orientation[rows] = orientation
+        self.last_ee_native_position[rows] = self.motion_frame.point(rows, position)
+        self.last_ee_physical_native[rows] = self.last_ee_native_position[rows]
+        self.last_ee_native_orientation[rows] = self.motion_frame.orientation(rows, orientation)
+        self.last_ee_native_following[rows] = self.height_invariant_rows(rows)
+
     def arm_pose_target(self, rows, target_world, orientation_world, buffers, *, frame="world"):
         super().arm_pose_target(rows, target_world, orientation_world, buffers, frame=frame)
         if frame == "world":
-            self.last_ee_command_world[rows] = target_world
-            self.last_ee_command_orientation[rows] = orientation_world
+            self.remember_world_command(rows, target_world, orientation_world)
 
     def begin_approach_arrival(self, state, rows):
         """Latch motion only outside the high thresholds, including stage entry."""
@@ -320,8 +456,9 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             )
             # Staying within the high thresholds does not require a new gaze
             # posture; preserve the previous EE command through this hold.
-            p = torch.where(hold[:, None], self.last_ee_command_world[approach], p)
-            q = torch.where(hold[:, None], self.last_ee_command_orientation[approach], q)
+            hold_position, hold_orientation = self.ee_path_start(state, approach)
+            p = torch.where(hold[:, None], hold_position, p)
+            q = torch.where(hold[:, None], hold_orientation, q)
             if compensation is not None:
                 disabled = torch.zeros(len(approach), device=self.device, dtype=torch.bool)
                 compensation.apply(
@@ -351,20 +488,18 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             )
         normal = torch.where(
             ~terminal & (self.stage != 1) & ~self.mask(self.Stage.CLEAR_FOR_RESET)
-            & ~self.mask(self.Stage.RECOVER_DROPPED_OBJECT)
         )[0]
         if len(normal):
             self.stop_base(normal, buffers)
-        recovery = torch.where(self.mask(self.Stage.RECOVER_DROPPED_OBJECT))[0]
-        if len(recovery):
-            self.stop_base(recovery, buffers)
-            roots = state['root_states'][recovery]
+        lifting = torch.where(self.mask(self.Stage.LIFT_OBJECT))[0]
+        if len(lifting):
+            roots = state['root_states'][lifting]
             w, x, y, z = roots[:, 3:7].unbind(-1)
             yaw = torch.atan2(2 * (w*z+x*y), 1-2*(y*y+z*z))
-            yaw_error = self.hold_yaw[recovery]-yaw
+            yaw_error = self.hold_yaw[lifting]-yaw
             yaw_error = torch.atan2(yaw_error.sin(),yaw_error.cos())
             self._update_base_arrival(
-                state, recovery, (roots[:,:2]-self.hold_xy[recovery]).norm(dim=-1), yaw_error)
+                state, lifting, (roots[:,:2]-self.hold_xy[lifting]).norm(dim=-1), yaw_error)
         # Insertion must never publish a base motion command. Fail in this
         # command cycle, before advancing the arm or flushing command buffers.
         insertion_rows = torch.where(self.mask(self.Stage.AXIAL_INSERT))[0]
@@ -373,18 +508,13 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         if len(failed):
             self.fail(failed, 26)
             self.stop_base(failed, buffers)
+        task_state = self.motion_frame.control_state(state, self.rows)
         for stage_enum in self.Stage:
             if stage_enum in (self.Stage.APPROACH_OBJECT, self.Stage.SUCCESS, self.Stage.FAILURE):
                 continue
             stage = int(stage_enum)
             rows = torch.where(self.stage == stage)[0]
             if not len(rows):
-                continue
-            if stage_enum == self.Stage.RECOVER_DROPPED_OBJECT:
-                # Hold the entry pose for recording, execute fixed measured joints.
-                p, q = self.arm_path.current(rows, advance=False)
-                self.arm_pose_target(rows, p, q, buffers)
-                self.arm_joint_target(rows, self.recovery_hold_joints[rows], buffers)
                 continue
             if stage_enum == self.Stage.CLEAR_FOR_RESET:
                 from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
@@ -412,27 +542,30 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                 )
                 continue
             if stage_enum == self.Stage.MOVE_TO_GRASP:
-                # A validated, fixed reference: no measured-state correction or
-                # inherited Cartesian bias is added during arm alignment.
-                self.arm_trajectory(rows, self.arm_path, buffers, advance=True)
+                tilt = self.pregrasp_tilt_offset(state, rows)
+                reference, _ = self.arm_path.native_current(rows, advance=False)
+                self.arm_trajectory(rows, self.arm_path, buffers, advance=True,
+                    command_offset_native=tilt, physical_native=planning_tensor(reference) + tilt)
                 continue
             command_offset = None
-            intended, orientation = self.arm_path.current(rows, advance=False)
-            physical = intended
+            intended, orientation = self.arm_path.native_current(rows, advance=False)
+            physical = torch.where(self.hold_physical_ready[rows, None],
+                                   self.hold_physical_native[rows], intended)
             if stage == int(PickStage.GRASP_OBJECT):
+                reference = self.closing_reference_native[rows]
                 aperture = -state["dof_pos"][rows, self.env.gripper_joint_ids[0]]
                 lateral, _ = self.closing_feedback.update(
                     rows,
-                    dict(state, insertion_axis_world=self.axial_translation_axis),
+                    dict(task_state, insertion_axis_world=self.axial_translation_axis),
                     self.closing_hulls[rows],
                     self.closing_hull_mask[rows],
                     aperture,
                     float(self.env.dt),
                     reference_position=intended,
                 )
-                physical = intended + lateral
-                command_offset = lateral
-            open_loop = stage in (4, 15)
+                physical = reference + lateral
+                command_offset = physical + self.closing_inherited_offset[rows] - intended
+            open_loop = stage == int(self.Stage.LIFT_OBJECT)
             if compensation is not None and open_loop:
                 if stage == int(self.Stage.LIFT_OBJECT):
                     index = self.arm_path.index[rows]
@@ -442,7 +575,7 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             if compensation is not None and not open_loop and stage != int(PickStage.AXIAL_INSERT):
                 calibrate = (
                     self.arm_path.complete(rows)
-                    & (_quat_distance(state["ee_orn"][rows], orientation) < 0.10)
+                    & (_quat_distance(task_state["ee_orn"][rows], orientation) < 0.10)
                     & (
                         (stage == int(PickStage.GRASP_OBJECT))
                         | (stage == int(PickStage.MOVE_TO_PLACE))
@@ -451,13 +584,16 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                 commanded = compensation.apply(
                     rows,
                     physical,
-                    state["ee_pos"][rows],
+                    task_state["ee_pos"][rows],
                     adapt=calibrate
-                    & ((self.basket is None) or stage == int(PickStage.MOVE_TO_PLACE)),
+                    & ((self.basket is None) or stage == int(PickStage.MOVE_TO_PLACE))
+                    & ((self.stage_steps[rows] > 0) | (stage != int(PickStage.GRASP_OBJECT))),
                     retain=torch.full_like(calibrate, stage in (2, 3, 4, 14, 18, 19, 20, 22)),
                     reset=(self.stage_steps[rows] == 0) & (stage in (2, 18, 22)),
                     dt=float(self.env.dt),
                 )
+                if stage == int(PickStage.GRASP_OBJECT):
+                    commanded = commanded + self.closing_inherited_offset[rows]
                 command_offset = commanded - intended
             if (self.basket is not None or stage in (3, 18, 19, 20, 22)) and stage != int(PickStage.AXIAL_INSERT):
                 reference = intended if command_offset is None else intended + command_offset
@@ -476,7 +612,7 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                 command = self.target_tracking.apply(
                     rows,
                     reference,
-                    state["ee_pos"][rows],
+                    task_state["ee_pos"][rows],
                     adapt=track,
                     reset=(self.stage_steps[rows] == 0) & (stage in (2, 14, 18, 22)),
                     retain=torch.full_like(
@@ -489,19 +625,21 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                 command_offset = command - intended
             if stage == int(PickStage.AXIAL_INSERT):
                 moving = rows[self.axial_phase[rows] == 2]
-                reference,_ = self.arm_path.current(moving,advance=False)
-                corrected = self.insertion_feedback.command(moving,reference,state['ee_pos'][moving],float(self.env.dt))
+                reference = self.axial_physical_reference(moving)
+                corrected = self.insertion_feedback.command(moving,reference,task_state['ee_pos'][moving],float(self.env.dt))
                 command_offset = torch.zeros_like(intended)
                 command_offset[self.axial_phase[rows] == 2] = corrected-reference
+                physical[self.axial_phase[rows] == 2] = reference
             self.arm_trajectory(
                 rows,
                 self.arm_path,
                 buffers,
-                advance=stage in (2, 4, 15, 18, 22),
-                **({"command_offset_world": command_offset} if command_offset is not None else {}),
+                advance=stage in (2, 4, 18, 22),
+                physical_native=physical,
+                **({"command_offset_native": command_offset} if command_offset is not None else {}),
             )
             if stage == int(PickStage.AXIAL_INSERT):
-                self.arm_path.current(rows[self.axial_phase[rows] == 2],advance=True)
+                self.arm_path.native_current(rows[self.axial_phase[rows] == 2],advance=True)
         closed = self.mask(self.Stage.GRASP_OBJECT) | self.mask(self.Stage.LIFT_OBJECT)
         closed |= self.mask(self.Stage.SUCCESS)
         closed |= (
@@ -513,7 +651,6 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             | self.mask(self.Stage.CLEAR_FOR_RESET)
         )
         closed |= self.mask(self.Stage.APPROACH_OBJECT) | self.mask(self.Stage.MOVE_TO_GRASP)
-        closed |= self.mask(self.Stage.RECOVER_DROPPED_OBJECT)
         active_rows = self.rows[self.active_mask()]
         self.gripper_target(
             active_rows,
@@ -544,15 +681,9 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             self.axial_phase[rows] = 0
         elif destination in (
             self.Stage.LIFT_OBJECT,
-            self.Stage.RECOVER_DROPPED_OBJECT,
             self.Stage.RELEASE_OBJECT,
         ):
             self.object_stability.clear(rows)
-        if destination == self.Stage.RECOVER_DROPPED_OBJECT:
-            self.drop_steps[rows] = 0
-            self.contact_window.last_seen[rows] = -1000000
-            self.contact_window.last_force[rows] = 0
-            self.contact_window.last_points[rows] = torch.nan
 
     def unexpected_contact_forces(self, state):
         forces = state["contact_forces_w"].clone()
@@ -564,35 +695,23 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             forces[:, body] -= state["basket_payload_normal_reaction_w"]
         return forces
 
-    def _basket_measures(self, state):
-        pose = state["object_state"]
-        signs = torch.cartesian_prod(*[self.target.new_tensor([-1, 1])] * 3)
-        corners = (
-            _quat_rotate(pose[:, None, 3:7], signs[None] * self.basket_target_sizes[:, None] / 2)
-            + pose[:, None, :3]
-        )
-        root = state["root_states"]
-        inverse = root[:, 3:7].clone()
-        inverse[:, 1:] *= -1
-        local = _quat_rotate(inverse[:, None], corners - root[:, None, :3])
-        center = (local.amin(1) + local.amax(1)) / 2
-        margin = torch.minimum(
-            center[:, :2] - self.basket.floor_lower[:2],
-            self.basket.floor_upper[:2] - center[:, :2],
-        ).amin(-1)
-        return margin
-
     def advance(self, state):
         events = {}
         completed = {}
         expired_by_stage = {}
         active = (self.stage != 7) & (self.stage != 8)
+        lifting_at_start = self.mask(self.Stage.LIFT_OBJECT).clone()
         self.stage_steps[active] += 1
         self.begin_acceptance_frame()
-        stable, _, _ = self.arm_stability.update(state, self.rows)
+        task_state = self.motion_frame.control_state(state, self.rows)
+        stable, _, _ = self.arm_stability.update(task_state, self.rows)
         end = (self.arm_path.length - 1).clamp_min(0).long()
-        error = (state["ee_pos"] - self.arm_path.positions[self.rows, end]).norm(dim=-1)
-        angle = _quat_distance(state["ee_orn"], self.arm_path.orientations[self.rows, end])
+        endpoint = self.arm_path.positions[self.rows, end]
+        tilt = self.pregrasp_tilt_offset(state, self.rows)
+        endpoint = command_tensor(planning_tensor(endpoint)
+            + torch.where(self.mask(self.Stage.MOVE_TO_GRASP)[:,None], tilt, 0.))
+        error = (task_state["ee_pos"] - endpoint).norm(dim=-1)
+        angle = _quat_distance(task_state["ee_orn"], self.arm_path.orientations[self.rows, end])
         recent, _, contact_age = self.contact_window.update(
             state["object_finger_forces"]
         )
@@ -622,11 +741,11 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         if len(opened):
             events['axial_insert_motion_plan'] = opened
         moving = torch.where(self.mask(self.Stage.AXIAL_INSERT)&(self.axial_phase==2))[0]
-        reference,reference_q = self.arm_path.current(moving,advance=False)
-        self.insertion_feedback.observe(moving,state['ee_pos'][moving],reference,float(self.env.dt),state['ee_orn'][moving],reference_q)
-        elevation = state["object_state"][:, 2] - self.initial_object_z
+        reference = self.axial_physical_reference(moving)
+        _,reference_q = self.arm_path.native_current(moving,advance=False)
+        self.insertion_feedback.observe(moving,task_state['ee_pos'][moving],reference,float(self.env.dt),task_state['ee_orn'][moving],reference_q)
         object_stable, _, _ = self.object_stability.update(
-            {"ee_pos": state["object_state"][:, :3], "ee_orn": state["object_state"][:, 3:7]},
+            {"ee_pos": task_state["object_state"][:, :3], "ee_orn": task_state["object_state"][:, 3:7]},
             self.rows,
         )
         speed = pose_window_speed(self.object_stability.positions, float(self.env.dt))
@@ -636,14 +755,18 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             else self.hold_yaw.new_zeros(self.num_envs)
         )
         normal = active & ~self.mask(self.Stage.AXIAL_INSERT) & ~self.mask(self.Stage.GRASP_OBJECT)
-        self.collision_steps[normal] = consecutive_steps(
-            force[normal] >= 20, self.collision_steps[normal]
+        contact_protected = normal & ~self.mask(self.Stage.LIFT_OBJECT)
+        self.collision_steps[~contact_protected] = 0
+        self.collision_steps[contact_protected] = consecutive_steps(
+            force[contact_protected] >= 20, self.collision_steps[contact_protected]
         )
         # Sliding or reseating between the jaws is not detachment. Require
         # actual target contact to disappear from BOTH jaws for ten ticks.
         # The 1 N grasp-qualification threshold must not turn weak contact
         # into a false drop; any nonzero measured target contact retains it.
         detached = ~(state["object_finger_forces"].abs().amax(-1) > 0).any(-1)
+        detached = torch.where(self.mask(self.Stage.LIFT_OBJECT),
+                               ~state['object_gripper_contact'], detached)
         self.drop_steps = consecutive_steps(
             detached
             & (
@@ -653,7 +776,6 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             ),
             self.drop_steps,
         )
-        basket = self._basket_measures(state) if self.basket is not None else None
         # Stage transitions are committed after all current-stage evaluations.
         # A row is never evaluated twice in one physics frame, including cycles.
         for stage_enum, spec in self.stage_specs.items():
@@ -672,6 +794,8 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                 ),
                 "unexpected_scene_contact_n": (force < 20, force, "<", 20),
             }
+            if stage_enum == self.Stage.LIFT_OBJECT:
+                del conditions["unexpected_scene_contact_n"]
             from gr00t.rl.robot_control.path_acceptance import (
                 PHYSICAL_JOINT_TOLERANCE_RAD, physical_arm_margin,
             )
@@ -783,7 +907,13 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                     0.05,
                 )
             if stage == int(self.Stage.AXIAL_INSERT):
-                reached = self.arm_path.complete(self.rows)&(error<.004)
+                # Arrival is signed progress along the planned insertion axis.
+                # Lateral tracking error must not keep an already deep enough
+                # gripper open, and overshooting the endpoint is also arrival.
+                endpoint = self.arm_path.positions[self.rows, end]
+                axis = self.axial_translation_axis
+                axial_remaining = ((endpoint-task_state['ee_pos'])*axis).sum(-1)
+                reached = (axis.norm(dim=-1)>.5)&(axial_remaining<=.004)
                 finished = (self.axial_phase==2)&(reached|self.insertion_feedback.stalled)
                 conditions = {'endpoint_or_persistent_no_motion':(finished,finished.float(),'==',1)}
             if stage == 3:
@@ -791,57 +921,8 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                     'fixed_jaw_contact_age_frames':(recent[:,0],contact_age[:,0],'<=',5),
                     'moving_jaw_contact_age_frames':(recent[:,1],contact_age[:,1],'<=',5),
                 }
-            if stage == int(self.Stage.RECOVER_DROPPED_OBJECT):
-                closed_error = gripper_position.abs().amax(-1)
-                conditions.update(
-                    recovery_gripper_closed_error_rad=(closed_error < 0.05, closed_error, "<", 0.05),
-                    fallen_object_stable=(object_stable, object_stable.float(), "==", 1),
-                    fallen_object_speed_m_s=(speed < 0.02, speed, "<", 0.02),
-                )
             if stage == int(self.Stage.LIFT_OBJECT):
-                accepted_lift = self.min_lift_m - (LIFT_TARGET_MIN_M - LIFT_ACCEPTANCE_MIN_M)
-                conditions.update(
-                    object_lift_m=(elevation >= accepted_lift, elevation, ">=", accepted_lift),
-                    object_height_above_ground_m=(
-                        state["object_state"][:, 2]
-                        - (
-                            self.command_compensation.ground_z
-                            if self.command_compensation is not None
-                            else 0
-                        )
-                        >= LIFT_HEIGHT_ACCEPTANCE_MIN_M,
-                        state["object_state"][:, 2]
-                        - (
-                            self.command_compensation.ground_z
-                            if self.command_compensation is not None
-                            else 0
-                        ),
-                        ">=",
-                        LIFT_HEIGHT_ACCEPTANCE_MIN_M,
-                    ),
-                )
-                conditions.update(
-                    object_speed_m_s=(speed < 0.05, speed, "<", 0.05),
-                    bilateral_contact=(contact, contact.float(), "==", 1),
-                    object_pose_stable=(object_stable, object_stable.float(), "==", 1),
-                    ee_height_world_m=(
-                        state["ee_pos"][:, 2]
-                        - (
-                            self.command_compensation.ground_z
-                            if self.command_compensation is not None
-                            else 0
-                        )
-                        >= LIFT_HEIGHT_ACCEPTANCE_MIN_M,
-                        state["ee_pos"][:, 2]
-                        - (
-                            self.command_compensation.ground_z
-                            if self.command_compensation is not None
-                            else 0
-                        ),
-                        ">=",
-                        LIFT_HEIGHT_ACCEPTANCE_MIN_M,
-                    ),
-                )
+                conditions = retention_conditions(state)
             local = {
                 name: (
                     value[0][rows],
@@ -851,7 +932,7 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                 )
                 for name, value in conditions.items()
             }
-            required = 1 if stage == int(self.Stage.AXIAL_INSERT) else 50 if stage == int(self.Stage.LIFT_OBJECT) else 30 if stage in (15, 19) else 10
+            required = 1 if stage == int(self.Stage.AXIAL_INSERT) else HOLD_FRAMES if stage == int(self.Stage.LIFT_OBJECT) else 30 if stage == 19 else 10
             passed = self.record_acceptance(
                 self.Stage(stage), rows, local, required_streak=required
             )
@@ -862,59 +943,85 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             timed_out = self.stage_steps[rows] >= limit
             expired = rows[timed_out & (self.settled[rows] < required)]
             expired_by_stage[stage_enum] = expired
-        retry = torch.zeros_like(active)
-        self.fail(torch.where(self.active_mask() & normal & (self.collision_steps >= 3))[0], 1)
+        self.fail(torch.where(self.active_mask() & contact_protected & (self.collision_steps >= 3))[0], 1)
         self.fail(
             torch.where(self.active_mask() & normal & (state["root_states"][:, 2] < 0.18))[0], 2
         )
-        dropped = torch.where(self.active_mask() & (self.drop_steps >= 10))[0]
-        retry_drop = dropped[
-            (self.workflow_retries[dropped] < 1)
-            & (
-                (self.stage[dropped] == int(self.Stage.LIFT_OBJECT))
-                | (self.stage[dropped] == int(self.Stage.TRANSFER_PRESET))
-                | (self.stage[dropped] == int(self.Stage.MOVE_TO_PLACE))
-            )
-        ]
-        self.workflow_retries[retry_drop] += 1
-        self.transition(retry_drop, self.Stage.RECOVER_DROPPED_OBJECT)
-        events["recover_dropped_object_plan"] = torch.cat(
-            (events.get("recover_dropped_object_plan", retry_drop[:0]), retry_drop)
-        )
-        dropped = dropped[~self.mask(self.Stage.RECOVER_DROPPED_OBJECT)[dropped]]
-        self.fail(dropped, 3)
+        # A grasp band fully outside the jaw corridor ends insertion and starts closing.
+        # This condition never invalidates an ongoing close or requests a retry.
+        preclose = self.mask(self.Stage.AXIAL_INSERT) & (self.axial_phase == 2)
+        self.preclose_recovery.steps[~preclose] = 0
+        checked = torch.where(preclose & self.preclose_recovery.ready)[0]
+        stop_insertion = checked[self.preclose_recovery.observe(
+            checked, dict(
+                {key:task_state[key][checked] for key in ('ee_pos','ee_orn','object_state')},
+                gripper_aperture=-state['dof_pos'][checked, self.env.gripper_joint_ids[0]],
+            ), float(self.env.dt))]
+        self.preclose_recovery.ready[stop_insertion] = False
+        if len(stop_insertion):
+            completed[self.Stage.AXIAL_INSERT] = torch.unique(torch.cat((
+                completed.get(self.Stage.AXIAL_INSERT, stop_insertion[:0]), stop_insertion)))
+        if self.Stage.AXIAL_INSERT in expired_by_stage:
+            expired = expired_by_stage[self.Stage.AXIAL_INSERT]
+            expired_by_stage[self.Stage.AXIAL_INSERT] = expired[~torch.isin(expired, stop_insertion)]
+        empty_closed = torch.where(
+            self.mask(self.Stage.GRASP_OBJECT)
+            & self.closing_feedback.initialized
+            & (gripper_position.abs().amax(-1) <= EMPTY_CLOSE_TOLERANCE_RAD)
+            & (self.closing_feedback.aperture <= EMPTY_CLOSE_TOLERANCE_RAD)
+            & ~recent.any(-1)
+        )[0]
+        lift_rows = empty_closed
+        self.transition(lift_rows, self.Stage.LIFT_OBJECT)
+        events['lift_object_plan'] = lift_rows
+        if 'axial_insert_motion_plan' in events:
+            events['axial_insert_motion_plan'] = opened[self.mask(self.Stage.AXIAL_INSERT)[opened]]
+        # Loss during lifting never interrupts its motion. Decide only at the
+        # actual endpoint, with sustained contact absence (not jaw aperture).
+        arrived = self.arm_path.complete(self.rows) & (error < .012) & (angle < .06) & stable
+        empty_at_lift = torch.where(
+            lifting_at_start & self.mask(self.Stage.LIFT_OBJECT) & arrived & (self.drop_steps >= 10)
+        )[0]
+        allowed_retry = self.workflow_retries[empty_at_lift] < 1
+        retry_lift, exhausted_lift = empty_at_lift[allowed_retry], empty_at_lift[~allowed_retry]
+        self.workflow_retries[retry_lift] += 1
+        self.fail(exhausted_lift, 3)
+        events['retry_pick_plan'] = retry_lift
+        # Placement losses also use the common lift before another attempt.
+        dropped_carry = torch.where(
+            self.active_mask() & (self.drop_steps >= 10)
+            & (self.mask(self.Stage.TRANSFER_PRESET) | self.mask(self.Stage.MOVE_TO_PLACE))
+        )[0]
+        self.transition(dropped_carry, self.Stage.LIFT_OBJECT)
+        events['lift_object_plan'] = torch.cat((events['lift_object_plan'], dropped_carry))
         self.fail(
             torch.where(self.active_mask() & (self.stage == 1) & ~self.approach_gaze_valid)[0], 7
         )
-        if basket is not None:
-            unsafe = (basket < 0) | (state["root_states"][:, 2] < 0.18)
-            self.fail(
-                torch.where(
-                    self.active_mask()
-                    & (
-                        self.mask(self.Stage.RECOVER_DROPPED_OBJECT)
-                    )
-                    & unsafe
-                )[0],
-                6,
-            )
         for stage, rows in expired_by_stage.items():
-            rows = rows[self.mask(stage)[rows] & ~retry[rows]]
+            rows = rows[self.mask(stage)[rows]]
+            if stage == self.Stage.GRASP_OBJECT:
+                self.transition(rows, self.Stage.LIFT_OBJECT)
+                events['lift_object_plan'] = torch.cat((events['lift_object_plan'], rows))
+                rows = rows[:0]
+            elif stage == self.Stage.LIFT_OBJECT:
+                # A retry chosen at arrival takes precedence over the stage budget.
+                rows = rows[~torch.isin(rows, retry_lift)]
             self.fail(rows, 4)
         for source, rows in completed.items():
             completed[source] = rows[self.mask(source)[rows]]
-        retry_rows = torch.where(retry & self.mask(self.Stage.MOVE_TO_GRASP))[0]
         for source, rows in completed.items():
-            if source == self.Stage.RECOVER_DROPPED_OBJECT:
-                # Route from the settled target's current pose in the coordinator.
-                label = 'recover_dropped_object_complete'
-                events[label] = torch.cat((events.get(label, rows[:0]), rows))
-                continue
             if source == self.Stage.AXIAL_INSERT:
-                # A blocked line stops at the actual pose, not the unreachable goal.
-                self.arm_path.install_tensor(rows,state['ee_pos'][rows,None],state['ee_orn'][rows,None],torch.ones(len(rows),device=self.device,dtype=torch.long))
-                self.last_ee_command_world[rows] = state['ee_pos'][rows]
-                self.last_ee_command_orientation[rows] = state['ee_orn'][rows]
+                # Hold the last dispatched pose, including insertion feedback.
+                # Do not replace it with measurement or advance to a path sample
+                # that has never been commanded. Resolve body-following targets
+                # through the same native frame used during insertion.
+                self.hold_ee_target(state, rows)
+                self.closing_reference_native[rows] = self.hold_physical_native[rows]
+                command, _ = self.arm_path.native_current(rows, advance=False)
+                self.closing_inherited_offset[rows] = command - self.closing_reference_native[rows]
+                # The full correction is now in the held reference. Dormant
+                # pre-insertion calibrations must not be added a second time.
+                self.clear_command_calibration(rows)
             if source == self.Stage.RELEASE_OBJECT and self.place_enabled:
                 direct_close = self.transfer.external_top[rows] | self.transfer.to_basket
                 stationary = rows[direct_close]
@@ -930,9 +1037,6 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                 else destination.name.lower() + "_plan"
             )
             events[label] = torch.cat((events.get(label, rows[:0]), rows))
-        self.transition(retry_rows, self.Stage.MOVE_TO_GRASP)
-        label = "move_to_grasp_plan"
-        events[label] = torch.cat((events.get(label, retry_rows[:0]), retry_rows))
         events["timeout"] = torch.where(self.mask(self.Stage.FAILURE) & (self.failure_code == 4))[0]
         return events
 

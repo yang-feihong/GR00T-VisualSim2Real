@@ -22,9 +22,8 @@ class PullStationConfig:
     planning_margin_m: float = 0.05
     first_candidate_count: int = 32
     first_max_station_attempts: int = 4
-    first_x_range_m: tuple[float, float] = (0.535, 0.555)
-    first_y_range_m: tuple[float, float] = (0.630, 0.650)
-    first_yaw_range_deg: tuple[float, float] = (-132.0, -126.0)
+    # The initial station uses the published joint x/y/yaw support in
+    # gap_stance_distribution.json, never independent marginal ranges.
 
     def __post_init__(self):
         radii = np.asarray(self.shoulder_hinge_radius_m)

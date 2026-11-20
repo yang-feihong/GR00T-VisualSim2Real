@@ -20,7 +20,8 @@ class FirstPullArmWallGPU:
     def __init__(self, *, device, asset_path=None):
         from gr00t.rl.utils.b2z1_asset import ROBOT_USD
 
-        bounds, first, second, self.gripper_axis = _asset_envelopes(str(asset_path or ROBOT_USD))
+        self.asset_path = str(asset_path or ROBOT_USD)
+        bounds, first, second, self.gripper_axis = _asset_envelopes(self.asset_path)
         self.bounds = torch.as_tensor(bounds, device=device, dtype=torch.float64)
         self.first = torch.as_tensor(first, device=device, dtype=torch.float64)
         self.second = torch.as_tensor(second, device=device, dtype=torch.float64)
@@ -46,6 +47,27 @@ class FirstPullArmWallGPU:
         Fixed-size joint loops are tensor batches; there are no per-env loops,
         host state copies, mesh point clouds or per-frame calls.
         """
+        poses = self._poses(roots, arms, gripper)
+        gaps = []
+        for i, (position, rotation) in enumerate(poses):
+            center = self.bounds[i].mean(0)
+            half = (self.bounds[i, 1] - self.bounds[i, 0]) / 2.0
+            world_center = position + (rotation * center[None, None, :]).sum(-1) - hinge.double()
+            projected_n = (normal.double()[:, :, None] * rotation).sum(1)
+            projected_t = (tangent.double()[:, :, None] * rotation).sum(1)
+            half_n = (projected_n.abs() * half).sum(-1)
+            half_t = (projected_t.abs() * half).sum(-1)
+            n = (world_center * normal).sum(-1)
+            t = (world_center * tangent).sum(-1)
+            # The opening is between hinge and free frame edge. Requiring an
+            # entire link box outside the wall or inside the opening is safe
+            # but conservative at the wall corner; it is not exact mesh SAT.
+            outside = n - half_n - wall_front
+            inside = torch.minimum(t - half_t, frame_edge - t - half_t)
+            gaps.append(outside if panel_plane else torch.maximum(outside, inside))
+        return torch.stack(gaps, -1).amin(-1)
+
+    def _poses(self, roots, arms, gripper):
         roots, arms = roots.double(), arms.double()
         rotation = quaternion_xyzw_to_matrix(roots[:, [4, 5, 6, 3]])
         position = roots[:, :3] + (rotation * self.mount[None, None, :]).sum(-1)
@@ -66,24 +88,13 @@ class FirstPullArmWallGPU:
         position = position + (rotation * self.second[None, :3, 3][:, None, :]).sum(-1)
         rotation = rotation @ self.second[:3, :3]
         poses.append((position, rotation))
-        gaps = []
-        for i, (position, rotation) in enumerate(poses):
-            center = self.bounds[i].mean(0)
-            half = (self.bounds[i, 1] - self.bounds[i, 0]) / 2.0
-            world_center = position + (rotation * center[None, None, :]).sum(-1) - hinge.double()
-            projected_n = (normal.double()[:, :, None] * rotation).sum(1)
-            projected_t = (tangent.double()[:, :, None] * rotation).sum(1)
-            half_n = (projected_n.abs() * half).sum(-1)
-            half_t = (projected_t.abs() * half).sum(-1)
-            n = (world_center * normal).sum(-1)
-            t = (world_center * tangent).sum(-1)
-            # The opening is between hinge and free frame edge. Requiring an
-            # entire link box outside the wall or inside the opening is safe
-            # but conservative at the wall corner; it is not exact mesh SAT.
-            outside = n - half_n - wall_front
-            inside = torch.minimum(t - half_t, frame_edge - t - half_t)
-            gaps.append(outside if panel_plane else torch.maximum(outside, inside))
-        return torch.stack(gaps, -1).amin(-1)
+        return poses
+
+    def finite_clearance(self, roots, arms, gripper, scene, rows):
+        from gr00t.rl.auto_open.native_arm_wall import NativeArmWall
+        if not hasattr(self, '_native'):
+            self._native = NativeArmWall(self.asset_path, roots.device)
+        return self._native.clearance(self._poses(roots, arms, gripper), scene, rows)
 
 
 def first_pull_path_steps(

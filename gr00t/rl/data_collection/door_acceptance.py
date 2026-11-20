@@ -64,6 +64,16 @@ def _grasp_hold_targets_valid(stages, targets):
     return True
 
 
+def _grasp_reopens_after_closure(stages,targets):
+    """A grasp run may open once during approach, then close without reopening."""
+    for start,stop in _true_runs(np.asarray(stages)=='GRASP_HANDLE'):
+        delta=np.diff(targets[start:stop])
+        closing=np.flatnonzero(delta>1e-6)
+        if len(closing) and np.any(delta[closing[0]+1:] < -1e-6):
+            return True
+    return False
+
+
 def _gripper_release_start(gripper):
     """First command that starts opening the gripper after grasp closure."""
     gripper = np.asarray(gripper, dtype=np.float64)
@@ -163,14 +173,16 @@ def _handle_release_contact_pairs(episode, stages):
         for body in leaves & {"link06", "gripperMover"}:
             contacts.add((int(row.get("frame_index", -1)), body))
     allowed = set()
+    # Keep legacy withdrawal recordings readable; current runs retract directly.
+    stow_stages = {"STOW_ARM_AND_CLOSE_GRIPPER", "WITHDRAW_FROM_HANDLE"}
     for frame in range(1, len(stages)):
-        if stages[frame - 1] != "RELEASE_HANDLE" or stages[frame] != "WITHDRAW_FROM_HANDLE":
+        if stages[frame - 1] != "RELEASE_HANDLE" or stages[frame] not in stow_stages:
             continue
         for finger, body in enumerate(("link06", "gripperMover")):
             if (frame - 1, body) not in contacts or not separating[frame - 1, finger]:
                 continue
             current = frame
-            while (current < len(stages) and stages[current] == "WITHDRAW_FROM_HANDLE"
+            while (current < len(stages) and stages[current] == stages[frame]
                    and (current, body) in contacts and separating[current, finger]):
                 allowed.add((current, body))
                 current += 1
@@ -370,7 +382,7 @@ def _physical_acceptance_reasons(episode, boundary):
     arm_targets = np.asarray(audit["arm_joint_target_dispatched"], dtype=np.float64)
     gripper_dispatched = np.asarray(audit["gripper_target_dispatched"], dtype=np.float64)
     stage2_entries = (
-        np.flatnonzero((stages[1:] == "MOVE_TO_PREGRASP") & (stages[:-1] == "APPROACH_HANDLE")) + 1
+        np.flatnonzero(np.isin(stages[1:], ("GRASP_HANDLE", "MOVE_TO_PREGRASP")) & (stages[:-1] == "APPROACH_HANDLE")) + 1
     )
     if len(stage2_entries) != 1:
         reasons.append(f"stage2_entry_count:{len(stage2_entries)}")
@@ -410,8 +422,7 @@ def _physical_acceptance_reasons(episode, boundary):
         gripper_dispatched[grasp] > 1.0e-6
     ):
         reasons.append("invalid_grasp_closing_target")
-    consecutive_grasp = grasp[1:] & grasp[:-1]
-    if np.any(np.diff(gripper_dispatched)[consecutive_grasp] < -1.0e-6):
+    if _grasp_reopens_after_closure(stages,gripper_dispatched):
         reasons.append("grasp_high_level_target_reopening")
     if not _grasp_hold_targets_valid(stages, gripper_dispatched):
         reasons.append("grasp_hold_high_level_target_not_zero")
@@ -625,7 +636,7 @@ def _episode_acceptance_metrics(episode, boundary, reasons):
     }
     target_steps = np.abs(np.diff(arm_targets, axis=0)) if frames > 1 else np.zeros((0, 6))
     stage2_entries = (
-        np.flatnonzero((stages[1:] == "MOVE_TO_PREGRASP") & (stages[:-1] == "APPROACH_HANDLE")) + 1
+        np.flatnonzero(np.isin(stages[1:], ("GRASP_HANDLE", "MOVE_TO_PREGRASP")) & (stages[:-1] == "APPROACH_HANDLE")) + 1
     )
     stage2_entry = int(stage2_entries[0]) if len(stage2_entries) == 1 else None
     terminal_slice = slice(max(0, frames - CONTROL_HZ), frames)

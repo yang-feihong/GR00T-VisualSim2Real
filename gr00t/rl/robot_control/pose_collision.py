@@ -44,7 +44,9 @@ class RobotPoseCollision:
         q = roots[:, 3:7]
         yaw = _yaw_from_wxyz(q)
         self.departure_start = torch.cat((roots[:, :2], yaw[:, None]), -1)
-        self.allow_initial_contact = False
+        # All real-start base routes share the same bounded departure rule.
+        # Virtual search nodes cannot renew it (_departure_route_clear).
+        self.allow_initial_contact = True
         self.departure_dt = .02
         world = _quat_rotate(
             q[:, None, None].expand(*corners.shape[:-1], 4).reshape(-1, 4), corners.reshape(-1, 3)

@@ -124,6 +124,30 @@ def test_one_rows_collision_does_not_fail_other_rows(monkeypatch):
     assert fsm.failure_code.tolist() == [1, 0]
 
 
+@pytest.mark.parametrize('base_height,expected_failure', [(0.5, 0), (0.1, 2)])
+def test_lift_ignores_scene_force_but_retains_base_height_guard(monkeypatch, base_height, expected_failure):
+    env, controllers, state = batch(monkeypatch)
+    for controller in controllers:
+        controller.nonfoot_contact_ids = torch.tensor([0])
+    fsm = TensorPickFSM(env, controllers)
+    fsm.stage.fill_(int(PickStage.LIFT_OBJECT))
+    fsm.collision_steps.fill_(2)
+    state['contact_forces_w'] = torch.tensor([[[100., 0, 0]], [[100., 0, 0]]])
+    state['root_states'][:, 2] = base_height
+    record = fsm.record_acceptance
+    def checked_record(stage, rows, conditions, **kwargs):
+        if stage == PickStage.LIFT_OBJECT:
+            assert 'unexpected_scene_contact_n' not in conditions
+        return record(stage, rows, conditions, **kwargs)
+    monkeypatch.setattr(fsm, 'record_acceptance', checked_record)
+    for _ in range(3):
+        fsm.advance(state)
+    assert fsm.failure_code.eq(expected_failure).all()
+    expected_stage = PickStage.FAILURE if expected_failure else PickStage.LIFT_OBJECT
+    assert fsm.stage.eq(int(expected_stage)).all()
+    assert fsm.collision_steps.eq(0).all()
+
+
 def test_low_command_correction_does_not_redefine_path_or_arrival_acceptance(monkeypatch):
     env, controllers, state = batch(monkeypatch)
     fsm = TensorPickFSM(env, controllers)
@@ -283,6 +307,7 @@ def test_external_lift_is_open_loop_batch_and_deferred_diagnostics(monkeypatch):
                         raising=False)
     fsm.command_compensation.intended[:] = state["ee_pos"]
     fsm.last_ee_command_world[:] = state["ee_pos"] - state["ee_pos"].new_tensor([0, 0, 0.02])
+    fsm.remember_world_command(fsm.rows,fsm.last_ee_command_world.clone(),state["ee_orn"])
     before = fsm.last_ee_command_world.clone()
     fsm.stage.fill_(int(PickStage.LIFT_OBJECT))
     planner.plan_events(fsm, state, {"lift_object_plan": fsm.rows})
@@ -312,7 +337,8 @@ def test_basket_dispatch_uses_shared_stages_without_legacy_search_or_reposition(
     torch.testing.assert_close(calls[0], fsm.rows)
 
 
-def test_basket_pregrasp_uses_one_shared_batch_and_current_target_geometry(monkeypatch):
+@pytest.mark.parametrize('planning_dtype', [torch.float32, torch.float64])
+def test_basket_pregrasp_uses_one_shared_batch_and_current_target_geometry(monkeypatch,planning_dtype):
     from gr00t.rl.pick import tensor_planning
 
     env, controls, state = batch(monkeypatch)
@@ -334,11 +360,12 @@ def test_basket_pregrasp_uses_one_shared_batch_and_current_target_geometry(monke
         calls.append(scene.clone())
         return (
             (
-                local["ee_pos"][:, None],
-                local["ee_orn"][:, None],
+                local["ee_pos"][:, None].to(planning_dtype),
+                local["ee_orn"][:, None].to(planning_dtype),
                 torch.ones(len(scene), dtype=torch.long),
             ),
-            {"selected": torch.zeros(len(scene)),"pregrasp_orientation_world_wxyz":local["ee_orn"]},
+            {"selected": torch.zeros(len(scene)),"pregrasp_orientation_world_wxyz":local["ee_orn"],
+             "pregrasp_target_center_world_m":local["object_state"][:,:3].to(planning_dtype)},
         )
 
     monkeypatch.setattr(tensor_planning, "plan_rule_grasp", plan)
@@ -346,6 +373,10 @@ def test_basket_pregrasp_uses_one_shared_batch_and_current_target_geometry(monke
     planner.plan_move_to_grasp(fsm, state, fsm.rows)
     assert len(calls) == 1
     torch.testing.assert_close(calls[0], fsm.rows)
+    assert fsm.pregrasp_anchor_body.dtype == fsm.pregrasp_anchor_native.dtype == torch.float64
+    assert fsm.arm_path.positions.dtype == fsm.axial_start.dtype == torch.float32
+    assert fsm.axial_orientation.dtype == fsm.axial_translation_axis.dtype == torch.float32
+    assert state['ee_pos'].dtype == state['root_states'].dtype == torch.float32
 
 
 def test_basket_closure_uses_shared_lateral_feedback_and_no_low_target_bias(monkeypatch):
@@ -356,6 +387,7 @@ def test_basket_closure_uses_shared_lateral_feedback_and_no_low_target_bias(monk
     fsm = TensorPickFSM(env, controls)
     fsm.stage.fill_(int(PickStage.GRASP_OBJECT))
     fsm.arm_path.positions[..., 2] = 0.10
+    fsm.closing_reference_native[:] = fsm.arm_path.positions[:, 0]
     state["ee_pos"][:, 2] = 0.15
     fsm.closing_hulls = torch.zeros(env.num_envs, 8, 3)
     fsm.closing_hull_mask = torch.ones(env.num_envs, 8, dtype=torch.bool)
@@ -551,6 +583,7 @@ def test_approach_high_threshold_starts_and_low_threshold_finishes_correction(mo
     buffers = TensorCommandBuffers.from_env(env)
     saved_ee = fsm.last_ee_command_world.clone()
     saved_q = fsm.last_ee_command_orientation.clone()
+    fsm.remember_world_command(fsm.rows,saved_ee,saved_q)
     low, band, high = (0.019, 0.04, 0.101) if dimension == "position" else (0.049, 0.08, 0.151)
 
     def command(error):
@@ -673,3 +706,90 @@ def test_arm_and_terminal_stages_stop_base_even_after_large_pose_drift(monkeypat
     for name in ("base_command_previous", "base_reversal_pending_sign",
                  "base_reversal_pending_steps", "base_reversal_lock_steps"):
         assert getattr(fsm, name).eq(0).all()
+
+
+def test_empty_completed_close_lifts_without_waiting_for_stage_timeout(monkeypatch):
+    env, controllers, state = batch(monkeypatch, count=6)
+    fsm = TensorPickFSM(env, controllers)
+    fsm.stage.fill_(int(PickStage.GRASP_OBJECT))
+    rows = torch.arange(6)
+    fsm.arm_path.install_tensor(rows,state['ee_pos'][:,None],state['ee_orn'][:,None],torch.ones(6,dtype=torch.long))
+    state['dof_pos'][:,env.gripper_joint_ids] = -.005
+    fsm.closing_feedback.begin(rows,torch.zeros(6))
+    #0: empty closed;1: commanded closure incomplete;2: actual closure incomplete;
+    #3: single contact;4: bilateral contact;5: empty closed after one retry.
+    fsm.closing_feedback.aperture[1] = .2
+    state['dof_pos'][2,env.gripper_joint_ids] = -.1
+    state['object_finger_forces'][3,0,0] = 2.
+    state['object_finger_forces'][4,:,0] = 2.
+    fsm.workflow_retries[5] = 1
+    events = fsm.advance(state)
+    assert events['lift_object_plan'].tolist() == [0,5]
+    assert fsm.stage.tolist() == [int(PickStage.LIFT_OBJECT)]+[int(PickStage.GRASP_OBJECT)]*4+[int(PickStage.LIFT_OBJECT)]
+    assert fsm.workflow_retries.tolist() == [0,0,0,0,0,1]
+    assert fsm.failure_code.tolist() == [0,0,0,0,0,0]
+    assert fsm.stage_steps[0] == 0
+    assert fsm.stage_steps[5] < 1200
+
+
+def test_empty_closed_waits_for_recent_target_contact_to_expire(monkeypatch):
+    env, controllers, state = batch(monkeypatch,count=1)
+    fsm = TensorPickFSM(env,controllers);fsm.stage.fill_(int(PickStage.GRASP_OBJECT))
+    rows = torch.tensor([0]);fsm.arm_path.install_tensor(rows,state['ee_pos'][:,None],state['ee_orn'][:,None],torch.ones(1,dtype=torch.long))
+    fsm.closing_feedback.begin(rows,torch.zeros(1))
+    state['dof_pos'][:,env.gripper_joint_ids] = -.005
+    state['object_finger_forces'][0,0,0] = 2.
+    fsm.advance(state)
+    state['object_finger_forces'].zero_()
+    for _ in range(5):
+        fsm.advance(state)
+        assert fsm.stage.item() == int(PickStage.GRASP_OBJECT)
+    events = fsm.advance(state)
+    assert fsm.stage.item() == int(PickStage.LIFT_OBJECT)
+    assert events['lift_object_plan'].tolist() == [0]
+
+
+def test_grasp_timeout_at_400_steps_lifts_without_consuming_retry(monkeypatch):
+    env, controllers, state = batch(monkeypatch, count=3)
+    fsm = TensorPickFSM(env, controllers)
+    assert fsm.stage_limits[int(PickStage.GRASP_OBJECT)].item() == 400
+    fsm.stage.fill_(int(PickStage.GRASP_OBJECT))
+    rows = torch.arange(3)
+    fsm.arm_path.install_tensor(rows, state['ee_pos'][:,None], state['ee_orn'][:,None],
+                               torch.ones(3, dtype=torch.long))
+    fsm.closing_feedback.begin(rows, torch.full((3,), .3))
+    state['dof_pos'][:,env.gripper_joint_ids] = -.3
+    # A loaded moving finger without a fixed-finger contact cannot pass grasp
+    # acceptance or the empty-close retry condition (recorded basket seed9).
+    state['object_finger_forces'][:,1,0] = 2.
+    fsm.stage_steps[:] = torch.tensor([398,399,399])
+    fsm.workflow_retries[2] = 1
+    events = fsm.advance(state)
+    assert fsm.stage.tolist() == [int(PickStage.GRASP_OBJECT),
+                                int(PickStage.LIFT_OBJECT),
+                                int(PickStage.LIFT_OBJECT)]
+    assert events['lift_object_plan'].tolist() == [1,2]
+    assert events['timeout'].tolist() == []
+    assert fsm.workflow_retries.tolist() == [0,0,1]
+    assert fsm.stage_steps[0].item() == 399
+    assert fsm.stage_steps[1].item() == 0
+    assert fsm.failure_code.tolist() == [0,0,0]
+
+
+def test_grasp_accepted_on_budget_boundary_lifts_instead_of_retrying(monkeypatch):
+    env, controllers, state = batch(monkeypatch, count=1)
+    fsm = TensorPickFSM(env, controllers)
+    fsm.stage.fill_(int(PickStage.GRASP_OBJECT))
+    fsm.arm_path.install_tensor(torch.tensor([0]),state['ee_pos'][:,None],
+                               state['ee_orn'][:,None],torch.ones(1,dtype=torch.long))
+    state['dof_pos'][:,env.gripper_joint_ids] = -.3
+    state['object_finger_forces'][:,:,0] = 2.
+    fsm.stage_steps[:] = 390
+    for _ in range(9):
+        fsm.advance(state)
+        assert fsm.stage.item() == int(PickStage.GRASP_OBJECT)
+    events = fsm.advance(state)
+    assert fsm.stage.item() == int(PickStage.LIFT_OBJECT)
+    assert events['lift_object_plan'].tolist() == [0]
+    assert not events.get('retry_pick_plan',torch.tensor([])).numel()
+    assert fsm.workflow_retries.item() == 0

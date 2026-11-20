@@ -82,7 +82,7 @@ def asset_stage_snapshot(stage, door_prim, *, attribute_cache=None, store=None):
     as in one initialization batch. Numeric arrays also share identical values
     across copied USD specifications without sharing different overrides.
     """
-    from pxr import Usd
+    from pxr import Usd, UsdPhysics
 
     prims = []
     for prim in Usd.PrimRange(door_prim, Usd.TraverseInstanceProxies()):
@@ -120,6 +120,11 @@ def asset_stage_snapshot(stage, door_prim, *, attribute_cache=None, store=None):
                         attribute_cache[packed_key] = store.pack(value)
                     value = attribute_cache[packed_key]
                 attributes[attribute.GetName()] = value
+        # CollisionAPI's schema default is True even without an authored
+        # opinion. Preserve its effective value so offline consumers can
+        # distinguish colliders from visual-only geometry.
+        if prim.HasAPI(UsdPhysics.CollisionAPI):
+            attributes['physics:collisionEnabled']=bool(UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get())
         relationships = {}
         for relationship in prim.GetRelationships():
             targets = relationship.GetTargets()
@@ -129,6 +134,7 @@ def asset_stage_snapshot(stage, door_prim, *, attribute_cache=None, store=None):
             {
                 "path": str(prim.GetPath()),
                 "type": prim.GetTypeName(),
+                "applied_schemas": list(prim.GetAppliedSchemas()),
                 "attributes": attributes,
                 "relationships": relationships,
                 "custom_data": usd_json_value(prim.GetCustomData()),

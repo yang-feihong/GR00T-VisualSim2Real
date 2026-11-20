@@ -61,114 +61,31 @@ def test_unobserved_candidate_diagnostics_export_as_json_null():
     json.dumps(record, allow_nan=False)
 
 
-@pytest.mark.parametrize("rejection", [None, "inverse", "geometry", "radius"])
-@pytest.mark.parametrize("phase", ["later", "first", "exhausted"])
-def test_pull_candidates_share_one_inverse_and_rejections_never_install(
-    monkeypatch, rejection, phase
-):
-    from gr00t.rl.auto_open import tensor_planning
-    from gr00t.rl.robot_control import pose_planning
-    from gr00t.rl.auto_open.panel_motion import PullPanelConfig
-    from gr00t.rl.auto_open.pull_station import PullStationConfig
+@pytest.mark.parametrize("phase", [0,1,3])
+@pytest.mark.parametrize("accepted", [False,True])
+def test_all_insertion_cycles_share_goal_then_route_planner(phase,accepted):
     from gr00t.rl.scripts.doorman_auto_open import Stage
-
-    calls, installs, records, failures = [], [], [], []
-    end = torch.zeros(2, 3, 3)
-    end[..., 2] = 1.0
-    if rejection == "radius":
-        end[..., 0] = 0.61
-    quat = torch.tensor([1.0, 0.0, 0.0, 0.0]).expand(2, 3, 4).clone()
-    geometry = dict(
-        positions=end[:, :, None].expand(-1, -1, 2, -1).clone(),
-        orientations=quat[:, :, None].expand(-1, -1, 2, -1).clone(),
-        lengths=torch.full((2, 3), 2),
-        feasible=torch.full((2, 3), rejection != "geometry"),
-        endpoint=end,
-        orientation=quat,
-        face_offset_local=torch.zeros_like(end),
-        contact_point=end + torch.tensor([0.002, 0.0, 0.0]),
-        normal=torch.tensor([1.0, 0.0, 0.0]).expand_as(end),
-        tip_radius_m=torch.ones(2, 3),
-        ee_tangent_radius_m=torch.ones(2, 3),
-        gripper_height_bounds_m=torch.zeros(2, 3, 2),
-    )
-
-    def inverse(position, orientation, **kwargs):
-        calls.append(len(position))
-        error = torch.zeros_like(position)
-        bad = (
-            torch.ones(len(position), dtype=torch.bool)
-            if rejection == "inverse"
-            else torch.arange(len(position)) % 6 < 2
-        )
-        error[bad, 0] = 0.02
-        return SimpleNamespace(
-            command_position_world=position + error,
-            command_orientation_world_wxyz=orientation,
-            position_error=error,
-            orientation_error=torch.zeros_like(error),
-            arm_joint_positions=position.new_zeros(len(position), 6),
-        )
-
-    monkeypatch.setattr(pose_planning, "solve_pose_targets", inverse)
-    planner = TensorPlanningCoordinator.__new__(TensorPlanningCoordinator)
-    planner.Stage, planner.arm_joint_ids = Stage, torch.arange(6)
-    planner.joint_limits = torch.tensor([[-3.0, 3.0]] * 6)
-    planner.pull_geometry = SimpleNamespace(plan=lambda *args, **kwargs: geometry)
-    planner.pull_geometry.hinge_world = torch.zeros(2, 3)
-    planner.pull_geometry.door_normal = torch.tensor([[1.0, 0.0, 0.0]]).repeat(2, 1)
-    planner.pull_geometry.tangent = torch.tensor([[0.0, 1.0, 0.0]]).repeat(2, 1)
-    planner._first_pull_wall = SimpleNamespace(
-        clearance=lambda roots, *args: torch.ones(len(roots))
-    )
-    monkeypatch.setattr(tensor_planning, "plan_first_pull_entry", lambda *args, **kwargs: geometry)
-    retries = []
-    planner.retry_first_pull_station = lambda fsm, state, rows: retries.append(rows.tolist())
-    planner.stats = dict(batches=0, requests=0, errors=0, labels={})
-    fsm = SimpleNamespace(
-        device="cpu",
-        pull_cycle=torch.full((2,), int(phase == "later"), dtype=torch.int64),
-        pull_first_station_attempts=torch.full((2,), 4 if phase == "exhausted" else 1),
-        pull_station_config=PullStationConfig(),
-        pull_panel_config=PullPanelConfig(height_offsets_m=(0.0,)),
-        pull_frame_edge=torch.ones(2),
-        pull_wall_front=torch.zeros(2),
-        pull_hardware_z=torch.zeros(2, 2),
-        q_closed=torch.zeros(2),
-        pull_insert_candidates=lambda rows: torch.zeros(len(rows), 3, 2),
-        record_acceptance=lambda *args: None,
-        record_pull_cycle=lambda rows, record: records.append(record),
-        fail=lambda rows, code: failures.append((rows.tolist(), code)),
-        install_pull_insert_tensor=lambda rows, *args, **kwargs: installs.append(rows.tolist()),
-    )
-    root = torch.zeros(2, 13)
-    root[:, 3] = 1.0
-    fsm.env = SimpleNamespace(
-        get_goal_reference_origin=lambda: root[:, :3],
-        get_goal_reference_quat=lambda: root[:, 3:7],
-        get_goal_center_offset_local=lambda: torch.zeros(2, 3),
-    )
-    planner.plan_pull_insert(
-        fsm,
-        dict(
-            root_states=root,
-            dof_pos=torch.zeros(2, 6),
-            ee_pos=torch.zeros(2, 3),
-            ee_orn=root[:, 3:7],
-            robot_body_state_w=torch.zeros(2, 3, 13),
-        ),
-        torch.arange(2),
-    )
-    assert calls == ([] if rejection in ("geometry", "radius") else [12])
-    assert installs == ([[]] if rejection else [[0, 1]])
-    should_retry = phase == "first" and rejection is not None
-    assert retries == ([[0, 1]] if should_retry else [])
-    assert [item for item in failures if item[0]] == (
-        []
-        if rejection is None or should_retry
-        else [([0, 1], 50 if rejection in ("geometry", "radius") else 49)]
-    )
-    assert records[0]["selected_attempt"].tolist() == ([-1, -1] if rejection else [1, 1])
+    planner=TensorPlanningCoordinator.__new__(TensorPlanningCoordinator)
+    planner.Stage=Stage
+    planner.stats=dict(batches=0,requests=0,errors=0,labels={})
+    calls,installs,failures=[],[],[]
+    def plan(fsm,state,rows,**kwargs):
+        calls.append(kwargs['contact_panel'])
+        p=torch.zeros(len(rows),2,3)
+        q=torch.tensor([1.,0.,0.,0.]).expand(len(rows),2,4)
+        return dict(valid=torch.full((len(rows),),accepted),candidate_feasible=torch.full((len(rows),2),accepted),
+            positions=p,orientations=q,lengths=torch.full((len(rows),),2),contact_point=p[:,0],
+            orientation=q[:,0],face_offset_local=p[:,0],endpoint=p[:,0],selected=torch.zeros_like(rows))
+    planner._plan_gap_insert=plan
+    fsm=SimpleNamespace(device='cpu',pull_cycle=torch.full((2,),phase),
+        record_acceptance=lambda *args:None,record_pull_cycle=lambda *args:None,
+        install_pull_insert_tensor=lambda rows,*args,**kwargs:installs.append(rows.tolist()),
+        fail=lambda rows,code:failures.extend(rows.tolist()))
+    planner.plan_pull_insert(fsm,{},torch.arange(2))
+    assert calls==[phase>0]
+    assert installs==[[0,1] if accepted else []]
+    assert failures==([] if accepted else [0,1])
+    assert fsm.pull_cycle.tolist()==[max(1,phase)]*2
 
 
 @pytest.mark.parametrize("dtype", [torch.float64, torch.float32])

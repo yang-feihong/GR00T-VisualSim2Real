@@ -7,8 +7,6 @@ from gr00t.rl.pick.tensor_fsm import TensorPickFSM
 from gr00t.rl.pick.controller import PickStage
 from gr00t.rl.pick.tensor_planning import TensorPickPlanningCoordinator
 from gr00t.rl.pick import pregrasp_search as search
-from gr00t.rl.tests.test_pick_grasp_rules import boxes
-from gr00t.rl.pick.grasp_rules import placement_profile
 
 @pytest.mark.parametrize('basket',[False,True])
 def test_alignment_publishes_unchanged_timeline_despite_error_and_stale_bias(monkeypatch,basket):
@@ -44,42 +42,20 @@ def test_pregrasp_publication_rejects_unreachable_path(monkeypatch):
  assert calls==[1];assert accepted.tolist()==[True,False];assert fsm.failure_code.tolist()==[0,17]
 
 
-def test_pose_bank_covers_heading_height_tilt_with_bounded_choices(monkeypatch):
- root=torch.zeros(2,13);root[:,3]=1
- state=dict(root_states=root,object_state=root.clone(),ee_pos=torch.zeros(2,3),ee_orn=root[:,3:7])
- state['object_state'][:,:3]=torch.tensor([[.7,.1,.8],[.6,-.1,.8]])
- points=boxes([[.05,.05,.15],[.05,.05,.15]],'cpu');mask=torch.ones(2,8,dtype=torch.bool)
- profile=placement_profile(points,mask,state['object_state'][:,:3],state['object_state'][:,3:7],root[:,2])
- profile['top_allowed'][:]=False;profile['direction_sensitive'][:]=False
- def start(local,cloud,mask,q,*args,**kw):return local['object_state'][:,:3]-torch.tensor([.15,0,0]),{}
- monkeypatch.setattr(search,'insertion_start',start)
- nominal_q=torch.tensor([[2**-.5,2**-.5,0,0]]).expand(2,-1)
- p,q,allowed=search.pose_candidates(state,points,mask,root[:,2],nominal_q,profile,None,None,.08)
- assert p.shape==(2,135,3);assert q.shape==(2,135,4);assert allowed.all()
- assert (p[:,:,2].amax(1)-p[:,:,2].amin(1)>.05).all()
- axes=search._quat_rotate(q,torch.tensor([1.,0,0]))
- assert (axes[:,:,2].abs().amax(1)>.1).all()
- assert (axes[:,:,1].abs().amax(1)>.5).all()
- profile['direction_sensitive'][:]=True;profile['direction_sensitive_two_axis'][:]=False
- _,_,sensitive=search.pose_candidates(state,points,mask,root[:,2],nominal_q,profile,None,None,.08)
- # Two allowed headings and four support-frame wrists occupy these slots.
- assert sensitive[:,:10].all()
- assert sensitive[:,10:30].all()
- assert not sensitive[:,30:40].any()
- assert sensitive[:,40:45].all()
 
 @pytest.mark.parametrize('reachable,route_valid',[(False,False),(True,False),(True,True)])
 def test_search_never_accepts_a_filtered_endpoint_without_a_valid_route(monkeypatch,reachable,route_valid):
  root=torch.zeros(1,13);root[:,3]=1
  state=dict(root_states=root,object_state=root.clone(),ee_pos=torch.zeros(1,3),ee_orn=root[:,3:7],arm_joint_positions=torch.zeros(1,6))
- p=torch.zeros(1,135,3);p[0,:,0]=torch.arange(135)*.001
- q=root[:,None,3:7].expand(-1,135,-1);allowed=torch.ones(1,135,dtype=torch.bool)
- monkeypatch.setattr(search,'pose_candidates',lambda *a,**kw:(p,q,allowed))
+ p=torch.zeros(1,search.CANDIDATE_COUNT,3);p[0,:,0]=torch.arange(search.CANDIDATE_COUNT)*.001
+ q=root[:,None,3:7].expand(-1,search.CANDIDATE_COUNT,-1);allowed=torch.ones(1,search.CANDIDATE_COUNT,dtype=torch.bool)
+ from gr00t.rl.tests.pick_search_test_support import install_pose_bank
+ install_pose_bank(monkeypatch,p,q,allowed)
  calls=[]
  def solve(*a,**kw):
-  calls.append('inverse');errors=torch.full((1,135,3),1.)
+  calls.append('inverse');errors=torch.full((1,search.CANDIDATE_COUNT,3),1.)
   if reachable:errors[:,7]=0
-  return SimpleNamespace(position_error=errors,orientation_error=torch.zeros_like(errors),arm_joint_positions=torch.zeros(1,135,6))
+  return SimpleNamespace(position_error=errors,orientation_error=torch.zeros_like(errors),arm_joint_positions=torch.zeros(1,search.CANDIDATE_COUNT,6))
  monkeypatch.setattr(search,'solve_pose_grid',solve)
  class Scene:
   def select(self,rows):return self

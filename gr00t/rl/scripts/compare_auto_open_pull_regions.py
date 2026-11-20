@@ -1,7 +1,7 @@
 """Offline comparison of station regions using production GPU path validation."""
 
 import argparse
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import json
 import math
 from pathlib import Path
@@ -15,11 +15,18 @@ from scipy.spatial.transform import Rotation
 
 from probe_auto_open_pull_stations import load_records
 from probe_auto_open_pull_clearance import recorded_collision_clouds, rotation
-from gr00t.rl.auto_open.first_pull_station import station_candidates, first_insertion_residuals
+from gr00t.rl.auto_open.first_pull_station import station_local_to_world, first_insertion_residuals
 from gr00t.rl.auto_open.panel_motion import PullPanelConfig
 from gr00t.rl.auto_open.pull_entry_gpu import PullEntryGPU
-from gr00t.rl.auto_open.pull_station import PullStationConfig
 from gr00t.rl.auto_open.tensor_fsm import _pull_cycle_uniform
+
+
+@dataclass(frozen=True)
+class BoxRegion:
+    """Historical boxes for offline comparison, not runtime sampling settings."""
+    first_x_range_m: tuple = (.535, .555)
+    first_y_range_m: tuple = (.630, .650)
+    first_yaw_range_deg: tuple = (-132., -126.)
 
 
 def main():
@@ -76,10 +83,10 @@ def main():
     pose_grid[:, 0] += config.height_nominal_m
     seeds = torch.tensor(args.seeds, dtype=torch.int64, device=args.device)
     uniform = _pull_cycle_uniform(seeds, torch.full_like(seeds, 1 + 0x53544154), 32)[..., :3]
-    regions = dict(old=PullStationConfig(),
-        expanded=replace(PullStationConfig(), first_x_range_m=(.45, .55), first_y_range_m=(.70, .95),
+    regions = dict(old=BoxRegion(),
+        expanded=replace(BoxRegion(), first_x_range_m=(.45, .55), first_y_range_m=(.70, .95),
                          first_yaw_range_deg=(-130., -105.)),
-        central=replace(PullStationConfig(), first_x_range_m=(.475, .525), first_y_range_m=(.75, .90),
+        central=replace(BoxRegion(), first_x_range_m=(.475, .525), first_y_range_m=(.75, .90),
                         first_yaw_range_deg=(-125., -115.)))
     if args.region:
         regions = {}
@@ -87,7 +94,7 @@ def main():
             x0, x1, y0, y1, a0, a1 = map(float, bounds)
             if not (x0 <= x1 and y0 <= y1 and a0 <= a1):
                 parser.error('Region lower bounds must not exceed upper bounds')
-            regions[name] = replace(PullStationConfig(), first_x_range_m=(x0, x1),
+            regions[name] = replace(BoxRegion(), first_x_range_m=(x0, x1),
                 first_y_range_m=(y0, y1), first_yaw_range_deg=(a0, a1))
     output = dict(dataset=str(args.dataset), seeds=args.seeds, max_anchor_error_m=anchor_error,
                   assumptions='Recorded station-entry base height, tilt and retracted joints; static envelopes; no walking simulation.',
@@ -95,8 +102,12 @@ def main():
                   regions={})
     for name, region in regions.items():
         tick = time.perf_counter()
-        xy, yaw, samples = station_candidates(values('hinge'), values('normal'), values('tangent')[:, :2],
-            values('frame'), values('wall'), uniform, region)
+        lower, upper = (uniform.new_tensor([bounds[i] for bounds in (
+            region.first_x_range_m, region.first_y_range_m, region.first_yaw_range_deg)])
+            for i in (0, 1))
+        samples = lower + uniform * (upper - lower)
+        xy, yaw = station_local_to_world(values('hinge'), values('normal'), values('tangent')[:, :2],
+            values('frame'), values('wall'), samples)
         perturbations = 1
         if args.xy_error_m or args.yaw_error_deg:
             delta = torch.cartesian_prod(

@@ -210,7 +210,8 @@ def test_follow_gate_measures_rotated_finite_panel_and_is_batch_independent(devi
     assert fsm.pull_base_trajectory.index.tolist() == [2, 0, 2]
 
 
-def test_push_retract_preserves_push_station_controller(device):
+@pytest.mark.parametrize("reference_drift_m", [0., .03])
+def test_push_retract_preserves_push_station_controller(device, reference_drift_m):
     from gr00t.rl.scripts.doorman_auto_open import Stage
     from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
 
@@ -222,13 +223,15 @@ def test_push_retract_preserves_push_station_controller(device):
     zero = torch.zeros(2, 3, device=device)
     fsm.env = SimpleNamespace(
         arm_joint_ids=torch.arange(6, device=device),
-        get_goal_reference_origin=lambda: zero,
+        get_goal_reference_origin=lambda: zero + reference_drift_m,
         get_goal_reference_quat=lambda: quat,
         get_goal_center_offset_local=lambda: zero,
     )
     fsm.stage = torch.full((2,), int(Stage.STOW_ARM_AFTER_PUSH), device=device)
     fsm.stage_steps = torch.ones(2, dtype=torch.int32, device=device)
     fsm.active_arm_retract_pose_local = torch.zeros(2, 6, device=device)
+    fsm.release_endpoint_world = zero.clone()
+    fsm.release_endpoint_quat = quat.clone()
     fsm.push_recovery_settle_steps = torch.full((2,), 9, device=device)
     fsm.base_advance_arm_joint_target = torch.zeros(2, 6, device=device)
     fsm.push_reengage_reachable = torch.ones(2, dtype=torch.bool, device=device)

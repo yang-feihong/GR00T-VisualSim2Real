@@ -6,7 +6,7 @@ from gr00t.rl.robot_control.precision import planning_precision
 from gr00t.rl.data_collection.planning import recording_subset
 
 from gr00t.rl.pick.grasp_rules import grasp_orientation, placement_profile
-from gr00t.rl.pick.pregrasp_search import search_pregrasp, CANDIDATE_COUNT, ORIENTATION_CHOICES
+from gr00t.rl.pick.pregrasp_search import search_pregrasp, CANDIDATE_COUNT
 
 PREGRASP_BATCH_SIZE = 32
 # Bound the expanded double-precision hull workspace, without dropping points,
@@ -29,12 +29,10 @@ def plan_rule_grasp(
     transit_geometry=None,
     target_geometry=None,
     force_top_down=False,
-    pregrasp_standoff_m=0.08,
 ):
-    """Generate the pregrasp path; preview insertion geometry for endpoint centering."""
-    # Keep IK batching unchanged. The expanded 135-placement side/endpoint
-    # workspaces have their own point-budget chunks inside pose_candidates.
-    expansion = ORIENTATION_CHOICES if force_top_down else CANDIDATE_COUNT
+    """Search the surface-frame bank and validate the pregrasp path."""
+    # Geometry queries also chunk the expanded bank inside pose_candidates.
+    expansion = CANDIDATE_COUNT
     # Padding is not geometry. Pack contiguous rows using their last valid
     # support point, so one detailed mesh cannot inflate every other object.
     last = torch.where(mask, torch.arange(1, points.shape[1]+1, device=mask.device), 0).amax(-1)
@@ -59,7 +57,6 @@ def plan_rule_grasp(
                     points[rows, :width], mask[rows, :width], ground_z[rows], limits, collision, select(geometry), dt,
                     capacity=capacity, transit_geometry=select(transit_geometry),
                     target_geometry=select(target_geometry), force_top_down=force_top_down,
-                    pregrasp_standoff_m=pregrasp_standoff_m,
                 )
             paths.append(path); reports.append(report)
         merged = {}
@@ -92,26 +89,6 @@ def plan_rule_grasp(
     # Placement eligibility is established during scene generation. Keep the
     # preferred permitted direction, without trying another after a predicted failure.
     q, angles = grasp_orientation(state, profile, profile["top_allowed"])
-    from gr00t.rl.pick.straight_insertion import insertion_start
-
-    pregrasp, start_detail = insertion_start(
-        state,
-        points,
-        mask,
-        q,
-        pregrasp_standoff_m,
-        collision,
-        basket=getattr(geometry, "basket_model", None) if force_top_down else None,
-        obstacle_geometry=geometry if hasattr(geometry, "rays") else None,
-    )
-    # Pregrasp is a staging pose, not the final low capture pose. Keep ground
-    # top-grasps above the standing policy's low-height saturation; insertion
-    # will compute and execute the remaining axial travel after arrival.
-    extra_standoff = torch.where(
-        profile["top_allowed"], (ground_z + 0.30 - pregrasp[:, 2]).clamp_min(0), 0
-    )
-    pregrasp[:, 2] = torch.maximum(pregrasp[:, 2], ground_z + .30)
-    start_detail['lateral_placement_world_m'] = pregrasp
     transit_scene = geometry if transit_geometry is None else transit_geometry
 
     path, searched = search_pregrasp(
@@ -126,16 +103,13 @@ def plan_rule_grasp(
         transit_scene,
         dt,
         capacity=capacity,
-        standoff=pregrasp_standoff_m,
         basket=force_top_down,
         target_geometry=target_geometry,
         placement_geometry=geometry,
     )
     return path, {
         **profile,
-        **{f"nominal_{k}": v for k, v in start_detail.items()},
         **angles,
         **searched,
-        "pregrasp_tip_standoff_m": pregrasp_standoff_m + extra_standoff,
         "selected_mode": angles["mode"],
     }

@@ -1,9 +1,8 @@
-"""Translate an open gripper's fingertip midpoint onto the target insertion line."""
+"""Shared fingertip geometry and target volume centers."""
 from functools import lru_cache
 import numpy as np
 import torch
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
-from gr00t.rl.pick.insertion import nominal_insertion_direction
 
 
 @lru_cache(maxsize=1)
@@ -100,22 +99,3 @@ def target_volume_centers(points, mask, object_state):
         centers.append(_volume_center(vertices.shape, vertices.tobytes()))
     local = points.new_tensor(np.array(centers))
     return object_state[:, :3] + _quat_rotate(object_state[:, 3:7], local)
-
-
-def center_reference_position(position, orientation, target_center):
-    """Shift only along AF's component perpendicular to insertion.
-
-    The plane passes through C and spans insertion d and AF. Translating by
-    ((G-C) dot e)*e makes C-to-projected-G parallel to d, preserving axial
-    distance, orientation, and the plane itself. Parallel AF/d needs no shift.
-    Supports any batch shape, with a target center broadcastable to position.
-    """
-    tips = _open_fingertips().to(position)
-    direction = nominal_insertion_direction(orientation.reshape(-1, 4)).reshape_as(position)
-    direction = direction / direction.norm(dim=-1, keepdim=True).clamp_min(1e-8)
-    af = _quat_rotate(orientation, tips[1] - tips[0])
-    transverse = af - (af * direction).sum(-1, keepdim=True) * direction
-    transverse = transverse / transverse.norm(dim=-1, keepdim=True).clamp_min(1e-8)
-    c = position + _quat_rotate(orientation, tips.mean(0))
-    shift = ((target_center - c) * transverse).sum(-1, keepdim=True) * transverse
-    return position + shift, shift

@@ -45,14 +45,12 @@ from gr00t.rl.auto_open.target_noise import (  # noqa: E402
 
 class Stage(IntEnum):
     APPROACH_HANDLE = 1
-    MOVE_TO_PREGRASP = 2
-    OPEN_GRIPPER = 3
+    # IDs 2, 3 and 10 are retired; recordings retain stable remaining IDs.
     GRASP_HANDLE = 5
     PRESS_HANDLE = 6
     OPEN_DOOR_WITH_HANDLE = 7
     RESET_HANDLE = 8
     RELEASE_HANDLE = 9
-    WITHDRAW_FROM_HANDLE = 10
     STOW_ARM_AND_CLOSE_GRIPPER = 11
     MOVE_TO_GAP_STATION = 20
     INSERT_INTO_DOOR_GAP = 21
@@ -76,23 +74,11 @@ STAGE_SPECS = {
         "track the door-relative base station; hold the initial arm pose",
         "base pose and measured velocity remain inside the approach window",
         1000,
-        (Stage.MOVE_TO_PREGRASP, Stage.SUCCESS),
-    ),
-    Stage.MOVE_TO_PREGRASP: StageSpec(
-        "hold the base station; follow the planned pregrasp EE path",
-        "path complete and the measured EE/base pose is stable and contact-free",
-        500,
-        (Stage.OPEN_GRIPPER, Stage.SUCCESS),
-    ),
-    Stage.OPEN_GRIPPER: StageSpec(
-        "hold the pregrasp EE pose and command the gripper open",
-        "pregrasp remains valid and measured gripper opening is stable",
-        100,
-        (Stage.GRASP_HANDLE,),
+        (Stage.GRASP_HANDLE, Stage.SUCCESS),
     ),
     Stage.GRASP_HANDLE: StageSpec(
-        "follow the jointly planned EE and aperture trajectory, with bounded force feedback",
-        "stable force-qualified opposed clamping contacts establish a grasp",
+        "approach from the current pose with late opening and closure on one planned EE/aperture trajectory",
+        "stable bilateral clamping, or a fully closed gripper enclosing the handle",
         1200,
         (Stage.PRESS_HANDLE, Stage.SUCCESS),
     ),
@@ -118,18 +104,12 @@ STAGE_SPECS = {
         "open the gripper to release the handle",
         "gripper is open and blocking handle contacts on both jaws are absent",
         100,
-        (Stage.WITHDRAW_FROM_HANDLE,),
-    ),
-    Stage.WITHDRAW_FROM_HANDLE: StageSpec(
-        "follow the planned arm retreat path",
-        "retreat path is complete and EE motion is stable",
-        200,
         (Stage.STOW_ARM_AND_CLOSE_GRIPPER,),
     ),
     Stage.STOW_ARM_AND_CLOSE_GRIPPER: StageSpec(
-        "restore the arm/gripper posture along the planned path",
+        "plan collision avoidance from the released handle pose, retract the arm and close the gripper",
         "restore path is complete and measured arm pose is stable",
-        300,
+        500,
         (Stage.MOVE_TO_PANEL_STATION, Stage.MOVE_TO_GAP_STATION),
     ),
     Stage.MOVE_TO_GAP_STATION: StageSpec(
@@ -156,7 +136,7 @@ STAGE_SPECS = {
     Stage.STOW_ARM_AFTER_PULL: StageSpec(
         "hold the base and retract closed jaws along the shared restore planner",
         "restore path is complete and measured arm pose is stable",
-        300,
+        500,
         (Stage.FOLLOW_WALL_TO_PANEL, Stage.PASS_THROUGH_DOORWAY),
     ),
     Stage.FOLLOW_WALL_TO_PANEL: StageSpec(
@@ -189,7 +169,7 @@ STAGE_SPECS = {
     Stage.STOW_ARM_AFTER_PUSH: StageSpec(
         "retract the arm from the panel while holding the base",
         "arm is clear and stable for base repositioning",
-        300,
+        500,
         (Stage.ADVANCE_TO_NEXT_PUSH_STATION, Stage.PASS_THROUGH_DOORWAY),
     ),
     Stage.ADVANCE_TO_NEXT_PUSH_STATION: StageSpec(
@@ -212,14 +192,11 @@ STAGE_SPECS = {
 # only for arrival/stability diagnostics, never for position correction.
 BASE_HOLD_STAGES = frozenset(
     {
-        Stage.MOVE_TO_PREGRASP,
-        Stage.OPEN_GRIPPER,
         Stage.GRASP_HANDLE,
         Stage.PRESS_HANDLE,
         Stage.OPEN_DOOR_WITH_HANDLE,
         Stage.RESET_HANDLE,
         Stage.RELEASE_HANDLE,
-        Stage.WITHDRAW_FROM_HANDLE,
         Stage.STOW_ARM_AND_CLOSE_GRIPPER,
         Stage.MOVE_TO_PANEL_STANDOFF,
         Stage.PUSH_PANEL_OPEN,

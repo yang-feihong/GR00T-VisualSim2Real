@@ -628,7 +628,8 @@ class PullEntryGPU:
         return quat_rotate(quat_conjugate(q)[:, None], world - ee[:, None])
 
     def plan(
-        self, state, rows, samples, *, frame_edge_m, wall_front_m, hardware_height_bounds=None
+        self, state, rows, samples, *, frame_edge_m, wall_front_m, hardware_height_bounds=None,
+        targets_only=False
     ):
         """Plan every externally drawn candidate with no device-to-host reads."""
         output_dtype = state["ee_pos"].dtype
@@ -702,21 +703,19 @@ class PullEntryGPU:
         side = F.normalize(side, dim=-1)
         forward = quat_rotate(repeat(state["root_states"][rows, 3:7]), depth)
         yaw = torch.atan2(forward[:, 1], forward[:, 0])
+        if "yaw_offset_rad" in samples:
+            yaw = yaw + samples["yaw_offset_rad"].reshape(-1)
         shaft = torch.stack((yaw.cos(), yaw.sin(), torch.zeros_like(yaw)), -1)
         outside = normal - shaft * (normal * shaft).sum(-1, keepdim=True)
         outside_norm = torch.linalg.vector_norm(outside, dim=-1)
         outside = F.normalize(outside, dim=-1)
         basis = torch.stack((depth, side, torch.cross(depth, side, dim=-1)), -1)
-        orientations = []
-        for sign in (1.0, -1.0):
-            world_basis = torch.stack(
-                (shaft, sign * outside, torch.cross(shaft, sign * outside, dim=-1)), -1
-            )
-            orientations.append(_matrix_quat(world_basis @ basis.transpose(-1, -2)))
-        q0, q1 = orientations
-        orientation = torch.where(
-            ((q0 * ee_q).sum(-1).abs() >= (q1 * ee_q).sum(-1).abs())[:, None], q0, q1
-        )
+        world_basis = torch.stack(
+            (shaft, outside, torch.cross(shaft, outside, dim=-1)), -1)
+        orientation = _matrix_quat(world_basis @ basis.transpose(-1, -2))
+        if targets_only:
+            from gr00t.rl.auto_open.pull_insert_planning import unflipped_horizontal_orientation
+            orientation = unflipped_horizontal_orientation(yaw)
         rotated = [quat_rotate(orientation[:, None], part) for part in parts]
         all_offsets = quat_rotate(orientation[:, None], torch.cat(list(local.values()), 1))
         z_bounds = height[:, None] + torch.stack(
@@ -776,11 +775,21 @@ class PullEntryGPU:
         contact = endpoint + face_offset + self.contact_standoff_m * normal
         geometry_safe = (
             (side_norm >= 1e-6)
-            & (outside_norm >= 0.1)
+            & ((outside_norm >= 0.1) | targets_only)
             & hardware_safe
-            & (-(shaft * tangent).sum(-1) > 0.1)
+            & ((-(shaft * tangent).sum(-1) > 0.1) | targets_only)
             & torch.isfinite(scores.amax(1))
         )
+        if targets_only:
+            # Goal geometry only: the shared EE planner owns all transit paths.
+            # Its endpoint clearance is 3mm, so retain at least that standoff.
+            standoff = max(self.contact_standoff_m, .003)
+            endpoint -= (standoff - self.contact_standoff_m) * normal
+            result = dict(endpoint=endpoint, orientation=orientation, contact_point=contact,
+                face_offset_local=quat_rotate(quat_conjugate(orientation),face_offset),
+                feasible=geometry_safe & torch.isfinite(endpoint).all(-1),
+                gripper_height_bounds_m=z_bounds)
+            return {key:value.reshape(batch,count,*value.shape[1:]) for key,value in result.items()}
         edge, front = repeat(frame_edge_m), repeat(wall_front_m)
         rectangles = self._rectangles(
             hinge, normal, tangent, base_normal, base_tangent, midplane, width, half, edge, front

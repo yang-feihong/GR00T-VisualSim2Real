@@ -1,11 +1,8 @@
-"""Cached collision maps and device-resident scene sampling, independent of tasks."""
-import fcntl
-import hashlib
+"""Runtime scene maps and device-resident sampling, independent of tasks."""
+from concurrent.futures import Future, ThreadPoolExecutor
 import math
-import os
 from pathlib import Path
-import tempfile
-import zipfile
+from threading import RLock
 
 import numpy as np
 import torch
@@ -18,74 +15,82 @@ class NoSafeRobotSpawn(ValueError):
     """No supported map cell satisfies the requested footprint clearance."""
 
 
-def _read_cache(path):
-    if not path.is_file():
-        return None
+_maps = {}
+_pending = {}
+_map_lock = RLock()
+
+
+def _dependencies_current(dependencies):
     try:
-        with np.load(path, allow_pickle=False) as data:
-            for name, stamp, size in zip(data['dependency_paths'], data['dependency_mtimes'],
-                                         data['dependency_sizes'], strict=True):
-                info = Path(str(name)).stat()
-                if info.st_mtime_ns != stamp or info.st_size != size:
-                    return None
-            grid = CollisionGrid(data['lower'], data['lower'], float(data['resolution']), data['occupied'])
-            support = data['supported'].astype(bool)
-            if support.shape != grid.occupied.shape:
-                return None
-            return grid, support
-    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
-        return None
+        return all((info.st_mtime_ns, info.st_size) == (stamp, size)
+                   for name, stamp, size in dependencies
+                   for info in (Path(name).stat(),))
+    except OSError:
+        return False
 
 
 def load_scene_occupancy(usd_path, *, excluded_prims=(), ground_z=0., resolution=.02,
-                         provider='vlnverse', cache_root=None):
-    """Cache one scene variant across ranks; source navigation files are optional."""
+                         provider='vlnverse'):
+    """Generate once per scene configuration in this process; never read/write NPZ."""
     from gr00t.rl.simulator.isaacsim.scene_assets import resolve_scene_asset, vlnverse_map_bounds
-    from gr00t.rl.apps.runtime_cache import derived_cache_directory
 
     source = resolve_scene_asset(usd_path, provider=provider)
     excluded_prims = tuple(sorted(set(excluded_prims)))
-    identity = repr((str(source), source.stat().st_mtime_ns, source.stat().st_size,
-                     excluded_prims, ground_z, resolution, 'supported-collision-grid-v1'))
-    root = derived_cache_directory('scene_occupancy') if cache_root is None else Path(cache_root)
-    root.mkdir(parents=True, exist_ok=True)
-    path = root / (hashlib.sha256(identity.encode()).hexdigest() + '.npz')
-    result = _read_cache(path)
-    if result is not None:
-        return result
-    with path.with_suffix('.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        result = _read_cache(path)
-        if result is not None:
-            return result
-        obstacles, support, dependencies = read_collision_surfaces(
-            source, excluded_prims=excluded_prims, ground_z=ground_z, include_support=True)
-        domain = np.concatenate((obstacles, support))
-        if not len(domain):
-            raise NoSafeRobotSpawn(f'Scene has no supported collision map: {usd_path}')
-        def fallback():
-            if provider != 'vlnverse':
-                raise ValueError('Scene collision grid exceeds safe cell limit')
-            lower, upper = vlnverse_map_bounds(source)
-            return lower - 1., upper + 1.
-        grid = project_collision_grid(obstacles, resolution=resolution, ground_z=ground_z,
-                                      domain=domain, fallback_bounds=fallback)
-        floors = CollisionGrid(grid.lower, grid.lower, grid.resolution, np.zeros_like(grid.occupied))
-        floors.paint(support, lower_z=ground_z - .05, upper_z=ground_z + .05)
-        temporary = None
+    identity = (str(source), excluded_prims, ground_z, resolution, provider)
+    # Only protect bookkeeping: independent scenes can be projected concurrently.
+    with _map_lock:
+        cached = _maps.get(identity)
+        if cached is not None and _dependencies_current(cached[1]):
+            return cached[0]
+        owner = identity not in _pending
+        future = _pending.setdefault(identity, Future())
+    if not owner:
+        return future.result()
+    try:
+        result = _generate_scene_occupancy(source, excluded_prims, ground_z, resolution,
+                                          provider, vlnverse_map_bounds)
+        with _map_lock:
+            _maps[identity] = result
+        future.set_result(result[0])
+    except BaseException as error:
+        future.set_exception(error)
+        raise
+    finally:
+        with _map_lock:
+            _pending.pop(identity, None)
+    return result[0]
+
+
+def prepare_scene_occupancies(requests, *, max_workers=4):
+    """Prepare distinct scene variants concurrently; preserve per-scene failures."""
+    def prepare(request):
         try:
-            with tempfile.NamedTemporaryFile(dir=root, suffix='.npz', delete=False) as output:
-                temporary = Path(output.name)
-                np.savez(output, lower=grid.lower, resolution=grid.resolution, occupied=grid.occupied,
-                         supported=floors.occupied.astype(bool),
-                         dependency_paths=np.asarray([row[0] for row in dependencies], dtype=str),
-                         dependency_mtimes=np.asarray([row[1] for row in dependencies], dtype=np.int64),
-                         dependency_sizes=np.asarray([row[2] for row in dependencies], dtype=np.int64))
-            os.replace(temporary, path)
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
-        return grid, floors.occupied.astype(bool)
+            return load_scene_occupancy(**request)
+        except Exception as error:
+            return error
+    requests = list(requests)
+    if not requests:
+        return []
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(requests))) as pool:
+        return list(pool.map(prepare, requests))
+
+
+def _generate_scene_occupancy(source, excluded_prims, ground_z, resolution, provider, bounds):
+    obstacles, support, dependencies = read_collision_surfaces(
+        source, excluded_prims=excluded_prims, ground_z=ground_z, include_support=True)
+    domain = np.concatenate((obstacles, support))
+    if not len(domain):
+        raise NoSafeRobotSpawn(f'Scene has no supported collision map: {source}')
+    def fallback():
+        if provider != 'vlnverse':
+            raise ValueError('Scene collision grid exceeds safe cell limit')
+        lower, upper = bounds(source)
+        return lower - 1., upper + 1.
+    grid = project_collision_grid(obstacles, resolution=resolution, ground_z=ground_z,
+                                  domain=domain, fallback_bounds=fallback)
+    floors = CollisionGrid(grid.lower, grid.lower, grid.resolution, np.zeros_like(grid.occupied))
+    floors.paint(support, lower_z=ground_z - .05, upper_z=ground_z + .05)
+    return (grid, floors.occupied.astype(bool)), dependencies
 
 
 def clearance_mask(free, radius):

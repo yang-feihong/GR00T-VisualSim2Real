@@ -14,6 +14,14 @@ from gr00t.rl.vlnverse_doors.runtime import robot_side
 from gr00t.rl.vlnverse_doors.scene_queries import RoomClearance
 
 
+def clearance_from_fixture(grid, origins):
+    """Path unit tests inject maps; real USD generation is tested separately."""
+    from unittest.mock import patch
+    record = dict(source_usd='synthetic-scene', source_prim='/TargetDoor', center=[0, 0, 0])
+    with patch('gr00t.rl.vlnverse_doors.room_geometry.load_room_grid', return_value=grid):
+        return RoomClearance([dict(record) for _ in origins], origins, 'cpu')
+
+
 def test_hinge_relative_push_and_pull_choose_opposite_sides():
     assert robot_side({'door_open_io':'in'},'push') == 'positive_x'
     assert robot_side({'door_open_io':'in'},'pull') == 'negative_x'
@@ -49,7 +57,7 @@ def test_obstacle_shortens_traversal_in_native_door_frame(tmp_path,yaw):
     obstacle=rectangle(2*n,n,t,.05,2.)
     cv2.fillConvexPoly(grid.occupied,grid.pixels(obstacle),1)
     p=tmp_path/'grid.npz';grid.save(p)
-    q=RoomClearance([{'collision_grid':str(p)}],torch.zeros(1,3),'cpu')
+    q=clearance_from_fixture(grid,torch.zeros(1,3))
     fsm=SimpleNamespace(num_envs=1,device='cpu',door_forward=torch.tensor([[*n,0]],dtype=torch.float32),
         through_command_xy=torch.tensor([1.334*n],dtype=torch.float32),initial_door_root=torch.zeros(1,7))
     q.fit_traversal(fsm)
@@ -70,7 +78,7 @@ def test_traversal_preserves_sampled_lateral_and_only_reduces_forward_target(tmp
     if blocked:
         cv2.fillConvexPoly(grid.occupied,grid.pixels(rectangle(1.8*n+.12*t,n,t,.03,.15)),1)
     path=tmp_path/'fixed_lateral.npz';grid.save(path)
-    room=RoomClearance([{'collision_grid':str(path)}],torch.zeros(1,3),'cpu')
+    room=clearance_from_fixture(grid,torch.zeros(1,3))
     original=torch.tensor([1.334*n+.12*t],dtype=torch.float32)
     fsm=SimpleNamespace(num_envs=1,device='cpu',
         door_forward=torch.tensor([[*n,0]],dtype=torch.float32),
@@ -263,7 +271,8 @@ def test_low_sill_missing_from_body_grid_is_added_without_overwriting_it(tmp_pat
     record={'source_usd':str(source),'source_prim':'/Root/door','collision_grid':str(path),'center':[0.,0.,.009]}
     query=RoomClearance([record],torch.zeros(1,3),'cpu')
     assert float(query.clearance(torch.tensor([0]),torch.tensor([[[.8,0.]]]))[0,0])==0.
-    assert record['low_obstacles_included']
+    assert 'low_obstacles_included' not in record
+    assert not path.with_name('body_grid_ground015_v1.npz').exists()
     assert CollisionGrid.load(path).occupied.sum()==0
 
 
@@ -297,7 +306,7 @@ def test_traversal_keeps_lateral_foot_swing_before_next_door_jamb(tmp_path):
     cv2.fillConvexPoly(grid.occupied,grid.pixels(rectangle(np.array([1.65,.30]),
         np.array([1.,0]),np.array([0.,1]),.05,.03)),1)
     path=tmp_path/'next_jamb.npz';grid.save(path)
-    room=RoomClearance([{'collision_grid':str(path)}],torch.zeros(1,3),'cpu')
+    room=clearance_from_fixture(grid,torch.zeros(1,3))
     class Geometry:
         half=torch.tensor([[.30,.20,.10]])
         def local_boxes(self,joints):
@@ -315,7 +324,7 @@ def test_blocked_traversal_does_not_abort_door_initialization_or_change_line(tmp
     grid=CollisionGrid([-3,-3],[4,3],.02)
     grid.occupied[:]=1
     path=tmp_path/'blocked.npz';grid.save(path)
-    room=RoomClearance([{'collision_grid':str(path)}],torch.zeros(1,3),'cpu')
+    room=clearance_from_fixture(grid,torch.zeros(1,3))
     original=torch.tensor([[1.334,.12]])
     fsm=SimpleNamespace(num_envs=1,device='cpu',door_forward=torch.tensor([[1.,0,0]]),
                         through_command_xy=original.clone(),initial_door_root=torch.zeros(1,7))
@@ -348,7 +357,7 @@ def test_repeated_room_grids_build_one_distance_field_and_keep_env_offsets(tmp_p
         return transform(values)
     monkeypatch.setattr(queries,'distance_transform_edt',counted)
     origins=torch.tensor([[0.,0.,0.],[40.,0.,0.],[80.,0.,0.]])
-    query=RoomClearance([{'collision_grid':str(path)} for _ in range(3)],origins,'cpu')
+    query=clearance_from_fixture(grid,origins)
     assert len(calls)==1
     assert query.distance.shape[0]==1
     assert query.grids[0] is query.grids[2]

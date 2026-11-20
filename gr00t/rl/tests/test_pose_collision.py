@@ -37,7 +37,7 @@ def departure_checker(obstacles):
     from gr00t.rl.robot_control.pose_collision import approach_pose_collision_margin
     query = checker(obstacles)
     query.margin = approach_pose_collision_margin(query.height)
-    query.allow_initial_contact = True
+    assert query.allow_initial_contact  # Shared default, including door/pick approach.
     return query
 
 
@@ -175,7 +175,7 @@ def test_held_goal_padding_reuses_checked_vertex_without_skipping_initial_pose()
     query.obstacles.clear=observed
     goal=torch.tensor([[[.5,0.,0.]]]).expand(-1,64,-1)
     assert route_is_clear(query,torch.tensor([0]),torch.zeros(1,3),goal).item()
-    assert len(calls)==1
+    assert len(calls)==2  # Padded start classification, then the moving segment.
     blocked=checker([((0.,0.,.5),(.1,.1,.1))])
     assert not route_is_clear(blocked,torch.tensor([0]),torch.zeros(1,3),torch.zeros(1,64,3)).item()
 
@@ -413,8 +413,9 @@ def test_authored_mesh_frame_keeps_opening_and_analytic_obstacles():
     assert query.clear(torch.tensor([0]), corners, torch.zeros(3)).tolist() == [[True,False,False]]
 
 
-def test_blocked_start_skips_route_sweeps_without_accepting_goal():
+def test_explicit_strict_start_skips_route_sweeps_without_accepting_goal():
     query = checker([((0.,0.,.5),(.3,.3,.3))])
+    query.allow_initial_contact = False
     real_clear = query.clear
     queried = []
     def counted(rows, poses, **kwargs):
@@ -441,3 +442,75 @@ def test_pose_tree_search_turns_at_corner_before_entering_narrow_corridor():
     assert valid.item()
     assert route_is_clear(query, rows, start, route).item()
     torch.testing.assert_close(route[:,-1],planning_tensor(goal))
+
+
+def test_composite_scene_preserves_initial_contact_identity():
+    from gr00t.rl.robot_control.scene_collision import CompositeSceneCollision
+    query = departure_checker([((-.2, 0., .5), (.02, .02, .1))])
+    other = checker([((10., 0., .5), (.02, .02, .1))]).obstacles
+    query.obstacles = CompositeSceneCollision([query.obstacles, other])
+    args = (query, torch.tensor([0]), torch.zeros(1, 3), torch.tensor([[[.3, 0., 0.]]]))
+    assert route_is_clear(*args).item()
+    other.centers[0, 0, 0] = .3
+    assert not route_is_clear(*args).item()
+
+
+def test_sampled_motion_contact_history_has_deadline_and_no_recontact():
+    from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
+    signs = torch.tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)])
+    scene = BoxSceneCollision(torch.zeros(3,1,3), torch.eye(3).expand(3,1,3,3),
+                              torch.full((3,1,3), .02))
+    initial = signs[None,None]*.02
+    departure = SceneContactDeparture(scene, torch.arange(3), initial.expand(3,-1,-1,-1),
+                                      torch.zeros(3), 53)
+    x = torch.full((3,53), .1); x[:,0] = 0.
+    x[1,2] = 0.  # Separation at t=.02 permanently ends the exemption.
+    x[2,:51] = 0.  # Still in the original pair at t=1s: rejected.
+    rr,tt = torch.where(torch.ones_like(x, dtype=torch.bool))
+    corners = initial.expand(len(rr),-1,-1,-1).clone()
+    corners[:,:,:,0] += x[rr,tt,None,None]
+    departure.observe(rr,tt,corners,torch.zeros(3),.02)
+    assert departure.finish(torch.full((3,),53),.02).tolist() == [True,False,False]
+
+
+def test_pick_mesh_adapter_retains_existing_object_instance_ids():
+    from gr00t.rl.pick.approach_collision import scene_collision
+    from gr00t.rl.scene.scene_geometry import static_scene_geometry
+    from gr00t.rl.scene.batched_geometry import BatchedSceneGeometry
+    from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
+    points=torch.tensor([[x,y,z]for x in(0.,.2)for y,z in[(-.5,.1),(.5,.1),(.5,1.5)]])
+    mesh=static_scene_geometry(points,torch.arange(6).reshape(2,3),'cpu',
+                               labels=torch.tensor([1,1]),support_ids=torch.tensor([1,2]))
+    scene=scene_collision(BatchedSceneGeometry.from_views([mesh]),torch.zeros(1))
+    signs=torch.tensor([[x,y,z]for x in(-1,1)for y in(-1,1)for z in(-1,1)])
+    initial=signs[None,None]*.02+torch.tensor([0.,0.,.8])
+    history=SceneContactDeparture(scene,torch.tensor([0]),initial,torch.zeros(3),3)
+    assert history.initial_pairs.tolist()==[[True,False,True]]
+    moved=initial.expand(3,-1,-1,-1).clone();moved[:,:,:,0]+=torch.tensor([0.,.2,.3])[:,None,None]
+    history.observe(torch.zeros(3,dtype=torch.long),torch.arange(3),moved,torch.zeros(3),.02)
+    assert history.sample_acceptance(torch.tensor([3]),.02).tolist()==[[True,False,True]]
+
+
+def test_contact_history_pair_chunks_preserve_reference_predicate():
+    from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture, contact_departure_mask
+    generator = torch.Generator().manual_seed(137)
+    n, ticks, count = 3, 70, 301
+    departure = SceneContactDeparture.__new__(SceneContactDeparture)
+    departure.initial_pairs = torch.rand(n, count, generator=generator) > .4
+    departure.pairs = torch.ones(n, ticks, count, dtype=torch.bool)
+    departure.pairs[:, :12] = departure.initial_pairs[:, None]
+    departure.pairs[0, 30, 280] = False  # A separated pair may not recontact.
+    departure.pairs[1, :55, 2] = False  # Initial contact exceeds one second.
+    departure.strict = torch.ones(n, ticks, dtype=torch.bool)
+    departure.observed = torch.ones_like(departure.strict)
+    departure.strict[2, 5] = False
+    lengths = torch.tensor([65, 60, 42])
+    active = torch.arange(ticks)[None] < lengths[:, None]
+    pairs = departure.pairs.transpose(1, 2)
+    gaps = torch.where(pairs, 1., -1.).flatten(0, 1)
+    mask = active[:, None].expand_as(pairs).flatten(0, 1)
+    expected = (~active | (departure.observed & departure.strict))
+    expected &= contact_departure_mask(gaps, mask, .02,
+        allow_escape=(~departure.initial_pairs).flatten()).reshape_as(pairs).all(1)
+    expected[torch.arange(n), lengths-1] &= departure.pairs[torch.arange(n), lengths-1].all(-1)
+    torch.testing.assert_close(departure.sample_acceptance(lengths, .02), expected)
