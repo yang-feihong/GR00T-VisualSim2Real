@@ -180,8 +180,10 @@ class LeggedRobotIsaacLab(DirectRLEnv):
 
         self.sim.forward()
         self._update_rgb_camera_poses_for_env(env_id=int(env_id))
-        self.sim.render()
-        self.sim.render()
+        # Reset must use the same blocking pose/readback readiness contract as
+        # regular capture. Two asynchronous renders can leave overscan metadata
+        # unset when Camera.update() asks its annotator for the first RGB data.
+        self._render_rgb_camera_frame([int(env_id)])
 
         updated_sensors = set()
         for rig in rigs.values():
@@ -356,6 +358,14 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         self._wrap_scene_entity_write_methods()
 
     def _setup_scene(self):
+        if self.cfg.rgb_camera_specs and not self.sim.has_gui():
+            import omni.kit.app
+
+            # Drain the stage-close/open callbacks before sensors register.
+            # A late close callback can otherwise delete newly created RTX
+            # render products while their annotators are being attached.
+            omni.kit.app.get_app().update()
+            print("[scene] flushed stage events before RTX sensor construction", flush=True)
         self._configure_canonical_doorman_env_origins()
         self._prepare_task_scene()
 
@@ -564,7 +574,9 @@ class LeggedRobotIsaacLab(DirectRLEnv):
 
         global_prim_paths = [self.cfg.terrain.prim_path]
         self.scene.filter_collisions(global_prim_paths=global_prim_paths)
-        self.sim.set_camera_view((4.0, 0.0, 2.0), (0.0, 0.0, 0.5))
+        # Headless camera collection has sensor rigs but no GUI viewport camera.
+        if self.sim.has_gui():
+            self.sim.set_camera_view((4.0, 0.0, 2.0), (0.0, 0.0, 0.5))
 
     def _configure_canonical_doorman_env_origins(self):
         """Place each episode seed at the same world origin in every workflow."""
@@ -3272,12 +3284,23 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             if room_sampler is not None:
                 pose = room_sampler(env_ids, reset_seeds, joint_pos, self._door_robot_reset_geometry)
             else:
+                extra_acceptance = None
+                if hasattr(self, "_doorman_rejected_reset_poses"):
+                    from gr00t.rl.envs.door.reset_sampling import reset_candidate_is_new
+                    rejected = self._doorman_rejected_reset_poses[env_ids]
+                    rejected_valid = self._doorman_rejected_reset_valid[env_ids]
+                    extra_acceptance = lambda roots, yaw, owners: reset_candidate_is_new(
+                        roots, yaw, owners, rejected, rejected_valid)
                 pose = sample_door_resets(
                     reset_seeds, joint_pos, self._door_robot_reset_geometry,
                     tuple(value[env_ids] for value in self._door_reset_obstacles),
                     self._door_reset_widths[env_ids], side_sign,
                     self.cfg.doorman_front_camera_offset_xy, float(self.cfg.doorman_robot_init_height),
+                    extra_acceptance=extra_acceptance,
                 )
+            if not hasattr(self, "_doorman_reset_sample"):
+                self._doorman_reset_sample = pose.new_zeros((self.num_envs, 4))
+            self._doorman_reset_sample[env_ids] = pose
             root_state[:, :3] = pose[:, :3] + self.scene.env_origins[env_ids]
             base_yaw = pose[:, 3]
             zero_angle = torch.zeros_like(base_yaw)

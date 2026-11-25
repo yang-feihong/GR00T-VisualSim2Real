@@ -34,7 +34,7 @@ def main():
     from gr00t.rl.auto_open.gap_stance_reachability import fixed_height_depth_width_suffix
     sys.path.insert(0,str(args.builder_dir));builder=importlib.import_module('build_width_depth');base=builder.base
     config=json.load(urllib.request.urlopen(args.url.rstrip('/')+'/status',timeout=30))['config']
-    if config.get('width_policy') == 'typical_offline_actual_runtime' and len(config['widths']) != 1:
+    if len(config['widths']) != 1:
         raise ValueError('Offline typical-width policy requires exactly one width')
     name=args.name or f'{socket.gethostname()}:{args.device}'
     if base.fingerprint()[0]!=config['fingerprint']:raise ValueError('Offline/runtime source mismatch before GPU work')
@@ -43,7 +43,7 @@ def main():
     torch.cuda.set_device(torch.device(args.device))
     refs=json.loads((base.HERE/'references.json').read_text());models={}
     points=np.stack(np.meshgrid(config['x'],config['y'],config['yaw'],indexing='ij'),-1).reshape(-1,3)
-    angles=base.angle_axis(config.get('field_start_angles_deg', config['start_angles_deg']));start_index=np.searchsorted(angles,config['start_angles_deg'])
+    angles=base.angle_axis(config['field_start_angles_deg']);start_index=np.searchsorted(angles,config['start_angles_deg'])
     limits=None;cancel=threading.Event();original_evaluate=base.evaluate
     def cancellable(*args,**kwargs):
         if cancel.is_set():raise Superseded()

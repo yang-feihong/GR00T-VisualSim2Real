@@ -37,7 +37,7 @@ def _parser() -> argparse.ArgumentParser:
         "--task_kind", choices=("door", "pick_external", "pick_basket"), default="door"
     )
     parser.add_argument('--door_scene', choices=('doorman','vlnverse'), default='doorman')
-    parser.add_argument('--door_motion', choices=('push','pull'), default=None)
+    parser.add_argument('--door_motion', choices=('push','pull'), default='push')
     from gr00t.rl.vlnverse_doors.final_selection import FINAL_CATALOG_PATH
     parser.add_argument('--doorway_catalog', type=Path, default=FINAL_CATALOG_PATH,
                         help='Fixed final 1187-door catalog; alternate live catalogs are retired')
@@ -227,11 +227,6 @@ def _parser() -> argparse.ArgumentParser:
         choices=("positive_x", "negative_x"),
         default="positive_x",
         help="Side of the door where the robot starts; positive_x is the default collection setup.",
-    )
-    parser.add_argument(
-        "--disable_push_base_assist",
-        action="store_true",
-        help="Keep the base stationary while the arm pushes the door open.",
     )
     return parser
 

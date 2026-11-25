@@ -13,6 +13,7 @@ class CompletedPlanningWork:
     """Report completed bounded search work, never a timer-driven heartbeat."""
     def __init__(self, output_dir, *, clock=time.monotonic):
         self.path = output_dir / 'planning_progress.json'
+        self.latency_path = output_dir / 'planning_latency.jsonl'
         self.session = uuid.uuid4().hex
         self.completed_batches = 0
         self.completed_queries = 0
@@ -36,6 +37,12 @@ class CompletedPlanningWork:
         temporary.replace(self.path)
         self.last_write = now
 
+    def planned(self, label, rows, frame_index, host_wall_s):
+        # Host latency includes existing device waits, but adds no CUDA sync.
+        with self.latency_path.open('a') as stream:
+            stream.write(json.dumps(dict(session=self.session, label=label,
+                rows=rows, frame_index=frame_index, host_wall_s=host_wall_s))+'\n')
+
 
 @contextmanager
 def reporting_planning_work(reporter):
@@ -44,6 +51,20 @@ def reporting_planning_work(reporter):
         yield
     finally:
         _PLANNING_WORK.reset(token)
+
+
+@contextmanager
+def timing_planning_work(label, rows, frame_index):
+    reporter = _PLANNING_WORK.get()
+    callback = getattr(reporter, 'planned', None)
+    if callback is None:
+        yield
+        return
+    start = time.perf_counter()
+    try:
+        yield
+    finally:
+        callback(label, rows, frame_index, time.perf_counter()-start)
 
 
 def completed_planning_work(label, units):
@@ -72,5 +93,16 @@ def _write_stage_progress(output_dir, stage_enum, fsm, episode_step, elapsed_s):
             f"stage={name} count={int(mask.sum())} "
             f"stage_steps={int(steps.min())}-{int(steps.max())}/{budget}"
         )
+    if hasattr(fsm,'failure_code') and hasattr(fsm,'failure_from_stage'):
+        codes=fsm.failure_code.detach().cpu().tolist()
+        origins=fsm.failure_from_stage.detach().cpu().tolist()
+        seeds=getattr(fsm,'through_seeds',None)
+        seeds=seeds.detach().cpu().tolist() if seeds is not None else [None]*len(stages)
+        failures=[dict(env_id=i,seed=seeds[i],failure_code=int(codes[i]),
+                       failure_stage=stage_enum(int(origins[i])).name)
+                  for i,stage in enumerate(stages)if int(stage)==int(stage_enum.FAILURE)]
+        temporary=output_dir/'failures_live.json.tmp'
+        temporary.write_text(json.dumps(dict(episode_step=episode_step,failures=failures))+'\n')
+        temporary.replace(output_dir/'failures_live.json')
     write_progress_text(output_dir, "\n".join(lines) + "\n")
     return fsm.stage.detach().clone()

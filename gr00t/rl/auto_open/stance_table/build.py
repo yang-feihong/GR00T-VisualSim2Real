@@ -54,7 +54,7 @@ def fingerprint():
         'batched_geometry.py','scene_object_geometry.py','scene_geometry.py','surface_worklist.py')]
     sources += [HERE/'grasp_qualification.py', ROOT/'gr00t/rl/config/robot/b2z1/b2z1.yaml',
                 ROOT/'gr00t/rl/config/rewards/wbmanip/reward_door_open_b2z1.yaml']
-    sources += [ROOT/'gr00t/rl/auto_open'/name for name in ('grasp_routes.py','grasp_kinematics.py','grasp_adjustment.py','joint_grasp_scene.py','handle_surfaces.py','pregrasp_routes.py')]
+    sources += [ROOT/'gr00t/rl/auto_open'/name for name in ('grasp_routes.py','grasp_kinematics.py','grasp_adjustment.py','joint_grasp_scene.py','handle_surfaces.py','gripper_route_geometry.py')]
     sources += [INPUT_ARCHIVE]
     hashes = {str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(sources) if p.is_file()}
     body = dict(schema=1, config=CONFIG, hashes=hashes)

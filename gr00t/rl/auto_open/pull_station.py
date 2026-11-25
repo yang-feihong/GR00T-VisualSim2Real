@@ -23,7 +23,7 @@ class PullStationConfig:
     first_candidate_count: int = 32
     first_max_station_attempts: int = 4
     # The initial station uses the published joint x/y/yaw support in
-    # gap_stance_distribution.json, never independent marginal ranges.
+    # gap_stance_clearance_distribution.json, never independent marginal ranges.
 
     def __post_init__(self):
         radii = np.asarray(self.shoulder_hinge_radius_m)
@@ -111,42 +111,6 @@ def shoulder_wall_curve(
     return torch.cat((shoulder - offset, yaw[..., None]), dim=-1)
 
 
-def base_collider_points(controller):
-    """Read enabled trunk colliders in the base_link frame."""
-    import omni.usd
-    from pxr import Gf, Usd, UsdGeom, UsdPhysics
-
-    from gr00t.rl.auto_open.geometry import _stage_robot_root
-
-    stage = omni.usd.get_context().get_stage()
-    root = _stage_robot_root(stage, controller.env_id)
-    if root is None:
-        raise RuntimeError("Robot root is unavailable for pull-station geometry")
-    transforms = UsdGeom.XformCache(Usd.TimeCode.Default())
-    body = next(
-        (
-            prim
-            for prim in Usd.PrimRange(root, Usd.TraverseInstanceProxies())
-            if prim.GetName() == "base_link" and prim.HasAPI(UsdPhysics.RigidBodyAPI)
-        ),
-        None,
-    )
-    if body is None:
-        raise RuntimeError("base_link is unavailable for pull-station geometry")
-    inverse = transforms.GetLocalToWorldTransform(body).GetInverse()
-    clouds = []
-    for prim in Usd.PrimRange(body, Usd.TraverseInstanceProxies()):
-        if not prim.HasAPI(UsdPhysics.CollisionAPI):
-            continue
-        if prim.GetAttribute("physics:collisionEnabled").Get() is False:
-            continue
-        transform = transforms.GetLocalToWorldTransform(prim) * inverse
-        clouds.extend(
-            transform.Transform(Gf.Vec3d(*point)) for point in collider_local_corners(prim).tolist()
-        )
-    if not clouds:
-        raise RuntimeError("No base collision geometry found for pull station")
-    return np.asarray(clouds, dtype=np.float32)
 
 
 def robot_collider_cache(controller, *, separate_colliders=False):
@@ -297,19 +261,6 @@ def door_hardware_height_bounds(controller):
     return float(z.min()), float(z.max())
 
 
-def base_projection_clearances(origin_xy, axes_xy, boundaries_m, base_points_world):
-    """Minimum trunk projection minus boundary on each of the two door axes.
-
-    Supports actual poses [env, point, xy] and candidate poses
-    [env, candidate, point, xy] through the same calculation.
-    """
-    batch = len(origin_xy)
-    extra_dims = base_points_world.ndim - 2
-    origin = origin_xy.reshape(batch, *([1] * extra_dims), 2)
-    axes = axes_xy.reshape(batch, *([1] * extra_dims), 2, 2)
-    projection = fixed_dot((base_points_world - origin).unsqueeze(-2), axes)
-    boundaries = boundaries_m.reshape(batch, *([1] * (extra_dims - 1)), 2)
-    return projection.amin(dim=-2) - boundaries
 
 
 def pull_station_parameter_grid(

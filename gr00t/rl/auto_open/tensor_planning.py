@@ -44,7 +44,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         self.Stage = stage_enum
         self.num_envs = len(controllers)
         env = controllers[0].env
-        self.pregrasp_environment = env
+        self.planning_environment = env
         self.arm_joint_ids = env.arm_joint_ids.to(dtype=torch.int64)
         self.joint_limits = env.dof_pos_limits[self.arm_joint_ids]
         self.stats = {"batches": 0, "requests": 0, "errors": 0, "labels": {}}
@@ -87,6 +87,10 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
             return
         bank = getattr(fsm, bank_name)
         lengths = bank.length[rows].clone()
+        from gr00t.rl.robot_control.ee_commands import ee_command_start
+        start, start_q = ee_command_start(device_state, rows, fsm.env)
+        bank.positions[rows, 0] = start.to(bank.positions)
+        bank.orientations[rows, 0] = start_q.to(bank.orientations)
         desired_positions = bank.positions[rows].clone()
         desired_orientations = bank.orientations[rows].clone()
         result, owner, sample = self._inverse_pose_bank(
@@ -94,6 +98,8 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         )
         bank.positions[rows[owner], sample] = result.command_position_world.to(bank.positions)
         bank.orientations[rows[owner], sample] = result.command_orientation_world_wxyz.to(bank.orientations)
+        bank.positions[rows, 0] = start.to(bank.positions)
+        bank.orientations[rows, 0] = start_q.to(bank.orientations)
         if prediction_tolerance is not None:
             error = torch.linalg.vector_norm(result.position_error, dim=-1)
             angle = 2.0 * torch.asin(
@@ -258,7 +264,11 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         self.traversal_support.prepare(rows)
         RobotPoseCollision.from_env(fsm.env,state,scene)
         model=fsm.env._shared_robot_collision_model
-        scene=SupportedScene(scene,self.traversal_support,~model.nonfoot)
+        # Use the same horizontal/vertical distance certificate as middle
+        # preparation. Axis-padding can reject a legal 5cm gap when the dog
+        # is rotated, even though both goals and an entire route are clear.
+        scene=SupportedScene(scene,self.traversal_support,~model.nonfoot,
+                             distance_margin=True)
         checker = RobotPoseCollision.from_env(fsm.env, state, scene)
         checker.margin = approach_pose_collision_margin(state['root_states'])
         checker.departure_dt = fsm.dt
@@ -281,23 +291,77 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         frame_points = frame_ray_origins(fsm.through_plane_origin[rows], fsm.hinge_world[rows], forward)
         body_mask = (quadruped_collider_mask(model) if hasattr(model, 'body_indices')
                      else torch.ones(checker.corners.shape[1], device=rows.device, dtype=torch.bool))
-        goal, route, valid, report = plan_traversal(
-            checker, middle, rows, start, fsm.through_plane_origin[rows], forward,
-            away, torch.full((len(rows),), fsm.pull_door, device=rows.device, dtype=torch.bool),
-            fsm.through_seeds[rows], lateral_offset=fsm.through_lateral_offset[rows],
-            frame_points=frame_points, body_mask=body_mask)
+        # Match approach: plan the dog route without freezing the arm on it,
+        # then accept only routes with a synchronous certified arm realization.
+        from copy import copy
+        from gr00t.rl.auto_open.coupled_approach import arm_mask
+        from gr00t.rl.auto_open.coupled_traversal import CoupledTraversalAcceptance
+        keep = ~arm_mask(model, fsm.env)
+        body_checker = copy(checker)
+        body_checker.corners = checker.corners[:, keep]
+        body_checker.nonfoot = checker.nonfoot[keep]
+        body_checker.radius = body_checker.corners[..., :2].norm(dim=-1).amax((1, 2))
+        body_checker.obstacles = SupportedScene(self.retract_scene, self.traversal_support,
+                                                (~model.nonfoot)[keep], distance_margin=True)
+        coupled = CoupledTraversalAcceptance(fsm.env, state, fsm.middle_arm_joint_target,
+                                             self.retract_scene, capacity=fsm.through_trajectory.capacity)
+        goal = start.clone()
+        route = start[:, None].expand(-1, 64, -1).clone()
+        valid = torch.zeros(len(rows), device=rows.device, dtype=torch.bool)
+        report = {}
+        exclusions = None
+        available = torch.zeros_like(valid)
+        # Failed arm realizations try another existing goal, never a fixed-base stow.
+        for _ in range(4):
+            pending = torch.where(~valid)[0]
+            if not len(pending):
+                break
+            cg, cr, cv, detail = plan_traversal(
+                body_checker, middle, rows[pending], start[pending], fsm.through_plane_origin[rows[pending]],
+                forward[pending], away[pending],
+                torch.full((len(pending),), fsm.pull_door, device=rows.device, dtype=torch.bool),
+                fsm.through_seeds[rows[pending]], lateral_offset=fsm.through_lateral_offset[rows[pending]],
+                frame_points=frame_points[pending], body_mask=body_mask[keep], route_acceptor=coupled,
+                excluded=None if exclusions is None else exclusions[pending])
+            available[pending] |= detail['endpoint_available']
+            goal[pending], route[pending], valid[pending] = cg, cr, cv
+            if exclusions is None:
+                exclusions = torch.zeros((len(rows), detail['candidate_feasible'].shape[1]),
+                                         device=rows.device, dtype=torch.bool)
+            exclusions[pending, detail['selected_candidate']] = True
+            for name, value in detail.items():
+                if torch.is_tensor(value) and value.ndim and len(value) == len(pending):
+                    if name not in report:
+                        report[name] = value.new_zeros((len(rows), *value.shape[1:]))
+                    report[name][pending] = value
+                else:
+                    report[name] = value
+        report['endpoint_available'] = available
+        report['coupled_arm_route_valid'] = valid.clone()
+        for name, value in coupled.report.items():
+            report[name] = value[rows]
+        # Install precisely the certified shared clock, including any terminal
+        # samples needed to reach middle. There is no initial middle wait.
+        if not hasattr(fsm, 'through_arm_joint_commands'):
+            fsm.through_arm_joint_commands = coupled.commands.new_zeros(coupled.commands.shape)
+        accepted = rows[valid]
+        for name in ('poses', 'velocities', 'length', 'index', 'first_segment_end'):
+            getattr(fsm.through_trajectory, name)[accepted] = getattr(coupled.timeline, name)[accepted]
+        fsm.through_arm_joint_commands[accepted] = coupled.commands[accepted]
+        fsm.through_retracted_joint_target[accepted] = coupled.origin[accepted]
         accepted = rows[valid]
         fsm.through_command_xy[accepted] = command_tensor(goal[valid, :2])
         fsm.through_command_yaw[accepted] = command_tensor(goal[valid, 2])
         depth = ((goal[valid, :2]-fsm.initial_door_root[accepted, :2])
                  * fsm.door_forward[accepted, :2]).sum(-1)
         fsm.room_traversal_depth[accepted] = depth.to(fsm.room_traversal_depth)
-        fsm.through_retracted_joint_target[accepted] = state['dof_pos'][accepted[:, None], self.arm_joint_ids[None]]
-        fsm.through_trajectory.install(accepted, start[valid], route[valid], fsm.dt)
         from gr00t.rl.data_collection.planning import record_trajectory
         record_trajectory(rows=rows,label='doorway_base_waypoints',
             channels={'base_pose_world_xy_yaw':route},
             lengths=torch.full_like(rows,route.shape[1]),accepted=valid)
+        record_trajectory(rows=accepted, label='doorway_coupled_arm',
+            channels={'arm_joint_targets_rad': fsm.through_arm_joint_commands[accepted]},
+            lengths=fsm.through_trajectory.length[accepted], accepted=torch.ones_like(accepted, dtype=torch.bool))
         fsm.fail(rows[~report['endpoint_available']], 33)
         fsm.fail(rows[report['endpoint_available'] & ~valid], 58)
         self.path_diagnostics.append(('doorway_traversal', rows, {**report, 'valid': valid, 'goal': goal}))
@@ -353,13 +417,12 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         fsm.pull_station_scene = self.retract_scene
         config = fsm.pull_station_config
         fsm.pull_first_station_attempts[rows] += 1
-        # The prior uses unsigned opening, independently of the world hinge axis.
+        # Opening magnitude only bounds the physical terminal angle; clearance selects support.
         opening_deg = torch.rad2deg(
             device_state['door_joint_position'][rows, fsm.hinge_idx].abs())
         from gr00t.rl.auto_open.gap_clearance_scene import runtime_clearance
-        from gr00t.rl.auto_open.gap_stance_sampling import distribution_data
         clearance = runtime_clearance(fsm, rows,
-            device_state['door_joint_position'][rows, fsm.hinge_idx], distribution_data())
+            device_state['door_joint_position'][rows, fsm.hinge_idx])
         xy, yaw, local = station_candidates(
             fsm.hinge_world[rows],
             fsm.door_normal[rows],
@@ -370,9 +433,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
             config,
             start_xy_world=device_state['root_states'][rows, :2],
             door_width_m=fsm.pull_free_edge[rows],
-            # The prior is conditioned on opening magnitude on either side.
-            # hinge_axis_sign converts to a signed world-Z rotation and would
-            # incorrectly turn left-opening doors into unsupported negatives.
+            # Physical upper bound, independent of the world hinge-axis sign.
             start_angle_deg=opening_deg,
             clearance_m=clearance,
         )
@@ -477,6 +538,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
                     :, self.arm_joint_ids
                 ].clone(),
                 "sampling_start_angle_deg": opening_deg,
+                "sampling_clearance_m": clearance,
                 "sampling_origin_world_xy": fsm.hinge_world[rows, :2]
                     + fsm.pull_free_edge[rows, None] * fsm.pull_free_direction[rows],
                 "candidate_local_x_y_yaw_deg": local,
@@ -517,18 +579,6 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         fsm.fail(rows[~accepted], 55)
         self._record_stats("first_pull_station", len(rows), (~accepted).sum())
 
-    def retry_first_pull_station(self, fsm, device_state, rows):
-        """Re-enter the same station controller, with measured arrival error."""
-        xy_error = device_state["root_states"][rows, :2] - fsm.pull_station_xy[rows]
-        yaw_error = (
-            _yaw_from_wxyz(device_state["root_states"][rows, 3:7]) - fsm.pull_station_yaw[rows]
-        )
-        yaw_error = torch.atan2(yaw_error.sin(), yaw_error.cos())
-        fsm.pull_cycle[rows] = 0
-        fsm.begin_move_to_gap_station(device_state, rows)
-        self.plan_initial_pull_station(
-            fsm, device_state, rows, arrival_xy_error=xy_error, arrival_yaw_error=yaw_error
-        )
 
     def _gap_prediction_model(self, fsm):
         from gr00t.rl.robot_control.robot_collision_model import RobotCollisionModel
@@ -566,7 +616,6 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
             hinge_sign=fsm.hinge_axis_sign[rows].double(),
             hardware_bounds=fsm.pull_hardware_z[rows].double(),config=fsm.pull_panel_config,
             reference=tuple(v.double() for v in goal_reference),scene=self.retract_scene)
-        self.pull_gap_precomputation = (rows.clone(), field)
         sequence = select_yaw_sequence(field)
         arc = reconstruct_linear_arc(self.pull_geometry, planning_tensor(device_state), rows,
                                      field, sequence, self.retract_scene)

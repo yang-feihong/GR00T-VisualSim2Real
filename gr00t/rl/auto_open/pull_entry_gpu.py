@@ -6,7 +6,7 @@ and externally sampled candidate tensors; it never samples RNG or reads device
 values on the host. Quaternions are wxyz throughout. No inverse solve is done.
 
 Routes use a continuous visibility graph of exact convex configuration-space
-obstacles rather than the legacy 5 mm raster. The same 1 mm panel/frame routing
+obstacles, with 1 mm panel/frame routing
 inflation, 35 cm search window, 2 mm/0.025 rad sampling, and final uninflated
 panel / 2 mm inflated wall checks apply. Static loops over collider parts, graph
 iterations, and memory-bounded candidate/query chunks are not environment loops.

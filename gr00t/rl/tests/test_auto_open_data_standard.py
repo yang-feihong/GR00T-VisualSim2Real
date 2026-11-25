@@ -37,7 +37,7 @@ def test_grasp_hold_accepts_only_continued_closing_slew():
         assert not _grasp_hold_targets_valid(stages, broken)
     assert not _grasp_hold_targets_valid(stages[:4], targets[:4])
     broken_stages = stages.copy()
-    broken_stages[0] = "OPEN_GRIPPER"
+    broken_stages[0] = "UNKNOWN_STAGE"
     assert not _grasp_hold_targets_valid(broken_stages, targets)
     broken_stages[0] = "GRASP_HANDLE"
     broken_stages[1:7] = "OPEN_DOOR_WITH_HANDLE"
@@ -46,7 +46,7 @@ def test_grasp_hold_accepts_only_continued_closing_slew():
 
 def _fsm_stage_names(frames, stage2_start, stage3_start):
     stages = np.full(frames, "APPROACH_HANDLE", dtype=object)
-    stages[stage2_start:stage3_start] = "MOVE_TO_PREGRASP"
+    stages[stage2_start:stage3_start] = "GRASP_HANDLE"
     stages[stage3_start:] = "MOVE_TO_PANEL_STATION"
     return stages
 
@@ -513,7 +513,7 @@ def test_through_contact_diagnostics_require_push_continuity_and_stowing(prior_c
 
 
 @pytest.mark.parametrize("body,finger", [("link06", 0), ("gripperMover", 1)])
-@pytest.mark.parametrize("next_stage", ["STOW_ARM_AND_CLOSE_GRIPPER", "WITHDRAW_FROM_HANDLE"])
+@pytest.mark.parametrize("next_stage", ["STOW_ARM_AND_CLOSE_GRIPPER"])
 def test_handle_retreat_only_inherits_separating_rear_contact(body, finger, next_stage):
     from types import SimpleNamespace
 
@@ -545,7 +545,7 @@ def test_handle_retreat_only_inherits_separating_rear_contact(body, finger, next
     ([[True, False], [True, False]], "RELEASE_HANDLE", False),
     ([[True, False], [True, False]], "STOW_ARM_AFTER_PULL", True),
 ])
-@pytest.mark.parametrize("next_stage", ["STOW_ARM_AND_CLOSE_GRIPPER", "WITHDRAW_FROM_HANDLE"])
+@pytest.mark.parametrize("next_stage", ["STOW_ARM_AND_CLOSE_GRIPPER"])
 def test_handle_retreat_requires_prior_rear_classification_and_contact(flags, previous_stage, previous_contact, next_stage):
     from types import SimpleNamespace
 
@@ -580,8 +580,7 @@ def test_contact_aggregation_drops_zero_rows_and_merges_mirrors():
     assert aggregated[0].contact_normal_world == (1.0, 0.0, 0.0)
 
 
-@pytest.mark.parametrize("merged_grasp",[False,True])
-def test_physical_validator_requires_standard_full_open_target(merged_grasp):
+def test_physical_validator_requires_standard_full_open_target():
     frames = 145
     base = np.zeros((frames, 3), dtype=np.float32)
     base[10:40, 0] = 0.2
@@ -626,10 +625,7 @@ def test_physical_validator_requires_standard_full_open_target(merged_grasp):
     }
     stages = np.full(frames, "PASS_THROUGH_DOORWAY", dtype=object)
     stages[:65] = "APPROACH_HANDLE"
-    stages[65:68] = "MOVE_TO_PREGRASP"
-    stages[68:72] = "OPEN_GRIPPER"
-    stages[72:78] = "GRASP_HANDLE"
-    if merged_grasp:stages[65:78]="GRASP_HANDLE"
+    stages[65:78] = "GRASP_HANDLE"
     stages[78:84] = "RELEASE_HANDLE"
     stages[84:90] = "STOW_ARM_AND_CLOSE_GRIPPER"
     audit["autoopen_stage"] = stages

@@ -57,7 +57,7 @@ def _plain(value: Any):
     try:
         return value.item()
     except (AttributeError, ValueError):
-        from gr00t.rl.auto_open.io import usd_json_value
+        from gr00t.rl.simulator.isaacsim.asset_provenance import usd_json_value
 
         return usd_json_value(value)
 

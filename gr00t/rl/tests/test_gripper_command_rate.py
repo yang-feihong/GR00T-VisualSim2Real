@@ -79,7 +79,7 @@ def test_lowlevel_still_limits_even_if_its_actuator_is_far_behind_task_reference
     torch.testing.assert_close(buffers.gripper, torch.full_like(published, -1))
 
 
-def test_optional_preload_advances_weak_bilateral_touch_but_stops_at_force_and_lead_limits():
+def test_bilateral_contact_holds_reference_at_any_force_without_changing_semantic_target():
     actual = torch.full((3, 1), -.4)
     target = actual.clone()
     force = torch.tensor([[2., 2.], [9., 9.], [2., 2.]])
@@ -88,8 +88,7 @@ def test_optional_preload_advances_weak_bilateral_touch_but_stops_at_force_and_l
     for _ in range(100):
         target, active = advance_gripper_actuator_targets(
             semantic, actual, target, active, force, dt=.02,
-            bilateral_preload_rad=.012, bilateral_close_speed_rad_s=.03,
         )
-    torch.testing.assert_close(target[:, 0], torch.tensor([-.388, -.4, -1.]))
+    torch.testing.assert_close(target[:, 0], torch.tensor([-.4, -.4, -1.]))
     assert active.tolist() == [True, True, False]
     torch.testing.assert_close(semantic[:, 0], torch.tensor([0., 0., -1.]))

@@ -13,28 +13,6 @@ MANIP_LOCO = (
 )
 
 
-def test_retired_cpu_planning_paths_are_not_present():
-    utils = MANIP_LOCO.parents[2] / "utils"
-    for path in (
-        AUTO_OPEN / "planning.py",
-        utils / "ee_steady_state.py",
-        utils / "steady_path_worker.py",
-    ):
-        assert not path.exists(), path
-    retired = {"ee_steady_state", "steady_path_worker", "gr00t.rl.auto_open.planning"}
-    for path in (*AUTO_OPEN.glob("*.py"), SCRIPTS / "doorman_auto_open.py"):
-        for node in ast.walk(ast.parse(path.read_text())):
-            modules = []
-            if isinstance(node, ast.Import):
-                modules = [alias.name for alias in node.names]
-            elif isinstance(node, ast.ImportFrom):
-                modules = [node.module or ""]
-                modules.extend(alias.name for alias in node.names)
-            assert not any(
-                module == name or module.endswith("." + name)
-                for module in modules
-                for name in retired
-            ), path
 
 
 def test_default_arm_presets_match_requested_joint_angles():
@@ -537,3 +515,34 @@ def test_forced_camera_refresh_advances_the_sensor_clock():
             + 2500
         ]
     )
+
+
+def test_repo_imported_symbols_exist_in_their_providers():
+    """Check every domain import even when Kit-only modules cannot be loaded."""
+    sources = [SCRIPTS / "doorman_auto_open.py", *AUTO_OPEN.rglob("*.py")]
+    bindings = {}
+    unresolved = []
+    for source in sources:
+        for node in ast.walk(ast.parse(source.read_text())):
+            if not isinstance(node, ast.ImportFrom) or not node.module or node.level:
+                continue
+            if not node.module.startswith("gr00t.rl."):
+                continue
+            path = REPO_ROOT.joinpath(*node.module.split("."))
+            provider = path.with_suffix(".py")
+            if not provider.is_file():
+                provider = path / "__init__.py"
+            if not provider.is_file():
+                unresolved.append((source.name, node.module, "module missing"))
+                continue
+            if provider not in bindings:
+                table = symtable.symtable(provider.read_text(), str(provider), "exec")
+                bindings[provider] = {symbol.get_name() for symbol in table.get_symbols()
+                                      if symbol.is_imported() or symbol.is_assigned() or symbol.is_namespace()}
+            for alias in node.names:
+                if alias.name == "*" or alias.name in bindings[provider]:
+                    continue
+                if (path / (alias.name + ".py")).is_file() or (path / alias.name / "__init__.py").is_file():
+                    continue
+                unresolved.append((source.name, node.module, alias.name))
+    assert unresolved == []

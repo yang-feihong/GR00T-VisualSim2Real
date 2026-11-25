@@ -1,7 +1,7 @@
 {
   "schema": "door_task_sampling_policy_v1",
   "formal_roster_sha256": "3c238daa1d0ef8c2dd0dce2eb5305d424023bd9c35fdf47128e39a75aea9cd6d",
-  "selection": "approach_and_pull_gap_if_applicable_then_middle_exit_without_additional_removals",
+  "selection": "approach_and_pull_gap_if_applicable_then_middle_exit_without_additional_removals_and_handle_axial_length_at_least_120mm",
   "audit": "approach1187_obstacle_split_20261118/exit_middle_20261118",
   "motions": {
     "push": {
@@ -20,12 +20,10 @@
         "/Root/Meshes/unknown_783683/stool_0000"
       ],
       "kujiale_0005:4b401626b19f": [],
-      "kujiale_0005:67c71274e408": [],
       "kujiale_0005:9d9c0a716394": [],
       "kujiale_0005:ef3d48c48bd4": [],
       "kujiale_0005:eff88c7f222c": [],
       "kujiale_0006:4f7da95c60f7": [],
-      "kujiale_0006:6e87e771fc58": [],
       "kujiale_0007:609c53a26a3f": [
         "/Root/Meshes/bathroom_475644/cabinet_0012",
         "/Root/Meshes/bathroom_475644/hardware_decoration_0001"
@@ -45,12 +43,7 @@
       ],
       "kujiale_0010:befd00404001": [],
       "kujiale_0010:c2a00ee2de82": [],
-      "kujiale_0011:3aa82eb1225c": [],
-      "kujiale_0011:69670f24fb6f": [],
       "kujiale_0011:a40969dda99e": [],
-      "kujiale_0011:bc368ccb430c": [],
-      "kujiale_0011:f8aa2acc615e": [],
-      "kujiale_0011:fa635da3d2fe": [],
       "kujiale_0012:518958598f7b": [],
       "kujiale_0012:e2d7bb03755d": [
         "/Root/Meshes/livingroom_458820/sofa_0000",
@@ -628,12 +621,6 @@
       "kujiale_0192:d647298586ae": [],
       "kujiale_0193:888833a94ea3": [],
       "kujiale_0194:0589218e3eb5": [],
-      "kujiale_0194:4bdca2307a3a": [],
-      "kujiale_0194:a2000cfe1166": [
-        "/Root/Meshes/bedroom_809823/bed_0001",
-        "/Root/Meshes/bedroom_809823/bedding_0002",
-        "/Root/Meshes/bedroom_809823/bedding_0003"
-      ],
       "kujiale_0195:199b265c48a2": [],
       "kujiale_0195:297d655a5201": [
         "/Root/Meshes/bedroom_1500012450/bed_0001",
@@ -987,18 +974,11 @@
         "/Root/Meshes/bedroom_6004/bedding_0002",
         "/Root/Meshes/bedroom_6004/cabinet_0008"
       ],
-      "kujiale_0011:3aa82eb1225c": [
-        "/Root/Meshes/bathroom_775646/cabinet_0000",
-        "/Root/Meshes/bathroom_775646/unknown_0004",
-        "/Root/Meshes/bathroom_775646/unknown_0005",
-        "/Root/Meshes/bathroom_775646/unknown_0014"
-      ],
       "kujiale_0011:640c9a42bd8e": [
         "/Root/Meshes/bathroom_12649/bathroom_product_0013",
         "/Root/Meshes/bathroom_12649/cabinet_0009",
         "/Root/Meshes/bathroom_12649/daily_equipment_0008"
       ],
-      "kujiale_0011:69670f24fb6f": [],
       "kujiale_0012:31be0fece171": [
         "/Root/Meshes/bedroom_461066/bed_0000",
         "/Root/Meshes/bedroom_461066/bedding_0003"
@@ -2376,7 +2356,6 @@
         "/Root/Meshes/bedroom_809823/bedding_0002",
         "/Root/Meshes/bedroom_809823/table_0006"
       ],
-      "kujiale_0194:a376abd85997": [],
       "kujiale_0196:0e2a3db9581d": [
         "/Root/Meshes/bedroom_243213/chair_0002",
         "/Root/Meshes/bedroom_243213/pillow_0017",
@@ -2478,7 +2457,6 @@
         "/Root/Meshes/bedroom_59109/bedding_0002",
         "/Root/Meshes/bedroom_59109/cabinet_0007"
       ],
-      "kujiale_0207:0bc245b3a7ad": [],
       "kujiale_0207:20dc48afa391": [
         "/Root/Meshes/bathroom_14072/basin_0003",
         "/Root/Meshes/bathroom_14072/cosmetic_0003"

@@ -838,6 +838,7 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
             "ee_orn": None if self.ee_orn is None else self.ee_orn.detach().clone(),
             "ee_vel": None if self.ee_vel is None else self.ee_vel.detach().clone(),
             "base_command": self.commands[:, :3].detach().clone(),
+            "arm_joint_control_mask": self.teleop_arm_joint_control_mask.detach().clone(),
             "ee_goal_cart_local": self.curr_ee_goal_cart.detach().clone(),
             "ee_goal_cart_world": self.curr_ee_goal_cart_world.detach().clone(),
             "ee_goal_delta_rpy": self.ee_goal_orn_delta_rpy.detach().clone(),

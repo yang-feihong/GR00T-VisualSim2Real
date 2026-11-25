@@ -37,11 +37,3 @@ def predict_gap_state(state, rows, model, body_names, arm_ids, *, xy=None, yaw=N
         root[:, :3], root[:, [4, 5, 6, 3]], result['dof_pos'][rows][:, arm_ids])
     result['ee_pos'][rows], result['ee_orn'][rows] = ee, _matrix_quat(orientation)
     return result
-
-
-def gap_arrival_reference(reference, old_roots, new_roots):
-    """Move the configured comfort frame with the hypothetical base arrival."""
-    origin, quat, offset = (planning_tensor(value).clone() for value in reference)
-    origin[:, :2] += new_roots[:, :2] - old_roots[:, :2]
-    turn = _yaw_quat(_yaw_from_wxyz(new_roots[:, 3:7]) - _yaw_from_wxyz(old_roots[:, 3:7]))
-    return origin, _quat_multiply(turn, quat), offset

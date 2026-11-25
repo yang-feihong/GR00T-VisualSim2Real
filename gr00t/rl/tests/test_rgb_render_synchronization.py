@@ -14,6 +14,42 @@ SOURCE = Path(__file__).resolve().parents[1] / (
 )
 
 
+def test_reset_waits_for_native_readback_metadata_before_updating_shared_sensor():
+    tree = ast.parse(SOURCE.read_text())
+    node = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                and n.name == 'synchronize_rgb_cameras_after_reset')
+    namespace = {}
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(SOURCE), 'exec'), namespace)
+    events, ready = [], {'value': False}
+
+    def synchronized(rows):
+        assert events[-1] == ('pose', 0)
+        ready['value'] = True
+        events.append(('blocking_render', rows))
+
+    def update(*args, **kwargs):
+        if not ready['value']:
+            raise TypeError('Native overscan metadata is still None after asynchronous render')
+        events.append(('readback',))
+
+    sensor = SimpleNamespace(update=update)
+    rig = {'backend': 'camera', 'cameras': {'mono': sensor}}
+    env = SimpleNamespace(
+        _rgb_camera_rigs={'body': rig, 'shared': rig}, _rgb_camera_requires_reset_sync=True,
+        _rgb_camera_reset_sync_count=0, body_names_to_idx={'base_link': 0},
+        sim=SimpleNamespace(forward=lambda: events.append(('forward',)),
+                            render=lambda: events.append(('asynchronous_render',))),
+        _update_rgb_camera_poses_for_env=lambda env_id: events.append(('pose', env_id)),
+        _render_rgb_camera_frame=synchronized,
+    )
+    synchronize = MethodType(namespace['synchronize_rgb_cameras_after_reset'], env)
+    synchronize()
+    assert events == [('forward',), ('pose', 0), ('blocking_render', [0]), ('readback',)]
+    assert env._rgb_camera_reset_sync_count == 1 and not env._rgb_camera_requires_reset_sync
+    synchronize()
+    assert events[-1] == ('readback',) and env._rgb_camera_reset_sync_count == 1
+
+
 @pytest.fixture
 def renderer(monkeypatch):
     tree = ast.parse(SOURCE.read_text())

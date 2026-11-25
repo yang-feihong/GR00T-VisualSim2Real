@@ -93,6 +93,40 @@ def test_terminal_hold_resets_on_motion_without_restarting_confirmed_arm_mode():
     assert fsm.stage[0] == fsm.Stage.SUCCESS
 
 
+def test_intentional_tail_clear_stop_waiting_for_door_is_not_navigation_stall():
+    fsm, state = _runtime()
+    failures = []
+    fsm.fail = lambda rows, code: failures.extend((int(row), code) for row in rows)
+    # The generated station is farther away than the measured whole-body
+    # crossing boundary. A valid stop need not reach that station.
+    fsm.pending_station_distance[:] = .2
+    fsm.through_best_station_error[:] = .2
+    state['door_joint_velocity'][:] = .5
+    for _ in range(200):
+        assert not len(fsm.advance_pass_through_doorway(state))
+    assert not failures
+    assert not fsm.through_no_progress_steps.any()
+    assert not fsm.through_settle_steps.any()
+    state['door_joint_velocity'][:] = 0
+    for _ in range(51):
+        fsm.advance_pass_through_doorway(state)
+    assert fsm.stage.item() == fsm.Stage.SUCCESS
+
+
+def test_unlatched_navigation_still_fails_after_150_frames_without_progress():
+    fsm, state = _runtime()
+    fsm.through_stop_latched[:] = False
+    fsm.pending_station_distance[:] = .2
+    fsm.through_best_station_error[:] = .2
+    failures = []
+    fsm.fail = lambda rows, code: failures.extend((int(row), code) for row in rows)
+    for _ in range(150):
+        fsm.advance_pass_through_doorway(state)
+    assert not failures
+    fsm.advance_pass_through_doorway(state)
+    assert failures == [(0, 32)]
+
+
 def test_through_entry_does_not_wait_for_door_but_terminal_hold_still_does():
     fsm, state = _runtime()
     fsm.through_motion_ready[:] = False

@@ -9,7 +9,6 @@ import torch
 
 from gr00t.rl.simulator.isaacsim.asset_provenance import (
     asset_stage_snapshot,
-    usd_json_value as usd_json_value,
 )
 
 # Door-specific alias for the shared asset provenance snapshot function.

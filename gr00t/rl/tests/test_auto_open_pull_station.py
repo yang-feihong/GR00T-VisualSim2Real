@@ -8,7 +8,6 @@ from gr00t.rl.auto_open.control import APPROACH_ARRIVAL
 from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
 from gr00t.rl.auto_open.pull_station import (
     PullStationConfig,
-    base_projection_clearances,
     robot_motion_envelope,
     pull_station_parameter_grid,
     angle_to_wall,
@@ -143,30 +142,8 @@ def test_motion_envelope_preserves_body_tilt_in_level_yaw_reference():
     )
 
 
-def test_frame_clearance_checks_nearest_trunk_corner_not_base_center():
-    hinge = torch.zeros(1, 2)
-    axes = torch.tensor([[[0.0, 1.0], [1.0, 0.0]]])
-    points = torch.tensor([[[3.0, 1.05], [3.0, 0.95]]])
-    clearance = base_projection_clearances(hinge, axes, torch.tensor([[1.0, 0.0]]), points)
-    assert clearance[0, 0].item() == pytest.approx(-0.05)
-    assert clearance[0, 1].item() == pytest.approx(3.0)
 
 
-def test_two_axis_projection_is_identical_for_candidates_and_actual_poses():
-    origin = torch.tensor([[2.0, -3.0]])
-    axes = torch.tensor([[[0.0, 1.0], [1.0, 0.0]]])
-    boundaries = torch.tensor([[1.0, 0.1]])
-    points = torch.tensor([[[[2.4, -1.8], [2.6, -1.5]], [[2.05, -1.7], [2.3, -1.3]]]])
-    batch = base_projection_clearances(origin, axes, boundaries, points)
-    for i in range(2):
-        torch.testing.assert_close(
-            batch[:, i],
-            base_projection_clearances(origin, axes, boundaries, points[:, i]),
-            rtol=0,
-            atol=0,
-        )
-    assert batch[0, 1, 0] > 0
-    assert batch[0, 1, 1] < 0
 
 
 def test_pull_randomization_is_per_seed_and_does_not_shift_other_samples():
@@ -409,6 +386,7 @@ def test_restore_routes_pull_to_clear_sweep_without_another_arm_inverse():
     fsm.release_endpoint_world = torch.zeros(1, 3)
     fsm.release_endpoint_quat = torch.tensor([[1.0, 0.0, 0.0, 0.0]])
     fsm.release_stable_steps = torch.tensor([9], dtype=torch.int32)
+    fsm.release_restore_closure_delay = torch.zeros(1, dtype=torch.long)
     fsm.arm_stability = SimpleNamespace(
         update=lambda state, rows: (
             torch.ones(len(rows), dtype=torch.bool),

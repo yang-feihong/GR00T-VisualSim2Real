@@ -67,7 +67,10 @@ def create_pick_environment(args, episodes):
     args.num_envs = len(episodes)
     cfg = build_env_cfg(args, for_play=True)
     cfg.episode_length_s = 10000.0
-    cfg.sim.create_stage_in_memory = True
+    # RTX sensors require a Kit-owned stage throughout scene construction.
+    # Attaching an in-memory stage after camera/Fabric setup can leave native
+    # viewport and renderer callbacks holding the previous USD stage.
+    cfg.sim.create_stage_in_memory = not bool(getattr(cfg, "rgb_camera_specs", ()))
     cfg.scene.replicate_physics = False
     cfg.enable_contact_sensor = True
     cfg.check_terminations = False

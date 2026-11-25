@@ -138,7 +138,6 @@ def apply_pregrasp_metadata(self, candidate):
     """Commit one selected pitch and its fixed-jaw-anchored target height."""
     orientation = np.asarray(candidate["orientation"], dtype=np.float32)
     end_position = np.asarray(candidate["end_position"], dtype=np.float32)
-    self.pregrasp_pitch_deg = float(candidate["pitch_deg"])
     self.grasp_orientation_quat = orientation.copy()
     self.grasp_ee_offset_world = _quat_rotate_np(
         orientation, self.open_template["tip_capture_center"]

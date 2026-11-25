@@ -1,6 +1,6 @@
 """Execute the admitted EE/aperture plan and accept clamping or closed capture."""
 import torch
-from gr00t.rl.auto_open.joint_grasp import world_boxes,rotate,_quat_conjugate,contact_pair_geometry
+from gr00t.rl.auto_open.joint_grasp import world_boxes,rotate,_quat_conjugate,contact_pair_geometry,original_hand_scene
 from gr00t.rl.robot_control.acceptance import consecutive_steps
 
 def initialize(fsm):
@@ -38,7 +38,7 @@ def command(fsm,state,buffers):
         # references as well as their admission bits.
         checked_target,checked_orientation,checked_aperture=target[check],orientation[check],aperture[check]
         accepted[check] &= feedback.certify(fsm,state,rows[check],checked_target,
-            checked_orientation,checked_aperture,dt)
+            checked_orientation,checked_aperture,dt,nominal=nominal[check])
         target[check]=checked_target;orientation[check]=checked_orientation;aperture[check]=checked_aperture
     feedback.commit(rows,target,orientation,aperture,nominal,accepted,dt)
     target,orientation,aperture=feedback.position[rows],feedback.orientation[rows],feedback.angle[rows]
@@ -69,7 +69,8 @@ def advance(fsm,state):
     path_complete=fsm.grasp_path.complete(rows)
     fsm.joint_grasp_scene.update(state)
     actual_boxes=world_boxes(fsm.joint_grasp_model,state['ee_pos'][rows].double(),state['ee_orn'][rows].double(),state['gripper_position'][rows,0].double())
-    fsm.grasp_scene_clear[rows]=fsm.joint_grasp_scene.clear(rows,actual_boxes,actual_boxes.new_zeros(3)).all(-1)
+    fsm.grasp_scene_clear[rows]=original_hand_scene(model,fsm.joint_grasp_scene).clear(
+        rows,actual_boxes,actual_boxes.new_zeros(3)).all(-1)
     scene_clear=fsm.grasp_scene_clear[rows]
     from gr00t.rl.auto_open.grasp_capture import closed_handle_capture
     fsm.joint_grasp_lever.update(state)

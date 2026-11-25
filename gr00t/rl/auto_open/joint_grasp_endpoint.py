@@ -166,22 +166,36 @@ def solve_grasp_endpoints(model,scene,lever,rows,center,orientation,free,half,ra
         p=p+direction*shift[:,None]
         # The palm is a finite triangle surface. Solve its 6mm boundary with
         # the existing Pick query, rather than substituting finger pad bounds.
-        def environment_clear(position):
+        def environment_clear(position, selected=None):
             from gr00t.rl.auto_open.joint_grasp import world_boxes
-            command=_outward_command(position,norm)
-            clear=tip_panel_clear(model,scene,env,command,q,angle,panel_body_index)
-            boxes=world_boxes(model,command,q,angle)
-            return clear&original_scene(model,scene).clear(env,boxes,command.new_full((3,),.003)).all(-1)
+            query_env,query_norm,query_q,query_angle = (
+                (env,norm,q,angle) if selected is None else
+                (env[selected],norm[selected],q[selected],angle[selected]))
+            command=_outward_command(position,query_norm)
+            clear=tip_panel_clear(model,scene,query_env,command,query_q,query_angle,panel_body_index)
+            # A failed tip/panel predicate already rejects this candidate.
+            # Query the full original hand only for candidates still eligible.
+            active=torch.where(clear)[0]
+            if len(active):
+                boxes=world_boxes(model,command[active],query_q[active],query_angle[active])
+                clear[active] &= original_scene(model,scene).clear(
+                    query_env[active],boxes,command.new_tensor(.003)).all(-1)
+            return clear
         blocked=~environment_clear(p)
         if blocked.any():
-            lo=torch.zeros(len(p),device=device,dtype=p.dtype)
+            # Only originally blocked candidates consume this bisection's
+            # result. Previously already-clear candidates were queried at all
+            # ten trial offsets and their displacement was then masked to zero.
+            active=torch.where(blocked)[0]
+            origin=p[active];outward=direction[active]
+            lo=torch.zeros(len(active),device=device,dtype=p.dtype)
             hi=lo+2*ENDPOINT_CLEARANCE_M
-            candidate_ok &= ~blocked|environment_clear(p+direction*hi[:,None])
+            candidate_ok[active] &= environment_clear(origin+outward*hi[:,None],active)
             for _ in range(9):
                 mid=(lo+hi)/2
-                safe=environment_clear(p+direction*mid[:,None])
+                safe=environment_clear(origin+outward*mid[:,None],active)
                 hi=torch.where(safe,mid,hi);lo=torch.where(safe,lo,mid)
-            p=p+direction*torch.where(blocked,hi,torch.zeros_like(hi))[:,None]
+            p=p.clone();p[active]=origin+outward*hi[:,None]
         def palm_gap(position):
             command=_outward_command(position,norm)
             return root_surface_clearance(target,command-lever.pose[env,:3],q,maximum_distance_m=.0061).double()
@@ -197,7 +211,9 @@ def solve_grasp_endpoints(model,scene,lever,rows,center,orientation,free,half,ra
             p=p+direction*torch.where(blocked,hi,torch.zeros_like(hi))[:,None]
     p=_outward_command(p,norm)
     angle,closing=lever.close_at_pose(env,model,p,q,q_open.double()[owner],q_closed.double()[owner])
-    contact &= closing
+    # Goal updates can move to a different contact feature. The final pose's
+    # closing result and the complete final contact tests below are decisive.
+    contact = closing
     angle=published_tensor(angle)
     fg,mg,fn,mn,contacts=lever.gaps(env,model,p,q,angle,return_points=True)
     opposed,clamping=contact_pair_geometry(contacts,fn,mn)
@@ -208,7 +224,7 @@ def solve_grasp_endpoints(model,scene,lever,rows,center,orientation,free,half,ra
     candidate_ok &= held&(root>=.020)&(tip>=.010)
     allowed,tip_clear,palm_gap=endpoint_clearances(model,scene,env,p,q,angle,lever,panel_body_index)
     from gr00t.rl.auto_open.joint_grasp import world_boxes
-    environment=original_scene(model,scene).clear(env,world_boxes(model,p,q,angle),p.new_full((3,),.003)).all(-1)
+    environment=original_scene(model,scene).clear(env,world_boxes(model,p,q,angle),p.new_tensor(.003)).all(-1)
     candidate_ok &= allowed&environment
     return p.reshape(n,k,3),q.reshape(n,k,4),angle.reshape(n,k),candidate_ok.reshape(n,k),tip_clear.reshape(n,k),palm_gap.reshape(n,k)
 
@@ -296,4 +312,4 @@ def tip_panel_clear(model,scene,rows,p,q,angles,panel_index):
     turn=model.moving_pose(angles)
     local=torch.cat((f[None].expand(len(p),-1,-1,-1),rotate(turn[:,None,None],m[None])+model.pivot),1)
     world=p[:,None,None]+rotate(q[:,None,None],local)
-    return OriginalMeshScene(scene,model._original_tip_spec).panel_clear(rows,world,p.new_full((3,),ENDPOINT_CLEARANCE_M),panel_index).all(-1)
+    return OriginalMeshScene(scene,model._original_tip_spec).panel_clear(rows,world,p.new_tensor(ENDPOINT_CLEARANCE_M),panel_index).all(-1)

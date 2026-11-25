@@ -87,9 +87,39 @@ class GraspScene:
 
     def update(self,state):
         self.body=state['door_body_state_w'].double()
+        self._world_box_cache = {}
         for index,group in self.mesh_groups:
             group.origins=self.body[:,index,:3]
             group.orientations=self.body[:,index,3:7]
+
+    def _world_box(self, index, center, axes, half):
+        """Reuse obstacle transforms within an unchanged measured snapshot.
+
+        Keep tensor references as well as mutation versions: replacing a
+        snapshot or editing its poses/metadata must invalidate this cache.
+        Inference tensors have no version counter, so remain uncached.
+        """
+        tensors = (self.body, center, axes, half)
+        try:
+            versions = tuple(t._version for t in tensors)
+        except RuntimeError:
+            versions = None
+        cache = getattr(self, '_world_box_cache', None)
+        if cache is None:
+            cache = self._world_box_cache = {}
+        previous = cache.get(index)
+        if (versions is not None and previous is not None
+                and all(a is b for a, b in zip(tensors, previous[0]))
+                and versions == previous[1]):
+            return previous[2]
+        pose = self.body[:, index, :7]
+        world = pose[:, None, :3] + _quat_rotate(pose[:, None, 3:7], center)
+        rotation = _quat_rotate(pose[:, None, None, 3:7],
+                               axes.transpose(-1, -2)).transpose(-1, -2)
+        obstacle = BoxSceneCollision(world, rotation, half)
+        if versions is not None:
+            cache[index] = (tensors, versions, obstacle)
+        return obstacle
 
     def clear(self,rows,corners,margin):
         result=torch.ones(corners.shape[:-2],device=corners.device,dtype=torch.bool)
@@ -139,21 +169,23 @@ class GraspScene:
         pairs = (torch.cat(parts,-1) if parts else strict.new_ones((*strict.shape,0)))
         return pairs, strict
 
-    def panel_clear(self,rows,corners,margin,panel_body_index):
+    def panel_clear(self,rows,corners,margin,panel_body_index,*,distance_margin=False):
         """Check only the panel; other obstacles keep their existing margins."""
         result=torch.ones(corners.shape[:-2],device=corners.device,dtype=torch.bool)
         for index,group in self.mesh_groups:
             if index==panel_body_index and group.geometries:
-                result &= group.clear(rows,corners,margin)
+                result &= (group.clear_distance_margin if distance_margin else group.clear)(rows,corners,margin)
         for index,center,axes,half in self.box_groups:
             if index!=panel_body_index:continue
             pose=self.body[:,index,:7]
             world=pose[:,None,:3]+_quat_rotate(pose[:,None,3:7],center)
             rot=_quat_rotate(pose[:,None,None,3:7],axes.transpose(-1,-2)).transpose(-1,-2)
-            result &= BoxSceneCollision(world,rot,half).clear(rows,corners,margin)
+            obstacle = BoxSceneCollision(world,rot,half)
+            query = obstacle.clear_distance_margin if distance_margin else obstacle.clear
+            result &= query(rows,corners,margin)
         return result
 
-    def clear_pairs(self, rows, corners, margin):
+    def clear_pairs(self, rows, corners, margin, *, distance_margin=False):
         """Retain authored analytic and mesh collider identities through motion."""
         parts = []
         strict = torch.ones(corners.shape[:-2], device=corners.device, dtype=torch.bool)
@@ -165,10 +197,9 @@ class GraspScene:
                 pairs,required=paired_scene_clear(group,rows,corners,margin)
                 parts.append(pairs);strict &= required
         for index, center, axes, half in self.box_groups:
-            pose = self.body[:, index, :7]
-            world = pose[:, None, :3] + _quat_rotate(pose[:, None, 3:7], center)
-            rot = _quat_rotate(pose[:, None, None, 3:7], axes.transpose(-1, -2)).transpose(-1, -2)
-            parts.append(BoxSceneCollision(world, rot, half).clear_pairs(rows, corners, margin))
+            obstacle = self._world_box(index, center, axes, half)
+            parts.append(obstacle.clear_distance_margin(rows, corners, margin, return_pairs=True)
+                         if distance_margin else obstacle.clear_pairs(rows, corners, margin))
         pairs = (torch.cat(parts, -1) if parts else
                  strict.new_ones((*strict.shape, 0)))
         return pairs, strict

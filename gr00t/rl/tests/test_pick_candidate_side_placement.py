@@ -59,8 +59,51 @@ def test_empty_bank_does_not_dispatch_side_queries(monkeypatch):
     def forbidden(*a,**kw):raise AssertionError('Empty bank must not query')
     monkeypatch.setattr(search,'plane_side_placement',forbidden)
     p=torch.zeros(1,search.CANDIDATE_COUNT,3);allowed=torch.zeros(1,search.CANDIDATE_COUNT,dtype=torch.bool)
-    result,valid=search.candidate_side_placement({},p[:,:8],allowed[:,:8],p,None,None,allowed,Scene(),None,{})
+    diagnostics={}
+    result,valid=search.candidate_side_placement({},p[:,:8],allowed[:,:8],p,None,None,allowed,Scene(),None,diagnostics)
     assert result is p and not valid.any()
+    assert not diagnostics['pregrasp_candidate_side_evaluated'].any()
+    assert not diagnostics['pregrasp_candidate_side_conflict'].any()
+    for key,width in [('start_plane_side_gaps_m',2),('start_plane_shift_interval_m',2),
+                      ('start_wall_adjustment_world_m',3),('start_prism_axial_interval_m',2)]:
+        value=diagnostics['pregrasp_candidate_'+key]
+        assert value.shape==(1,search.CANDIDATE_COUNT,width)
+        assert value.dtype==p.dtype and torch.isnan(value).all()
+
+
+def test_rule_report_merge_preserves_empty_and_evaluated_object_groups(monkeypatch):
+    from gr00t.rl.pick import rule_grasp
+    monkeypatch.setattr(rule_grasp,'PREGRASP_BATCH_SIZE',1)
+    monkeypatch.setattr(rule_grasp,'placement_profile',lambda points,*a,**k:
+                        {'top_allowed':torch.ones(len(points),dtype=torch.bool)})
+    monkeypatch.setattr(rule_grasp,'grasp_orientation',lambda state,*a:
+                        (state['object_state'][:,3:7],{'mode':torch.zeros(len(state['object_state']),dtype=torch.long)}))
+    def plane(state,*,start,**kwargs):
+        return start,dict(start_plane_side_gaps_m=start.new_full((len(start),2),.020),
+            start_plane_side_object_edge_m=start.new_tensor([-.020,.020]).expand(len(start),-1),
+            start_plane_tip_coordinates_m=start.new_tensor([-.030,.030]).expand(len(start),-1),
+            start_wall_adjustment_world_m=torch.zeros_like(start),
+            start_prism_axial_interval_m=start.new_zeros(len(start),2))
+    monkeypatch.setattr(search,'plane_side_placement',plane)
+    def search_group(state,points,mask,ground,q,profile,limits,collision,scene,dt,*,capacity,**kwargs):
+        n=len(points);p=points.new_zeros(n,search.CANDIDATE_COUNT,3)
+        allowed=(state['object_state'][:,0]>0)[:,None].expand(n,search.CANDIDATE_COUNT)
+        diagnostics={}
+        search.candidate_side_placement(state,points,mask,p,
+            q[:,None].expand(n,search.CANDIDATE_COUNT,4),torch.zeros_like(p),
+            allowed,scene,None,diagnostics)
+        return (p[:,:capacity],q[:,None].expand(n,capacity,4),torch.ones(n,dtype=torch.long)),diagnostics
+    monkeypatch.setattr(rule_grasp,'search_pregrasp',search_group)
+    points=torch.zeros(2,8,3,dtype=torch.float64);mask=torch.ones(2,8,dtype=torch.bool)
+    obj=points.new_zeros(2,13);obj[:,3]=1;obj[1,0]=1
+    path,report=rule_grasp.plan_rule_grasp({'object_state':obj},points,mask,
+        points.new_zeros(2),None,None,Scene(),.02,capacity=2)
+    assert len(path[0])==2
+    evaluated=report['pregrasp_candidate_side_evaluated']
+    assert not evaluated[0].any() and evaluated[1].all()
+    gaps=report['pregrasp_candidate_start_plane_side_gaps_m']
+    assert torch.isnan(gaps[0]).all()
+    torch.testing.assert_close(gaps[1],torch.full_like(gaps[1],.020))
 
 
 def test_selection_uses_centering_even_when_current_ee_is_at_other_candidate(monkeypatch):

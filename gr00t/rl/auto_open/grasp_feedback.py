@@ -1,7 +1,17 @@
 """Closure-axis feedback over an admitted joint EE/aperture trajectory."""
 import torch
-from gr00t.rl.auto_open.joint_grasp import rotate,_quat_conjugate,world_boxes,HANDLE_CONTACT_TOLERANCE_M
+from gr00t.rl.auto_open.joint_grasp import rotate,_quat_conjugate,world_boxes,HANDLE_CONTACT_TOLERANCE_M,original_hand_scene
 from gr00t.rl.robot_control.planning_geometry import _slerp
+
+
+def _closure_axis(model, orientation, opened):
+    fixed=model.fixed_triangles.reshape(-1,3).mean(0)
+    moving=rotate(model.moving_pose(opened.double())[:,None],model.moving_triangles.reshape(-1,3)).mean(1)+model.pivot
+    axis=rotate(orientation,moving-fixed)
+    shaft=rotate(orientation,axis.new_tensor([1.,0.,0.]).expand(len(axis),-1))
+    axis-=shaft*(axis*shaft).sum(-1,keepdim=True)
+    norm=axis.norm(dim=-1,keepdim=True)
+    return axis/norm.clamp_min(1e-12),norm
 
 
 class CoupledGraspFeedback:
@@ -21,6 +31,9 @@ class CoupledGraspFeedback:
         self.rejection_counts=torch.zeros(count,len(self.rejection_names),device=device,dtype=torch.long)
         self.recovery_steps=torch.zeros(count,device=device,dtype=torch.long)
         self.recenter_steps=torch.zeros_like(self.recovery_steps)
+        self.geometric_recovery_steps=torch.zeros_like(self.recovery_steps)
+        self.geometric_recovery=torch.zeros_like(self.initialized)
+        self.last_inverse_evaluated=torch.zeros_like(self.initialized)
         self.last_segment_gaps=torch.full((count,2),torch.nan,device=device,dtype=torch.float64)
 
     def begin(self,rows):
@@ -32,27 +45,26 @@ class CoupledGraspFeedback:
         self.rejection_counts[rows]=0
         self.recovery_steps[rows]=0
         self.recenter_steps[rows]=0
+        self.geometric_recovery_steps[rows]=0
+        self.geometric_recovery[rows]=False
+        self.last_inverse_evaluated[rows]=False
 
     def propose(self,rows,state,p,q,a,closure,closed,opened,present,forces,points,model,dt):
         p,q,a=p.double(),q.double(),a.double()
         measured=state['ee_pos'][rows].double();mq=state['ee_orn'][rows].double()
         actual=state['gripper_position'][rows,0].double()
         fresh=~self.initialized[rows]
-        self.position[rows]=torch.where(fresh[:,None],measured,self.position[rows])
-        self.orientation[rows]=torch.where(fresh[:,None],mq,self.orientation[rows])
+        from gr00t.rl.robot_control.ee_commands import ee_command_start
+        command_p, command_q = ee_command_start(state, rows)
+        self.position[rows]=torch.where(fresh[:,None],command_p.double(),self.position[rows])
+        self.orientation[rows]=torch.where(fresh[:,None],command_q.double(),self.orientation[rows])
         self.angle[rows]=torch.where(fresh,torch.maximum(torch.minimum(actual,closed.double()),opened.double()),self.angle[rows])
         self.closing[rows] |= closure
         closing=self.closing[rows]
         self.pause_route[rows]=False
         # Identical transverse convention to Pick: fixed pad -> open moving
         # pad, with the insertion component removed.
-        fixed=model.fixed_triangles.reshape(-1,3).mean(0)
-        moving=rotate(model.moving_pose(opened.double())[:,None],model.moving_triangles.reshape(-1,3)).mean(1)+model.pivot
-        axis=rotate(mq,moving-fixed)
-        shaft=rotate(mq,p.new_tensor([1.,0.,0.]).expand(len(rows),-1))
-        axis-=shaft*(axis*shaft).sum(-1,keepdim=True)
-        axis_norm=axis.norm(dim=-1,keepdim=True)
-        axis=axis/axis_norm.clamp_min(1e-12)
+        axis,axis_norm=_closure_axis(model,mq,opened)
         single=present[:,0]^present[:,1]
         fixed_only=single&present[:,0]&closing
         moving_only=single&present[:,1]&closing
@@ -93,7 +105,11 @@ class CoupledGraspFeedback:
         # If contact disappears, return to the admitted nominal path before
         # spending more aperture or advancing its clock. Limit the correction
         # against the last dispatched EE coordinate, including nominal motion.
-        recenter=closing&~present.any(-1)&(offset.abs()>1e-8)
+        # A certified geometric clearance correction must survive until actual
+        # contact takes over. Immediately recentering it would alternate two
+        # wrist targets while closure remains blocked at the same margin.
+        self.geometric_recovery[rows] &= ~present.any(-1)
+        recenter=closing&~present.any(-1)&(offset.abs()>1e-8)&~self.geometric_recovery[rows]
         self.recenter_steps[rows]+=recenter.long()
         prior_coordinate=((self.position[rows]-p)*axis).sum(-1)
         recentered=prior_coordinate+(-prior_coordinate).clamp(-.012*dt,.012*dt)
@@ -101,13 +117,18 @@ class CoupledGraspFeedback:
         angle=torch.where(recenter,previous,angle)
         self.pause_route[rows]=recenter
         # Apply material-point rotation compensation on the closure axis
-        # only. With unchanged orientation the fixed-side target is exactly
-        # the measured EE coordinate, as in Pick.
+        # only. Measurements determine contact geometry, but every correction
+        # is rate-limited from the previous command, never a measured reset.
         contact_mode=fixed_only|moving_only|bilateral
         base_safe=torch.ones_like(closing)
         if len(torch.where(contact_mode)[0]):
             fixed_mode=fixed_only|bilateral
             fixed_local=rotate(_quat_conjugate(mq),torch.nan_to_num(points[:,0].double())-measured)
+            previous_fixed_offset=rotate(self.orientation[rows],fixed_local)
+            previous_coordinate=((self.position[rows]-p)*axis).sum(-1)
+            nominal_delta=p-(self.position[rows]-self.offset[rows])
+            nominal_delta-=axis*(nominal_delta*axis).sum(-1,keepdim=True)
+            bilateral_base=self.position[rows]+nominal_delta
             desired_angle,desired_q=angle,q
             def trial(fraction):
                 trial_a=previous+fraction*(desired_angle-previous)
@@ -117,7 +138,14 @@ class CoupledGraspFeedback:
                 offset=torch.where(fixed_mode[:,None],fixed_offset,moving_offset)
                 contact=torch.where(fixed_mode[:,None],points[:,0].double(),points[:,1].double())
                 coordinate=((torch.nan_to_num(contact)-p-offset)*axis).sum(-1)
-                movement=coordinate-((measured-p)*axis).sum(-1)
+                # Both pads already carry contact: preserve the preceding
+                # command's preload. Compensate only NEW commanded rotation,
+                # rather than repeatedly reanchoring to a measured tracking
+                # error while aperture and orientation commands are held.
+                bilateral_coordinate=previous_coordinate+(
+                    (previous_fixed_offset-fixed_offset)*axis).sum(-1)
+                coordinate=torch.where(bilateral,bilateral_coordinate,coordinate)
+                movement=coordinate-((self.position[rows]-p)*axis).sum(-1)
                 return trial_a,trial_q,coordinate,movement.abs()<=.012*dt+1e-9
             zero=angle*0
             zero_a,zero_q,zero_coordinate,base_safe=trial(zero)
@@ -139,12 +167,14 @@ class CoupledGraspFeedback:
             recovering=contact_mode&~base_safe&~full_safe
             self.pause_route[rows] |= recovering
             self.recovery_steps[rows]+=recovering.long()
-            measured_coordinate=((measured-p)*axis).sum(-1)
-            recovery_coordinate=measured_coordinate+(zero_coordinate-measured_coordinate).clamp(-.012*dt,.012*dt)
+            recovery_coordinate=previous_coordinate+(zero_coordinate-previous_coordinate).clamp(-.012*dt,.012*dt)
             coordinate=torch.where(recovering,recovery_coordinate,coordinate)
             angle=torch.where(recovering,zero_a,angle)
             q=torch.where(recovering[:,None],zero_q,q)
             target=torch.where(contact_mode[:,None],p+coordinate[:,None]*axis,target)
+            held_target=bilateral_base+(
+                coordinate-((bilateral_base-p)*axis).sum(-1))[:,None]*axis
+            target=torch.where(bilateral[:,None],held_target,target)
         invalid=(moving_only&~rates_valid)|(forces.amax(-1)>50)|~torch.isfinite(target).all(-1)
         invalid |= ~torch.isfinite(q).all(-1)|~torch.isfinite(angle)
         invalid |= contact_mode&(axis_norm[:,0]<=1e-6)
@@ -165,7 +195,7 @@ class CoupledGraspFeedback:
         self.initialized[rows]=True
         self.elapsed[rows]+=dt
 
-    def certify(self,fsm,state,rows,p,q,a,dt):
+    def certify(self,fsm,state,rows,p,q,a,dt,*,nominal=None):
         """Shorten rejected feedback steps without changing any certificate.
 
         Anchoring at the last dispatched command preserves monotone closure.
@@ -177,6 +207,7 @@ class CoupledGraspFeedback:
         previous_p=self.position[rows]
         previous_q=self.orientation[rows]
         previous_a=self.angle[rows]
+        nominal=(previous_p-self.offset[rows]) if nominal is None else nominal.double()
         for fraction in (.5,.25,.125,.0625,.03125,.015625,.0078125,.00390625):
             retry=torch.where(~accepted)[0]
             if not len(retry):break
@@ -189,6 +220,49 @@ class CoupledGraspFeedback:
             accepted[passed]=True
             # A shortened correction is not completion of this route sample.
             self.pause_route[rows[passed]]=True
+        retry=torch.where(~accepted)[0]
+        if len(retry) and hasattr(fsm,'_handle_contacts'):
+            present,_,_=fsm._handle_contacts(state,rows[retry])
+            eligible=self.closing[rows[retry]]&~present.any(-1)
+            eligible &= self.last_segment_gaps[rows[retry]].amin(-1)<-HANDLE_CONTACT_TOLERANCE_M
+            retry=retry[eligible]
+            if len(retry):
+                axis,norm=_closure_axis(fsm.joint_grasp_model,
+                    state['ee_orn'][rows[retry]].double(),fsm.q_open[rows[retry]])
+                # Relieve the more constrained jaw first, then try the other
+                # direction only if the complete original certificate rejects.
+                gaps=self.last_segment_gaps[rows[retry]]
+                sign=torch.where(gaps[:,1]<gaps[:,0],1.,-1.)
+                active=torch.ones(len(retry),device=rows.device,dtype=torch.bool)
+                # Two constrained pads can admit a smaller relief step while
+                # rejecting both full steps. Bound retries to four scales;
+                # every trial retains the complete original certificate.
+                for fraction in (1.,.5,.25,.125):
+                    if not active.any():break
+                    for direction in(1.,-1.):
+                        local=torch.where(active&(norm[:,0]>1e-6))[0]
+                        if not len(local):break
+                        selected=retry[local]
+                        # Half the existing12mm/s correction limit leaves room
+                        # for float32 world-coordinate quantization. Commands are
+                        # still anchored at the previous published target.
+                        trial_p=(previous_p[selected]+axis[local]*sign[local,None]*direction*fraction*.006*dt).float().double()
+                        trial_q=previous_q[selected].clone()
+                        trial_a=previous_a[selected].clone()
+                        within=(trial_p-previous_p[selected]).norm(dim=-1)<=.012*dt+1e-9
+                        within &= ((trial_p-nominal[selected])*axis[local]).sum(-1).abs()<=.06
+                        chosen=torch.where(within)[0]
+                        if not len(chosen):continue
+                        valid=self.safe_segment(fsm,state,rows[selected[chosen]],
+                            trial_p[chosen],trial_q[chosen],trial_a[chosen],dt)
+                        passed=chosen[valid];destination=selected[passed]
+                        p[destination]=trial_p[passed];q[destination]=trial_q[passed];a[destination]=trial_a[passed]
+                        accepted[destination]=True
+                        active[local[passed]]=False
+                        rr=rows[destination]
+                        self.pause_route[rr]=True
+                        self.geometric_recovery[rr]=True
+                        self.geometric_recovery_steps[rr]+=1
         return accepted
 
     def _query(self,scene,rows,corners,margin):
@@ -203,6 +277,7 @@ class CoupledGraspFeedback:
     def observe(self,fsm,state,rows):
         """Measured contact identity and elapsed time survive all corrections."""
         scene=fsm.joint_grasp_scene;scene.update(state)
+        scene=original_hand_scene(fsm.joint_grasp_model,scene)
         boxes=world_boxes(fsm.joint_grasp_model,state['ee_pos'][rows].double(),
             state['ee_orn'][rows].double(),state['gripper_position'][rows,0].double())
         pairs,_=self._query(scene,rows,boxes,boxes.new_full((3,),.003))
@@ -227,17 +302,22 @@ class CoupledGraspFeedback:
         f=tick.to(p)/steps[owner]
         pp=torch.lerp(current[owner],p[owner],f[:,None]);qq=_slerp(orientation[owner],q[owner],f)
         aa=torch.lerp(actual[owner],a[owner],f)
-        model=fsm.joint_grasp_model;scene=fsm.joint_grasp_scene
+        model=fsm.joint_grasp_model;scene=original_hand_scene(model,fsm.joint_grasp_scene)
         corners=world_boxes(model,pp,qq,aa)
-        pairs,strict=self._query(scene,rows[owner],corners,pp.new_full((3,),.003))
-        # Path samples occur within this control step; inherited pairs use the
-        # original stage clock, and separation permanently removes exemption.
-        cube=pairs.new_zeros(len(rows),129,pairs.shape[-1])
-        cube[owner,tick]=pairs
-        seen=cube.cummax(1).values|self.separated[rows,None]
-        inherited=(~self.initial_pairs[rows[owner]]&~seen[owner,tick]
-            &((self.elapsed[rows[owner]]+f*dt)<1.-1e-9)[:,None])
-        okay_scene=strict&(pairs|inherited).all(-1)
+        # Every sample keeps the original stage clock and contact identities.
+        # Carry only the permanent separation state, not a129-step room-pair cube.
+        separated=self.separated[rows].clone()
+        okay_scene=torch.zeros(len(owner),device=rows.device,dtype=torch.bool)
+        chunk=max(1,4194304//max(1,self.initial_pairs.shape[-1]))
+        for sample in range(int(tick.max())+1):
+            indices=torch.where(tick==sample)[0]
+            for begin in range(0,len(indices),chunk):
+                selected=indices[begin:begin+chunk];oo=owner[selected]
+                pairs,strict=self._query(scene,rows[oo],corners[selected],pp.new_full((3,),.003))
+                separated[oo] |= pairs
+                inherited=(~self.initial_pairs[rows[oo]] & ~separated[oo]
+                    & ((self.elapsed[rows[oo]]+f[selected]*dt)<1.-1e-9)[:,None])
+                okay_scene[selected]=strict&(pairs|inherited).all(-1)
         scene_bad=torch.zeros(len(rows),device=rows.device,dtype=torch.long)
         scene_bad.scatter_reduce_(0,owner,(~okay_scene).long(),reduce='amax')
         valid &= scene_bad==0
@@ -249,25 +329,29 @@ class CoupledGraspFeedback:
         minimum=p.new_full((len(rows),2),torch.inf)
         minimum.scatter_reduce_(0,owner[:,None].expand(-1,2),torch.stack((fg,mg),-1),reduce='amin')
         self.last_segment_gaps[rows]=minimum
-        root=state['root_states'][rows[owner]]
-        inverse=solve_pose_targets(pp,qq,base_position_world=root[:,:3],
-            base_orientation_world_xyzw=root[:,[4,5,6,3]],
-            initial_arm_joint_positions=state['dof_pos'][rows[owner]][:,fsm.grasp_feedback_joint_ids],
-            joint_limits=fsm.grasp_feedback_joint_limits)
-        positions=current[:,None].expand(-1,129,-1).clone();quats=orientation[:,None].expand(-1,129,-1).clone()
-        positions[owner,tick]=pp;quats[owner,tick]=qq
-        pe=inverse.position_error.norm(dim=-1);qe=inverse.orientation_error.norm(dim=-1)
-        pe-=packed_prefix_allowance(pe,PLANNING_POSITION_TOLERANCE_M,positions,quats,owner,tick)
-        qe-=packed_prefix_allowance(qe,1e-4,positions,quats,owner,tick)
-        inverse_okay=torch.isfinite(pe)&torch.isfinite(qe)&(pe<=PLANNING_POSITION_TOLERANCE_M+1e-9)&(qe<=1e-4+1e-9)
+        # A scene/target collision already rejects this complete proposal.
+        # Every potentially admissible owner still receives all dense IK tests.
+        # Mark unevaluated inverse tests explicitly, never as tested successes.
+        eligible=valid & (target_bad==0)
+        self.last_inverse_evaluated[rows]=eligible
         inverse_bad=torch.zeros_like(target_bad)
-        inverse_bad.scatter_reduce_(0,owner,(~inverse_okay).long(),reduce='amax')
-        okay &= inverse_okay
+        chosen=torch.where(eligible[owner])[0]
+        if len(chosen):
+            root=state['root_states'][rows[owner[chosen]]]
+            inverse=solve_pose_targets(pp[chosen],qq[chosen],base_position_world=root[:,:3],
+                base_orientation_world_xyzw=root[:,[4,5,6,3]],
+                initial_arm_joint_positions=state['dof_pos'][rows[owner[chosen]]][:,fsm.grasp_feedback_joint_ids],
+                joint_limits=fsm.grasp_feedback_joint_limits)
+            positions=current[:,None].expand(-1,129,-1).clone();quats=orientation[:,None].expand(-1,129,-1).clone()
+            positions[owner,tick]=pp;quats[owner,tick]=qq
+            pe=inverse.position_error.norm(dim=-1);qe=inverse.orientation_error.norm(dim=-1)
+            pe-=packed_prefix_allowance(pe,PLANNING_POSITION_TOLERANCE_M,positions,quats,owner[chosen],tick[chosen])
+            qe-=packed_prefix_allowance(qe,1e-4,positions,quats,owner[chosen],tick[chosen])
+            inverse_okay=torch.isfinite(pe)&torch.isfinite(qe)&(pe<=PLANNING_POSITION_TOLERANCE_M+1e-9)&(qe<=1e-4+1e-9)
+            inverse_bad.scatter_reduce_(0,owner[chosen],(~inverse_okay).long(),reduce='amax')
         self.rejection_counts[rows,3]+=(scene_bad>0).long()
         self.rejection_counts[rows,4]+=target_bad
         self.rejection_counts[rows,5]+=inverse_bad
-        failed=torch.zeros(len(rows),device=rows.device,dtype=torch.long)
-        failed.scatter_reduce_(0,owner,(~okay).long(),reduce='amax')
-        valid &= failed==0
-        self.separated[rows]=torch.where(valid[:,None],seen[:,-1],self.separated[rows])
+        valid &= (target_bad==0)&(inverse_bad==0)
+        self.separated[rows]=torch.where(valid[:,None],separated,self.separated[rows])
         return valid

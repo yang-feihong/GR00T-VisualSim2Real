@@ -1,5 +1,6 @@
 import math
 from types import SimpleNamespace
+import pytest
 import torch
 from gr00t.rl.auto_open.traversal_planning import (
     crossing_clearance, traversal_candidates, choose_traversal_goal, plan_traversal,
@@ -7,6 +8,93 @@ from gr00t.rl.auto_open.traversal_planning import (
 from gr00t.rl.robot_control.pose_collision import rotate_z
 from gr00t.rl.robot_control.base_trajectory import BaseTrajectoryConfig
 from gr00t.rl.tests.test_pose_collision import checker
+
+
+@pytest.mark.parametrize('gap,geometry_clear', [(.04, False), (.06, True)])
+@pytest.mark.parametrize('supported', [False, True])
+def test_traversal_distance_margin_keeps_five_cm_and_support(gap, geometry_clear, supported):
+    from gr00t.rl.auto_open.joint_grasp_scene import GraspScene
+    from gr00t.rl.auto_open.traversal_planning import SupportedScene
+    signs = torch.tensor([[x, y, z] for x in (-1, 1) for y in (-1, 1)
+                          for z in (-1, 1)], dtype=torch.float64)
+    corners = rotate_z((signs*torch.tensor([.1, .1, .05]))[None, None],
+                       torch.tensor([[[math.pi/4]]]))
+    corners[..., 2] += .5
+    scene = GraspScene.__new__(GraspScene)
+    scene.room, scene.mesh_groups = None, []
+    scene.body = torch.tensor([[[0., 0., 0., 1., 0., 0., 0.]]], dtype=torch.float64)
+    center = torch.tensor([[[math.sqrt(2)*.1+gap+.02, 0., .5]]], dtype=torch.float64)
+    scene.box_groups = [(0, center, torch.eye(3, dtype=torch.float64)[None, None],
+                         torch.tensor([[[.02, 2., 2.]]], dtype=torch.float64))]
+    support = lambda rows, feet: torch.full((len(rows),), supported, dtype=torch.bool)
+    query = SupportedScene(scene, support, torch.tensor([True]), distance_margin=True)
+    rows, margin = torch.tensor([0]), torch.tensor([.05, .05, .025], dtype=torch.float64)
+    pairs, strict = query.clear_pairs(rows, corners, margin)
+    assert pairs.shape == (1, 1, 1)
+    assert pairs.item() == geometry_clear
+    assert strict.item() == supported
+    assert query.clear(rows, corners, margin).item() == (geometry_clear and supported)
+    if geometry_clear:
+        # The legacy projection inflates a rotated box's 5cm padding to10cm.
+        assert not scene.clear(rows, corners, margin).item()
+
+
+def test_small_bypass_fits_corridor_where_existing_coarse_detours_hit_jambs():
+    from gr00t.rl.auto_open.traversal_planning import narrow_traversal_detours
+    from gr00t.rl.robot_control.pose_collision import plan_pose_routes, route_is_clear
+    query = checker([
+        ((.5, .30, .5), (1., .05, .2)),
+        ((.5, -.30, .5), (1., .05, .2)),
+        ((.5, 0., .5), (.01, .01, .2)),
+    ], half=(.02, .02, .1))
+    rows = torch.tensor([0])
+    start, goal = torch.tensor([[0., 0., 0.]]), torch.tensor([[1., 0., 0.]])
+    _, coarse, _ = plan_pose_routes(query, rows, start, goal)
+    assert not coarse.item()
+    route, valid = narrow_traversal_detours(query, rows, start, goal)
+    assert valid.item() and route_is_clear(query, rows, start, route).item()
+    torch.testing.assert_close(route[:, -1], goal.to(route))
+    assert route[0, :, 1].abs().amax() <= .05+1e-8
+
+
+def test_small_bypass_keeps_closed_passage_rejected():
+    from gr00t.rl.auto_open.traversal_planning import narrow_traversal_detours
+    query = checker([((.5, 0., .5), (.05, 2., .2))], half=(.02, .02, .1))
+    _, valid = narrow_traversal_detours(query, torch.tensor([0]),
+        torch.tensor([[0., 0., 0.]]), torch.tensor([[1., 0., 0.]]))
+    assert not valid.item()
+
+
+def test_traversal_uses_small_bypass_after_existing_searches_fail(monkeypatch):
+    import gr00t.rl.auto_open.traversal_planning as planning
+    query = checker([
+        ((.5, .30, .5), (1., .05, .2)),
+        ((.5, -.30, .5), (1., .05, .2)),
+        ((.5, 0., .5), (.01, .01, .2)),
+    ], half=(.02, .02, .1))
+    def exhausted(checker, rows, start, goal, **kwargs):
+        return goal[:, None].expand(-1, 64, -1).clone(), torch.zeros(len(rows), dtype=torch.bool)
+    monkeypatch.setattr(planning, 'search_pose_routes', exhausted)
+    goal, route, valid, _ = planning.plan_traversal(query, query, torch.tensor([0]),
+        torch.tensor([[0., 0., 0.]]), torch.tensor([[.75, 0., 0.]]),
+        torch.tensor([[1., 0., 0.]]), torch.ones(1),
+        torch.zeros(1, dtype=torch.bool), torch.tensor([127]))
+    assert valid.item()
+    assert route[0, :, 1].abs().amax() <= .05+1e-8
+    torch.testing.assert_close(route[:, -1], goal)
+
+
+def test_successful_existing_traversal_never_calls_small_bypass(monkeypatch):
+    import gr00t.rl.auto_open.traversal_planning as planning
+    def unexpected(*args, **kwargs):
+        raise AssertionError('Existing successful paths must be retained')
+    monkeypatch.setattr(planning, 'narrow_traversal_detours', unexpected)
+    query = checker([((10., 10., .5), (.1, .1, .1))])
+    _, _, valid, _ = planning.plan_traversal(query, query, torch.tensor([0]),
+        torch.tensor([[-.4, 0., 0.]]), torch.zeros(1, 3),
+        torch.tensor([[1., 0., 0.]]), torch.ones(1),
+        torch.zeros(1, dtype=torch.bool), torch.tensor([1]))
+    assert valid.item()
 
 
 def test_rotated_entire_robot_and_extended_arm_clear_plane_by_ten_cm():
@@ -68,7 +156,6 @@ def test_acceptance_uses_actual_arm_and_feet_and_has_no_ten_cm_threshold():
     states=torch.zeros(1,2,13);states[:,:,3]=1.;states[0,:,0]=torch.tensor([.2,.01])
     rows=torch.tensor([0]);state={'robot_body_state_w':states}
     assert abs(float(fsm._tail_clearance(state,rows))-.01)<1e-6
-    assert fsm._through_tail_threshold(rows)==0.
     states[0,1,0]=-.01
     assert fsm._tail_clearance(state,rows)<0
 
@@ -107,52 +194,35 @@ def test_native_floor_support_rejects_empty_space_and_handles_translated_envs(tm
         torch.set_default_dtype(previous)
 
 
-def test_runtime_coordinator_publishes_checked_middle_goal_and_installs_navigation():
+@pytest.mark.parametrize('pull', [False, True])
+def test_runtime_coordinator_installs_joint_and_body_on_the_same_certified_clock(pull):
     from gr00t.rl.auto_open.tensor_planning import TensorPlanningCoordinator
-    from gr00t.rl.robot_control.pose_collision import RobotPoseCollision
-    for pull in (False, True):
-        scene = checker([((10., 10., .5), (.1, .1, .1))]).obstacles
-        scene.update = lambda state: None
-        # Middle extends the rear envelope by 30cm relative to the current arm.
-        def local_boxes(joints):
-            center = torch.zeros(len(joints), 1, 3)
-            center[:, 0, 0] = -joints[:, 0]
-            return center, torch.eye(3).expand(len(joints), 1, 3, 3)
-        model = SimpleNamespace(local_boxes=local_boxes, half=torch.tensor([[.2, .1, .1]]),
-                                nonfoot=torch.tensor([True]))
-        env = SimpleNamespace(_shared_robot_collision_model=model)
-        state = dict(root_states=torch.tensor([[-.6, 0., .5, 1., 0., 0., 0.]]),
-                     dof_pos=torch.zeros(1, 1), door_joint_position=torch.zeros(1, 1))
-        installed = []
-        failures = []
-        fsm = SimpleNamespace(
-            env=env, through_lateral_offset=torch.zeros(1), passage_lateral_direction=torch.ones(1),
-            doorway_projection=SimpleNamespace(passage_offset=lambda *args: args[2],
-                robot_lower=torch.zeros(1), robot_upper=torch.zeros(1)),
-            passage_frame_room=torch.ones(1), passage_sampling_radius=torch.ones(1), hinge_idx=0,
-            middle_arm_joint_target=torch.tensor([[.3]]), door_forward=torch.tensor([[1., 0., 0.]]),
-            initial_door_root=torch.zeros(1, 3), hinge_world=torch.tensor([[0., -1., 0.]]),
-            through_plane_origin=torch.zeros(1, 3), pull_door=pull, through_seeds=torch.tensor([7]),
-            through_command_xy=torch.zeros(1, 2), through_command_yaw=torch.zeros(1),
-            room_traversal_depth=torch.zeros(1), through_retracted_joint_target=torch.zeros(1, 1),
-            through_trajectory=SimpleNamespace(install=lambda *args: installed.append(args),
-                config=BaseTrajectoryConfig()),
-            dt=.02, fail=lambda rows, code: failures.extend(rows.tolist()))
-        planner = TensorPlanningCoordinator.__new__(TensorPlanningCoordinator)
-        planner.retract_scene=scene; planner.arm_joint_ids=torch.tensor([0]); planner.path_diagnostics=[]
-        planner.plan_doorway_traversal(fsm, state, torch.tensor([0]))
-        assert not failures and len(installed)==1
-        diagnostics = planner.path_diagnostics[-1][2]
-        assert diagnostics['quadruped_cost_collider_count'] == 1
-        assert (diagnostics['ray_path_cost'] <= diagnostics['ray_path_cost_before'] + 1e-8).all()
-        goal=torch.cat((fsm.through_command_xy, fsm.through_command_yaw[:, None]), -1)
-        assert goal[0, 0] >= .60
-        torch.testing.assert_close(installed[0][2][:, -1].float(), goal)
-        middle_state={**state, 'dof_pos':fsm.middle_arm_joint_target}
-        middle=RobotPoseCollision.from_env(env, middle_state, scene)
-        corners=rotate_z(middle.corners, goal[:, None, None, 2])
-        corners+=torch.cat((goal[:, :2], middle.height[:, None]), -1)[:, None, None]
-        assert (crossing_clearance(corners, fsm.through_plane_origin, fsm.door_forward)>=.10).all()
+    from gr00t.rl.tests.test_coupled_traversal import fixture
+    from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
+    env, state, scene, target, _ = fixture()
+    scene.centers[:] = torch.tensor([[[10.,10.,.8],[11.,10.,.8]]])
+    scene.update = lambda state: None
+    state['root_states'][:, 0] = -.6
+    state['door_joint_position'] = torch.zeros(1, 1)
+    failures=[]
+    fsm=SimpleNamespace(env=env,through_lateral_offset=torch.zeros(1),passage_lateral_direction=torch.ones(1),
+        doorway_projection=SimpleNamespace(passage_offset=lambda *args:args[2],robot_lower=torch.zeros(1),robot_upper=torch.zeros(1)),
+        passage_frame_room=torch.ones(1),passage_sampling_radius=torch.ones(1),hinge_idx=0,
+        middle_arm_joint_target=target,door_forward=torch.tensor([[1.,0.,0.]]),
+        initial_door_root=torch.zeros(1,3),hinge_world=torch.tensor([[0.,-1.,0.]]),
+        through_plane_origin=torch.zeros(1,3),pull_door=pull,through_seeds=torch.tensor([7]),
+        through_command_xy=torch.zeros(1,2),through_command_yaw=torch.zeros(1),room_traversal_depth=torch.zeros(1),
+        through_retracted_joint_target=torch.zeros(1,6),through_trajectory=BasePoseTrajectory(1,'cpu'),
+        dt=.02,fail=lambda rows,code:failures.extend(rows.tolist()))
+    planner=TensorPlanningCoordinator.__new__(TensorPlanningCoordinator)
+    planner.retract_scene=scene;planner.arm_joint_ids=env.arm_joint_ids;planner.path_diagnostics=[]
+    planner.plan_doorway_traversal(fsm,state,torch.tensor([0]))
+    assert not failures
+    length=int(fsm.through_trajectory.length[0])
+    assert length>1 and fsm.through_trajectory.poses[0,1,0]>-.6
+    torch.testing.assert_close(fsm.through_arm_joint_commands[0,0],env.arm_joint_safety_targets[0])
+    torch.testing.assert_close(fsm.through_arm_joint_commands[0,length-1],target[0])
+    assert planner.path_diagnostics[-1][2]['coupled_arm_route_valid'].item()
 
 
 def test_traversal_inherits_contact_without_losing_support_or_push_side_checks():
@@ -191,6 +261,20 @@ def test_runtime_traversal_uses_exact_real_start_when_cuda_yaw_rounds_differentl
     env=SimpleNamespace(_shared_robot_collision_model=model)
     state=dict(root_states=torch.tensor([[0.,0.,.5,-.014006908051669598,-.0019749244675040245,
         .017002206295728683,-.9997553825378418]]),dof_pos=torch.zeros(1,1),door_joint_position=torch.zeros(1,1))
+    import gr00t.rl.auto_open.coupled_approach as coupling
+    import gr00t.rl.auto_open.coupled_traversal as arm_planning
+    from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
+    monkeypatch.setattr(coupling,'arm_mask',lambda model,env:torch.zeros(1,dtype=torch.bool))
+    class ArmAcceptance:
+        def __init__(self,env,state,target,scene,capacity=4096):
+            self.timeline=BasePoseTrajectory(1,'cpu',capacity=capacity)
+            self.commands=torch.zeros(1,capacity,1);self.origin=torch.zeros(1,1);self.report={}
+        def __call__(self,rows,goal,route):
+            from gr00t.rl.robot_control.pose_collision import RobotPoseCollision
+            start=RobotPoseCollision.from_env(env,state,scene).departure_start[rows]
+            self.timeline.install(rows,start,route,.02)
+            return torch.ones(len(rows),dtype=torch.bool)
+    monkeypatch.setattr(arm_planning,'CoupledTraversalAcceptance',ArmAcceptance)
     installed=[];failures=[]
     fsm=SimpleNamespace(env=env,through_lateral_offset=torch.zeros(1),passage_lateral_direction=torch.ones(1),
         doorway_projection=SimpleNamespace(passage_offset=lambda *args:args[2],robot_lower=torch.zeros(1),robot_upper=torch.zeros(1)),
@@ -199,8 +283,7 @@ def test_runtime_traversal_uses_exact_real_start_when_cuda_yaw_rounds_differentl
         initial_door_root=torch.zeros(1,3),hinge_world=torch.tensor([[0.,1.,0.]]),
         through_plane_origin=torch.zeros(1,3),pull_door=False,through_seeds=torch.tensor([1]),
         through_command_xy=torch.zeros(1,2),through_command_yaw=torch.zeros(1),room_traversal_depth=torch.zeros(1),
-        through_retracted_joint_target=torch.zeros(1,1),through_trajectory=SimpleNamespace(
-            install=lambda *args:installed.append(args),config=BaseTrajectoryConfig()),dt=.02,
+        through_retracted_joint_target=torch.zeros(1,1),through_trajectory=BasePoseTrajectory(1,'cpu'),dt=.02,
         fail=lambda rows,code:failures.extend(rows.tolist()))
     planner=planning.TensorPlanningCoordinator.__new__(planning.TensorPlanningCoordinator)
     planner.retract_scene=scene;planner.arm_joint_ids=torch.tensor([0]);planner.path_diagnostics=[]
@@ -214,5 +297,5 @@ def test_runtime_traversal_uses_exact_real_start_when_cuda_yaw_rounds_differentl
     assert not plan_pose_routes(query,torch.tensor([0]),old_start,old_goal)[1].item()
     assert plan_pose_routes(query,torch.tensor([0]),query.departure_start,old_goal)[1].item()
     planner.plan_doorway_traversal(fsm,state,torch.tensor([0]))
-    assert not failures and len(installed)==1
-    torch.testing.assert_close(installed[0][1],query.departure_start)
+    assert not failures
+    torch.testing.assert_close(fsm.through_trajectory.poses[:,0].double(),query.departure_start,atol=1e-7,rtol=0)

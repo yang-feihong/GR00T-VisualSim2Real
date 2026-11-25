@@ -212,6 +212,7 @@ def test_complete_pose_sequences_use_one_inverse_batch_and_report_bad_env(monkey
     fsm = SimpleNamespace(
         device="cpu",
         pull_insert_path=bank,
+        env=env,
         stage=torch.tensor([int(Stage.PRY_DOOR_OPEN)] * 2),
         fail=lambda rows, code: failures.append((rows.tolist(), code)),
         record_acceptance=lambda *args, **kwargs: diagnostics.append(args),
@@ -220,7 +221,9 @@ def test_complete_pose_sequences_use_one_inverse_batch_and_report_bad_env(monkey
     root[:, 3] = 1.0
     coordinator.plan_pose_path(
         fsm,
-        {"dof_pos": torch.zeros(2, 6), "root_states": root},
+        {"dof_pos": torch.zeros(2, 6), "root_states": root,
+         "ee_pos": positions[:, 0], "ee_orn": orientations[:, 0],
+         "ee_goal_cart_world": positions[:, 0], "ee_goal_orn_quat_world": orientations[:, 0]},
         torch.arange(2),
         bank_name="pull_insert_path",
         label="test",
@@ -367,7 +370,10 @@ def test_door_coasting_open_during_insertion_returns_a_retract_planning_request(
     assert fsm.stage.item() == int(Stage.STOW_ARM_AFTER_PULL)
 
 
-def test_retract_completion_selects_follow_station_or_direct_through():
+def test_retract_completion_selects_follow_station_or_direct_through(monkeypatch):
+    import gr00t.rl.auto_open.follow_wall_clearance as clearance
+    prepared = []
+    monkeypatch.setattr(clearance, "prepare_follow_wall", lambda f, s, r: prepared.append(r.tolist()))
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     from gr00t.rl.tests.test_auto_open_doorway_clearance import install_doorway
     install_doorway(fsm, 2)
@@ -389,6 +395,7 @@ def test_retract_completion_selects_follow_station_or_direct_through():
 
     fsm.pull_base_trajectory = BasePoseTrajectory(2, "cpu")
     fsm.pull_follow_holding = torch.zeros(2, dtype=torch.bool)
+    fsm.pull_follow_panel_clear = torch.ones(2, dtype=torch.bool)
     fsm.pull_follow_velocity = torch.zeros(2, 3)
     fsm.dt = 0.02
     handoff = []
@@ -425,6 +432,7 @@ def test_retract_completion_selects_follow_station_or_direct_through():
     fsm.begin_follow_wall_to_panel(state, torch.arange(2))
     assert fsm.stage.tolist() == [int(Stage.FOLLOW_WALL_TO_PANEL), int(Stage.PASS_THROUGH_DOORWAY)]
     assert handoff == [([1], True)]
+    assert prepared == [[0]]
     assert fsm.pull_base_trajectory.length[0] > 1
     assert fsm.pull_base_trajectory.length[1] == 0
 
@@ -438,6 +446,7 @@ def _station_fsm(stages):
     n = len(stages)
     fsm.stage_steps = torch.ones(n, dtype=torch.int32)
     fsm.hinge_idx, fsm.pull_panel_config = 0, PullPanelConfig()
+    fsm.pull_follow_panel_clear = torch.ones(n, dtype=torch.bool)
     fsm.base_arrival_confirmed = torch.zeros(n, dtype=torch.bool)
     fsm.base_stability_confirmed = torch.zeros(n, dtype=torch.bool)
     fsm.base_arrival_settle_steps = torch.zeros(n, dtype=torch.int32)
@@ -490,7 +499,8 @@ def test_through_entry_motion_ready_matches_handoff(rolling):
     ):
         setattr(fsm, name, torch.zeros(1))
     fsm.through_stop_latched = torch.ones(1, dtype=torch.bool)
-    fsm.through_middle_started = torch.ones(1, dtype=torch.bool)
+    fsm.env = SimpleNamespace(arm_joint_safety_targets=torch.tensor([[.1, .2, .3, .4, .5, .6]]))
+    fsm.through_retracted_joint_target = torch.zeros(1, 6)
     fsm.through_motion_ready = torch.zeros(1, dtype=torch.bool)
     fsm.begin_pass_through_doorway(torch.tensor([0]), rolling=rolling)
     assert fsm.through_motion_ready.item() == rolling

@@ -71,6 +71,11 @@ def prepare_scene_occupancies(requests, *, max_workers=4):
     requests = list(requests)
     if not requests:
         return []
+    # USD 24 can deadlock if worker threads first initialize the schema
+    # registry together: one holds the GIL while waiting on its singleton,
+    # while the initializing thread needs the GIL to finish loading schemas.
+    from pxr import Usd
+    Usd.SchemaRegistry()
     with ThreadPoolExecutor(max_workers=min(max_workers, len(requests))) as pool:
         return list(pool.map(prepare, requests))
 

@@ -11,22 +11,6 @@ from gr00t.rl.robot_control.motion_targets import PaddedPathBank
 from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
 
 
-def test_yaw_first_joint_route_is_continuous_bounded_and_batch_independent():
-    from gr00t.rl.auto_open.panel_arrival import panel_joint_route
-
-    start = torch.tensor([[0.0, 0.4, -0.2, 0.0, 0.0, 0.0]], dtype=torch.float64)
-    end = torch.tensor([[0.6, 0.8, -0.8, 0.3, 0.1, -0.1]], dtype=torch.float64)
-    path, count = panel_joint_route(start, end, 384, yaw_first=True)
-    first_steps = 30
-    torch.testing.assert_close(path[:, first_steps, 0], end[:, 0])
-    torch.testing.assert_close(path[:, first_steps, 1:], start[:, 1:])
-    torch.testing.assert_close(path[:, count.item() - 1], end)
-    assert (path[:, 1:] - path[:, :-1]).abs().max() <= 0.02 + 1.0e-12
-    batch, batch_count = panel_joint_route(
-        start.expand(3, -1), end.expand(3, -1), 384, yaw_first=True
-    )
-    torch.testing.assert_close(batch[0], path[0])
-    assert int(batch_count[0]) == int(count[0])
 
 
 def test_height_preference_keeps_world_goal_fixed_and_does_not_mutate_state(monkeypatch):
@@ -223,7 +207,7 @@ def test_arrival_accepts_production_float32_inverse_into_double_planning_buffers
         torch.tensor([0]),
         bank,
         torch.ones(1, 1, 92, dtype=torch.bool),
-        torch.tensor([[10]]),
+        torch.tensor([[11]]),
         torch.deg2rad(torch.arange(91.0) + 8.0)[None, None],
         torch.ones(1, 1, dtype=torch.bool),
     )

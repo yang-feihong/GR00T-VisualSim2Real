@@ -251,16 +251,16 @@ class TransferRuntime:
 def plan_preset_batch(state, goal, limits, collision, geometry, dt, *, points, mask,
                       aperture, carrying, capacity, physical_limits=None,
                       allow_goal_adjustment=False):
-    """Supply pick presets and measured payload geometry to the shared planner."""
-    from gr00t.rl.robot_control.motion_planning import plan_joint_path
+    """Use the unchanged deployed spline algorithm for every collection preset.
 
-    payload = held_points(state, points) if carrying else points
+    The legacy arguments remain for callers. Deployment uses a fixed 10cm TCP
+    envelope, URDF limits and body boxes; scene/held-hull vetoes and alternate
+    goals are deliberately not layered onto that algorithm.
+    """
+    from gr00t.rl.robot_control.preset_batch import plan_preset_batch as plan_joint_path
+
     return plan_joint_path(
-        state, goal, limits, collision, geometry, dt,
-        points=payload, mask=mask, aperture=aperture, carrying=carrying,
-        capacity=capacity, physical_limits=physical_limits,
-        route_presets=goal.new_tensor((MIDDLE_PRESET, FRONT_PRESET)),
-        clearance_m=GRASP_CLEARANCE_M, allow_goal_adjustment=allow_goal_adjustment,
+        state, goal, limits, dt, aperture=aperture, capacity=capacity,
     )
 
 

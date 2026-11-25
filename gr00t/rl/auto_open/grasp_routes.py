@@ -1,4 +1,4 @@
-"""Small, grasp-conditioned route bank with motion-synchronized late opening.
+"""Small, grasp-conditioned route bank with motion-synchronized opening.
 
 These are proposals only. The shared grasp planner certifies the published
 control-rate geometry and IK; sparse screens can only reject proposals.
@@ -19,7 +19,7 @@ def sample_grasp_route(start, start_q, end, end_q, initial, opened, closed,
                        route, *, dt, capacity):
     """Return one bounded curve per row, retimed jointly for EE and aperture.
 
-    Opening starts only in the last 12cm of travel, finishes by 5.5cm, and
+    Opening starts in the last 24cm of travel, finishes by 18cm, and
     closure occupies the last 3cm. Retiming slows the moving EE rather than
     adding a stationary opening waypoint. Already-open starts remain open.
     """
@@ -61,14 +61,19 @@ def sample_grasp_route(start, start_q, end, end_q, initial, opened, closed,
     return retime_grasp_knots(p,q,initial,opened,closed,dt=dt,capacity=capacity)
 
 
-def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity):
-    """Retime an existing EE route and couple late opening to its remaining arc."""
+def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,close_distance=.03,aperture_knots=None):
+    """Retime an existing EE route and couple opening to its remaining arc."""
     start=points[:,0];n,width=points.shape[:2]
     ds=(points[:,1:]-points[:,:-1]).norm(dim=-1)
     arc=torch.cat((ds[:,:1]*0,ds.cumsum(-1)),-1)
-    onset=arc[:,-1:].clamp_max(.12)
-    full=torch.minimum(onset*.45,onset.new_full(onset.shape,.055))
-    close=torch.minimum(full*.55,full.new_full(full.shape,.03))
+    # Finish opening before capture, so the moving jaw need not sweep through
+    # the handle. This changes one existing schedule, not the route/search bank.
+    # Short routes scale the same window to their available remaining arc.
+    onset=arc[:,-1:].clamp_max(.24)
+    full=torch.minimum(onset*.75,onset.new_full(onset.shape,.18))
+    if not 0 < close_distance <= .03:
+        raise ValueError('Closing distance must be positive and at most 3cm')
+    close=torch.minimum(full*.55,full.new_full(full.shape,close_distance))
     targets=arc[:,-1:]-torch.cat((onset,full,close),-1)
     seg=torch.searchsorted(arc.contiguous(),targets.contiguous(),right=True).sub(1).clamp(0,width-2)
     cut=seg+(targets-arc.gather(1,seg))/ds.gather(1,seg).clamp_min(1e-12)
@@ -92,6 +97,10 @@ def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity):
     # open-close cycle if already at the selected grasp pose.
     stationary = remaining[:, 0] < 1e-8
     a = torch.where(stationary[:, None], initial[:, None]+(u/(width-1))*(closed-initial)[:, None], a)
+    if aperture_knots is not None:
+        if aperture_knots.shape != points.shape[:2]:
+            raise ValueError('Aperture knots must match spatial knots')
+        a=aperture_knots.gather(1,coarse_seg)*(1-fraction)+aperture_knots.gather(1,coarse_seg+1)*fraction
     p[:, 0], p[:, -1] = points[:,0], points[:,-1]
     q[:, 0], q[:, -1] = orientations[:,0], orientations[:,-1]
     a[:, 0], a[:, -1] = initial, closed
@@ -123,13 +132,13 @@ def plan_grasp_detour(state,rows,state_rows,model,scene,start,start_q,end,end_q,
     The distant approach uses the actual initial aperture. A capture entry is
     only a fallback route node, never an execution stage or stationary opening.
     """
-    from gr00t.rl.auto_open.pregrasp_routes import PregraspRouteGeometry
+    from gr00t.rl.auto_open.gripper_route_geometry import GripperRouteGeometry
     from gr00t.rl.robot_control.ee_planning import plan_ee_path
     local_boxes=model.boxes(initial)
     vectors=local_boxes[:,:,[4,2,1]]-local_boxes[:,:,[0]]
     extent=vectors.norm(dim=-1).clamp_min(1e-8)
     from gr00t.rl.auto_open.joint_grasp import original_hand_scene
-    geometry=PregraspRouteGeometry(original_hand_scene(model,scene),rows,local_boxes.mean(-2),
+    geometry=GripperRouteGeometry(original_hand_scene(model,scene),rows,local_boxes.mean(-2),
                                    vectors/extent[...,None],extent/2)
     direction=_quat_rotate(end_q,end.new_tensor([1.,0.,0.]).expand(len(rows),-1))
     entry=end-.16*direction
@@ -167,13 +176,21 @@ def fit_capture_surface(p,q,a,length,rows,model,lever,opened,closed,*,dt,capacit
         0,1,65,device=p.device,dtype=p.dtype)[None]).round().long()
     points=p.gather(1,indices[...,None].expand(-1,-1,3)).clone()
     quats=q.gather(1,indices[...,None].expand(-1,-1,4)).clone()
+    angles=a.gather(1,indices).clone()
     owners=rows[:,None].expand(-1,65).reshape(-1)
     z=points.new_tensor([0.,0.,1.]).expand(*points.shape)
     normal=_quat_rotate(quats,z)
     for _ in range(2):
-        fg,_,fn,_=lever.gaps(owners,model,points.reshape(-1,3),quats.reshape(-1,4),
-            opened[:,None].expand(-1,65).reshape(-1),maximum_distance=.03)
+        fg,_,fn,_,wall_gap,wall_gradient,aperture_gradient=lever.gaps(owners,model,points.reshape(-1,3),quats.reshape(-1,4),
+            angles.reshape(-1),maximum_distance=.03,return_non_inner=True,return_outer_gradient=True)
         shift=((.001-fg)/fn[:,2].clamp_min(.25)).clamp(0,.03).reshape(len(rows),65)
         shift[:,0]=0;shift[:,-1]=0
-        points-=shift[...,None]*normal
-    return retime_grasp_knots(points,quats,a[:,0],opened,closed,dt=dt,capacity=capacity)
+        displacement=-shift[...,None]*normal
+        points+=displacement
+        from gr00t.rl.auto_open.grasp_clearance_planning import wall_knot_step,linearized_wall_after_fixed_step
+        wall_gap,wall_gradient=linearized_wall_after_fixed_step(quats.reshape(-1,4),fn,fg,
+            wall_gap,wall_gradient,displacement.reshape(-1,3))
+        points,angles=wall_knot_step(points,angles,wall_gap.reshape(len(rows),65),
+            wall_gradient.reshape(len(rows),65,3),aperture_gradient.reshape(len(rows),65),opened,closed)
+    return retime_grasp_knots(points,quats,a[:,0],opened,closed,dt=dt,capacity=capacity,
+                              aperture_knots=angles)

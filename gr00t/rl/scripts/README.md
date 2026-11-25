@@ -76,20 +76,46 @@ directory.
 
 ## Official mode
 
-This is the default. It performs:
+This is the default for doors, basket picks, and external picks. One manager
+allocates seeds and one independent worker owns each GPU. Each worker claims
+the next 50 unallocated seeds, then performs its complete workflow:
 
-1. Run every seed without cameras using one vectorized Isaac Sim process per
-   physical GPU.
+1. Run its seeds without cameras in one vectorized Isaac Sim process.
 2. Apply strict per-episode data acceptance and select only accepted seeds.
 3. Replay each accepted canonical trajectory without advancing physics or
    invoking the policy/FSM, adding the two training cameras.
 4. Re-run strict acceptance, publish the completed dataset under
    `datasets/auto_open/releases/`.
 
+After publication the GPU immediately claims another 50 seeds. It never waits
+for another GPU to finish control, replay, or publication. The final allocation
+in a finite range may contain fewer than 50 seeds. A failed GPU allocation stays
+visible in the journal and does not cancel other GPU workers.
+
+Allocation state and per-GPU logs live under `datasets/auto_open/queues/` for
+doors and `datasets/pick/queues/` for picks. Set `AUTO_OPEN_QUEUE_ROOT` to choose
+a persistent queue directory, and `AUTO_OPEN_QUEUE_BATCH_SIZE` to change the
+default allocation size. Place a `STOP` file in that queue directory to stop
+new allocations while allowing current workflows to finish.
+
+Native Arrow and, for image collection, PyAV/libx264 load before Kit starts.
+The startup watchdog allows 30 minutes for physical-only initialization and
+60 minutes for cold camera/RTX initialization. These limits do not change
+controller stage budgets. `AUTO_OPEN_INIT_TIMEOUT_S` explicitly overrides
+either startup limit; execution progress and cleanup watchdogs stay separate.
+
 Only the inclusive seed range is required:
 
 ```bash
 SEED_START=1700 SEED_END=2699 \
+bash gr00t/rl/scripts/run_auto_open.sh
+```
+
+For continuous collection, omit `SEED_END` and set `AUTO_OPEN_CONTINUOUS=1`:
+
+```bash
+AUTO_OPEN_TASK=pick_basket GPU_IDS=0,1,2,3 \
+AUTO_OPEN_CONTINUOUS=1 SEED_START=3000000 \
 bash gr00t/rl/scripts/run_auto_open.sh
 ```
 
@@ -108,7 +134,7 @@ Completed releases use this naming contract:
 auto_open_v1_seeds<start>-<end>_episodes<accepted>_dual_camera_<YYYYMMDDTHHMMSS>
 ```
 
-Every invocation creates an independent timestamped canonical source and
+Every allocation creates an independent timestamped canonical source and
 release. Datasets are additive records; the workflow does not maintain a
 `latest` alias and never replaces or implicitly reuses an older collection.
 
@@ -282,7 +308,8 @@ This diagnostic recording is passive and does not alter control, physics,
 randomization, thresholds, or FSM transitions.
 
 The launcher accepts no command-line arguments. The maintained configuration
-surface is `SEED_START`, `SEED_END`, optional `AUTO_OPEN_MODE`, `DOOR_MOTION`,
-and `STOP_AFTER_STAGE`; `GPU_IDS` is
+surface is `SEED_START`, `SEED_END` (or `AUTO_OPEN_CONTINUOUS=1`), optional
+`AUTO_OPEN_MODE`, `AUTO_OPEN_TASK`, `DOOR_MOTION`, `STOP_AFTER_STAGE`,
+`AUTO_OPEN_QUEUE_ROOT`, and `AUTO_OPEN_QUEUE_BATCH_SIZE`; `GPU_IDS` is
 only an execution-resource setting. Direct Python invocation is rejected, and
 there are no separate no-camera, camera, scalar, video, or replay launchers.

@@ -189,6 +189,11 @@ def _capture_renderer_feature_settings(args):
         "/rtx/caustics/enabled": bool(args.rtx_caustics),
         "/rtx/indirectDiffuse/enabled": bool(args.rtx_indirect_diffuse),
         "/rtx/ambientOcclusion/enabled": bool(args.rtx_ambient_occlusion),
+        # Explicitly retain the validated denoiser after SimulationContext presets.
+        # Automatic selection can leave sampled direct light visibly grainy.
+        "/rtx/raytracing/autoToggleDenoiserSettings": False,
+        "/rtx/directLighting/sampledLighting/denoisingTechnique": 2,
+        "/rtx/directLighting/sampledLighting/enforceDenoiser": True,
         "/rtx/directLighting/sampledLighting/samplesPerPixel": direct_spp,
         "/rtx/reflections/sampledLighting/samplesPerPixel": reflections_spp,
     }
@@ -204,6 +209,9 @@ def apply_renderer_feature_settings():
         settings = carb.settings.get_settings()
         for setting_path, value in _renderer_feature_settings.items():
             settings.set(setting_path, value)
+        for setting_path, value in _renderer_feature_settings.items():
+            if settings.get(setting_path) != value:
+                raise RuntimeError(f"RTX setting did not persist: {setting_path}")
         labels = {
             "/rtx/reflections/enabled": "reflections",
             "/rtx/translucency/enabled": "translucency",
@@ -211,13 +219,16 @@ def apply_renderer_feature_settings():
             "/rtx/caustics/enabled": "caustics",
             "/rtx/indirectDiffuse/enabled": "indirect_diffuse",
             "/rtx/ambientOcclusion/enabled": "ambient_occlusion",
+            "/rtx/raytracing/autoToggleDenoiserSettings": "automatic_denoiser_selection",
+            "/rtx/directLighting/sampledLighting/denoisingTechnique": "direct_lighting_denoiser",
+            "/rtx/directLighting/sampledLighting/enforceDenoiser": "enforce_direct_lighting_denoiser",
             "/rtx/directLighting/sampledLighting/samplesPerPixel": "direct_lighting_spp",
             "/rtx/reflections/sampledLighting/samplesPerPixel": "reflections_spp",
         }
         summary = ", ".join(f"{labels[path]}={value}" for path, value in _renderer_feature_settings.items())
         print(f"[renderer] applied RTX camera settings: {summary}")
     except Exception as exc:
-        print(f"[renderer][warn] failed to apply RTX camera settings: {exc}")
+        raise RuntimeError("Failed to apply required RTX camera settings") from exc
 
 
 def _rgb_camera_config_has_enabled_cameras(config_path: str) -> bool:

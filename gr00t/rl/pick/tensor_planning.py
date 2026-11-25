@@ -249,7 +249,6 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             if not len(selected):
                 continue
             carrying = stage == PickStage.TRANSFER_PRESET
-            geometry = runtime.scene(self, state, include_target=not carrying)
             local = {
                 key: state[key][selected]
                 for key in ("root_states", "ee_pos", "ee_orn", "object_state")
@@ -261,7 +260,7 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
                 goal,
                 self.controllers[0].limits,
                 self.controllers[0].collision,
-                geometry.select(selected),
+                None,  # Deployment preset planning only reads its pinned URDF.
                 float(fsm.env.dt),
                 points=runtime.points[selected],
                 mask=runtime.point_mask[selected],
@@ -275,7 +274,9 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             record_trajectory(rows=selected, label=stage.name, channels={"arm_joints_rad": commands,
                               "ee_position_world_m": path[0], "ee_orientation_world_wxyz": path[1]},
                               lengths=path[2], accepted=valid)
-            fsm.fail(selected[~valid], 21)
+            overflow = report["trajectory_capacity_exceeded"]
+            fsm.fail(selected[overflow], 20)
+            fsm.fail(selected[~valid & ~overflow], 21)
             accepted = selected[valid]
             fsm.arm_path.install_tensor(accepted, path[0][valid], path[1][valid], path[2][valid])
             runtime.joint_paths[accepted] = command_tensor(commands[valid])
@@ -665,15 +666,31 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
     def plan_approach(self, fsm, state, rows):
         if not len(rows):
             return
-        profile = self.current_approach_profile(fsm,state,rows)
-        allowed = profile["mode_available"]
+        to_external_place = fsm.basket is not None and fsm.place_enabled
+        if to_external_place:
+            # Walk to the fixed placement region before reaching into the basket.
+            # The carried object's current height is not an external grasp gate.
+            descriptors = [c.episode["external_support"] for c in self.controllers]
+            target = state["object_state"].new_tensor(
+                [item["object_position"] for item in descriptors]
+            )[rows]
+            support = state["object_state"].new_tensor(
+                [item["support_z"] for item in descriptors]
+            )[rows] - fsm.command_compensation.ground_z[rows]
+            profile = {}
+            allowed = torch.ones(len(rows), device=rows.device, dtype=torch.bool)
+        else:
+            profile = self.current_approach_profile(fsm,state,rows)
+            allowed = profile["mode_available"]
+            target = state["object_state"][rows, :3]
+            support = profile["object_top_above_ground_m"] - profile["object_height_m"]
         fsm.fail(rows[~allowed], 15)
         rows = rows[allowed]
         if not len(rows):
             return
+        target, support = target[allowed], support[allowed]
         profile = {k: v[allowed] for k, v in profile.items()}
         roots = state["root_states"][rows]
-        support = profile["object_top_above_ground_m"] - profile["object_height_m"]
         fsm.support_z[rows] = support + fsm.command_compensation.ground_z[rows]
         seeds = torch.tensor([c.episode["seed"] for c in self.controllers], device=fsm.device)[rows]
         w, x, y, z = roots[:, 3:7].unbind(-1)
@@ -681,18 +698,21 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         start_pose = torch.cat((roots[:, :2], yaw[:, None]), -1)
         geometry = self._external_scene_geometry(state)
         factory = getattr(self, "external_geometry", None)
-        if factory is not None:
+        if factory is not None and not to_external_place:
             geometry, _ = factory.with_target(state)
         destination, routes, route_valid, diagnostics = plan_pick_approach(
             fsm.env, state, geometry, fsm.command_compensation.ground_z, rows,
-            start_pose, roots[:, :2], state["object_state"][rows, :2], support, seeds,
+            start_pose, roots[:, :2], target[:, :2], support, seeds,
             self.controllers[0].collision.base_outline_points,
         )
+        diagnostics["approach_target_world_m"] = target.clone()
+        diagnostics["approach_support_height_above_ground_m"] = support.clone()
         self.carry_diagnostics.append((rows.clone(), "approach_station", route_valid, diagnostics))
         fsm.fail(rows[~route_valid], 23)
         # Remove failures before later entry handlers, which may transition stages.
         roots, yaw, destination, routes = (value[route_valid] for value in (roots, yaw, destination, routes))
         rows = rows[route_valid]
+        target, support = target[route_valid], support[route_valid]
         profile = {key: value[route_valid] for key, value in profile.items()}
         diagnostics = {key: value[route_valid] for key, value in diagnostics.items()}
         if not len(rows):
@@ -720,7 +740,6 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         delta = poses[..., 2] - yaw[:, None]
         turn = torch.stack(((delta / 2).cos(), delta * 0, delta * 0, (delta / 2).sin()), -1)
         root_path[..., 3:7] = _quat_multiply(turn, root_path[..., 3:7])
-        target = state["object_state"][rows, :3]
         moving = ~fsm.approach_keep_arm[rows]
         valid = torch.ones(len(rows), device=rows.device, dtype=torch.bool)
         if bool(moving.any()):

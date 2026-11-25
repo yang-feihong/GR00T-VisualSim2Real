@@ -10,6 +10,7 @@ import torch
 
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.grasp_rules import asset_rule_support, mode_rules, placement_profile
+from gr00t.rl.pick.task_config import INITIAL_ARM_NOISE_RAD, MIDDLE_PRESET, initial_middle_joints
 from gr00t.rl.scene.scene_geometry import SURFACE_NAMES
 from gr00t.rl.pick.support_features import (
     MIN_FLAT_SUPPORT_WIDTH_M,
@@ -33,18 +34,17 @@ class PickRandomizationConfig:
     support_height_max_m: float = 1.05
     support_flatness_m: float = 0.006
     support_min_width_m: float = MIN_FLAT_SUPPORT_WIDTH_M
-    arm_joint_noise_rad: float = 0.05
+    arm_joint_noise_rad: float = INITIAL_ARM_NOISE_RAD
     candidates: int = 1000
 
 
 def initial_arm_joints(seeds, device, config):
     """One unchanged per-seed pose for spawn prediction and reset serialization."""
-    from gr00t.rl.robot_control.tensor_random import episode_uniform
+    from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
+    from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
 
-    seeds = torch.as_tensor(seeds, device=device, dtype=torch.int64)
-    return seeds.new_tensor([-1.57, 2.6, -1.5, .4, 0., 0.], dtype=torch.float32) + (
-        episode_uniform(seeds, 0x41524D, 1, 6)[:, 0] * 2 - 1
-    ) * config.arm_joint_noise_rad
+    limits = torch.tensor(read_arm_joint_limits(ROBOT_URDF).copy(), device=device, dtype=torch.float32)
+    return initial_middle_joints(seeds, limits, noise_rad=config.arm_joint_noise_rad)
 
 
 def _proposal_inputs(record, geometry, config):
@@ -232,6 +232,125 @@ def sample_candidates_batch(record, assets, geometry, seeds, config=PickRandomiz
     return rows
 
 
+def _approach_spawn_candidates(geometry, occupancy, random, station, heading, forward, target, surface, config):
+    """Shared external-target start, heading, corridor and camera predicates."""
+    count, device = len(random), geometry.device
+    target_xy = target[:, :2]
+    support_z = surface[:, 2]
+    edge_probe = target.clone()
+    edge_probe[:, 2] = 1.35
+    edge_probe[:, :2] -= forward * config.edge_setback_max_m
+    edge_end = edge_probe.clone()
+    edge_end[:, 2] = -0.2
+    edge_hit, _, _ = support_rays(geometry, edge_probe, edge_end)
+    floor = support_z < 0.12
+    near_edge = floor | (edge_hit[:, 2] < support_z - 0.15)
+    offsets = target.new_tensor(
+        [
+            [0, 0],
+            [0.10, 0],
+            [-0.10, 0],
+            [0, 0.10],
+            [0, -0.10],
+            [0.10, 0.10],
+            [-0.10, 0.10],
+            [0.10, -0.10],
+            [-0.10, -0.10],
+        ]
+    )
+    overhead_from = surface[:, None].expand(-1, len(offsets), -1).clone()
+    overhead_from[..., :2] += offsets
+    overhead_from[..., 2] += 0.07
+    overhead_to = overhead_from.clone()
+    overhead_to[..., 2] += 0.25
+    overhead_clear = geometry.visible(overhead_from, overhead_to).all(-1)
+    start_distance = 1.5 + random[:, 2] * 1.7
+    start = target_xy - start_distance[:, None] * forward
+    start_yaw = heading + (random[:, 3] - 0.5) * math.radians(36)
+    camera = target.new_zeros(count, 3)
+    camera[:, :2] = start + 0.46 * torch.stack((start_yaw.cos(), start_yaw.sin()), -1)
+    camera[:, 2] = 0.546
+    camera_delta = target - camera
+    camera_distance = torch.linalg.vector_norm(camera_delta, dim=-1)
+    horizontal = torch.linalg.vector_norm(camera_delta[:, :2], dim=-1)
+    camera_yaw = torch.atan2(camera_delta[:, 1], camera_delta[:, 0])
+    heading_error = torch.atan2((camera_yaw - start_yaw).sin(), (camera_yaw - start_yaw).cos())
+    # Narrow calibration's usable image requires more than the user's 60-degree heading bound.
+    in_fov = (heading_error.abs() < math.radians(30)) & (
+        torch.atan2(camera_delta[:, 2].abs(), horizontal) < math.radians(32)
+    )
+    fraction = torch.linspace(0, 1, 40, device=device)
+    corridor = start[:, None, :] + fraction[None, :, None] * (station - start)[:, None, :]
+    safe_corridor = occupancy.free(corridor, station=True).all(-1)
+    robot_floor_from = torch.cat((start, torch.full((count, 1), 0.2, device=device)), -1)
+    robot_floor_to = robot_floor_from.clone()
+    robot_floor_to[:, 2] = -0.2
+    ground, ground_normal, _ = support_rays(geometry, robot_floor_from, robot_floor_to)
+    ground_valid = (ground[:, 2].abs() < 0.025) & upward_support(ground_normal)
+    visible = geometry.visible(camera, target)
+    valid = (
+        near_edge
+        & overhead_clear
+        & occupancy.free(start)
+        & occupancy.free(station, station=True)
+        & safe_corridor
+        & ground_valid
+        & visible
+        & in_fov
+        & (heading_error.abs() <= math.radians(config.max_heading_error_deg))
+        & (camera_distance >= config.camera_distance_min_m)
+        & (camera_distance <= config.camera_distance_max_m)
+    )
+    return {
+        "base_xy": start, "base_yaw": start_yaw,
+        "station_xy": station, "station_yaw": heading,
+        "camera_distance": camera_distance, "heading_error": heading_error,
+        "selection_priority": random[:, 7],
+        "checks": {
+            "near_accessible_edge_or_floor": near_edge,
+            "gripper_overhead_volume_clear": overhead_clear,
+            "spawn_footprint_clear": occupancy.free(start),
+            "approach_corridor_clear": safe_corridor,
+            "ground_support": ground_valid,
+            "unoccluded_body_camera": visible,
+            "body_camera_fov": in_fov,
+            "valid": valid,
+        },
+    }
+
+
+def sample_fixed_approach_batch(record, geometry, seeds, targets, config=PickRandomizationConfig()):
+    """Sample external-grasp starts around fixed placement points, without a ghost object."""
+    from gr00t.rl.robot_control.tensor_random import episode_uniform
+
+    if len(targets) != len(seeds) or not seeds:
+        raise ValueError("A fixed approach batch requires one target for each seed")
+    occupancy, _ = _proposal_inputs(record, geometry, config)
+    seed_tensor = torch.as_tensor(seeds, device=geometry.device, dtype=torch.int64)
+    random = episode_uniform(seed_tensor, 0x504C4143, config.candidates, 12)
+    target = random.new_tensor([item["object_position"] for item in targets])
+    surface = target.clone()
+    surface[:, 2] = random.new_tensor([item["support_z"] for item in targets])
+    target = target[:, None].expand(-1, config.candidates, -1).flatten(0, 1)
+    surface = surface[:, None].expand(-1, config.candidates, -1).flatten(0, 1)
+    heading = random[..., 0] * (2 * math.pi)
+    forward = torch.stack((heading.cos(), heading.sin()), -1)
+    station = target[:, :2].reshape(len(seeds), config.candidates, 2) - (0.60 + random[..., 1] * .18)[..., None] * forward
+    result = _approach_spawn_candidates(
+        geometry, occupancy, random[..., :8].flatten(0, 1), station.flatten(0, 1),
+        heading.flatten(), forward.flatten(0, 1), target, surface, config,
+    )
+    result["checks"]["valid"] &= (torch.isfinite(target).all(-1)
+        & torch.isfinite(surface).all(-1) & occupancy.contains(target[:, :2])
+        & (surface[:, 2] >= -.02) & (surface[:, 2] <= config.support_height_max_m))
+    rows = []
+    for index in range(len(seeds)):
+        sl = slice(index * config.candidates, (index + 1) * config.candidates)
+        rows.append({key: ({name: mask[sl] for name, mask in value.items()}
+                           if key == "checks" else value[sl]) for key, value in result.items()})
+    return rows
+
+
 def _evaluate_candidates(
     geometry,
     occupancy,
@@ -296,70 +415,11 @@ def _evaluate_candidates(
     )
     in_map = occupancy.contains(support_probes[..., :2]).all(-1)
     support &= in_map
-    edge_probe = down_from.clone()
-    edge_probe[:, :2] -= forward * config.edge_setback_max_m
-    edge_end = edge_probe.clone()
-    edge_end[:, 2] = -0.2
-    edge_hit, _, _ = support_rays(geometry, edge_probe, edge_end)
-    floor = support_z < 0.12
-    near_edge = floor | (edge_hit[:, 2] < support_z - 0.15)
-    offsets = target.new_tensor(
-        [
-            [0, 0],
-            [0.10, 0],
-            [-0.10, 0],
-            [0, 0.10],
-            [0, -0.10],
-            [0.10, 0.10],
-            [-0.10, 0.10],
-            [0.10, -0.10],
-            [-0.10, -0.10],
-        ]
+    approach = _approach_spawn_candidates(
+        geometry, occupancy, random, station, heading, forward, target, surface, config
     )
-    overhead_from = surface[:, None].expand(-1, len(offsets), -1).clone()
-    overhead_from[..., :2] += offsets
-    overhead_from[..., 2] += 0.07
-    overhead_to = overhead_from.clone()
-    overhead_to[..., 2] += 0.25
-    overhead_clear = geometry.visible(overhead_from, overhead_to).all(-1)
-    start_distance = 1.5 + random[:, 2] * 1.7
-    start = target_xy - start_distance[:, None] * forward
-    start_yaw = heading + (random[:, 3] - 0.5) * math.radians(36)
-    camera = target.new_zeros(count, 3)
-    camera[:, :2] = start + 0.46 * torch.stack((start_yaw.cos(), start_yaw.sin()), -1)
-    camera[:, 2] = 0.546
-    camera_delta = target - camera
-    camera_distance = torch.linalg.vector_norm(camera_delta, dim=-1)
-    horizontal = torch.linalg.vector_norm(camera_delta[:, :2], dim=-1)
-    camera_yaw = torch.atan2(camera_delta[:, 1], camera_delta[:, 0])
-    heading_error = torch.atan2((camera_yaw - start_yaw).sin(), (camera_yaw - start_yaw).cos())
-    # Narrow calibration's usable image requires more than the user's 60-degree heading bound.
-    in_fov = (heading_error.abs() < math.radians(30)) & (
-        torch.atan2(camera_delta[:, 2].abs(), horizontal) < math.radians(32)
-    )
-    fraction = torch.linspace(0, 1, 40, device=device)
-    corridor = start[:, None, :] + fraction[None, :, None] * (station - start)[:, None, :]
-    safe_corridor = occupancy.free(corridor, station=True).all(-1)
-    robot_floor_from = torch.cat((start, torch.full((count, 1), 0.2, device=device)), -1)
-    robot_floor_to = robot_floor_from.clone()
-    robot_floor_to[:, 2] = -0.2
-    ground, ground_normal, _ = support_rays(geometry, robot_floor_from, robot_floor_to)
-    ground_valid = (ground[:, 2].abs() < 0.025) & upward_support(ground_normal)
-    visible = geometry.visible(camera, target)
-    valid = (
-        support
-        & near_edge
-        & overhead_clear
-        & occupancy.free(start)
-        & occupancy.free(station, station=True)
-        & safe_corridor
-        & ground_valid
-        & visible
-        & in_fov
-        & (heading_error.abs() <= math.radians(config.max_heading_error_deg))
-        & (camera_distance >= config.camera_distance_min_m)
-        & (camera_distance <= config.camera_distance_max_m)
-    )
+    near_edge = approach["checks"]["near_accessible_edge_or_floor"]
+    valid = support & approach["checks"]["valid"]
     top_height = target[:, 2] + half_height
     rules = mode_rules(sizes[:, 2], top_height)
     if shape_profiles is None:
@@ -379,13 +439,7 @@ def _evaluate_candidates(
         "flat_supported": support,
         "object_within_map": in_map,
         "flat_support_width_at_least_5cm": wide_support,
-        "near_accessible_edge_or_floor": near_edge,
-        "gripper_overhead_volume_clear": overhead_clear,
-        "spawn_footprint_clear": occupancy.free(start),
-        "approach_corridor_clear": safe_corridor,
-        "ground_support": ground_valid,
-        "unoccluded_body_camera": visible,
-        "body_camera_fov": in_fov,
+        **approach["checks"],
         "valid": valid,
     }
     return {
@@ -401,12 +455,7 @@ def _evaluate_candidates(
         "object_yaw": random[:, 4] * 2 * math.pi,
         "support_z": support_z,
         "support_type": support_type,
-        "base_xy": start,
-        "base_yaw": start_yaw,
-        "station_xy": station,
-        "station_yaw": heading,
-        "camera_distance": camera_distance,
-        "heading_error": heading_error,
+        **{key: value for key, value in approach.items() if key != "checks"},
         "checks": checks,
         "occupancy": occupancy,
         "selection_priority": random[:, 7],
@@ -523,7 +572,7 @@ def select_and_serialize_batch(candidates, record, assets, seeds, supports, conf
                 "checks": {key: value[row] for key, value in host["checks"].items()},
                 "candidate_counts": {key: value[row] for key, value in host["counts"].items()},
                 "candidate_index": host["index"][row],
-                "arm_preset": [-1.57, 2.6, -1.5, 0.4, 0.0, 0.0],
+                "arm_preset": list(MIDDLE_PRESET),
                 "arm_joint_noise_rad": config.arm_joint_noise_rad,
                 "initial_arm_joints": host["initial_arm_joints"][row],
             }

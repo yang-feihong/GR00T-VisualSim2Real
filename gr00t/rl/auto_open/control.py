@@ -5,7 +5,6 @@ from gr00t.rl.robot_control.arrival import BaseArrivalProfile
 import math
 
 import numpy as np
-import torch
 
 from gr00t.rl.robot_control.geometry import _quat_rotate_np
 from gr00t.rl.robot_control.utils import as_numpy as _as_np
@@ -13,13 +12,15 @@ from gr00t.rl.robot_control.utils import as_numpy as _as_np
 ROBOT_TRUNK_REAR_X = -0.284
 THROUGH_TAIL_TARGET_DISTANCE = 1.0
 THROUGH_TARGET_LEAD_DISTANCE = 0.05
-THROUGH_TAIL_RELEASE_DISTANCE = 0.95
 
 
 # These values are deliberately centralized and stage-specific.  The controller
 # architecture does not depend on them, so they can be tuned without changing
 # stage logic.
 APPROACH_ARRIVAL = BaseArrivalProfile(0.02, 0.10, 0.05, 0.15, 25, 0.02, 0.05)
+# A held wall-follow endpoint can retain a few centimetres of gait tracking
+# error. Stop inside3cm, then apply the unchanged physical clearance gate.
+FOLLOW_WALL_ARRIVAL = BaseArrivalProfile(0.03, 0.10, 0.05, 0.15, 25, 0.02, 0.05)
 ALIGN_PANEL_ARRIVAL = BaseArrivalProfile(0.02, 0.10, 0.05, 0.15, 25, 0.02, 0.05)
 
 # Distance used by traversal progress/stall diagnostics, not arrival tolerance.

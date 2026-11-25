@@ -81,7 +81,7 @@ def test_gpu_retract_selection_preserves_rejection_records_and_never_dispatches_
         if blocked_first_reachable:
             gap[:, 1] = -.001
         return gap
-    planner._retract_geometry = lambda state, rows: SimpleNamespace(
+    planner._stow_endpoint_geometry = lambda fsm, state, rows: SimpleNamespace(
         select=lambda rows: SimpleNamespace(clearance=clearance))
     planner.gpu_stage_constants = {
         "retract_entries": torch.zeros(1, dtype=torch.int64, device=device),

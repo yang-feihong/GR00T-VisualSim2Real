@@ -1,5 +1,4 @@
 """One endpoint IK gate for abstract stance candidates and fitted grasps."""
-import torch
 from gr00t.rl.robot_control.pose_planning import PLANNING_POSITION_TOLERANCE_M
 
 

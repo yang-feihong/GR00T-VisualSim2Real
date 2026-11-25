@@ -48,7 +48,8 @@ if [[ ! -d /workspace/isaaclab ]]; then
     HEARTBEAT_PID="$!"
     docker_args=(exec -e "AUTO_OPEN_LAUNCH_LEASE=${CONTAINER_LEASE}")
     for name in DAGGER_ENDPOINT DAGGER_MODE DAGGER_MODEL_SECONDS DAGGER_INSTRUCTION DAGGER_TIMEOUT_SECONDS DAGGER_IMAGE_HZ DAGGER_TARGET_REALTIME_FACTOR SEED_START SEED_END DEBUG_SEEDS EPISODE_SEEDS AUTO_OPEN_MODE AUTO_OPEN_TASK AUTO_OPEN_ENTRY_STARTED_NS DOOR_MOTION GPU_IDS EE_RECORDING_MODE \
-        STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE \
+        STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE AUTO_OPEN_CONTINUOUS AUTO_OPEN_QUEUE_ROOT AUTO_OPEN_QUEUE_BATCH_SIZE AUTO_OPEN_QUEUE_WORKER \
+        AUTO_OPEN_INIT_TIMEOUT_S AUTO_OPEN_PROGRESS_TIMEOUT_S AUTO_OPEN_CLEANUP_TIMEOUT_S \
         DOOR_SCENE DOORWAY_CATALOG DOORWAY_ID DOOR_SCENE_ID VLNVERSE_SCENES_ROOT \
         RANK_AFFINITY_MANIFEST MAX_ENVS_PER_RANK PICK_EPISODE_MANIFEST PICK_OPERATION REUSE_CANONICAL_ROOT \
         OPENBLAS_NUM_THREADS OMP_NUM_THREADS MKL_NUM_THREADS PICK_GEOMETRY_BACKEND USDC_USE_PREAD AUTO_OPEN_DERIVED_CACHE_ROOT BASKET_APPEARANCE_RANDOMIZATION ARM_COLOR_RANDOMIZATION; do
@@ -100,6 +101,10 @@ if [[ "${AUTO_OPEN_TASK}" != door || "${DOOR_SCENE:-doorman}" == vlnverse ]]; th
     export USDC_USE_PREAD="${USDC_USE_PREAD:-1}"
     echo "[workflow] USD asset I/O: USDC_USE_PREAD=${USDC_USE_PREAD}"
 fi
+if [[ "${AUTO_OPEN_TASK}" == door && "${DOOR_SCENE:-doorman}" == vlnverse ]]; then
+    # Per-GPU experiment concurrency is independent of the 20-seed scene reuse.
+    MAX_ENVS_PER_RANK="${MAX_ENVS_PER_RANK:-50}"
+fi
 FULL_TERMINAL_STAGE=PASS_THROUGH_DOORWAY
 TASK_LABEL="${DOOR_MOTION}"
 if [[ "${AUTO_OPEN_TASK}" != door ]]; then
@@ -134,6 +139,8 @@ source_fingerprint() {
         "${REPO_ROOT}/gr00t/rl/data/tasks/door/scenario_cfg/isaacsim.py" \
         "${REPO_ROOT}/gr00t/rl/task_runtime.py" \
         "${REPO_ROOT}/gr00t/rl/batch_workflow.py" \
+        "${REPO_ROOT}/gr00t/rl/collection_queue.py" \
+        "${REPO_ROOT}/gr00t/rl/collection_handoff.py" \
         "${REPO_ROOT}/gr00t/rl/rank_health.py" \
         "${REPO_ROOT}/gr00t/rl/scene" \
         "${REPO_ROOT}/gr00t/rl/pick" \
@@ -158,6 +165,11 @@ fi
 if ! command -v python >/dev/null 2>&1 || [[ ! -d /workspace/isaaclab ]]; then
     echo "Run this launcher inside the doorman_train runtime container." >&2
     exit 2
+fi
+if [[ "${AUTO_OPEN_MODE}" == official && "${AUTO_OPEN_CONTINUOUS:-0}" == 1 \
+      && "${AUTO_OPEN_QUEUE_WORKER:-0}" != 1 && -n "${SEED_START:-}" && -z "${SEED_END:-}" ]]; then
+    # The allocator owns the unbounded range; each worker receives a finite one.
+    SEED_END="${SEED_START}"
 fi
 if [[ -z "${SEED_START:-}" || -z "${SEED_END:-}" ]]; then
     echo "Set the inclusive SEED_START and SEED_END range." >&2
@@ -188,10 +200,10 @@ if [[ "${DOOR_MOTION}" != push && "${DOOR_MOTION}" != pull ]]; then
     echo "DOOR_MOTION must be push or pull." >&2
     exit 2
 fi
-if [[ "${AUTO_OPEN_TASK}" == door && "${STOP_AFTER_STAGE}" != GRASP_HANDLE && "${STOP_AFTER_STAGE}" != APPROACH_HANDLE && "${STOP_AFTER_STAGE}" != MOVE_TO_PREGRASP && "${STOP_AFTER_STAGE}" != PASS_THROUGH_DOORWAY && "${STOP_AFTER_STAGE}" != STOW_ARM_AND_CLOSE_GRIPPER \
+if [[ "${AUTO_OPEN_TASK}" == door && "${STOP_AFTER_STAGE}" != GRASP_HANDLE && "${STOP_AFTER_STAGE}" != APPROACH_HANDLE && "${STOP_AFTER_STAGE}" != PASS_THROUGH_DOORWAY && "${STOP_AFTER_STAGE}" != STOW_ARM_AND_CLOSE_GRIPPER \
       && "${STOP_AFTER_STAGE}" != MOVE_TO_GAP_STATION && "${STOP_AFTER_STAGE}" != INSERT_INTO_DOOR_GAP \
       && "${STOP_AFTER_STAGE}" != PRY_DOOR_OPEN && "${STOP_AFTER_STAGE}" != FOLLOW_WALL_TO_PANEL ]]; then
-    echo "STOP_AFTER_STAGE must be APPROACH_HANDLE, MOVE_TO_PREGRASP, PASS_THROUGH_DOORWAY, STOW_ARM_AND_CLOSE_GRIPPER, MOVE_TO_GAP_STATION, INSERT_INTO_DOOR_GAP, PRY_DOOR_OPEN, or FOLLOW_WALL_TO_PANEL." >&2
+    echo "STOP_AFTER_STAGE must be APPROACH_HANDLE, GRASP_HANDLE, PASS_THROUGH_DOORWAY, STOW_ARM_AND_CLOSE_GRIPPER, MOVE_TO_GAP_STATION, INSERT_INTO_DOOR_GAP, PRY_DOOR_OPEN, or FOLLOW_WALL_TO_PANEL." >&2
     exit 2
 fi
 if [[ "${AUTO_OPEN_TASK}" != door && "${STOP_AFTER_STAGE}" != SUCCESS ]]; then
@@ -228,6 +240,19 @@ for gpu_id in "${GPU_IDS_ARRAY[@]}"; do
         exit 2
     fi
 done
+
+if [[ "${AUTO_OPEN_MODE}" == official && "${AUTO_OPEN_QUEUE_WORKER:-0}" != 1 ]]; then
+    if [[ -n "${REUSE_CANONICAL_ROOT:-}" ]]; then
+        echo 'REUSE_CANONICAL_ROOT belongs to one GPU workflow; set AUTO_OPEN_QUEUE_WORKER=1 for recovery.' >&2
+        exit 2
+    fi
+    queue_root="${AUTO_OPEN_QUEUE_ROOT:-${FORMAL_DATA_ROOT}/queues/${TASK_LABEL}_${range_tag:-seeds${SEED_START}-${SEED_END}}_${RELEASE_STAMP}_$$}"
+    queue_args=(manager --root "${queue_root}" --task "${AUTO_OPEN_TASK}" \
+        --start "${SEED_START}" --gpus "${GPU_IDS_CSV}" \
+        --batch-size "${AUTO_OPEN_QUEUE_BATCH_SIZE:-50}" --launcher "${REPO_ROOT}/gr00t/rl/scripts/run_auto_open.sh")
+    if [[ "${AUTO_OPEN_CONTINUOUS:-0}" != 1 ]]; then queue_args+=(--end "${SEED_END}"); fi
+    exec python -m gr00t.rl.collection_queue "${queue_args[@]}"
+fi
 
 declare -a ALL_SEEDS=()
 range_tag="seeds${SEED_START}-${SEED_END}"
@@ -428,7 +453,13 @@ run_phase() {
     if [[ -n "${RANK_AFFINITY_MANIFEST:-}" ]]; then
         supervisor_args+=(--affinity-manifest "${RANK_AFFINITY_MANIFEST}")
     fi
-    setsid --wait python -m gr00t.rl.batch_workflow \
+    # Cold RTX room/MDL initialization can exceed the physics-only allowance.
+    # These are process startup limits, independent of controller stage budgets.
+    local initialization_timeout="${AUTO_OPEN_INIT_TIMEOUT_S:-1800}"
+    if [[ "${camera_mode}" != none ]]; then
+        initialization_timeout="${AUTO_OPEN_INIT_TIMEOUT_S:-3600}"
+    fi
+    AUTO_OPEN_INIT_TIMEOUT_S="${initialization_timeout}" setsid --wait python -m gr00t.rl.batch_workflow \
         --root "${dataset_root}" --entry "${ENTRY}" \
         --gpu-ids "${GPU_IDS_CSV}" --seeds "${phase_seeds[@]}" \
         "${supervisor_args[@]}" -- "${common_args[@]}" "${collection_args[@]}" &
@@ -589,6 +620,19 @@ if [[ "${AUTO_OPEN_TASK}" != door ]]; then
     canonical_name="auto_open_${TASK_LABEL}_${RELEASE_VERSION}_${range_tag}_canonical_no_camera_${RELEASE_STAMP}"
 fi
 canonical_root="${FORMAL_DATA_ROOT}/canonical/${canonical_name}"
+# Existing queue clients can consume a handoff at their next normal claim;
+# only an exact, explicitly listed allocation may reuse staged physics.
+if [[ "${AUTO_OPEN_QUEUE_WORKER:-}" == 1 && -z "${REUSE_CANONICAL_ROOT:-}" \
+      && -f "${FORMAL_DATA_ROOT}/queues/seed_handoffs.json" ]]; then
+    REUSE_CANONICAL_ROOT="$(python - "${FORMAL_DATA_ROOT}/queues/seed_handoffs.json" \
+        "${AUTO_OPEN_TASK}" "${ALL_SEEDS[@]}" <<'PY'
+import sys
+from gr00t.rl.collection_handoff import handoff_canonical
+print(handoff_canonical(sys.argv[1], sys.argv[2], list(map(int, sys.argv[3:]))) or '')
+PY
+)"
+    export REUSE_CANONICAL_ROOT
+fi
 reuse_canonical=0
 if [[ -n "${REUSE_CANONICAL_ROOT:-}" ]]; then
     [[ "${AUTO_OPEN_MODE}" == official && "${STOP_AFTER_STAGE}" == "${FULL_TERMINAL_STAGE}" ]] || {

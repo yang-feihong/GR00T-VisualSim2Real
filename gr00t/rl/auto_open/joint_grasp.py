@@ -17,6 +17,19 @@ from gr00t.rl.robot_control.motion_math import (
 HANDLE_CONTACT_TOLERANCE_M = .0005
 
 
+def contact_query_pivot(model):
+    """Upload the immutable CAD joint pivot to Warp once per contact model.
+
+    Repeated Tensor.tolist calls here synchronize the current CUDA stream.
+    Like mesh bounds, this pivot is static for the model's entire lifetime.
+    """
+    pivot = getattr(model, '_contact_query_pivot', None)
+    if pivot is None:
+        pivot = wp.vec3(*model.pivot.tolist())
+        model._contact_query_pivot = pivot
+    return pivot
+
+
 def contact_pair_geometry(points, fixed_normal, moving_normal):
     """Check a real contact pair in the TCP frame, without a fitted lever center.
 
@@ -340,7 +353,7 @@ class GripperContactModel:
         moving=self.moving_pose(angles).float().reshape(-1,4).contiguous()
         gaps=torch.empty((*shape,2),device=angles.device,dtype=torch.float32)
         normals=torch.empty((*shape,2,3),device=angles.device,dtype=torch.float32)
-        wp.launch(_capsule_axis_gaps,dim=(angles.numel(),2),inputs=[vec(centers),vec(axis),wp.from_torch(half.float().reshape(-1).contiguous()),wp.from_torch(radius.float().reshape(-1).contiguous()),wp.from_torch(moving,dtype=wp.vec4),wp.vec3(*self.pivot.tolist()),self.fixed.mesh.id,self.moving.mesh.id,self.fixed.solids,self.moving.solids,wp.from_torch(gaps.reshape(-1,2)),wp.from_torch(normals.reshape(-1,2,3),dtype=wp.vec3)],device=str(angles.device))
+        wp.launch(_capsule_axis_gaps,dim=(angles.numel(),2),inputs=[vec(centers),vec(axis),wp.from_torch(half.float().reshape(-1).contiguous()),wp.from_torch(radius.float().reshape(-1).contiguous()),wp.from_torch(moving,dtype=wp.vec4),contact_query_pivot(self),self.fixed.mesh.id,self.moving.mesh.id,self.fixed.solids,self.moving.solids,wp.from_torch(gaps.reshape(-1,2)),wp.from_torch(normals.reshape(-1,2,3),dtype=wp.vec3)],device=str(angles.device))
         return gaps[...,0].to(centers.dtype),gaps[...,1].to(centers.dtype),normals[...,0,:].to(centers.dtype),normals[...,1,:].to(centers.dtype)
 
     def boxes(self,angles):
@@ -372,23 +385,21 @@ def _trajectory_geometry_chunk(model,scene,rows,positions,orientations,angles,ce
     n,t=angles.shape
     scene=original_hand_scene(model,scene)
     boxes=world_boxes(model,positions,orientations,angles)
-    clear=scene.clear(rows[:,None].expand(n,t).reshape(-1),boxes.reshape(n*t,-1,8,3),positions.new_full((3,),margin)).all(-1).reshape(n,t)
+    clear=scene.clear(rows[:,None].expand(n,t).reshape(-1),boxes.reshape(n*t,-1,8,3),positions.new_tensor(margin)).all(-1).reshape(n,t)
     if lever is None:raise ValueError('Joint grasp paths require selected-handle geometry')
-    inverse=_quat_conjugate(orientations)
-    local_center=rotate(inverse,center[:,None]-positions)
-    direction=rotate(inverse,axis[:,None])
-    bound=lever.bound_radius[rows]
-    fg,mg,fn,mn=model.distances(local_center,direction,half[:,None].expand_as(angles),bound[:,None].expand_as(angles),angles)
-    near=(fg<.002)|(mg<.002)
-    own,time=torch.where(near)
-    if len(own):
-        real=lever.gaps(rows[own],model,positions[own,time],orientations[own,time],angles[own,time],maximum_distance=.003)
-        fg[own,time],mg[own,time],fn[own,time],mn[own,time]=real
+    # The existing selected-handle surface query already enforces the contact
+    # rule. Query it directly for every requested pose instead of preceding it
+    # with42serial capsule-axis mesh queries per jaw and pose. All door/frame
+    # scene checks and signed-gap tolerance stay shared.
+    fg,mg,fn,mn=lever.gaps(rows[:,None].expand(n,t).reshape(-1),model,
+        positions.reshape(-1,3),orientations.reshape(-1,4),angles.reshape(-1),
+        maximum_distance=.003)
+    fg,mg=fg.reshape(n,t),mg.reshape(n,t)
+    fn,mn=fn.reshape(n,t,3),mn.reshape(n,t,3)
 
     contact_ok=(fg>=-HANDLE_CONTACT_TOLERANCE_M)&(mg>=-HANDLE_CONTACT_TOLERANCE_M)
-    # Near contacts must be on opposing clamping surfaces, never on the axial backstop.
-    contact_ok &= (fg>.001)|(fn[...,0].abs()<.65)
-    contact_ok &= (mg>.001)|(mn[...,0].abs()<.65)
+    # Approach samples may pass near axial faces. Clamping-surface requirements
+    # belong to endpoint qualification; paths retain signed penetration limits.
     return clear&contact_ok,dict(scene_clear=clear,fixed_gap=fg,moving_gap=mg,fixed_normal=fn,moving_normal=mn)
 
 
@@ -427,28 +438,32 @@ def grasp_route_geometry(model,scene,rows,p,q,a,center,axis,half,radius,lengths,
     if not hasattr(scene,'clear_pairs'):
         return clear,checks
     scene=original_hand_scene(model,scene)
-    initial=scene.clear(rows,world_boxes(model,p[:,0],q[:,0],a[:,0]),p.new_full((3,),.003)).all(-1)
+    # Reuse this exact pass's scene result, never its combined handle result.
+    # An omitted first sample has only a placeholder and must still be queried.
+    if 'scene_clear' in checks:
+        initial=checks['scene_clear'][:,0].clone()
+        missing=torch.where(~query_mask[:,0])[0]
+    else:  # No requested samples means trajectory_geometry returned no records.
+        initial=torch.ones(len(rows),device=rows.device,dtype=torch.bool)
+        missing=torch.arange(len(rows),device=rows.device)
+    if len(missing):
+        initial[missing]=scene.clear(rows[missing],world_boxes(model,p[missing,0],
+            q[missing,0],a[missing,0]),p.new_tensor(.003)).all(-1)
     inherited=torch.where(~initial)[0]
     if not len(inherited):return clear,checks
-    from gr00t.rl.robot_control.path_acceptance import contact_departure_mask
+    from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
     for ix in inherited.split(16):
         active=torch.arange(p.shape[1],device=p.device)[None]<lengths[ix,None]
         own,time=torch.where(active)
-        boxes=world_boxes(model,p[ix[own],time],q[ix[own],time],a[ix[own],time])
-        pairs,strict=scene.clear_pairs(rows[ix[own]],boxes,p.new_full((3,),.003))
-        width=pairs.shape[1]*pairs.shape[2]
-        dense=torch.ones((len(ix),p.shape[1],width),device=p.device,dtype=torch.bool)
-        dense[own,time]=pairs.flatten(1)
-        gaps=torch.where(dense,1.,-1.).transpose(1,2).reshape(-1,p.shape[1])
-        mask=active[:,None].expand(-1,width,-1).reshape(-1,p.shape[1])
-        okay=contact_departure_mask(gaps,mask,dt).reshape(len(ix),width,p.shape[1]).all(1)
-        strict_clear=torch.ones_like(active);strict_clear[own,time]=strict.all(-1)
-        okay &= strict_clear
-        end=(lengths[ix]-1).long()
-        okay[torch.arange(len(ix),device=p.device),end] &= dense[torch.arange(len(ix),device=p.device),end].all(-1)
+        initial_boxes=world_boxes(model,p[ix,0],q[ix,0],a[ix,0])
+        history=SceneContactDeparture(scene,rows[ix],initial_boxes,p.new_tensor(.003),p.shape[1])
+        chunk=max(1,4194304//max(1,history.initial_pairs.shape[-1]))
+        for begin in range(0,len(own),chunk):
+            oo,tt=own[begin:begin+chunk],time[begin:begin+chunk]
+            boxes=world_boxes(model,p[ix[oo],tt],q[ix[oo],tt],a[ix[oo],tt])
+            history.observe(oo,tt,boxes,p.new_tensor(.003),dt)
+        okay=history.sample_acceptance(lengths[ix],dt)
         contact=(checks['fixed_gap'][ix]>=-HANDLE_CONTACT_TOLERANCE_M)&(checks['moving_gap'][ix]>=-HANDLE_CONTACT_TOLERANCE_M)
-        contact &= (checks['fixed_gap'][ix]>.001)|(checks['fixed_normal'][ix,...,0].abs()<.65)
-        contact &= (checks['moving_gap'][ix]>.001)|(checks['moving_normal'][ix,...,0].abs()<.65)
         clear[ix]=torch.where(query_mask[ix],okay&contact,clear[ix])
     return clear,checks
 
@@ -466,6 +481,19 @@ def lever_end_reserves(model,center,position,orientation,free_axis,half,radius):
     return half+radius+torch.minimum(a,b),half+radius-torch.maximum(a,b)
 
 
+def late_moving_contact_only(clear, checks, query_mask, positions, apertures, opened):
+    """Identify a closing-finger obstruction, never a scene/fixed-jaw failure."""
+    bad = query_mask & ~clear
+    fg, mg = checks['fixed_gap'], checks['moving_gap']
+    fixed = fg >= -HANDLE_CONTACT_TOLERANCE_M
+    step = (positions[:, 1:] - positions[:, :-1]).norm(dim=-1)
+    remaining = torch.cat((step.flip(1).cumsum(1).flip(1), step[:, :1] * 0), 1)
+    closing = (remaining <= .03 + 1.e-6) & (apertures > opened[:, None] + 1.e-6)
+    timing_only = (checks['scene_clear'] & fixed & closing
+                   & (mg < -HANDLE_CONTACT_TOLERANCE_M))
+    return bad.any(-1) & (~bad | timing_only).all(-1)
+
+
 @planning_precision
 def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_closed,
                      end_orientation,joint_ids,joint_limits,capacity=1024,free_axis=None,lever=None,state_rows=None,control_dt=.02,*,door_normal,panel_body_index,endpoint_filter=None):
@@ -474,7 +502,6 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     Search direct, lateral and diagonal corridors lazily from the current
     command. Opening and closure are retimed with motion in a single plan.
     """
-    from gr00t.rl.robot_control.pose_planning import solve_pose_grid
     if control_dt<=0:
         raise ValueError('Joint grasp control timestep must be positive')
     # Scene owners can repeat while hypothetical starts occupy separate rows.
@@ -482,8 +509,9 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     if state_rows.shape!=rows.shape:
         raise ValueError('State and scene owner indices must have matching shapes')
     # Continue the published target trajectory; measured state supplies IK seeds.
-    start=state['ee_goal_cart_world'][state_rows].double()
-    start_q=state['ee_goal_orn_quat_world'][state_rows].double()
+    from gr00t.rl.robot_control.ee_commands import ee_command_start
+    start,start_q=ee_command_start(state,state_rows)
+    start,start_q=start.double(),start_q.double()
     q0=state['gripper_command'][state_rows,0].double()
     from gr00t.rl.auto_open.joint_grasp_endpoint import solve_grasp_endpoints
     free=axis if free_axis is None else free_axis
@@ -527,12 +555,20 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     attempted=torch.zeros(n,device=rows.device,dtype=torch.long)
     geometric_routes=torch.zeros_like(attempted);inverse_routes=torch.zeros_like(attempted)
     geometry_queries=torch.zeros_like(attempted);inverse_queries=torch.zeros_like(attempted)
+    inverse_probe_queries=torch.zeros_like(attempted)
+    inverse_probe_rejections=torch.zeros_like(attempted)
     fit_queries=torch.zeros_like(attempted)
+    closure_retiming_attempts=torch.zeros_like(attempted)
     selected_endpoint=torch.zeros_like(attempted);selected_route=torch.full_like(attempted,-1)
     final_gap=start.new_zeros((n,2))
     # Lazy waves: one route per unresolved environment. Screens use original
     # command samples and only reject; every survivor gets full geometry + IK.
-    candidates=[(e,r) for e in range(k) for r in range(len(ROUTE_OFFSETS))]
+    # The preferred endpoint gets straight and tangent capture first. Try
+    # those two simple routes at other endpoints before complex corridors;
+    # keep every proposal and the endpoint insertion preference within a family.
+    candidates=[(0,0),(0,1)]
+    candidates += [(e,r) for e in range(1,k) for r in (0,1)]
+    candidates += [(e,r) for r in range(2,len(ROUTE_OFFSETS)) for e in range(k)]
     candidates += [(e,len(ROUTE_OFFSETS)) for e in range(k)]
     for endpoint,route in candidates:
         own=torch.where(~valid & eligible[:,endpoint])[0]
@@ -565,6 +601,20 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         probe=torch.zeros_like(active)
         indices=((length-1)[:,None]*start.new_tensor([0.,.125,.25,.5,.75,.875,1.])[None]).long()
         probe.scatter_(1,indices,True)
+        # An original-sample IK failure already makes this route impossible.
+        # Preserve the full path and initial residual-fade reference; survivors
+        # still receive the original dense mesh and complete interior IK checks.
+        inverse_probe = probe & (torch.arange(capacity,device=rows.device)[None] < (length-1)[:,None])
+        inverse_probe_queries[own] += inverse_probe.sum(-1)
+        inverse_queries[own] += inverse_probe.sum(-1)
+        roots=state['root_states'][state_rows[own]].double()
+        joints=state['dof_pos'][state_rows[own]][:,joint_ids].double()
+        preliminary,_=validate_pose_path(p,q,length,roots,joints,joint_limits.double(),
+            start_residual_fade_m=.05,deduplicate_requests=True,checked_mask=inverse_probe)
+        inverse_probe_rejections[own] += (~preliminary).long()
+        if not preliminary.any():continue
+        own=own[preliminary];p,q,a,length,active,probe=(p[preliminary],q[preliminary],a[preliminary],
+            length[preliminary],active[preliminary],probe[preliminary])
         geometry_queries[own]+=probe.sum(-1)
         clear,_=grasp_route_geometry(model,scene,rows[own],p,q,a,center[own],axis[own],half[own],radius[own],length,control_dt,lever=lever,query_mask=probe)
         keep=clear.all(-1)
@@ -573,6 +623,32 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         geometry_queries[own]+=(active & ~probe).sum(-1)
         clear,checks=grasp_route_geometry(model,scene,rows[own],p,q,a,center[own],axis[own],half[own],radius[own],length,control_dt,lever=lever,query_mask=active & ~probe)
         keep=clear.all(-1)
+        if lever is not None and (~keep).any():
+            retry = (~keep & (closure_retiming_attempts[own] == 0)
+                     & late_moving_contact_only(clear, checks, active & ~probe,
+                                                p, a, q_open[own]))
+            # One extra timing proposal per environment/pitch. Preserve the
+            # spatial curve and endpoint, but close over its final 1cm. The
+            # complete new references still need original-mesh geometry + IK.
+            from gr00t.rl.auto_open.grasp_routes import retime_grasp_knots
+            for local in torch.where(retry)[0].tolist():
+                target = own[local:local+1]
+                closure_retiming_attempts[target] += 1
+                count = int(length[local])
+                pp, qq, aa, ll = retime_grasp_knots(
+                    p[local:local+1, :count], q[local:local+1, :count],
+                    a[local:local+1, 0], q_open[target], a[local:local+1, count-1],
+                    dt=control_dt, capacity=capacity, close_distance=.01)
+                if int(ll[0]) > capacity:
+                    continue
+                mask = torch.arange(capacity, device=rows.device)[None] < ll[:, None]
+                geometry_queries[target] += mask.sum(-1)
+                certified, _ = grasp_route_geometry(
+                    model, scene, rows[target], pp, qq, aa, center[target], axis[target],
+                    half[target], radius[target], ll, control_dt, lever=lever, query_mask=mask)
+                if certified.all():
+                    p[local], q[local], a[local], length[local] = pp[0], qq[0], aa[0], ll[0]
+                    keep[local] = True
         geometric_routes[own]+=keep.long()
         if not keep.any():continue
         own=own[keep];p,q,a,length=p[keep],q[keep],a[keep],length[keep]
@@ -594,7 +670,8 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     final_contact_margin=start.new_zeros(n)
     ix=torch.where(valid)[0]
     if lever is not None and len(ix):
-        fg,mg,fn,mn,points=lever.gaps(rows[ix],model,out_p[ix,-1],out_q[ix,-1],out_a[ix,-1],return_points=True)
+        fg,mg,fn,mn,points=lever.gaps(rows[ix],model,out_p[ix,-1],out_q[ix,-1],out_a[ix,-1],
+            return_points=True)
         final_gap[ix]=torch.stack((fg,mg),-1)
         opposed,clamping=contact_pair_geometry(points,fn,mn)
         from gr00t.rl.auto_open.grasp_capture import closed_handle_capture
@@ -612,7 +689,8 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         inverse_routes=inverse_routes,published_route_checked=valid.clone(),
         attempted_routes=attempted,selected_route=selected_route,
         route_geometry_queries=geometry_queries,route_inverse_queries=inverse_queries,
-        surface_fit_queries=fit_queries,
+        surface_fit_queries=fit_queries,closure_retiming_attempts=closure_retiming_attempts,
+        route_inverse_probe_queries=inverse_probe_queries,route_inverse_probe_rejections=inverse_probe_rejections,
         final_contact_gap_m=final_gap,final_contact_depth_margin_m=final_contact_margin,
         final_backstop_gap_m=final_stop_gap,final_tip_panel_6mm_clear=final_tip_clear))
 

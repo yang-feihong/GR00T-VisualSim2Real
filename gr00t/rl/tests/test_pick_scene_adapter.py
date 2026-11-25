@@ -226,8 +226,10 @@ def test_basket_payload_reset_uses_measured_root_frame_without_origin_double_add
     assert reset[:, 7:].eq(0).all()
 
 
-def test_pick_uses_sdk_in_memory_stage_without_changing_gpu_or_solver_configuration(monkeypatch):
+@pytest.mark.parametrize("camera_specs", [[], [{"name": "wrist"}]])
+def test_pick_stage_ownership_preserves_gpu_and_solver_configuration(monkeypatch, camera_specs):
     cfg = SimpleNamespace(
+        rgb_camera_specs=camera_specs,
         sim=SimpleNamespace(device="cuda:0", create_stage_in_memory=False),
         scene=SimpleNamespace(),
         env=SimpleNamespace(),
@@ -244,7 +246,7 @@ def test_pick_uses_sdk_in_memory_stage_without_changing_gpu_or_solver_configurat
     episodes = [{"seed": 1}, {"seed": 7}]
     env, actual_cfg = create_pick_environment(SimpleNamespace(), episodes)
     assert actual_cfg is cfg and env.cfg is cfg and env.episodes is episodes
-    assert cfg.sim.create_stage_in_memory
+    assert cfg.sim.create_stage_in_memory == (not camera_specs)
     assert cfg.sim.device == "cuda:0"
     assert not cfg.scene.replicate_physics
     assert cfg.robot.spawn.rigid_props.solver_position_iteration_count == 16

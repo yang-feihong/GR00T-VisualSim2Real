@@ -50,15 +50,15 @@ def _edge_point(p:wp.vec3,a:wp.vec3,b:wp.vec3):
 def _triangle_point(p:wp.vec3,a:wp.vec3,b:wp.vec3,c:wp.vec3):
     ab=b-a;ac=c-a;n=wp.cross(ab,ac);nn=wp.dot(n,n)
     q=p-n*(wp.dot(p-a,n)/wp.max(nn,1.e-20))
-    aa=wp.dot(ab,ab);bb=wp.dot(ab,ac);cc=wp.dot(ac,ac);den=aa*cc-bb*bb
-    va=wp.dot(q-a,ab);vc=wp.dot(q-a,ac)
-    u=(cc*va-bb*vc)/wp.max(den,1.e-20);v=(aa*vc-bb*va)/wp.max(den,1.e-20)
     best=_edge_point(p,a,b)
     r=_edge_point(p,b,c)
     if wp.length_sq(p-r)<wp.length_sq(p-best):best=r
     r=_edge_point(p,c,a)
     if wp.length_sq(p-r)<wp.length_sq(p-best):best=r
-    if nn>1.e-18 and u>=0. and v>=0. and u+v<=1.:best=q
+    # Cross-product halfspaces avoid cancellation in aa*cc-bb*bb on the
+    # extremely slender triangles produced by CAD surface clipping. A zero
+    # Gram determinant must not turn an exterior plane projection into a hit.
+    if nn>1.e-20 and wp.dot(wp.cross(ab,q-a),n)>=0. and wp.dot(wp.cross(c-b,q-b),n)>=0. and wp.dot(wp.cross(a-c,q-c),n)>=0.:best=q
     return best
 
 @wp.func
@@ -97,7 +97,7 @@ def _triangle_distance2(a:wp.vec3,b:wp.vec3,c:wp.vec3,d:wp.vec3,e:wp.vec3,f:wp.v
     return best
 
 @wp.kernel
-def _surface_gap(meshes:wp.array(dtype=wp.uint64),origins:wp.array(dtype=wp.vec3),frames:wp.array(dtype=wp.vec4),stride:int,poses:wp.array(dtype=wp.vec3),turns:wp.array(dtype=wp.vec4),triangles:wp.array(dtype=wp.vec3),active:wp.array(dtype=wp.int32),lower:wp.array(dtype=wp.vec3),upper:wp.array(dtype=wp.vec3),cap:float,result:wp.array(dtype=float)):
+def _surface_gap(meshes:wp.array(dtype=wp.uint64),origins:wp.array(dtype=wp.vec3),frames:wp.array(dtype=wp.vec4),stride:int,poses:wp.array(dtype=wp.vec3),turns:wp.array(dtype=wp.vec4),triangles:wp.array(dtype=wp.vec3),active:wp.array(dtype=wp.int32),lower:wp.array(dtype=wp.vec3),upper:wp.array(dtype=wp.vec3),cap:float,result:wp.array(dtype=float),containment:int):
     pose,face=wp.tid()
     if active[pose]==0 or result[pose]<0.:return
     row=pose//stride;of=frames[row];oq=wp.quat(of[1],of[2],of[3],of[0]);q=turns[pose];rq=wp.quat(q[1],q[2],q[3],q[0])
@@ -108,7 +108,7 @@ def _surface_gap(meshes:wp.array(dtype=wp.uint64),origins:wp.array(dtype=wp.vec3
     sep=wp.max(wp.max(lo-upper[row],lower[row]-hi),wp.vec3(0.))
     if wp.length_sq(sep)>cap*cap:return
     center=(a+b+c)/3.
-    if center[0]>=lower[row][0] and center[0]<=upper[row][0] and center[1]>=lower[row][1] and center[1]<=upper[row][1] and center[2]>=lower[row][2] and center[2]<=upper[row][2]:
+    if containment!=0 and center[0]>=lower[row][0] and center[0]<=upper[row][0] and center[1]>=lower[row][1] and center[1]<=upper[row][1] and center[2]>=lower[row][2] and center[2]<=upper[row][2]:
         inside=wp.mesh_query_point(meshes[row],center,2.)
         if inside.result and inside.sign<0.:
             wp.atomic_min(result,pose,-1.e-6)
@@ -173,6 +173,14 @@ def root_surface_clearance(target,positions,orientations,*,maximum_distance_m=.0
     Shapes are (environments, poses..., 3/4). Target is the corresponding
     BatchedSceneGeometry, so all environments and poses share one GPU launch.
     """
+    return triangle_surface_clearance(target, positions, orientations,
+        root_surface_triangles(str(positions.device)),
+        maximum_distance_m=maximum_distance_m, query_mask=query_mask)
+
+
+def triangle_surface_clearance(target, positions, orientations, triangles, *,
+                               maximum_distance_m, query_mask=None, signed_containment=True):
+    """Exact finite-surface triangle distance with the shared target BVH."""
     shape=positions.shape[:-1]
     if len(shape)<1 or shape[0]!=len(target.mesh_ids):raise ValueError('Root query rows must match object geometry')
     if maximum_distance_m<=0:raise ValueError('Root query range must be positive')
@@ -180,9 +188,10 @@ def root_surface_clearance(target,positions,orientations,*,maximum_distance_m=.0
     if active.shape!=shape:raise ValueError('Root query mask must match poses')
     p,q=target._mesh_local(positions,orientations)
     backend_origins,backend_orientations=target._backend_frames()
-    t=root_surface_triangles(str(p.device));low,high=_bounds(target)
+    t=triangles.to(device=p.device,dtype=torch.float32).contiguous();low,high=_bounds(target)
     gap=p.new_full((len(p),),maximum_distance_m)
-    wp.launch(_surface_gap,dim=(len(p),len(t)),inputs=[wp.from_torch(target.mesh_ids,dtype=wp.uint64),wp.from_torch(backend_origins,dtype=wp.vec3),wp.from_torch(backend_orientations,dtype=wp.vec4),math.prod(shape[1:]),wp.from_torch(p,dtype=wp.vec3),wp.from_torch(q,dtype=wp.vec4),wp.from_torch(t.reshape(-1,3),dtype=wp.vec3),wp.from_torch(active.flatten().contiguous(),dtype=wp.int32),wp.from_torch(low,dtype=wp.vec3),wp.from_torch(high,dtype=wp.vec3),maximum_distance_m,wp.from_torch(gap)],device=str(p.device),stream=wp.stream_from_torch(torch.cuda.current_stream(p.device)) if p.is_cuda else None)
+    if not len(t):return gap.reshape(shape).to(positions.dtype)
+    wp.launch(_surface_gap,dim=(len(p),len(t)),inputs=[wp.from_torch(target.mesh_ids,dtype=wp.uint64),wp.from_torch(backend_origins,dtype=wp.vec3),wp.from_torch(backend_orientations,dtype=wp.vec4),math.prod(shape[1:]),wp.from_torch(p,dtype=wp.vec3),wp.from_torch(q,dtype=wp.vec4),wp.from_torch(t.reshape(-1,3),dtype=wp.vec3),wp.from_torch(active.flatten().contiguous(),dtype=wp.int32),wp.from_torch(low,dtype=wp.vec3),wp.from_torch(high,dtype=wp.vec3),maximum_distance_m,wp.from_torch(gap),int(signed_containment)],device=str(p.device),stream=wp.stream_from_torch(torch.cuda.current_stream(p.device)) if p.is_cuda else None)
     return gap.reshape(shape).to(positions.dtype)
 
 

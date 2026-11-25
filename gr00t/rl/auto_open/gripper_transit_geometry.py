@@ -15,7 +15,9 @@ class GripperTransitGeometry:
     the exact aperture schedule of an already timed command trajectory.
     """
     supports_query_mask = True
-    query_batch_size = 128
+    # Vertex reconstruction remains bounded by OriginalMeshScene's workspace.
+    # Larger pose batches amortize the unchanged original-mesh query launches.
+    query_batch_size = 512
 
     def __init__(self, scene, rows, model, apertures):
         from gr00t.rl.robot_control.convex_mesh_collision import OriginalMeshScene
@@ -25,6 +27,7 @@ class GripperTransitGeometry:
 
     def select(self, rows):
         return type(self)(self.scene, self.rows[rows], self.model, self.apertures[rows])
+
 
     def gripper_clearance(self, geometry, positions, orientations, *, maximum_distance_m,
                           query_mask=None):
@@ -49,26 +52,32 @@ class GripperTransitGeometry:
             p, q = positions[oi, si], orientations[oi, si]
             turn = model.moving_pose(angle)
 
-            def free(indices, inflation):
-                fixed = fixed_center[None, :, None] + signs[None, None] * fixed_half[None, :, None]
-                moving = moving_center[None, :, None] + signs[None, None] * moving_half[None, :, None]
-                moving = rotate(turn[indices, None, None], moving) + model.pivot
-                local = torch.cat((fixed.expand(len(indices),-1,-1,-1), moving), 1)
-                world = p[indices, None, None] + rotate(q[indices, None, None], local)
-                return self.scene.clear(self.rows[oi[indices]], world, inflation[:,None]).all(-1)
-
-            indices = torch.arange(len(oi), device=oi.device)
+            fixed = fixed_center[None, :, None] + signs[None, None] * fixed_half[None, :, None]
+            moving = moving_center[None, :, None] + signs[None, None] * moving_half[None, :, None]
+            moving = rotate(turn[:, None, None], moving) + model.pivot
+            local = torch.cat((fixed.expand(len(oi),-1,-1,-1), moving), 1)
+            world = p[:, None, None] + rotate(q[:, None, None], local)
             upper = p.new_full((len(oi),), maximum_distance)
-            safe = free(indices, upper)
-            pending = indices[~safe]
+            part_clear = self.scene.clear(self.rows[oi], world, upper[:,None])
+            pending = torch.where(~part_clear.all(-1))[0]
             if len(pending):
+                # Each part already clear at the largest inflation remains
+                # clear at every smaller bisection margin for this same pose.
+                # Cache that exact result; every unresolved original part still
+                # uses the identical mesh query and all twelve iterations.
+                parts = torch.where((~part_clear[pending]).any(0))[0]
+                scene = self.scene.select_parts(parts)
+                pending_world = world[pending][:, parts]
+                query = scene.clearance_query(self.rows[oi[pending]],pending_world,maximum_distance)
+                def free(inflation):
+                    return query(inflation[:,None]).all(-1)
                 radius = torch.maximum(fixed_half.amax(), moving_half.amax())
                 low = -radius.expand(len(pending)).clone()
                 high = upper[pending]
-                shrink_free = free(pending, low)
+                shrink_free = free(low)
                 for _ in range(12):
                     mid = (low+high)/2
-                    clear = free(pending, mid)
+                    clear = free(mid)
                     low = torch.where(clear, mid, low)
                     high = torch.where(clear, high, mid)
                 upper[pending] = torch.where(shrink_free, low, -torch.inf)
@@ -76,43 +85,57 @@ class GripperTransitGeometry:
         return result
 
 
-def stow_aperture_commands(previous, opened, closed, immediate, count, dt):
+def stow_gripper_target(steps, opened, closed, immediate, delay_steps, held):
+    """The shared task target before the command buffer's aperture slew."""
+    fraction = ((steps-delay_steps).float()/50.).clamp(0.,1.)
+    target = torch.where(immediate,closed,(1.-fraction)*opened+fraction*closed)
+    return torch.where(steps<=delay_steps,held,target)
+
+
+def stow_aperture_commands(previous, opened, closed, immediate, count, dt, *, delay_steps=None):
     """Mirror the unchanged task ramp and the shared float32 publication limiter."""
     from gr00t.rl.robot_control.execution import GRIPPER_COMMAND_MAX_SPEED_RAD_S
 
     previous, opened, closed = (value.float() for value in (previous, opened, closed))
     if not len(previous):
         return closed[:, None].expand(-1, count).clone()
+    delay_steps = torch.zeros_like(previous,dtype=torch.long) if delay_steps is None else delay_steps
+    held = previous.clone()
     step = GRIPPER_COMMAND_MAX_SPEED_RAD_S * dt
     # After the 50-frame ramp and a full-stroke catch-up, every command is closed.
-    settling = 50 + math.ceil(float((opened-closed).abs().max())/step) + 1
+    settling = int(delay_steps.max()) + 50 + math.ceil(float((opened-closed).abs().max())/step) + 1
     output = closed[:, None].expand(-1, count).clone()
     for tick in range(min(count, settling)):
-        fraction = previous.new_tensor(min((tick+1)/50., 1.))
-        target = torch.where(immediate, closed, (1.-fraction)*opened+fraction*closed)
+        target = stow_gripper_target(torch.full_like(delay_steps,tick+1),
+                                     opened,closed,immediate,delay_steps,held)
         previous = previous + (target-previous).clamp(-step, step)
         output[:, tick] = previous
     return output
 
 
-def stow_path_clear(planner, fsm, state, rows, positions, orientations, lengths):
+def stow_path_clear(planner, fsm, state, rows, positions, orientations, lengths, *, delay_steps=None, _handle_cost=False):
     """Certify published EE references and their closing hand, including final hold.
 
-    The measured start and reference zero share t=0. Holding the last EE pose
-    while closure finishes does not create a fresh initial-contact allowance.
+    The preceding EE/aperture commands establish the command trajectory's
+    initial clearance. Measured tracking state must not replace that origin.
+    Initial overlap uses the shared departure deadline and permanent-separation
+    rule. Closing timing is selected using the whole-path handle-distance cost.
     """
     from gr00t.rl.robot_control.execution import GRIPPER_COMMAND_MAX_SPEED_RAD_S
     if not len(rows):
-        return torch.empty(0, device=rows.device, dtype=torch.bool)
-    dt = float(planner.pregrasp_environment.dt)
+        empty = torch.empty(0, device=rows.device, dtype=torch.bool)
+        return (empty,positions.new_empty(0)) if _handle_cost else empty
+    dt = float(planner.planning_environment.dt)
     opened, closed = fsm.q_open[rows], fsm.q_closed[rows]
     immediate = ((fsm.stage[rows] == int(fsm.Stage.STOW_ARM_AFTER_PULL)) |
                  (fsm.stage[rows] == int(fsm.Stage.STOW_ARM_AFTER_PUSH)))
     previous = state['gripper_command'][rows, 0]
-    finish = 50 + math.ceil(float((opened-closed).abs().max())/
+    delay_steps = torch.zeros_like(lengths) if delay_steps is None else delay_steps
+    finish = int(delay_steps.max()) + 50 + math.ceil(float((opened-closed).abs().max())/
                            (GRIPPER_COMMAND_MAX_SPEED_RAD_S*dt)) + 1
     count = max(positions.shape[1], finish)
-    angles = stow_aperture_commands(previous, opened, closed, immediate, count, dt)
+    angles = stow_aperture_commands(previous, opened, closed, immediate, count, dt,
+                                   delay_steps=delay_steps)
     tick = torch.arange(count, device=rows.device)[None]
     index = torch.minimum(tick, (lengths-1).long()[:, None])
     pp = positions.gather(1, index[..., None].expand(-1, -1, 3))
@@ -121,13 +144,50 @@ def stow_path_clear(planner, fsm, state, rows, positions, orientations, lengths)
     not_closed = (angles-closed[:, None]).abs() > 1e-7
     closure_end = torch.where(not_closed, tick, -1).amax(-1)+2
     final_lengths = torch.maximum(lengths.long(), closure_end.clamp_max(count)) + 1
-    pp = torch.cat((state['ee_pos'][rows, None].to(pp), pp), 1)
-    qq = torch.cat((state['ee_orn'][rows, None].to(qq), qq), 1)
-    angles = torch.cat((state['gripper_position'][rows, :1], angles), 1)
+    pp = torch.cat((positions[:, :1], pp), 1)
+    qq = torch.cat((orientations[:, :1], qq), 1)
+    angles = torch.cat((previous[:, None], angles), 1)
     planner.retract_scene.update(state)
     geometry = GripperTransitGeometry(planner.retract_scene, rows,
                                      planner.joint_grasp_model, angles)
     active = torch.arange(count+1, device=rows.device)[None] < final_lengths[:, None]
     gap = geometry.clearance(pp, qq, .0061, active)
     clock = (torch.arange(count+1, device=rows.device).to(pp)-1).clamp_min(0)[None]*dt
-    return contact_departure(gap, active, dt, sample_times_s=clock, endpoint_clearance_m=.006)
+    valid = contact_departure(gap, active, dt, sample_times_s=clock, endpoint_clearance_m=.006)
+    if not _handle_cost:
+        return valid
+    handle = planner._retract_handle_geometry(state,rows,angles)
+    handle_gap = handle.clearance(pp,qq,.0301,active)
+    penalty = 8.*((.03-handle_gap.clamp_min(0)).clamp_min(0)/.03).square()
+    intervals = (clock[:,1:]-clock[:,:-1]) * (active[:,1:] & active[:,:-1])
+    score = (((penalty[:,1:]+penalty[:,:-1])*.5)*intervals).sum(-1)
+    return valid,score
+
+
+def select_stow_closure(planner, fsm, state, rows, positions, orientations, lengths):
+    """Select a certified closing schedule using the whole handle-distance cost.
+
+    Closing is part of the hand trajectory: a collision-free simultaneous
+    schedule can still be worse than withdrawing first and closing farther
+    from the handle. Room/panel/frame never contribute this soft objective.
+    """
+    delay = torch.zeros_like(lengths)
+    scored = hasattr(planner,'_retract_handle_geometry')
+    result = stow_path_clear(planner,fsm,state,rows,positions,orientations,lengths,
+                            delay_steps=delay,_handle_cost=scored)
+    simultaneous,score = result if scored else (result,positions.new_zeros(len(rows)))
+    admitted = simultaneous.clone()
+    pending = torch.where(~admitted | (score>0))[0]
+    delayed = torch.zeros_like(admitted)
+    delayed_score = score.new_zeros(len(rows))
+    if len(pending):
+        candidate_delay = lengths[pending]
+        result = stow_path_clear(planner,fsm,state,rows[pending],positions[pending],
+            orientations[pending],lengths[pending],delay_steps=candidate_delay,_handle_cost=scored)
+        clear,cost = result if scored else (result,score.new_zeros(len(pending)))
+        delayed[pending],delayed_score[pending] = clear,cost
+        choose = clear & (~simultaneous[pending] | (cost<score[pending]-1e-9))
+        delay[pending[choose]] = candidate_delay[choose]
+        admitted[pending] |= clear
+    return admitted,delay,dict(simultaneous_clear=simultaneous,delayed_clear=delayed,
+        simultaneous_handle_cost=score,delayed_handle_cost=delayed_score,closure_delay_steps=delay)

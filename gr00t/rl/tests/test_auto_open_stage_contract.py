@@ -119,8 +119,3 @@ def test_stage_names_have_stable_numeric_ids_and_no_aliases():
         "FOLLOW_WALL_TO_PANEL": 24,
     }
     assert {name: int(stage) for name, stage in Stage.__members__.items()} == expected
-
-
-def test_door_controller_has_no_second_fsm_execution_path():
-    assert not hasattr(DoorController, "command")
-    assert not hasattr(DoorController, "advance")

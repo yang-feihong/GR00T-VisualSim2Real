@@ -92,9 +92,13 @@ class TriangleCollision:
         ).contiguous()
         self.indices = (torch.arange(len(self.points), device=device, dtype=torch.int32)
                         if indices is None else torch.as_tensor(indices, device=device, dtype=torch.int32).reshape(-1).contiguous())
+        from gr00t.rl.scene.resources import release_idle_torch_cache
+        release_idle_torch_cache(self.device)
+        # Surface and solid queries share the same original triangle BVH.
         self.mesh = wp.Mesh(
             points=wp.from_torch(self.points, dtype=wp.vec3),
             indices=wp.from_torch(self.indices, dtype=wp.int32),
+            support_winding_number=True,
         )
         self.floor_faces = torch.as_tensor(
             [] if floor_faces is None else floor_faces, device=device, dtype=torch.int32
@@ -163,6 +167,69 @@ class TriangleCollision:
             **kwargs,
         )
         return pairs.bool().reshape(*shape,self.group_count) if _pairs else result.bool().reshape(shape)
+
+    def clear_distance_margin(self, corners, margin, ground_z=None, up=None, *, return_pairs=False):
+        """Triangle/OBB separation with a horizontal disk and vertical margin.
+
+        Work in mesh coordinates; ``up`` is world vertical in that frame.
+        Triangle AABBs only select candidates. Rejection uses the original
+        triangles and unexpanded robot boxes with a support-map certificate.
+        """
+        from gr00t.rl.robot_control.convex_margin import convex_margin_certificate
+        shape = corners.shape[:-2]
+        corners = planning_tensor(corners.reshape(-1, 8, 3))
+        padding = torch.as_tensor(margin, device=corners.device, dtype=corners.dtype)
+        if padding.shape != (3,) or not torch.equal(padding[:1], padding[1:2]):
+            raise ValueError('Distance margin requires equal horizontal radii')
+        if not torch.isfinite(padding).all() or (padding < 0).any():
+            raise ValueError('Distance margins must be finite and nonnegative')
+        vertical = (corners.new_tensor([0., 0., 1.]).expand(len(corners), 3)
+                    if up is None else up.reshape(-1, 3).to(corners))
+        vertical = vertical/vertical.norm(dim=-1, keepdim=True).clamp_min(1e-30)
+        extent = padding[0]*(1-vertical.square()).clamp_min(0).sqrt()+padding[2]*vertical.abs()
+        lo, hi = corners.amin(1)-extent, corners.amax(1)+extent
+        center = corners.mean(1)
+        edges = torch.stack((corners[:,4]-corners[:,0],corners[:,2]-corners[:,0],
+                             corners[:,1]-corners[:,0]), -1)
+        length = edges.norm(dim=-2).clamp_min(1e-12)
+        axes = edges/length[:,None]
+        result = torch.ones(len(corners), device=corners.device, dtype=torch.bool)
+        if return_pairs and not self.group_count:
+            raise ValueError("Anonymous mesh has no authored collider identities")
+        pairs = (torch.ones((len(corners), self.group_count),
+                            device=corners.device, dtype=torch.bool) if return_pairs else None)
+        ground = None if ground_z is None else ground_z.reshape(-1).to(corners)
+        from gr00t.rl.robot_control.triangle_candidates import triangle_candidates
+        for owner,face in triangle_candidates(self.mesh,lo,hi):
+            tri = self.points[self.indices.reshape(-1,3)[face].long()].to(corners)
+            keep = ((hi[owner]>=tri.amin(1)) & (lo[owner]<=tri.amax(1))).all(-1)
+            if not return_pairs:keep &= result[owner]
+            if ground is not None:
+                up_batch = vertical[owner]
+                normals = torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1)
+                floor = (up_batch*normals).sum(-1).abs() >= .99*normals.norm(dim=-1)
+                if self.floor_faces.numel():floor |= self.floor_faces[face].bool()
+                top = torch.einsum('bvc,bc->bv',tri,up_batch).amax(-1)
+                keep &= ~((top<=ground[owner]+.005)&floor)
+            selected = torch.where(keep)[0]
+            for first in range(0,len(selected),4096):
+                take = selected[first:first+4096]
+                rr,ff = owner[take],face[take]
+                points = tri[take];origin = center[rr]
+                aa,half,zz = axes[rr],length[rr]/2,vertical[rr]
+                def support(ids,direction):
+                    local = (aa[ids].transpose(-1,-2)@direction[...,None]).squeeze(-1)
+                    robot = origin[ids]+(aa[ids]@(half[ids]*local.sign())[...,None]).squeeze(-1)
+                    chosen = (points[ids]*direction[:,None]).sum(-1).argmin(-1)
+                    obstacle = points[ids][torch.arange(len(ids),device=ids.device),chosen]
+                    dv = (direction*zz[ids]).sum(-1,keepdim=True)
+                    dh = direction-dv*zz[ids]
+                    envelope = padding[0]*dh/dh.norm(dim=-1,keepdim=True).clamp_min(1e-30)+padding[2]*dv.sign()*zz[ids]
+                    return robot-obstacle+envelope
+                safe,_ = convex_margin_certificate(support,origin-points.mean(1),0.,max_iterations=64)
+                result[rr[~safe]] = False
+                if return_pairs:pairs[rr[~safe],self.face_groups[ff[~safe]].long()] = False
+        return pairs.reshape(*shape, self.group_count) if return_pairs else result.reshape(shape)
 
     def clear_pairs(self,corners,margin=.02,ground_z=None):
         if not self.group_count:

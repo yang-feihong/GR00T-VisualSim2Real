@@ -13,6 +13,37 @@ import pytest
 ROOT=Path(__file__).resolve().parents[1]
 
 
+@pytest.mark.parametrize('scene', ['doorman', 'vlnverse'])
+def test_plane_environment_uses_the_identical_local_asset_for_both_scenes(monkeypatch, scene):
+    from gr00t.rl.auto_open.environment import create_door_environment
+
+    class NativeEnvironment:
+        def __init__(self, cfg):
+            self.cfg = cfg
+
+    class RoomEnvironment(NativeEnvironment):
+        pass
+
+    class LocalImporter:
+        pass
+
+    cfg = SimpleNamespace(env=SimpleNamespace(teleop_mode=False),
+                          terrain=SimpleNamespace(terrain_type='plane', class_type=object))
+    modules = {
+        'legged_gym.envs.manip_loco.manip_loco': {'ManipLocoIsaacLab': NativeEnvironment},
+        'legged_gym.utils.helpers': {'build_env_cfg': lambda args, for_play: cfg},
+        'gr00t.rl.auto_open.local_ground': {'LocalGroundPlaneImporter': LocalImporter},
+        'gr00t.rl.vlnverse_doors.environment': {'VlnverseDoorEnvironment': RoomEnvironment},
+    }
+    for name, attributes in modules.items():
+        module = ModuleType(name)
+        module.__dict__.update(attributes)
+        monkeypatch.setitem(sys.modules, name, module)
+    env, result = create_door_environment(SimpleNamespace(door_scene=scene, seed=None))
+    assert type(env) is (RoomEnvironment if scene == 'vlnverse' else NativeEnvironment)
+    assert result.terrain.class_type is LocalImporter
+
+
 def test_bundled_ground_files_have_the_recorded_source_hashes():
     root=ROOT/'auto_open/assets/isaac_ground'
     manifest=json.loads((root/'manifest.json').read_text())

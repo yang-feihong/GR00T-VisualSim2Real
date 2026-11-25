@@ -326,9 +326,10 @@ class StageExecutionMixin:
         lock_steps = self.base_reversal_lock_steps[rows]
         locked = lock_steps > 0
         reversing = (
-            (previous.abs() > BASE_REVERSAL_EPSILON)
-            & (target.abs() > BASE_REVERSAL_EPSILON)
-            & (previous * target < 0.0)
+            # A tiny opposite-sign target can still be a large jump from a
+            # dispatched minimum-speed command. Exact zero remains a stop;
+            # nonzero reversals must use the same confirmation window.
+            (previous * target < 0.0)
             & ((target - previous).abs() >= BASE_REVERSAL_JUMP)
             & ~locked
         )

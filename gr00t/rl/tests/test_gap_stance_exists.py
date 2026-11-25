@@ -22,7 +22,7 @@ def test_random_existential_certificates_preserve_all_suffix_decisions():
             calls.append((len(rows),len(args[-1])))
             return dict(angle_has_yaw=f,angle_evaluated=known,witness_yaw_index=torch.where(f,0,-1),valid_by_start_angle=f.flip(-1).int().cumprod(-1).bool().flip(-1).any(1))
         base=SimpleNamespace(body_stance_clear=lambda reference,points,model,limits,**kw:body[:,int(kw['width_m'])-1],evaluate_angle_field=None,evaluate=fake)
-        out=lazy.evaluate(base,{},np.c_[np.arange(120),np.zeros((120,2))],range(6),None,None,None,torch.zeros(6,2),[1,2,3],[1,2,3],[1,2],None)
+        out=lazy.evaluate(base,{"tangent_sign":1.},np.c_[np.arange(120),np.zeros((120,2))],range(6),None,None,None,torch.zeros(6,2),[1,2,3],[1,2,3],[1,2],None)
         full=fixed_height_depth_width_suffix(truth)['valid_by_start_angle']&body.all(1)[:,None]
         assert torch.equal(out['valid_by_start_angle'],full)
         lazy.validate_certificates({k:v.numpy() for k,v in out.items()})

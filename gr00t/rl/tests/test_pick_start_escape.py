@@ -163,17 +163,18 @@ def test_inherited_contact_does_not_allow_new_path_faults(bad):
     assert not path_clearance_with_escape(gap, p, torch.ones_like(gap, dtype=torch.bool)).any()
 
 
-def test_basket132_measured_stop_overshoot_is_preserved_in_preset_path():
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU preset planner")
+def test_deployed_preset_rejects_basket132_out_of_urdf_start_without_clipping():
     from types import SimpleNamespace
     from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
     from gr00t.rl.robot_control.path_acceptance import physical_arm_margin, PHYSICAL_JOINT_TOLERANCE_RAD
     from gr00t.rl.pick.transfer import plan_preset_batch
     from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
-    bounds = torch.tensor(read_arm_joint_limits(ROBOT_URDF, margin_rad=0).copy(), dtype=torch.float32)
-    planning = bounds + torch.tensor([.001, -.001])
+    bounds = torch.tensor(read_arm_joint_limits(ROBOT_URDF, margin_rad=0).copy(), dtype=torch.float32, device="cuda")
+    planning = bounds + bounds.new_tensor([.001, -.001])
     start = bounds.mean(-1)[None]
     start[0, 3] = 1.5184592008590698  # Actual last post-step joint4, basket132.
-    root = torch.zeros(1, 13); root[:, 2] = .55; root[:, 3] = 1
+    root = bounds.new_zeros(1, 13); root[:, 2] = .55; root[:, 3] = 1
     state = dict(root_states=root, arm_joint_positions=start)
     collision = SimpleNamespace(
         clearance=lambda geometry, roots, joints, **kw: torch.ones(roots.shape[:-1]),
@@ -183,11 +184,12 @@ def test_basket132_measured_stop_overshoot_is_preserved_in_preset_path():
     commands, path, valid, _ = plan_preset_batch(
         state, goal, planning, collision, scene, .02,
         points=torch.zeros(1, 1, 3), mask=torch.ones(1, 1, dtype=torch.bool),
-        aperture=torch.zeros(1), carrying=False, capacity=4096, physical_limits=bounds)
-    assert valid.all()
+        aperture=bounds.new_zeros(1), carrying=False, capacity=4096, physical_limits=bounds)
+    # The imported planner rejects endpoints beyond URDF +/-1e-6. Do not
+    # silently keep the older collector's larger physical-stop allowance.
+    assert not valid.any()
     torch.testing.assert_close(commands[:, 0], start.double(), rtol=0, atol=0)
-    torch.testing.assert_close(commands[torch.arange(1), path[2]-1], goal.double())
-    # Terminal acceptance and trajectory validation agree on physical tolerance.
+    # The simulator's terminal stop tolerance remains a separate condition.
     env = SimpleNamespace(arm_joint_ids=torch.arange(6), hard_dof_pos_limits=bounds)
     margin = physical_arm_margin(env, {'dof_pos': start}, torch.tensor([0]))
     assert -PHYSICAL_JOINT_TOLERANCE_RAD < margin < 0

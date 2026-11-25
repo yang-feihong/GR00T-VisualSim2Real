@@ -116,8 +116,8 @@ def test_base_and_ee_publish_same_preplanned_clock_without_joint_mode():
         torch.testing.assert_close(seen['ee'],p[torch.tensor([0]),index])
 
 
-def test_runtime_approach_motion_matches_fsm_for_explicit_and_legacy_configuration():
-    """Legacy Doorman direction selects the same stance table and stage logic."""
+def test_runtime_approach_motion_matches_fsm_for_both_door_directions():
+    """Explicit task motion selects the same stance table and stage logic."""
     import ast
     from pathlib import Path
     source=Path(__file__).parents[1]/'auto_open/runtime.py'
@@ -128,9 +128,25 @@ def test_runtime_approach_motion_matches_fsm_for_explicit_and_legacy_configurati
     expressions={name:next(k.value for k in call.keywords if k.arg==key)
                  for name,call,key in [('motion',calls['plan_approach'],'motion'),
                                        ('pull',calls['TensorDoorFSM'],'pull_door')]}
-    for configured in (None,'push','pull'):
+    for configured in ('push','pull'):
         for direction in ('in','out'):
             args=SimpleNamespace(door_motion=configured,doorman_door_open_io=direction)
             actual={key:eval(compile(ast.Expression(value),str(source),'eval'),{'args':args})
                     for key,value in expressions.items()}
             assert actual['motion']==('pull' if actual['pull'] else 'push')
+
+
+def test_contact_history_uses_route_length_without_truncating_commands(monkeypatch):
+    from gr00t.rl.robot_control import path_acceptance
+    original=path_acceptance.SceneContactDeparture
+    histories=[]
+    def create(*args,**kwargs):
+        result=original(*args,**kwargs)
+        histories.append(result)
+        return result
+    monkeypatch.setattr(path_acceptance,'SceneContactDeparture',create)
+    timeline,commands,valid,_=fixture(monkeypatch,2.)
+    assert valid.all()
+    assert commands.shape[1]==timeline.capacity==4096
+    assert len(histories)==1
+    assert histories[0].pairs.shape[1]==int(timeline.length.max())==51

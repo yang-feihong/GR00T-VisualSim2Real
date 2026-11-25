@@ -40,7 +40,9 @@ VLNVerse 作为静态背景场景加载。机器人、相机、目标及干扰�
 
 旧通用训练模拟器的 VLNVerse 配置分支及其专属场景选择、出生点采样已删除；它不属于当前抓取或开门的运行链路。`vlnverse_scene.py` 只保留仍被抓取使用的资产发现和占据图净空工具，不再加载仿真场景。
 
-VLNVerse 每相邻20个episode seed共享场景选择，目标物体或门仍按独立episode seed选择。每卡一个持久仿真进程，内部环境并行；场景亲和分配及场景几何复用由共享层维护。Doorman不套用VLNVerse的场景分组策略。
+VLNVerse 每相邻20个episode seed共享场景选择，目标物体或门仍按独立episode seed选择。开门入口默认每卡并行50个环境（`MAX_ENVS_PER_RANK=50`），与20seed共享场景是两个独立参数；一批50seed同时运行，可包含多个场景组，不按20seed拆成串行实验。场景亲和分配及场景几何复用由共享层维护。Doorman不套用VLNVerse的场景分组策略。
+
+开门启动保留原200步站稳检查。未通过的seed不进入靠近目标或狗臂规划，按`INITIALIZATION:initial_robot_not_settled_before_planning`记录零帧失败并计入分母，其余seed继续；不因个别初始化拒绝中止整批，不为此重采初态或放宽验收。
 
 ## 抓取任务集成
 

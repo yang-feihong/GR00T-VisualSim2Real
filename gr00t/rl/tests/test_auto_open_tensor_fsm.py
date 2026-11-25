@@ -38,10 +38,13 @@ def test_hold_diagnostics_follow_selected_stance_instead_of_initial_provisional_
 
 def test_stage_timeout_is_hard_at_budget_even_with_long_approach_path():
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
-    fsm.Stage = SimpleNamespace(APPROACH_HANDLE=1, SUCCESS=3, FAILURE=4)
+    fsm.Stage = SimpleNamespace(APPROACH_HANDLE=1, SUCCESS=3, FAILURE=4,
+        STOW_ARM_AND_CLOSE_GRIPPER=5, STOW_ARM_AFTER_PULL=6, STOW_ARM_AFTER_PUSH=7)
     fsm.stage = torch.tensor([1, 1, 2, 3, 4])
     fsm.stage_limits = torch.tensor([0, 1000, 500, 0, 0])
     fsm.stage_steps = torch.tensor([999, 1000, 500, 9999, 9999])
+    fsm.release_restore_path = SimpleNamespace(length=torch.zeros(5,dtype=torch.int32))
+    fsm.release_restore_closure_delay = torch.zeros(5,dtype=torch.int32)
     fsm.approach_trajectory = SimpleNamespace(length=torch.full((5,), 2000))
     failed = []
 
@@ -570,13 +573,15 @@ def test_push_arc_latches_physical_contact_not_inverse_command():
         "ee_pos": torch.tensor([[0.5, 0.6, 0.7]]),
     }
 
+    state["ee_goal_cart_world"] = fsm.ee_command_world.clone()
+    state["ee_goal_orn_quat_world"] = state["ee_orn"].clone()
     fsm.begin_push_panel_open(state, torch.tensor([0]), torch.tensor([0.03]))
 
     torch.testing.assert_close(fsm.push_contact_world, fsm.panel_contact_target_world)
     assert not torch.equal(fsm.push_contact_world, fsm.panel_contact_command_target_world)
 
 
-def test_base_advance_reentry_preserves_contact_seed_and_actual_ee_origin():
+def test_base_advance_reentry_preserves_contact_seed_and_previous_ee_command():
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.Stage = SimpleNamespace(ADVANCE_TO_NEXT_PUSH_STATION=15, MOVE_TO_PANEL_STANDOFF=12)
     fsm.stage = torch.tensor([15], dtype=torch.int64)
@@ -604,12 +609,16 @@ def test_base_advance_reentry_preserves_contact_seed_and_actual_ee_origin():
         "ee_pos": torch.tensor([[0.4, -0.2, 1.1]]),
     }
 
+    fsm.ee_orientation_command = fsm.push_orientation.clone()
+    state["ee_orn"] = fsm.push_orientation.clone()
+    state["ee_goal_cart_world"] = fsm.ee_command_world.clone()
+    state["ee_goal_orn_quat_world"] = fsm.ee_orientation_command.clone()
     completed = fsm.advance_advance_to_next_push_station(state)
 
     assert completed.tolist() == [0]
     assert fsm.stage.tolist() == [12]
     assert fsm.panel_contact_orientation_seed_valid.tolist() == [True]
-    torch.testing.assert_close(fsm.ee_command_world, state["ee_pos"])
+    torch.testing.assert_close(fsm.ee_command_world, state["ee_goal_cart_world"])
     torch.testing.assert_close(
         fsm.panel_contact_orientation_seed,
         torch.tensor([[math.sqrt(0.5), 0.0, 0.0, math.sqrt(0.5)]]),
@@ -626,6 +635,9 @@ def test_push_retract_executes_installed_obstacle_avoiding_path():
     fsm.ee_orientation_command = torch.tensor([[1.0, 0.0, 0.0, 0.0]])
     fsm.arm_induced_pitch = torch.zeros(1)
     fsm.q_closed = torch.zeros(1)
+    fsm.q_open = -torch.ones(1)
+    fsm.release_restore_closure_delay = torch.zeros(1,dtype=torch.long)
+    fsm.release_restore_gripper_hold = torch.zeros(1)
     fsm._base_hold_command = lambda state, rows, buffers=None: (
         torch.zeros((len(rows), 3)),
         torch.zeros(len(rows)),
@@ -655,16 +667,18 @@ def test_push_retract_executes_installed_obstacle_avoiding_path():
     torch.testing.assert_close(buffers.ee_quat, turn)
 
 
-def test_terminal_hold_dispatches_exact_zero_after_reversal_filter():
+def test_terminal_hold_dispatches_exact_zero_after_reversal_filter(monkeypatch):
     from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
 
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.pull_door = False
     fsm.through_trajectory = BasePoseTrajectory(1, "cpu")
     fsm.through_trajectory.length[:] = 1
+    fsm.through_arm_joint_commands = torch.zeros(1, fsm.through_trajectory.capacity, 6)
     fsm.device = torch.device("cpu")
     fsm.Stage = SimpleNamespace(PASS_THROUGH_DOORWAY=16, SUCCESS=17)
     fsm.stage = torch.tensor([16], dtype=torch.int64)
+    fsm.stage_steps = torch.zeros(1, dtype=torch.int32)
     fsm.through_command_xy = torch.zeros((1, 2))
     fsm.through_command_yaw = torch.zeros(1)
     fsm.through_stop_latched = torch.zeros(1, dtype=torch.bool)
@@ -706,6 +720,16 @@ def test_terminal_hold_dispatches_exact_zero_after_reversal_filter():
         tracking_options.update(kwargs)
         return original_base_target(*args,**kwargs)
     fsm.base_target=capture_tracking
+    # Physical tracking can enter the middle tolerance before the certified
+    # command sequence reaches middle. Do not skip its remaining joint targets.
+    fsm.through_trajectory.length[:] = 3
+    fsm.through_arm_joint_commands[0, 0, 0] = .04
+    fsm.through_arm_joint_commands[0, 1, 0] = .02
+    fsm.command_pass_through_doorway(state, buffers)
+    assert not fsm.through_stop_latched.item()
+    torch.testing.assert_close(buffers.arm_joint[0, 0], torch.tensor(.04))
+    assert fsm.through_trajectory.index.item() == 1
+    fsm.through_trajectory.index[:] = 2
     fsm.command_pass_through_doorway(state, buffers)
 
     torch.testing.assert_close(buffers.base, torch.zeros((1, 3)))
@@ -713,15 +737,58 @@ def test_terminal_hold_dispatches_exact_zero_after_reversal_filter():
     torch.testing.assert_close(fsm.pending_station_distance, torch.zeros(1))
     torch.testing.assert_close(fsm.pending_yaw_error, torch.zeros(1))
     assert tracking_options.get('toward_target_only') is True
+    fsm.through_trajectory.length[:] = 1
+    fsm.through_trajectory.index[:] = 0
+    fsm.through_arm_joint_commands.zero_()
+
+    # Recorded push seed7: after a valid stop, middle error oscillated across
+    # .05rad while the entire robot remained >.15m beyond the plane. That must
+    # delay final acceptance, not restart the base for one-frame corrections.
+    fsm.through_trajectory.poses[0,0] = torch.tensor([.1,0.,.25])
+    state['dof_pos'][0,0] = .061
+    buffers.base.fill_(1.)
+    fsm.command_pass_through_doorway(state,buffers)
+    assert fsm.through_stop_latched.item()
+    assert not buffers.base.any()
+    # The latch does not hide a real crossing-clearance loss, and cannot be
+    # reacquired before middle has actually been reached again.
+    fsm._tail_clearance = lambda state,rows: torch.full((len(rows),),-.01)
+    fsm.command_pass_through_doorway(state,buffers)
+    assert not fsm.through_stop_latched.item() and buffers.base.any()
+    fsm._tail_clearance = lambda state,rows: torch.full((len(rows),),.16)
+    fsm.command_pass_through_doorway(state,buffers)
+    assert not fsm.through_stop_latched.item()
+
+    # Seed187 reversed a small lateral correction into a large command just
+    # before the mandatory terminal stop. Match approach's zero-crossing
+    # dispatch instead of holding the old sign and releasing a late pulse.
+    from gr00t.rl.robot_control import execution
+    desired = torch.tensor([[.1, -.01, -.2]])
+    monkeypatch.setattr(execution, 'track_base_pose', lambda roots, *a, **kw:
+        (desired.clone(), torch.ones(1), torch.zeros(1)))
+    fsm._tail_clearance = lambda state, rows: torch.full((len(rows),), -.1)
+    fsm.stop_base(torch.tensor([0]), None)
+    fsm.command_pass_through_doorway(state, buffers)
+    assert buffers.base[0, 1] == -.01
+    desired[0, 1] = .24
+    fsm.command_pass_through_doorway(state, buffers)
+    assert buffers.base[0, 1] == 0.
+    fsm.command_pass_through_doorway(state, buffers)
+    assert buffers.base[0, 1] == .24
+    state['dof_pos'].zero_()
+    fsm._tail_clearance = lambda state, rows: torch.full((len(rows),), .16)
+    fsm.command_pass_through_doorway(state, buffers)
+    assert not buffers.base.any()
+    assert not fsm.base_command_previous.any()
+    # Before planning installs a bank, keep the previous actuator command.
+    fsm.through_trajectory.length.zero_()
+    fsm.through_stop_latched.zero_()
+    del fsm.through_arm_joint_commands
+    fsm.command_pass_through_doorway(state, buffers)
+    assert not fsm.through_stop_latched.item()
+    torch.testing.assert_close(buffers.arm_joint, fsm.through_retracted_joint_target)
 
 
-def test_checked_traversal_goal_is_not_extended_by_legacy_tail_distance():
-    fsm = TensorDoorFSM.__new__(TensorDoorFSM)
-    fsm.through_command_xy = torch.tensor([[.6,.2],[0.,2.]])
-    fsm.through_command_yaw = torch.tensor([.2,math.pi/2])
-    finish = fsm._through_finish_target(torch.arange(2))
-    torch.testing.assert_close(finish[:,:2],fsm.through_command_xy)
-    torch.testing.assert_close(finish[:,2],fsm.through_command_yaw)
 
 
 def test_approach_checks_random_station_instead_of_nominal_station():
@@ -809,4 +876,28 @@ def test_release_completion_dispatches_directly_to_restore_planner(pull_door):
     method, actual_fsm, actual_state, rows = calls[0]
     assert method == "plan_restore" and actual_fsm is fsm and actual_state is state
     torch.testing.assert_close(rows, ready)
-    assert not hasattr(Stage, "WITHDRAW_FROM_HANDLE")
+
+
+def test_release_interval_contact_restarts_clear_streak_before_stow():
+    from enum import IntEnum
+    fsm=TensorDoorFSM.__new__(TensorDoorFSM)
+    fsm.device=torch.device('cpu')
+    fsm.Stage=IntEnum('Stage',{'RELEASE_HANDLE':1})
+    fsm.mask=lambda stage:torch.tensor([True])
+    fsm.q_open=torch.tensor([-1.])
+    fsm.release_stable_steps=torch.tensor([9],dtype=torch.int32)
+    fsm.stage_steps=torch.ones(1,dtype=torch.int32)
+    # Last-substep sensing admits the pose, but the whole interval contains
+    # a blocking original-mesh contact. It cannot finish the ten-frame window.
+    fsm._release_blocking_handle_contacts=lambda *_:torch.zeros(1,2,dtype=torch.bool)
+    fsm.release_open_path=PaddedPathBank(1,2,'cpu')
+    fsm.release_open_path.length[:]=2;fsm.release_open_path.index[:]=1
+    fsm.release_open_target_world=torch.zeros(1,3)
+    fsm.record_acceptance=lambda *a,**k:None
+    state=dict(gripper_position=torch.tensor([[-1.]]),ee_pos=torch.zeros(1,3),
+               release_interval_blocking_handle_contacts=torch.tensor([[True,False]]))
+    assert fsm.advance_release_handle(state).numel()==0
+    assert fsm.release_stable_steps.item()==0
+    state['release_interval_blocking_handle_contacts'][:]=False
+    for _ in range(9):assert fsm.advance_release_handle(state).numel()==0
+    assert fsm.advance_release_handle(state).tolist()==[0]

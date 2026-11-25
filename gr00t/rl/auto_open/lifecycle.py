@@ -3,6 +3,7 @@
 import math
 
 import numpy as np
+import torch
 
 from gr00t.rl.auto_open.control import (
     ROBOT_TRUNK_REAR_X,
@@ -11,7 +12,7 @@ from gr00t.rl.auto_open.control import (
     _effective_grasp_target,
     _quat_distance,
 )
-from gr00t.rl.auto_open.geometry import _initialize_gripper_limits, _initialize_panel_push_tcp, _introspect_robot_colliders, _matrix_to_quat_np, _measure_handle_geometry, _measure_panel_geometry, _physical_handle_grasp_position
+from gr00t.rl.auto_open.geometry import _initialize_gripper_limits, _introspect_robot_colliders, _matrix_to_quat_np, _measure_handle_geometry, _measure_panel_geometry, _physical_handle_grasp_position
 from gr00t.rl.robot_control.geometry import _quat_conjugate_np, _quat_rotate_np, _quat_rotate_points_np
 from gr00t.rl.robot_control.utils import as_numpy as _as_np
 from gr00t.rl.envs.door.reset_sampling import MIN_DOOR_RESET_SIDE_DISTANCE_M
@@ -23,52 +24,16 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
         self.runner.obs = self.env.get_observations()
     self.stage = type(self.stage).APPROACH_HANDLE
     self.stage_steps = 0
-    self.base_hold_nominal_xy = None
-    self.base_hold_nominal_yaw = None
-    self.base_command_previous = np.zeros(3, dtype=np.float32)
-    self.base_reversal_pending_sign = np.zeros(3, dtype=np.int8)
-    self.base_reversal_pending_steps = np.zeros(3, dtype=np.int32)
-    self.base_reversal_lock_steps = np.zeros(3, dtype=np.int32)
     self.base_arrival_settle_steps = 0
     self.base_arrival_confirmed = False
-    self.pregrasp_settle_steps = 0
-    self.grasp_settle_steps = 0
-    self.grasp_bilateral_contact_seen = False
     self.arm_retract_entry_count = 0
     self.arm_retract_randomization_records = []
     self.active_arm_retract_pose_local = self.arm_retract_pose_local.copy()
-    self.panel_contact_target_world = None
-    self.panel_contact_command_target_world = None
-    self.panel_contact_settle_steps = 0
-    self.align_panel_arm_joint_target = None
-    self.base_advance_arm_joint_target = None
-    self.push_start_hinge_angle = None
-    self.push_last_progress_hinge = None
-    self.push_no_progress_steps = 0
-    self.push_contact_world = None
-    self.push_orientation = None
-    self.push_command_hinge_angle = None
-    self.push_max_observed_angular_speed = 0.0
-    self.push_speed_error_integral = 0.0
-    self.push_arm_detached = False
-    self.push_recovery_settle_steps = 0
-    self.push_comfort_reach_radius = None
-    self.push_reengage_reachable = False
-    self.push_overspeed_steps = 0
-    self.base_advance_target_longitudinal = None
-    self.through_best_station_error = math.inf
-    self.through_no_progress_steps = 0
-    self.through_settle_steps = 0
     self.through_stop_latched = False
-    self.through_motion_ready = False
-    self.through_entry_stable_steps = 0
     self.failure_reason = None
     self.failure_stage = None
     self.last_acceptance_diagnostics = {}
     self.stage_exit_diagnostics = {}
-    self.gripper_open_settle = 0
-    self.pregrasp_pitch_deg = 0.0
-    self.arm_align_desired_target_world = None
     if state is None:
         state = self.runner.get_control_state()
     door_root = _as_np(state["door_root_pose_w"])[0]
@@ -153,7 +118,8 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
             f"got {middle_arm_joint_target.shape}"
         )
     self.middle_arm_joint_target = middle_arm_joint_target
-    self.ee_command_world = _as_np(state["ee_pos"])[0].copy()
+    from gr00t.rl.robot_control.ee_commands import ee_command_start
+    start, start_q = ee_command_start(state, torch.tensor([0], device=self.env.device), self.env)
     self.initial_ee_orientation = _as_np(state["ee_orn"])[0].copy()
     dof_names = list(state["dof_names"])
     dof_position = _as_np(state["dof_pos"])[0]
@@ -161,7 +127,6 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
         [dof_position[dof_names.index(name)] for name in self.env.arm_joint_names],
         dtype=np.float32,
     )
-    self.ee_orientation_command = self.initial_ee_orientation.copy()
     # Keep orientation alignment at a fixed, collision-safe point on the
     # robot side of the handle.  Using the measured current EE position
     # as the target lets orientation IK drift move the target itself.
@@ -403,7 +368,6 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
             self.grasp_orientation_quat, all_gripper_points_local
         )
         final_min_normal_offset = float((final_offsets_world @ self.door_normal).min())
-        self.final_min_normal_offset = final_min_normal_offset
         fixed_inner_offset_world = _quat_rotate_np(self.grasp_orientation_quat, fixed_inner_center)
         fixed_is_upper = bool(fixed_inner_offset_world[2] > 0.0)
         fixed_surface_target_z = float(
@@ -575,7 +539,6 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
         raise RuntimeError(
             "robot body/EE state unavailable while building the open-gripper collider template"
         )
-    _initialize_panel_push_tcp(self)
     # Geometry above is intentionally measured at q_open.  Once that
     # template is cached, start the actual episode with the jaw closed;
     # The unified GRASP_HANDLE trajectory opens it late during approach.

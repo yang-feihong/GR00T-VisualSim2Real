@@ -50,15 +50,29 @@ class SceneContactDeparture:
     Anonymous mesh queries remain strict rather than inheriting other pairs.
     """
 
-    def __init__(self, scene, rows, corners, margin, capacity):
+    def __init__(self, scene, rows, corners, margin, capacity, *, allow_escape=None):
         self.scene, self.rows = scene, rows
         self.initial_pairs, self.initial_strict = self._query(
             torch.arange(len(rows), device=rows.device), corners, margin)
         self.initial_clear = self.initial_strict & self.initial_pairs.all(-1)
+        if allow_escape is not None:
+            self.initial_pairs = self.initial_pairs | ~allow_escape[:,None]
+        # Initially clear pairs can never inherit contact. Their complete
+        # contribution is a per-sample strict bit; only initial contacts need
+        # a pair-specific separation/recontact history.
+        counts = (~self.initial_pairs).sum(-1)
+        width = int(counts.max()) if len(rows) else 0
+        self.contact_indices = torch.zeros((len(rows), width),device=rows.device,dtype=torch.long)
+        self.contact_present = torch.arange(width,device=rows.device)[None] < counts[:,None]
+        owner, pair = torch.where(~self.initial_pairs)
+        offsets = counts.cumsum(0)-counts
+        slot = torch.arange(len(owner),device=rows.device)-offsets[owner]
+        self.contact_indices[owner,slot] = pair
         shape = (len(rows), capacity)
-        self.pairs = self.initial_pairs.new_ones((*shape, self.initial_pairs.shape[-1]))
+        self.pairs = self.initial_pairs.new_ones((*shape, width))
         self.strict = self.initial_strict.new_ones(shape)
         self.observed = self.initial_strict.new_zeros(shape)
+        self.pair_clear = self.initial_strict.new_ones(shape)
 
     def _query(self, owners, corners, margin):
         rows = self.rows[owners]
@@ -78,10 +92,18 @@ class SceneContactDeparture:
         inherited = ~self.initial_pairs[owners] & (times_s[:, None] < INITIAL_CONTACT_GRACE_S-1e-9)
         return strict & (pairs | inherited).all(-1)
 
+    def record(self, owners, samples, pairs, strict):
+        """Store exactly the full predicate, factoring out non-inherited pairs."""
+        required = (pairs | ~self.initial_pairs[owners]).all(-1)
+        contacts = pairs.gather(1,self.contact_indices[owners]) | ~self.contact_present[owners]
+        self.pairs[owners,samples] = contacts
+        self.strict[owners,samples] = strict & required
+        self.observed[owners,samples] = True
+        self.pair_clear[owners,samples] = pairs.all(-1)
+
     def observe(self, owners, samples, corners, margin, dt, *, sample_times_s=None):
         pairs, strict = self._query(owners, corners, margin)
-        self.pairs[owners, samples], self.strict[owners, samples] = pairs, strict
-        self.observed[owners, samples] = True
+        self.record(owners,samples,pairs,strict)
         times = samples*dt if sample_times_s is None else sample_times_s
         inherited = ~self.initial_pairs[owners] & (times[:, None] < INITIAL_CONTACT_GRACE_S-1e-9)
         return strict & (pairs | inherited).all(-1)
@@ -94,7 +116,7 @@ class SceneContactDeparture:
         times = torch.arange(self.observed.shape[1], device=lengths.device)[None]
         active = times < lengths[:, None]
         valid = ~active | (self.observed & self.strict)
-        count = self.initial_pairs.shape[-1]
+        count = self.pairs.shape[-1]
         if count:
             # Reduce bounded batches of collider pairs. Materializing every
             # pair x time float field and cummax index at once cost GiB for
@@ -106,13 +128,13 @@ class SceneContactDeparture:
                 pairs = self.pairs[owner, :, pair]
                 gaps = torch.where(pairs, 1., -1.)
                 okay = contact_departure_mask(gaps, active[owner], dt,
-                    allow_escape=~self.initial_pairs[owner,pair],
+                    allow_escape=self.contact_present[owner,pair],
                     sample_times_s=None if sample_times_s is None else sample_times_s[owner])
                 failures.scatter_add_(0,owner[:,None].expand_as(okay),(~okay).to(torch.int32))
             valid &= failures == 0
-            last = (lengths-1).clamp(0, self.pairs.shape[1]-1).long()
-            batch=torch.arange(len(lengths),device=lengths.device)
-            valid[batch,last] &= self.pairs[batch,last].all(-1)
+        last = (lengths-1).clamp(0, self.pairs.shape[1]-1).long()
+        batch=torch.arange(len(lengths),device=lengths.device)
+        valid[batch,last] &= self.pair_clear[batch,last]
         return valid
 
 

@@ -146,6 +146,15 @@ class SharedRoomGeometry:
                 strict &= component.clear(corners,margin=margin,ground_z=ground_z)
         return (torch.cat(parts,-1) if parts else strict.new_ones((*strict.shape,0))),strict
 
+    def clear_distance_margin(self,corners,margin,ground_z=None,up=None,*,return_pairs=False):
+        parts=[];strict=torch.ones(corners.shape[:-2],device=corners.device,dtype=torch.bool)
+        for component in self.components:
+            if return_pairs and component.group_count:
+                parts.append(component.clear_distance_margin(corners,margin,ground_z=ground_z,up=up,return_pairs=True))
+            else:
+                strict &= component.clear_distance_margin(corners,margin,ground_z=ground_z,up=up)
+        return (torch.cat(parts,-1) if parts else strict.new_ones((*strict.shape,0)),strict) if return_pairs else strict
+
 
 def _ground_filtered_faces(points, faces, ceiling):
     """Same horizontal support-face exclusion as room_triangles, in bounded chunks."""

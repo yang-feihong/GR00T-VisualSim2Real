@@ -86,7 +86,7 @@ class StagePlanningEvents:
     def execute_plan(self, method, fsm, state, rows, *, label=None):
         """The common recording boundary for every stage-entry planning request."""
         from gr00t.rl.data_collection.planning import PlanningJournal
-        from gr00t.rl.data_collection.progress import reporting_planning_work
+        from gr00t.rl.data_collection.progress import reporting_planning_work, timing_planning_work
         if not len(rows):
             return
         if not hasattr(self, "planning_journal"):
@@ -96,9 +96,34 @@ class StagePlanningEvents:
         inputs = {key: value[rows] for key, value in state.items()
                   if value is not None and key in ("root_states", "dof_pos", "ee_pos", "ee_orn",
                              "object_state", "distractor_states", "door_joint_position",
-                             "ee_goal_cart_world", "ee_goal_orn_quat_world",
+                             "door_body_state_w", "door_root_pose_w",
+                             "ee_goal_cart_world", "ee_goal_orn_quat_world", "arm_joint_control_mask",
                              "gripper_command", "gripper_position")}
-        with reporting_planning_work(getattr(self, 'planning_work_progress', None)), self.planning_journal.decision(
+        # Exact query poses and limiter origins are decision inputs too. Joint
+        # angles alone cannot reconstruct measured door-body drift or the
+        # stateful two-limiter handoff after the episode has ended.
+        env = getattr(fsm, "env", None)
+        actuator = {}
+        for name in ("arm_joint_safety_targets", "teleop_arm_joint_limited_targets",
+                     "teleop_arm_joint_control_mask", "_arm_pos_targets_for_step"):
+            value = getattr(env, name, None)
+            if value is not None:
+                actuator[name] = value[rows]
+        for name in ("arm_joint_ids", "dof_pos_limits", "teleop_arm_joint_speed_limits"):
+            value = getattr(env, name, None)
+            if value is not None:
+                # Explicit batch dimension: a six-element shared array must
+                # remain an array when this decision happens to own six rows.
+                actuator[name] = value[None].expand(len(rows), *value.shape)
+        for name in ("arm_joint_target_speed_limit", "dt"):
+            value = getattr(env, name, None)
+            if value is not None:
+                actuator[name] = value
+        if actuator:
+            inputs["arm_actuator"] = actuator
+        with reporting_planning_work(getattr(self, 'planning_work_progress', None)), timing_planning_work(
+            method, len(rows), int(getattr(fsm, 'recording_frame', 0)),
+        ), self.planning_journal.decision(
             rows=rows, stage=fsm.stage[rows], stage_names={int(s): s.name for s in fsm.Stage},
             frame_index=getattr(fsm, "recording_frame", 0), label=label or method, inputs=inputs,
             sim_time_s=state.get("sim_time"),

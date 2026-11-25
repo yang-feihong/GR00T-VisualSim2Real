@@ -264,3 +264,29 @@ def test_missing_collision_mesh_invalidates_batch_while_worker_is_still_alive(tm
         run_rank_batches(tmp_path, [0], [0], entry="task.py", popen=popen)
     report = json.loads((tmp_path / "simulation_integrity_error.json").read_text())
     assert report["entire_batch_invalid"]
+
+
+def test_progress_disappearing_during_read_does_not_abort_rank(tmp_path, monkeypatch):
+    progress = tmp_path / "logs/rank0-control/progress.txt"
+    original_read = Path.read_text
+    reads = []
+
+    def read_text(path, *args, **kwargs):
+        if path == progress:
+            reads.append(path)
+            raise FileNotFoundError(path)
+        return original_read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr("gr00t.rl.batch_workflow.os.killpg", lambda *args: None)
+
+    def popen(command, **kwargs):
+        progress.parent.mkdir(exist_ok=True)
+        progress.write_text("episode_step=1")
+        report = tmp_path / "shards/episode-seed0/meta/acceptance_report.json"
+        report.parent.mkdir(parents=True)
+        report.write_text("{}")
+        return SimpleNamespace(pid=1000000000, poll=lambda: 0, wait=lambda **kw: 0)
+
+    run_rank_batches(tmp_path, [0], [0], entry="task.py", require_summary=False, popen=popen)
+    assert reads

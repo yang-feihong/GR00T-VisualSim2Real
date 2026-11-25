@@ -71,7 +71,7 @@ class Stage(IntEnum):
 # budgets from it and validates every runtime stage transition against it.
 STAGE_SPECS = {
     Stage.APPROACH_HANDLE: StageSpec(
-        "track the door-relative base station; hold the initial arm pose",
+        "track the door-relative base station and its coordinated arm-joint trajectory",
         "base pose and measured velocity remain inside the approach window",
         1000,
         (Stage.GRASP_HANDLE, Stage.SUCCESS),
@@ -140,9 +140,10 @@ STAGE_SPECS = {
         (Stage.FOLLOW_WALL_TO_PANEL, Stage.PASS_THROUGH_DOORWAY),
     ),
     Stage.FOLLOW_WALL_TO_PANEL: StageSpec(
-        "hold retracted joints and follow the precomputed near-wall shoulder/arcsin-heading "
-        "curve; advance samples only while the published heading angle is below the door angle",
-        "door-angle gate holds the reference and base settles with door speed below 2 deg/s "
+        "hold retracted joints and follow the precomputed shoulder/arcsin-heading curve "
+        "with monotonic outward wall/frame correction; advance or hold targets using full-robot "
+        "panel clearance at the current door angle",
+        "panel clearance holds the reference and base settles with door speed below 2 deg/s "
         "throughout the shared stability window, or the door reaches the opening threshold "
         "and enters PASS_THROUGH_DOORWAY directly",
         1000,
@@ -179,7 +180,7 @@ STAGE_SPECS = {
         (Stage.MOVE_TO_PANEL_STANDOFF, Stage.PASS_THROUGH_DOORWAY),
     ),
     Stage.PASS_THROUGH_DOORWAY: StageSpec(
-        "track the door-frame-relative tail-clear target while restoring the arm",
+        "execute the coordinated base/arm trajectory to the door-frame-relative tail-clear target and middle preset",
         "tail clearance, pose, robot, arm, gripper, and door speeds are stable",
         1100,
         (Stage.SUCCESS,),
@@ -218,7 +219,6 @@ class DoorController:
         self,
         runner: ManipLoco_Policy,
         robot_side: str = "positive_x",
-        disable_push_base_assist: bool = False,
         env_id: int = 0,
         shared_arm_joint_limits=None,
         shared_robot_geometry=None,
@@ -231,7 +231,6 @@ class DoorController:
         self.runner = runner
         self.env = runner.env
         self.robot_side = robot_side
-        self.disable_push_base_assist = disable_push_base_assist
         self.env_id = int(env_id)
         self.shared_robot_geometry = shared_robot_geometry
         self.target_noise = EpisodeTargetNoise(
@@ -273,18 +272,14 @@ class DoorController:
         self.pregrasp_target_world = None
         self.base_arrival_settle_steps = 0
         self.base_arrival_confirmed = False
-        self.pregrasp_settle_steps = 0
-        self.grasp_settle_steps = 0
         self.turn_release_max_hinge_speed = math.radians(2.0)
         self.turn_release_slow_duration = 2.0
         self.turn_release_slow_steps_required = int(
             math.ceil(self.turn_release_slow_duration / float(self.env.dt))
         )
-        self.turn_release_slow_steps = 0
         # The inverse steady-state model removes the systematic load error,
         # but the measured PhysX equilibrium retains about 5.6 mm for B2Z1.
         self.pregrasp_position_tolerance = 0.010
-        self.grasp_bilateral_contact_seen = False
         self.release_return_steps = 60
         self.panel_center_world = None
         self.panel_push_world = None
@@ -297,21 +292,7 @@ class DoorController:
         self.panel_push_preload = 0.004
         self.panel_standoff_target_clearance = 0.03
         self.panel_standoff_acceptance_clearance = 0.05
-        self.panel_contact_target_world = None
-        self.panel_contact_command_target_world = None
-        self.panel_contact_settle_steps = 0
         self.panel_station_xy = None
-        self.base_hold_nominal_xy = None
-        self.base_hold_nominal_yaw = None
-        self.base_command_previous = np.zeros(3, dtype=np.float32)
-        self.base_reversal_pending_sign = np.zeros(3, dtype=np.int8)
-        self.base_reversal_pending_steps = np.zeros(3, dtype=np.int32)
-        self.base_reversal_lock_steps = np.zeros(3, dtype=np.int32)
-        self.push_start_hinge_angle = None
-        self.push_last_progress_hinge = None
-        self.push_no_progress_steps = 0
-        self.push_contact_world = None
-        self.push_orientation = None
         self.push_goal_hinge_angle = math.radians(90.0)
         self.push_target_angular_speed = math.radians(20.0)
         self.push_max_angular_speed = math.radians(30.0)
@@ -322,18 +303,9 @@ class DoorController:
         from gr00t.rl.auto_open.panel_motion import PUSH_TIP_MAX_ANGULAR_LEAD_RAD
 
         self.push_tip_max_angular_lead = PUSH_TIP_MAX_ANGULAR_LEAD_RAD
-        self.push_speed_error_integral = 0.0
-        self.push_command_hinge_angle = None
-        self.push_max_observed_angular_speed = 0.0
-        self.push_arm_detached = False
-        self.push_recovery_settle_steps = 0
-        self.push_comfort_reach_radius = None
         self.push_reengage_reach_radius = 0.4
         self.push_reengage_release_radius = 0.45
         self.push_reengage_target_lead = 0.05
-        self.push_reengage_reachable = False
-        self.push_overspeed_steps = 0
-        self.base_advance_target_longitudinal = None
         # A 0.155 m planar envelope around each front hip covers the B2 base
         # box, front camera enclosure, and the laterally offset upper-leg
         # collider in the deployment URDF.  Door thickness is added at run
@@ -342,15 +314,9 @@ class DoorController:
         self.push_shoulder_safety_margin = 0.020
         self.through_station_xy = None
         self.through_station_yaw = None
-        self.through_best_station_error = math.inf
-        self.through_no_progress_steps = 0
-        self.through_settle_steps = 0
-        self.through_motion_ready = False
-        self.through_entry_stable_steps = 0
         self.through_min_base_height = float(self.env.cfg.rewards.base_height_target_min)
         self.hinge_world = None
         self.hinge_axis_sign = None
-        self.final_min_normal_offset = None
         self.handle_lower_z = None
         self.handle_upper_z = None
         self.handle_collider_center_local = None
@@ -368,22 +334,16 @@ class DoorController:
         self.default_ee_goal_local = None
         self.initial_arm_joint_target = None
         self.middle_arm_joint_target = None
-        self.align_panel_arm_joint_target = None
-        self.base_advance_arm_joint_target = None
         # Cartesian targets are rate-limited in world coordinates.  The
         # low-level IK consumes incremental targets, so a large target jump at
         # a stage transition can overshoot the fingers into the door.
-        self.ee_command_world = None
         # Rolling-horizon replanning period.  Stage endpoints remain fixed;
         # only the measured path start is refreshed at these boundaries.
         self.fixed_inner_center_local = None
         self.fixed_surface_target_z = None
         self.grasp_orientation_quat = None
-        self.pregrasp_pitch_deg = 0.0
-        self.ee_orientation_command = None
         self.q_open = None
         self.q_closed = None
-        self.gripper_open_settle = 0
         self.center_standoff_ee_world = None
         self.orientation_standoff_ee_world = None
         self.center_standoff_nominal_world = None
@@ -397,7 +357,6 @@ class DoorController:
             if shared_arm_joint_limits is None
             else shared_arm_joint_limits
         )
-        self.arm_align_desired_target_world = None
         self.failure_reason = None
         self.failure_stage = None
         self.last_acceptance_diagnostics = {}

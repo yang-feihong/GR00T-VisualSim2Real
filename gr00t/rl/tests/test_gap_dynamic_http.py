@@ -15,7 +15,8 @@ import pytest
 def test_32_clients_claim_upload_and_complete_without_duplicate_observations(tmp_path,compatible):
     config=dict(fingerprint='http-smoke',points=40,references=2,required=2,starts=1,
         start_angles_deg=[5.],x=[.45,.50],y=[.3,.35],yaw=list(range(-180,-130,5)),
-        widths=[.9],heights=[1.],depths=[.04],
+        condition_type='free_jamb_clearance_m',condition_clearance_m=[.08],
+        condition_start_angles_deg=[[5.]],measurement_height_m=1.,field_start_angles_deg=[5.],widths=[.9],heights=[1.],depths=[.04],
         chunk=1,tail_chunk=1,workers=32,lease_s=120,tail_after_s=30,max_attempts=3)
     if compatible:config['compatible_result_fingerprints']=['previous']
     (tmp_path/'config.json').write_text(json.dumps(config))
@@ -46,6 +47,7 @@ def test_32_clients_claim_upload_and_complete_without_duplicate_observations(tmp
                     d=dict(fingerprint=source,reference=task['reference'],side=task['side'],
                         point_offset=task['begin'],points=points[task['begin']:task['begin']+n],
                         start_angles_deg=[5.],start_angle_indices=[0],point_evaluated=np.ones(n,bool),
+                        widths_m=np.array([.9]),angles_deg=np.array([5.,30.]),
                         angle_has_yaw=np.ones(shape,bool),angle_evaluated=np.ones(shape,bool),
                         witness_yaw_index=np.zeros(shape,dtype=np.int64),body_clear_by_width=np.ones((n,1),bool),
                         valid_by_start_angle=np.ones((n,2),bool),valid=np.ones((n,1),bool))

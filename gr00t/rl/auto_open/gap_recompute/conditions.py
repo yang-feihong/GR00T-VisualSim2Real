@@ -13,14 +13,13 @@ def clearance_conditions(widths, frame, *, clearances=DEFAULT_CLEARANCES_M,
                 field_start_angles_deg=np.unique(starts).tolist())
 
 
+
 def condition_valid(record, config):
     """Reduce suffixes per width BEFORE intersecting the width domain.
 
     An exact boundary must be on the evaluated angle axis. Previously archived
     fields missing a boundary cannot silently certify it by rounding the angle.
     """
-    if config.get('condition_type') != CONDITION_TYPE:
-        return record['valid_by_start_angle'][:, record['start_angle_indices']]
     if not np.array_equal(record['widths_m'], config['widths']):
         raise ValueError('Clearance condition width domain mismatch')
     starts = np.asarray(config['condition_start_angles_deg'])

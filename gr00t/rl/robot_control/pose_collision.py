@@ -44,6 +44,11 @@ class RobotPoseCollision:
         q = roots[:, 3:7]
         yaw = _yaw_from_wxyz(q)
         self.departure_start = torch.cat((roots[:, :2], yaw[:, None]), -1)
+        # Runtime callers can derive yaw in command precision before entering
+        # the float64 planner. CUDA atan2/rounding need not equal float64 yaw
+        # rounded afterwards. Keep that actual representation too; do not
+        # widen the positional identity test or renew contact at virtual nodes.
+        self.departure_yaw_command = _yaw_from_wxyz(q.float()).to(roots)
         # All real-start base routes share the same bounded departure rule.
         # Virtual search nodes cannot renew it (_departure_route_clear).
         self.allow_initial_contact = True
@@ -114,7 +119,6 @@ def rotate_z(points, yaw):
 
 def _departure_route_clear(checker, rows, start, waypoints, resolution):
     """Certify only real-start departures, with one clock across all segments."""
-    from gr00t.rl.robot_control.path_acceptance import contact_departure_mask
     from gr00t.rl.robot_control.base_trajectory import BaseTrajectoryConfig
     config = getattr(checker, 'departure_config', BaseTrajectoryConfig())
     vertices = torch.cat((start[:, None], waypoints), 1)
@@ -131,6 +135,10 @@ def _departure_route_clear(checker, rows, start, waypoints, resolution):
     difference = start-original
     difference[:, 2] = wrapped_angle(difference[:, 2])
     inherited = difference.abs().amax(-1) < 1e-7
+    if hasattr(checker, 'departure_yaw_command'):
+        command_yaw_difference = wrapped_angle(start[:, 2]-checker.departure_yaw_command[rows])
+        inherited |= ((difference[:, :2].abs().amax(-1) < 1e-7)
+                      & (command_yaw_difference.abs() < 1e-7))
     elapsed = start.new_zeros(len(rows))
     poses, times = [], []
     for segment in range(waypoints.shape[1]):
@@ -149,24 +157,47 @@ def _departure_route_clear(checker, rows, start, waypoints, resolution):
         times.append(elapsed[:, None]+fraction*duration[:, None])
         elapsed += duration
     poses, times = torch.cat(poses, 1), torch.cat(times, 1)
-    # Batch geometry queries; preserve pair identities and the whole-route clock.
-    parts = []
-    for begin in range(0, poses.shape[1], 64):
-        points = poses[:, begin:begin+64]
-        owners = rows[:, None].expand(points.shape[:2]).reshape(-1)
-        pairs, strict = checker.clear_pairs(owners, points.reshape(-1, 3),
-                                            sampling_margin=resolution/2)
-        valid &= strict.reshape(points.shape[:2]).all(-1)
-        parts.append(pairs.reshape(len(rows), points.shape[1], -1))
-    pairs = torch.cat(parts, 1).transpose(1, 2)
-    gaps = torch.where(pairs, 1., -1.).flatten(0, 1)
-    active = torch.ones_like(gaps, dtype=torch.bool)
-    accepted = contact_departure_mask(gaps, active, checker.departure_dt,
-        sample_times_s=times[:, None].expand_as(pairs).flatten(0, 1),
-        allow_escape=inherited[:, None].expand(pairs.shape[:2]).reshape(-1))
-    valid &= accepted.reshape_as(pairs).all(-1).all(-1)
+    # Evaluate the same pair-wise departure predicate in time order. Only
+    # initial contacts and permanent separation bits need to survive a sample;
+    # a dense [route,pair,time] float history/cummax index is redundant.
+    from gr00t.rl.robot_control.path_acceptance import INITIAL_CONTACT_GRACE_S
+    first_pairs, first_strict = checker.clear_pairs(rows,poses[:,0],
+        sampling_margin=resolution/2)
+    valid &= first_strict
+    allowed = ~first_pairs & inherited[:,None]
+    separated = first_pairs.clone()
+    valid &= (first_pairs | (allowed & ~separated
+        & (times[:,:1] < INITIAL_CONTACT_GRACE_S-1e-9))).all(-1)
+    pair_count = max(1,first_pairs.shape[-1])
+    chunk = max(1,min(64,4194304//max(1,len(rows)*pair_count)))
+    for begin in range(1,poses.shape[1],chunk):
+        # A failed route cannot become valid at a later sample. Keep checking
+        # every sample of surviving routes, without querying rejected rows.
+        active = torch.where(valid)[0]
+        if not len(active):
+            break
+        points = poses[active,begin:begin+chunk]
+        owners = rows[active,None].expand(points.shape[:2]).reshape(-1)
+        pairs,strict = checker.clear_pairs(owners,points.reshape(-1,3),
+            sampling_margin=resolution/2)
+        accepted = strict.reshape(points.shape[:2]).all(-1)
+        pairs = pairs.reshape(len(active),points.shape[1],-1)
+        active_allowed = allowed[active]
+        active_separated = separated[active]
+        for offset in range(points.shape[1]):
+            clear = pairs[:,offset]
+            inherited_now = (active_allowed & ~active_separated
+                & (times[active,begin+offset,None] < INITIAL_CONTACT_GRACE_S-1e-9))
+            accepted &= (clear | inherited_now).all(-1)
+            active_separated |= clear
+        valid[active] &= accepted
+        separated[active] = active_separated
     # Even a short route must finish outside every inherited clearance deficit.
-    return valid & checker.clear(rows, waypoints[:, -1], sampling_margin=resolution/2)
+    active = torch.where(valid)[0]
+    if len(active):
+        valid[active] &= checker.clear(rows[active], waypoints[active, -1],
+                                      sampling_margin=resolution/2)
+    return valid
 
 
 @planning_precision
@@ -224,7 +255,7 @@ def route_is_clear(checker, rows, start, waypoints, *, resolution=ROUTE_SAMPLING
 
 
 @planning_precision
-def plan_pose_routes(checker, rows, start, goal):
+def plan_pose_routes(checker, rows, start, goal, *, endpoint_clear=None):
     """Try direct, turn/translate orderings, and lateral detours in both directions.
 
     Four waypoints per route keep execution allocation fixed. This finite local
@@ -233,7 +264,8 @@ def plan_pose_routes(checker, rows, start, goal):
     chosen = goal[:, None].expand(-1, 4, -1).clone()
     found = torch.zeros(len(rows), device=start.device, dtype=torch.bool)
     route_index = torch.full((len(rows),), -1, device=start.device, dtype=torch.long)
-    endpoint_clear = checker.clear(rows, goal, sampling_margin=ROUTE_SAMPLING_RESOLUTION_M/2)
+    if endpoint_clear is None:
+        endpoint_clear = checker.clear(rows, goal, sampling_margin=ROUTE_SAMPLING_RESOLUTION_M/2)
     # Every route contains the initial pose with this same sampling padding.
     # Opted-in real-start departures are certified on the complete timed route.
     start_clear = checker.clear(rows, start, sampling_margin=ROUTE_SAMPLING_RESOLUTION_M/2)
@@ -390,12 +422,20 @@ def search_pose_routes(checker, rows, start, goal, *, max_nodes=256, capacity=64
 
 
 @planning_precision
-def sample_pose_routes(checker, rows, start, sampler, *, max_attempts=50, route_acceptor=None):
-    """Resample pending goals until route and optional downstream planning pass."""
+def sample_pose_routes(checker, rows, start, sampler, *, max_attempts=50, route_acceptor=None,
+                       eligible=None, max_route_attempts=None):
+    """Bound sampled goals separately from endpoint-admitted planning targets."""
+    if max_attempts < 1 or (max_route_attempts is not None and max_route_attempts < 1):
+        raise ValueError('Sampling and route budgets must be positive')
     goals = start.clone()
     routes = start[:, None].expand(-1, 64, -1).clone()
     found = torch.zeros(len(rows), device=start.device, dtype=torch.bool)
+    eligible = (torch.ones_like(found) if eligible is None
+                else torch.as_tensor(eligible, device=start.device, dtype=torch.bool))
+    if eligible.shape != found.shape:
+        raise ValueError('Route eligibility must match the environment rows')
     attempts = torch.zeros(len(rows), device=start.device, dtype=torch.long)
+    route_attempts = torch.zeros_like(attempts)
     variants = torch.full_like(attempts, -1)
     endpoint_rejections = torch.zeros_like(attempts)
     selected_metadata = {}
@@ -403,12 +443,16 @@ def sample_pose_routes(checker, rows, start, sampler, *, max_attempts=50, route_
     search_candidates = torch.zeros((len(rows),max_attempts),device=start.device,dtype=torch.bool)
     search_metadata = {}
     evaluated = torch.zeros_like(search_candidates)
+    route_evaluated = torch.zeros_like(search_candidates)
     route_valid = torch.zeros_like(search_candidates)
     fallback_valid = torch.zeros_like(search_candidates)
     fallback_evaluated = torch.zeros_like(search_candidates)
     selected_sample = torch.full_like(attempts, -1)
     for attempt in range(max_attempts):
-        pending = torch.where(~found)[0]
+        available = ~found & eligible
+        if max_route_attempts is not None:
+            available &= route_attempts < max_route_attempts
+        pending = torch.where(available)[0]
         if not len(pending):
             break
         goal, metadata = sampler(pending, attempt)
@@ -416,7 +460,23 @@ def sample_pose_routes(checker, rows, start, sampler, *, max_attempts=50, route_
         # representable pose as the robot state and command trajectory.
         goal = goal.to(start)
         metadata = {**metadata, "requested_pose": goal}
-        route, valid, detail = plan_pose_routes(checker, rows[pending], start[pending], goal)
+        if max_route_attempts is None:
+            route, valid, detail = plan_pose_routes(checker, rows[pending], start[pending], goal)
+        else:
+            endpoint_clear = checker.clear(rows[pending], goal,
+                sampling_margin=ROUTE_SAMPLING_RESOLUTION_M/2)
+            admitted = torch.where(endpoint_clear)[0]
+            route = goal[:, None].expand(-1, 4, -1).clone()
+            valid = torch.zeros_like(endpoint_clear)
+            detail = dict(endpoint_clear=endpoint_clear,
+                          route_variant=torch.full_like(pending, -1))
+            if len(admitted):
+                planned, okay, info = plan_pose_routes(checker, rows[pending[admitted]],
+                    start[pending[admitted]], goal[admitted],
+                    endpoint_clear=endpoint_clear[admitted])
+                route[admitted], valid[admitted] = planned, okay
+                detail['route_variant'][admitted] = info['route_variant']
+        route_attempts[pending] += detail['endpoint_clear'].long()
         if route_acceptor is not None and valid.any():
             candidate_rows = torch.where(valid)[0]
             valid = valid.clone()
@@ -425,6 +485,7 @@ def sample_pose_routes(checker, rows, start, sampler, *, max_attempts=50, route_
         attempts[pending] += 1
         endpoint_rejections[pending] += (~detail["endpoint_clear"]).long()
         evaluated[pending, attempt] = True
+        route_evaluated[pending, attempt] = detail['endpoint_clear']
         route_valid[pending, attempt] = valid
         accepted = pending[valid]
         selected_sample[accepted] = attempt
@@ -442,7 +503,7 @@ def sample_pose_routes(checker, rows, start, sampler, *, max_attempts=50, route_
             if name not in search_metadata:
                 search_metadata[name] = value.new_zeros((len(rows),max_attempts,*value.shape[1:]))
             search_metadata[name][pending,attempt] = value
-    pending = torch.where(~found & search_candidates.any(-1))[0]
+    pending = torch.where(~found & eligible & search_candidates.any(-1))[0]
     if len(pending):
         fallback_evaluated[pending] = search_candidates[pending]
         first = search_candidates[pending].long().argmax(-1)
@@ -468,7 +529,7 @@ def sample_pose_routes(checker, rows, start, sampler, *, max_attempts=50, route_
     record_search(rows=rows, parameters={"base_pose_world_xy_yaw_rad": search_goals,
                   **search_metadata}, checks={"endpoint_clear": search_candidates,
                   "direct_route_and_downstream_valid": route_valid, "fallback_route_valid": fallback_valid},
-                  evaluated={"endpoint_clear": evaluated, "direct_route_and_downstream_valid": evaluated,
+                  evaluated={"endpoint_clear": evaluated, "direct_route_and_downstream_valid": route_evaluated,
                              "fallback_route_valid": fallback_evaluated},
                   selected_index=selected_sample,
                   policy="first_valid_sample_then_search_route_to_sampled_endpoints")
@@ -480,6 +541,7 @@ def sample_pose_routes(checker, rows, start, sampler, *, max_attempts=50, route_
             **selected_metadata,
             "planning_valid": found,
             "sampling_attempts": attempts,
+            "route_planning_attempts": route_attempts,
             "route_variant": variants,
             "endpoint_rejections": endpoint_rejections,
             "initial_pose_clear": checker.clear(rows, start),

@@ -74,22 +74,6 @@ def panel_arrival_path(start, start_q, end, end_q, normal, jaw_local, *, capacit
     return positions, orientations, lengths
 
 
-def panel_joint_route(start, end, capacity, *, yaw_first=False):
-    delta = end - start
-    tick = torch.arange(capacity, device=start.device)[None]
-    if not yaw_first:
-        steps = torch.ceil(delta.abs().amax(-1) / 0.02).long().clamp_min(1)
-        fraction = (tick / steps[:, None]).clamp_max(1.0)
-        return start[:, None] + fraction[..., None] * delta[:, None], steps + 1
-    tick = tick.to(start.dtype)
-    first = torch.ceil(delta[:, 0].abs() / 0.02).long()
-    rest = torch.ceil(delta[:, 1:].abs().amax(-1) / 0.02).long()
-    count = (first + rest).clamp_min(1) + 1
-    first_fraction = (tick / first[:, None].clamp_min(1)).clamp_max(1.0)
-    rest_fraction = ((tick - first[:, None]) / rest[:, None].clamp_min(1)).clamp(0.0, 1.0)
-    fraction = rest_fraction[..., None].expand(-1, -1, 6).clone()
-    fraction[:, :, 0] = first_fraction
-    return start[:, None] + fraction * delta[:, None], count
 
 
 def validate_panel_arrivals(
@@ -114,7 +98,7 @@ def validate_panel_arrivals(
     if not hasattr(coordinator, "_panel_arrival_envelope"):
         coordinator._panel_arrival_envelope = FirstPullArmWallGPU(device=fsm.device)
     capacity = fsm.panel_arrival_path.capacity
-    available = candidate_valid.clone()
+    available = candidate_valid & ~bank.get('joint_arrival_mask',torch.zeros_like(candidate_valid))
     preferred = (
         panel_standing_height_preference(coordinator, fsm, state, rows, bank) & candidate_valid
     )
@@ -126,12 +110,13 @@ def validate_panel_arrivals(
         minimum_progress_rad=minimum_progress,
     )
     preferred &= has_arc.reshape_as(preferred)
-    accepted = torch.zeros(len(rows), device=fsm.device, dtype=torch.bool)
-    chosen = torch.zeros(len(rows), device=fsm.device, dtype=torch.int64)
-    selected_stop = torch.zeros(len(rows), device=fsm.device, dtype=angles.dtype)
-    selected_complete = torch.zeros_like(accepted)
+    from gr00t.rl.auto_open.panel_joint_arrival import select_joint_arrivals
+    chosen, accepted, selected_stop, selected_complete, joint_attempts = select_joint_arrivals(
+        coordinator,fsm,state,rows,bank,valid,lengths,angles,candidate_valid,preferred)
     min_gap = torch.full((len(rows),), torch.inf, device=fsm.device, dtype=angles.dtype)
-    attempts = torch.zeros(len(rows), device=fsm.device, dtype=torch.int64)
+    joint_selected=getattr(fsm,'panel_joint_arrival_valid',torch.zeros_like(fsm.panel_arrival_path.length,dtype=torch.bool))[rows]
+    min_gap[joint_selected]=torch.nan
+    attempts = joint_attempts.clone()
     rejection = {
         key: torch.zeros_like(attempts)
         for key in (
@@ -302,7 +287,11 @@ def validate_panel_arrivals(
                 standing_height_candidates=preferred.sum(-1),
                 selected_standing_height_preferred=accepted
                 & preferred.gather(1, chosen[:, None]).squeeze(1),
-                shared_ee_route=accepted.clone(),
+                shared_ee_route=accepted & ~getattr(fsm,'panel_joint_arrival_valid',torch.zeros_like(fsm.panel_arrival_path.length,dtype=torch.bool))[rows],
+                joint_preparation_route=joint_selected.clone(),
+                arm_plane_metric_available=~joint_selected,
+                joint_certificate_frame_margin_m=joint_selected.to(angles)*.05,
+                joint_certificate_panel_margin_m=joint_selected.to(angles)*.003,
                 length=fsm.panel_arrival_path.length[rows].clone(),
                 **{"rejected_" + key: value for key, value in rejection.items()},
             ),

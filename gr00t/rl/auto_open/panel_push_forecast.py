@@ -213,13 +213,14 @@ def select_panel_arc(
     samples = torch.arange(valid.shape[-1], device=valid.device)
     active = samples[None, None] < lengths[..., None]
     first_bad = torch.where(active & ~valid, samples, valid.shape[-1]).amin(-1)
-    complete = (first_bad >= lengths) & candidate_valid
+    checked = (first_bad >= lengths) & candidate_valid
     # Sample zero is standoff; sample one starts the physical push arc.
     last = (first_bad - 2).clamp(0, angles.shape[-1] - 1)
     safe_angle = angles.gather(-1, last[..., None]).squeeze(-1)
     safe_angle = torch.minimum(
         safe_angle, angles.gather(-1, (lengths - 2).clamp_min(0)[..., None]).squeeze(-1)
     )
+    complete = checked & (safe_angle >= angles[..., -1] - 1.0e-6)
     start = angles[..., 0]
     # Reserve the fingertip feedback lead before the first unsafe sample.
     stop = torch.where(
@@ -227,6 +228,10 @@ def select_panel_arc(
         angles[..., -1],
         safe_angle - PUSH_TIP_MAX_ANGULAR_LEAD_RAD,
     )
+    if minimum_progress_rad == 0.:
+        # Preserve the existing push reposition cycle at a checked zero-length
+        # arc, while reporting an honest stop instead of an unchecked goal.
+        stop = torch.where(checked, torch.maximum(stop,start), stop)
     minimum_progress = (angles[..., -1] - start).clamp(0.0, minimum_progress_rad)
     useful = candidate_valid & torch.where(
         complete,

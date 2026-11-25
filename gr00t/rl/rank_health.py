@@ -4,6 +4,7 @@ import math
 import json
 import os
 import re
+import signal
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -131,3 +132,26 @@ def process_snapshot(pid):
         except OSError as error:
             result[name] = str(error)
     return result
+
+
+def request_process_trace(pid, *, proc_root=Path('/proc'), send_signal=os.kill):
+    """Ask our registered faulthandler for a stack before a stalled rank dies.
+
+    Never signal an unrelated process or a Python startup that has not yet
+    installed the entry point's SIGUSR1 handler.
+    """
+    if not hasattr(signal, 'SIGUSR1'):
+        return dict(requested=False, reason='signal_unavailable')
+    try:
+        proc = Path(proc_root) / str(pid)
+        args = (proc / 'cmdline').read_bytes().split(bytes([0]))
+        status = (proc / 'status').read_text()
+        caught = re.search(r'^SigCgt:\s*([0-9a-fA-F]+)', status, re.MULTILINE)
+        if len(args) < 2 or not args[1].endswith(b'/doorman_auto_open.py'):
+            return dict(requested=False, reason='not_managed_entry')
+        if caught is None or not int(caught.group(1), 16) & (1 << (signal.SIGUSR1 - 1)):
+            return dict(requested=False, reason='handler_not_registered')
+        send_signal(pid, signal.SIGUSR1)
+        return dict(requested=True, signal='SIGUSR1', destination='rank_console_log')
+    except OSError as error:
+        return dict(requested=False, reason=str(error))

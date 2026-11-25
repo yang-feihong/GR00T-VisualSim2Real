@@ -150,7 +150,7 @@ def test_deployed_history_policy_has_identical_seeded_single_and_mixed_outputs()
         ckpt_path=None,
         run_metadata_path=None,
         robot_usd_path=None,
-        disable_rgb_cameras=True,
+        disable_rgb_cameras=True, collection_camera_mode="none",
     )
     _default_paths(args)
     if not Path(args.ckpt_path).is_file():

@@ -74,7 +74,6 @@ class JointStanceDistribution:
         eligible = (self.rates >= .95-1e-7) & self.valid[:, None]
         preferred = eligible & ((rates >= .95-1e-7) & (grid.abs() <= 1+1e-6).all(-1)).all(-1)
         selected = torch.where(preferred.any(-1, keepdim=True), preferred, eligible)
-        self.forward_margin_preferred = preferred.any(-1)
         self.cumulative = selected.long().cumsum(-1)
         self.count = self.cumulative[:, -1]
 

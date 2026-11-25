@@ -7,10 +7,19 @@ class Scene:
     def __init__(self):
         self.panel=BoxSceneCollision(torch.tensor([[[0.,0.,.5]]]),torch.eye(3)[None,None],torch.tensor([[[.02,1.,.5]]]))
         self.other=BoxSceneCollision(torch.tensor([[[0.,2.,.5]]]),torch.eye(3)[None,None],torch.tensor([[[.02,.02,.5]]]))
+    def select_parts(self,parts):
+        assert parts.tolist()==[0]
+        return self
+    def clearance_query(self,rows,corners,maximum_distance,**kwargs):
+        return lambda margin: self.clear_pairs_at_panel_angle(rows,corners,margin)[0].all(-1)
     def panel_clear(self,rows,corners,margin,index):
         return self.panel.clear(rows,corners,margin)
     def clear_pairs_at_panel_angle(self,rows,corners,margin,*args):
-        pairs=self.other.clear_pairs(rows,corners,margin)
+        if margin.ndim > 1:
+            pairs=torch.cat([self.other.clear_pairs(rows[i:i+1],corners[i:i+1],margin[i].expand(3))
+                             for i in range(len(rows))])
+        else:
+            pairs=self.other.clear_pairs(rows,corners,margin)
         return pairs,torch.ones(corners.shape[:-2],dtype=torch.bool)
 
 

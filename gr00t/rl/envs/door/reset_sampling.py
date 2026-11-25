@@ -37,6 +37,20 @@ def reset_uniform(seeds, width, stream, round_index=0):
     return (values ^ (values >> 16)).to(torch.float64).div_(4294967296.0).float()
 
 
+def reset_candidate_is_new(roots, yaw, owners, rejected, rejected_valid):
+    """Exclude only recorded failed draws, retaining the original RNG order.
+
+    A few ulps cover batching differences in the camera-to-root transform;
+    this is draw identity, not a physical clearance or spawn exclusion radius.
+    """
+    candidate = torch.cat((roots, yaw[:, None]), -1)
+    previous = rejected[owners].to(candidate)
+    scale = torch.maximum(candidate[:, None].abs(), previous.abs()).clamp_min(1.)
+    same = ((candidate[:, None] - previous).abs()
+            <= 4 * torch.finfo(candidate.dtype).eps * scale).all(-1)
+    return ~(same & rejected_valid[owners]).any(-1)
+
+
 def camera_candidates(uniform, width, side, offset_xy, height, *, radius=3.0):
     """Uniform radius, polar angle and yaw on the entire current-side half disk."""
     distance = radius * uniform[..., 0]

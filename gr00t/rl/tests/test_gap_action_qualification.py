@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import torch
+import pytest
 
 from gr00t.rl.auto_open.tensor_planning import TensorPlanningCoordinator
 from gr00t.rl.auto_open import pull_gap_qualification as gap
@@ -35,6 +36,7 @@ def test_insertion_rejects_bad_pry_then_searches_another_goal(monkeypatch):
             return torch.ones(corners.shape[:-2], dtype=torch.bool)
     scene = Scene()
     class Geometry:
+        obstacles = scene
         centers = torch.zeros(1, 1, 3, dtype=dtype)
         halves = torch.full((1, 1, 3), .01, dtype=dtype)
         axes = torch.eye(3, dtype=dtype)[None, None]
@@ -76,6 +78,12 @@ def test_insertion_rejects_bad_pry_then_searches_another_goal(monkeypatch):
     def planned_continuation(rows,p,q,seeds):
         return dict(valid=continuation(rows,p,q,seeds),positions=p[:,None].clone())
     witnesses=PullContinuationWitnesses(1,'cpu',planned_continuation)
+    state['ee_goal_cart_world']=state['ee_pos'].clone()
+    state['ee_goal_orn_quat_world']=state['ee_orn'].clone()
+    state['door_joint_position']=torch.zeros(len(state['ee_pos']),1,dtype=dtype)
+    cache.hinge_idx=torch.zeros(len(state['ee_pos']),dtype=torch.long)
+    cache.hinge_axis_sign=torch.ones(len(state['ee_pos']),dtype=dtype)
+    monkeypatch.setattr(wall.FirstPullArmWallGPU,'finite_clearance',lambda self,roots,*args:torch.ones(len(roots),dtype=dtype))
     result = insert.plan_insertion(cache, state, torch.tensor([0]), {}, scene,
         torch.arange(6), torch.tensor([[-3., 3.]]*6), frame_edge_m=torch.zeros(1),
         wall_front_m=torch.zeros(1), hardware_height_bounds=torch.zeros(1, 2),
@@ -103,6 +111,33 @@ def test_insertion_goal_survives_retiming_without_completing_overflow():
     torch.testing.assert_close(pp[0,:2],p[0,:2])
     torch.testing.assert_close(pp[1],p[1])
     torch.testing.assert_close(qq[1],q[1])
+
+
+def test_insertion_certificate_uses_the_actual_float32_interior_commands():
+    from gr00t.rl.auto_open.pull_insert_planning import preserve_insertion_goal
+    from gr00t.rl.robot_control.motion_targets import PaddedPathBank
+    from gr00t.rl.robot_control.scene_collision import BoxSceneCollision
+    from gr00t.rl.robot_control.convex_mesh_collision import ConvexParts,OriginalMeshScene
+    from gr00t.rl.auto_open.pull_entry_gpu import quat_rotate
+    dtype=torch.float64
+    signs=torch.tensor([[x,y,z]for x in(-1,1)for y in(-1,1)for z in(-1,1)],dtype=dtype)
+    hand=signs*.01
+    scene=BoxSceneCollision(torch.tensor([[[899.90002,0.,0.]]],dtype=dtype),
+        torch.eye(3,dtype=dtype)[None,None],torch.tensor([[[.1,.5,.5]]],dtype=dtype))
+    original=OriginalMeshScene(scene,ConvexParts([hand]))
+    p=torch.tensor([[[900.1,0.,0.],[900.013025,0.,0.],[900.04,0.,0.]]],dtype=dtype)
+    q=torch.tensor([1.,0.,0.,0.],dtype=dtype).expand(1,3,4).clone()
+    def clear(position,orientation):
+        corners=position[:,:,None,None]+quat_rotate(orientation[:,:,None,None],hand[None,None,None])
+        return original.clear(torch.zeros(3,dtype=torch.long),corners.flatten(0,1),.003).all(-1)
+    # The interior pose is clear before quantization; its actual command is not.
+    assert clear(p,q).all()
+    assert clear(p.float().double(),q.float().double()).tolist()==[True,False,True]
+    pp,qq=preserve_insertion_goal(p,q,torch.tensor([3]),p[:,-1],q[:,-1],torch.tensor([False]))
+    bank=PaddedPathBank(1,3,'cpu');bank.install_tensor(torch.tensor([0]),pp,qq,torch.tensor([3]))
+    assert torch.equal(pp,bank.positions.double())
+    assert torch.equal(qq,bank.orientations.double())
+    assert clear(pp,qq).tolist()==[True,False,True]
 
 
 def test_goal_deduplication_preserves_stance_ownership_order_and_close_targets():
@@ -186,12 +221,13 @@ def test_insertion_batches_failed_route_alternatives_without_changing_first_witn
     class Geometry:
         def __init__(self,owners):
             self.owners=owners
+            self.obstacles=scene
             self.centers=torch.zeros(len(owners),1,3,dtype=dtype)
             self.halves=torch.full((len(owners),1,3),.01,dtype=dtype)
             self.axes=torch.eye(3,dtype=dtype)[None,None].expand(len(owners),-1,-1,-1)
             self.depth_local=torch.tensor([[1.,0.,0.]],dtype=dtype).expand(len(owners),-1)
         def select(self,rows):return Geometry(self.owners[rows])
-    geometry=Geometry(torch.arange(2));scene=Scene()
+    scene=Scene();geometry=Geometry(torch.arange(2))
     monkeypatch.setattr(insert,'closed_geometry',lambda *args:(geometry,torch.zeros(2,3,dtype=dtype)))
     q=torch.tensor([[1.,0.,0.,0.]],dtype=dtype).expand(3,-1)
     target=torch.zeros(2,5,3,dtype=dtype);target[:,:,2]=1.
@@ -212,6 +248,12 @@ def test_insertion_batches_failed_route_alternatives_without_changing_first_witn
     cache=SimpleNamespace(max_samples=2,_sample=lambda p,q,n:(p,q,n,torch.zeros(len(n),dtype=torch.bool)),
         hinge_world=torch.zeros(3,3,dtype=dtype),door_normal=torch.tensor([[1.,0.,0.]],dtype=dtype).expand(3,-1),
         tangent=torch.tensor([[0.,1.,0.]],dtype=dtype).expand(3,-1))
+    state['ee_goal_cart_world']=state['ee_pos'].clone()
+    state['ee_goal_orn_quat_world']=state['ee_orn'].clone()
+    state['door_joint_position']=torch.zeros(3,1,dtype=dtype)
+    cache.hinge_idx=torch.zeros(3,dtype=torch.long)
+    cache.hinge_axis_sign=torch.ones(3,dtype=dtype)
+    monkeypatch.setattr(wall.FirstPullArmWallGPU,'finite_clearance',lambda self,roots,*args:torch.ones(len(roots),dtype=dtype))
     outcomes=[];batches=[]
     for retry_width in (1,8):
         monkeypatch.setattr(insert,'ROUTE_GOALS_PER_RETRY',retry_width)
@@ -227,6 +269,7 @@ def test_insertion_batches_failed_route_alternatives_without_changing_first_witn
             visited.extend(p[:,0].tolist())
             return (p[:,0]-.3).abs()>1e-6
         monkeypatch.setattr(ee_planning,'plan_ee_path',route)
+        monkeypatch.setattr(insert,'plan_insertion_route',route)
         out=insert.plan_insertion(cache,state,torch.tensor([2,0]),{},scene,torch.arange(6),
             torch.tensor([[-3.,3.]]*6),frame_edge_m=torch.zeros(2),wall_front_m=torch.zeros(2),
             hardware_height_bounds=torch.zeros(2,2),config=PullPanelConfig(),goal_reference=None,
@@ -255,3 +298,121 @@ def test_insertion_route_batch_cap_preserves_unprocessed_candidates():
     assert not columns.any()
     assert pending.sum().item()==n*2-MAX_ROUTE_QUERY_BATCH
     assert pending[MAX_ROUTE_QUERY_BATCH:].all()
+
+
+def test_insertion_departure_history_matches_its_prior_command_origin(monkeypatch):
+    from gr00t.rl.auto_open import pull_insert_planning as insert, first_pull_wall as wall
+    from gr00t.rl.auto_open.panel_motion import PullPanelConfig
+    from gr00t.rl.robot_control import pose_planning
+    from gr00t.rl.robot_control.scene_collision import BoxSceneCollision
+    from gr00t.rl.robot_control.convex_mesh_collision import ConvexParts, OriginalMeshScene
+    dtype = torch.float64
+    signs = torch.tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)], dtype=dtype)
+    # The previous command is in an inherited contact; the measured hand has
+    # already drifted 6mm away. The issued route escapes from that same command.
+    obstacle = BoxSceneCollision(torch.tensor([[[-.018,0.,1.]]], dtype=dtype),
+        torch.eye(3,dtype=dtype)[None,None], torch.tensor([[[.01,.1,.1]]],dtype=dtype))
+    scene = OriginalMeshScene(obstacle, ConvexParts([signs*.01]))
+    class Geometry:
+        obstacles = scene
+        centers = torch.zeros(1,1,3,dtype=dtype)
+        axes = torch.eye(3,dtype=dtype)[None,None]
+        halves = torch.full((1,1,3),.01,dtype=dtype)
+        def select(self,rows):return self
+    monkeypatch.setattr(insert,'closed_geometry',lambda *args:(Geometry(),torch.zeros(1,3,dtype=dtype)))
+    monkeypatch.setattr(pose_planning,'solve_pose_targets',lambda p,q,**kw:SimpleNamespace(
+        position_error=torch.zeros_like(p),orientation_error=torch.zeros_like(p),
+        arm_joint_positions=p.new_zeros(len(p),6)))
+    def route(local,end,end_q,*args):
+        return (torch.stack((local['ee_pos'],end),1),torch.stack((local['ee_orn'],end_q),1),
+            torch.tensor([2]),torch.tensor([True]))
+    monkeypatch.setattr(insert,'plan_insertion_route',route)
+    monkeypatch.setattr(wall,'first_pull_path_steps',lambda p,q,j,n:p.new_ones(len(p),1))
+    monkeypatch.setattr(wall,'retime_first_pull_paths',lambda p,q,j,n:(p,q,n,torch.zeros_like(n,dtype=torch.bool)))
+    q=torch.tensor([[1.,0.,0.,0.]],dtype=dtype)
+    state=dict(ee_pos=torch.tensor([[.006,0.,1.]],dtype=dtype),ee_orn=q,
+        ee_goal_cart_world=torch.tensor([[0.,0.,1.]],dtype=dtype),ee_goal_orn_quat_world=q,
+        root_states=torch.tensor([[0.,0.,.5,1.,0.,0.,0.]],dtype=dtype),
+        arm_joint_control_mask=torch.tensor([False]),
+        dof_pos=torch.zeros(1,6,dtype=dtype),gripper_position=torch.zeros(1,1,dtype=dtype),
+        door_joint_position=torch.zeros(1,1,dtype=dtype))
+    cache=SimpleNamespace(max_samples=2,_sample=lambda p,q,n:(p,q,n,torch.zeros_like(n,dtype=torch.bool)),
+        hinge_idx=torch.zeros(1,dtype=torch.long),hinge_axis_sign=torch.ones(1,dtype=dtype),
+        door_normal=torch.tensor([[1.,0.,0.]],dtype=dtype),tangent=torch.tensor([[0.,1.,0.]],dtype=dtype))
+    endpoint=torch.tensor([[[.2,0.,1.]]],dtype=dtype)
+    result=insert.plan_insertion(cache,state,torch.tensor([0]),{},scene,torch.arange(6),
+        torch.tensor([[-3.,3.]]*6),frame_edge_m=torch.zeros(1),wall_front_m=torch.zeros(1),
+        hardware_height_bounds=torch.zeros(1,2),config=PullPanelConfig(),goal_reference=None,dt=.02,
+        precomputed_targets=dict(feasible=torch.ones(1,1,dtype=torch.bool),endpoint=endpoint,
+            orientation=q[:,None],contact_point=endpoint,face_offset_local=torch.zeros_like(endpoint)),
+        wall_checker=SimpleNamespace(finite_clearance=lambda roots,*a:roots.new_ones(len(roots))))
+    assert result['valid'].tolist()==[True]
+    assert result['diagnostics']['collision_rejected'].tolist()==[0]
+    torch.testing.assert_close(result['positions'][:,0],state['ee_goal_cart_world'])
+
+
+@pytest.mark.parametrize('veto',['wall','scene'])
+def test_outward_repair_recovers_same_goal_without_relaxing_any_clearance(monkeypatch,veto):
+    from gr00t.rl.auto_open import pull_insert_planning as insert, first_pull_wall as wall
+    from gr00t.rl.auto_open.panel_motion import PullPanelConfig
+    from gr00t.rl.robot_control import pose_planning
+    from gr00t.rl.robot_control.scene_collision import BoxSceneCollision
+    from gr00t.rl.robot_control.convex_mesh_collision import ConvexParts,OriginalMeshScene
+    dtype=torch.float64
+    signs=torch.tensor([[x,y,z]for x in(-1,1)for y in(-1,1)for z in(-1,1)],dtype=dtype)
+    # The 10mm-wide hand clears the EE's3mm requirement at the middle point,
+    # but needs a small outward move to meet the same full-arm10mm certificate.
+    box=BoxSceneCollision(torch.tensor([[[-.01,0.,1.]]],dtype=dtype),
+        torch.eye(3,dtype=dtype)[None,None],torch.tensor([[[.01,2.,2.]]],dtype=dtype))
+    scene=OriginalMeshScene(box,ConvexParts([signs*.01]))
+    class Geometry:
+        obstacles=scene
+        centers=torch.zeros(1,1,3,dtype=dtype)
+        axes=torch.eye(3,dtype=dtype)[None,None]
+        halves=torch.full((1,1,3),.01,dtype=dtype)
+        def select(self,rows):return self
+    monkeypatch.setattr(insert,'closed_geometry',lambda *a:(Geometry(),torch.zeros(1,3,dtype=dtype)))
+    monkeypatch.setattr(pose_planning,'solve_pose_targets',lambda p,q,**kw:SimpleNamespace(
+        position_error=torch.zeros_like(p),orientation_error=torch.zeros_like(p),
+        arm_joint_positions=p[:,:1].expand(-1,6).clone()))
+    path=torch.tensor([[[.1,0.,1.],[.015 if veto=='wall'else .011,.1,1.],[.1,.2,1.]]],dtype=dtype)
+    q=torch.tensor([1.,0.,0.,0.],dtype=dtype).expand(1,3,-1).clone()
+    monkeypatch.setattr(insert,'plan_insertion_route',lambda *a:(path.clone(),q.clone(),torch.tensor([3]),torch.tensor([True])))
+    monkeypatch.setattr(wall,'first_pull_path_steps',lambda p,q,j,n:p.new_ones(len(p),2))
+    monkeypatch.setattr(wall,'retime_first_pull_paths',lambda p,q,j,n:(p,q,n,torch.zeros_like(n,dtype=torch.bool)))
+    state=dict(ee_pos=path[:,0].clone(),ee_orn=q[:,0].clone(),ee_goal_cart_world=path[:,0].float().double(),
+        ee_goal_orn_quat_world=q[:,0],root_states=torch.tensor([[0.,0.,.5,1.,0.,0.,0.]],dtype=dtype),
+        dof_pos=torch.zeros(1,6,dtype=dtype),gripper_position=torch.zeros(1,1,dtype=dtype),
+        door_joint_position=torch.zeros(1,1,dtype=dtype))
+    cache=SimpleNamespace(max_samples=3,_sample=lambda p,q,n:(p,q,n,torch.zeros_like(n,dtype=torch.bool)),
+        hinge_idx=torch.zeros(1,dtype=torch.long),hinge_axis_sign=torch.ones(1,dtype=dtype),
+        door_normal=torch.tensor([[1.,0.,0.]],dtype=dtype),tangent=torch.tensor([[0.,1.,0.]],dtype=dtype))
+    endpoint=path[:,-1:];original=path.clone()
+    result=insert.plan_insertion(cache,state,torch.tensor([0]),{},scene,torch.arange(6),
+        torch.tensor([[-3.,3.]]*6),frame_edge_m=torch.zeros(1),wall_front_m=torch.zeros(1),
+        hardware_height_bounds=torch.zeros(1,2),config=PullPanelConfig(),goal_reference=None,dt=.02,
+        precomputed_targets=dict(feasible=torch.ones(1,1,dtype=torch.bool),endpoint=endpoint,
+            orientation=q[:,:1],contact_point=endpoint,face_offset_local=torch.zeros_like(endpoint)),
+        wall_checker=SimpleNamespace(finite_clearance=lambda roots,arms,*a:arms[:,0]-.01 if veto=='wall'else torch.ones(len(roots),dtype=dtype)))
+    assert result['valid'].tolist()==[True]
+    assert result['diagnostics']['wall_rejected'].tolist()==[int(veto=='wall')]
+    assert result['diagnostics']['collision_rejected'].tolist()==[int(veto=='scene')]
+    assert result['diagnostics'][veto+'_repair_attempts'].tolist()==[1]
+    assert result['diagnostics'][veto+'_repair_success'].tolist()==[1]
+    torch.testing.assert_close(result['positions'][:,0],state['ee_goal_cart_world'],rtol=0,atol=0)
+    torch.testing.assert_close(result['positions'][:,-1],endpoint[:,0].float().double(),rtol=0,atol=0)
+    torch.testing.assert_close(result['orientations'],q,rtol=0,atol=0)
+    assert (result['positions'][0,:,0]-.01>=(.01 if veto=='wall'else .003)).all()
+    torch.testing.assert_close(path,original,rtol=0,atol=0)
+
+
+def test_outward_repair_cannot_bypass_inverse_capacity_or_non_geometry_rejection():
+    from gr00t.rl.auto_open.pull_insert_planning import repair_insertion_wall_clearance
+    valid=torch.tensor([True,False,False,False])
+    certificate=dict(valid=valid,wall_rejected=torch.tensor([True,False,True,True]),
+        collision_rejected=torch.zeros(4,dtype=torch.bool),
+        residual_rejected=torch.tensor([False,False,True,False]),
+        capacity_rejected=torch.tensor([False,False,False,True]))
+    def forbidden(*args):raise AssertionError('Unrelated failure cannot request a wall repair')
+    attempts,success=repair_insertion_wall_clearance(certificate,torch.ones(4,3),forbidden)
+    assert not attempts.any()and not success.any()

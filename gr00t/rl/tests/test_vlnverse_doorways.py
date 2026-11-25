@@ -63,14 +63,12 @@ def test_obstacle_shortens_traversal_in_native_door_frame(tmp_path,yaw):
     q.fit_traversal(fsm)
     depth=float((fsm.through_command_xy[0]*torch.tensor(n)).sum())
     assert .5 <= depth < 1.3
-    assert float(fsm.through_tail_target_distance[0]) >= .1
     assert abs(float((fsm.through_command_xy[0]*torch.tensor(t)).sum())) < 1e-6
 
 
 @pytest.mark.parametrize('yaw',[0.,.47,math.pi/2,math.pi])
 @pytest.mark.parametrize('blocked',[False,True])
 def test_traversal_preserves_sampled_lateral_and_only_reduces_forward_target(tmp_path,yaw,blocked):
-    from gr00t.rl.auto_open.control import THROUGH_TAIL_TARGET_DISTANCE,THROUGH_TAIL_RELEASE_DISTANCE
     import cv2
     grid=CollisionGrid([-4,-4],[4,4],.01)
     n=np.array([math.cos(yaw),math.sin(yaw)])
@@ -93,8 +91,6 @@ def test_traversal_preserves_sampled_lateral_and_only_reduces_forward_target(tmp
     assert fsm.through_lateral_offset.item()==pytest.approx(.12)
     assert fsm.passage_requested_offset.item()==pytest.approx(.12)
     torch.testing.assert_close(fsm.panel_station_command_xy,station,atol=0.,rtol=0.)
-    assert fsm.through_tail_target_distance.item()==pytest.approx(THROUGH_TAIL_TARGET_DISTANCE-shortening)
-    assert fsm.through_tail_release_distance.item()==pytest.approx(THROUGH_TAIL_RELEASE_DISTANCE-shortening)
     if blocked:
         assert shortening>0.
     else:
@@ -333,15 +329,25 @@ def test_blocked_traversal_does_not_abort_door_initialization_or_change_line(tmp
     torch.testing.assert_close(fsm.through_command_xy,original)
 
 
-def test_blocked_crossing_reports_failure_only_when_crossing_stage_begins():
+def test_crossing_entry_resets_coupled_path_before_stage_planning():
     from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
     calls=[]
-    fsm=SimpleNamespace(room_traversal_available=torch.tensor([False]),
-                        Stage=SimpleNamespace(PASS_THROUGH_DOORWAY=17),
-                        transition=lambda rows,stage:calls.append(('stage',rows.tolist(),stage)),
-                        fail=lambda rows,code:calls.append(('failure',rows.tolist(),code)))
+    from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
+    fsm=SimpleNamespace(
+        through_trajectory=BasePoseTrajectory(1, 'cpu'),
+        env=SimpleNamespace(arm_joint_safety_targets=torch.zeros(1,6)),
+        through_retracted_joint_target=torch.ones(1,6),
+        Stage=SimpleNamespace(PASS_THROUGH_DOORWAY=17),
+        transition=lambda rows,stage:calls.append(('stage',rows.tolist(),stage)))
+    for name in ('through_path_previous_index','through_best_station_error',
+                 'through_no_progress_steps','through_settle_steps','through_middle_ready_steps',
+                 'through_stop_latched','through_motion_ready','through_entry_stable_steps','stage_steps'):
+        setattr(fsm,name,torch.zeros(1))
     TensorDoorFSM.begin_pass_through_doorway(fsm,torch.tensor([0]))
-    assert calls==[('stage',[0],17),('failure',[0],33)]
+    assert calls==[('stage',[0],17)]
+    assert not fsm.through_trajectory.length.any()
+    assert not fsm.through_retracted_joint_target.any()
+    assert fsm.stage_steps.item()==1
 
 
 def test_repeated_room_grids_build_one_distance_field_and_keep_env_offsets(tmp_path, monkeypatch):

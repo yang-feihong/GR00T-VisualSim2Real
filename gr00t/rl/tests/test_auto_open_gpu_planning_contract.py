@@ -23,7 +23,6 @@ ONLINE_METHODS = [
     TensorPlanningCoordinator.plan_initial_pull_station,
     TensorPlanningCoordinator._pull_station_scene_clear,
     TensorPlanningCoordinator._pull_station_routes,
-    TensorPlanningCoordinator.retry_first_pull_station,
     PullEntryGPU.plan,
 ] + [
     getattr(GPUStagePlanningMixin, name)
@@ -164,7 +163,7 @@ def test_pose_path_rejection_reduction_runs_on_cuda(monkeypatch):
     )
     failed = []
     fsm = SimpleNamespace(
-        device=device,
+        device=device, env=None,
         pull_open_path=bank,
         stage=torch.full((2,), int(Stage.PRY_DOOR_OPEN), device=device),
         fail=lambda rows, code: failed.append(rows.clone()),
@@ -187,7 +186,9 @@ def test_pose_path_rejection_reduction_runs_on_cuda(monkeypatch):
     root[:, 3] = 1.0
     planner.plan_pose_path(
         fsm,
-        dict(root_states=root, dof_pos=torch.zeros(2, 6, device=device)),
+        dict(root_states=root, dof_pos=torch.zeros(2, 6, device=device),
+             ee_pos=bank.positions[:,0]+.1, ee_orn=bank.orientations[:,0],
+             ee_goal_cart_world=bank.positions[:,0], ee_goal_orn_quat_world=bank.orientations[:,0]),
         torch.arange(2, device=device),
         bank_name="pull_open_path",
         prediction_tolerance=0.004,

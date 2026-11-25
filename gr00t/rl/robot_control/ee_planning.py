@@ -189,7 +189,7 @@ def check_edges(
 
 @planning_precision
 def plan_ee_path(
-    state, end, end_q, limits, collision, geometry, *, clearance_m=0.006, node_sampler=sample_pose_nodes, node_refiner=refine_pose_nodes, dt=.02, edge_budget=256, neighbors=8, max_pose_nodes=128
+    state, end, end_q, limits, collision, geometry, *, clearance_m=0.006, node_sampler=sample_pose_nodes, node_refiner=refine_pose_nodes, dt=.02, edge_budget=256, neighbors=8, max_pose_nodes=128, clearance_cost=None
 ):
     """Try direct motion, then connect a bounded deterministic pose roadmap.
 
@@ -217,14 +217,15 @@ def plan_ee_path(
         clearance_m=clearance_m, **edge_options,
     )
     lengths = torch.full((count,), 2, dtype=torch.long, device=end.device)
-    connected = direct.clone()
+    connected = direct.clone() if clearance_cost is None else torch.zeros_like(direct)
     return _lazy_pose_roadmap(state,end,end_q,limits,collision,geometry,node_sampler,
                               positions,orientations,lengths,connected,clearance_m,
-                              node_refiner=node_refiner, dt=dt, edge_budget=edge_budget, neighbors=neighbors, max_pose_nodes=max_pose_nodes)
+                              node_refiner=node_refiner, dt=dt, edge_budget=edge_budget, neighbors=neighbors, max_pose_nodes=max_pose_nodes,
+                              clearance_cost=clearance_cost, direct_clear=direct)
 
 def _lazy_pose_roadmap(state, end, end_q, limits, collision, geometry, node_sampler,
                        positions, orientations, lengths, connected, clearance_m, *, node_refiner=None, dt=.02,
-                       edge_budget=256, neighbors=8, max_pose_nodes=128):
+                       edge_budget=256, neighbors=8, max_pose_nodes=128, clearance_cost=None, direct_clear=None):
     """Lazy bounded edges; task-specific larger budgets are opt-in."""
     if not 1 <= edge_budget <= 2048 or not 1 <= max_pose_nodes <= 256 or not 1 <= neighbors <= 32:
         raise ValueError("Invalid bounded EE roadmap budget")
@@ -268,6 +269,28 @@ def _lazy_pose_roadmap(state, end, end_q, limits, collision, geometry, node_samp
     allowed[:, -1, 0] = False
     adjacency = metric.clamp_min(1e-5).masked_fill(~allowed, torch.inf)
     checked = torch.zeros_like(allowed)
+    priced = torch.zeros_like(allowed)
+    def price_edges(requested):
+        if clearance_cost is None:
+            return
+        oo, aa, bb = torch.where(requested & ~priced)
+        for begin in range(0, len(oo), EDGE_QUERY_BATCH_SIZE):
+            owner, a, b = (v[begin:begin+EDGE_QUERY_BATCH_SIZE] for v in (oo, aa, bb))
+            fraction = torch.linspace(0,1,9,device=p.device,dtype=p.dtype)[None]
+            pp = torch.lerp(p[owner,a,None],p[owner,b,None],fraction[...,None])
+            qq = _slerp(q[owner,a,None],q[owner,b,None],fraction)
+            active = torch.ones(pp.shape[:2],device=p.device,dtype=torch.bool)
+            penalty = clearance_cost(rows[owner], pp, qq, active)
+            integral = ((penalty[:,:-1]+penalty[:,1:])*.5).mean(-1)
+            metric[owner,a,b] *= 1+integral
+            priced[owner,a,b] = True
+    if clearance_cost is not None:
+        # Only the task-selected obstacle contributes this soft objective.
+        # Integrate over each connection, including its interior, without
+        # changing the dense 2mm/0.025rad hard collision certificate.
+        allowed[:,0,-1] = direct_clear[rows]
+        price_edges(allowed)
+        adjacency = metric.clamp_min(1e-5).masked_fill(~allowed,torch.inf)
     screened_cache = torch.zeros_like(allowed)
     used = torch.zeros(count, device=p.device, dtype=torch.long)
     solved = torch.zeros(count, device=p.device, dtype=torch.bool)
@@ -291,6 +314,7 @@ def _lazy_pose_roadmap(state, end, end_q, limits, collision, geometry, node_samp
         frontier[:,0,-1] = False
         frontier &= valid[:,:,None] & valid[:,None,:]
         priority = bridge_phase[:,None,None] & frontier
+        price_edges(priority)
         adjacency = torch.where(priority, metric.clamp_min(1e-5), adjacency)
         search_cost = adjacency * torch.where(checked, 1., 2.)
         linked = reachable[:, 0, -1]

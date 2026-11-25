@@ -13,18 +13,19 @@ def sample_target_route(planner,state,rows,end,end_q,capacity,*,minimum_steps=No
     rule as the roadmap, including its one-second initial-contact allowance.
     """
     from gr00t.rl.robot_control.ee_planning import plan_ee_path, sampled_ee_contact_clear
-    p0,q0=state['ee_pos'][rows],state['ee_orn'][rows]
+    from gr00t.rl.robot_control.ee_commands import ee_command_start, ee_command_route_state
+    p0,q0=ee_command_start(state, rows, planner.planning_environment)
     positions=p0[:,None].expand(-1,capacity,-1).clone()
     orientations=q0[:,None].expand(-1,capacity,-1).clone()
     lengths=torch.ones_like(rows);found=torch.zeros_like(rows,dtype=torch.bool)
     active=torch.where(torch.isfinite(end).all(-1)&torch.isfinite(end_q).all(-1))[0]
     if not len(active):return positions,orientations,lengths,found
-    rr=rows[active];dt=planner.pregrasp_environment.dt
+    rr=rows[active];dt=planner.planning_environment.dt
     if geometry is None:
         points,quats,sizes,clear=planner._retract_route(state,rr,end[active],end_q[active])
     else:
         g=geometry.select(active)
-        local={key:state[key][rr] for key in ('ee_pos','ee_orn','root_states')}
+        local=ee_command_route_state(state, rr, planner.planning_environment)
         local['arm_joint_positions']=state['dof_pos'][rr][:,planner.arm_joint_ids]
         points,quats,sizes,clear=plan_ee_path(local,end[active],end_q[active],planner.joint_limits,g,g,dt=dt)
     p,q,n,overflow=planner.pull_geometry._sample(points,quats,sizes)

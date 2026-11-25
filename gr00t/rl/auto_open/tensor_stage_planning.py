@@ -32,33 +32,14 @@ from gr00t.rl.robot_control.pose_planning import PLANNING_POSITION_TOLERANCE_M, 
 from gr00t.rl.auto_open.control import release_handle_target_gpu
 
 
-def panel_handle_height_mask(candidate_height, jaw_z_bounds, handle_z_bounds, clearance_m=0.01):
-    """Keep the entire jaw height interval outside the handle band."""
-    lower = candidate_height + jaw_z_bounds[:, :1]
-    upper = candidate_height + jaw_z_bounds[:, 1:2]
-    return (lower >= handle_z_bounds[:, 1:2] + clearance_m) | (
-        upper <= handle_z_bounds[:, :1] - clearance_m
-    )
 
 
 @planning_precision
-def path_samples(start, end, start_q, end_q, capacity, *, steps=None):
-    """Match legacy steady (excluding start) and release (including start) paths.
-
-    Return padded poses and the *unclipped* lengths. Callers must reject lengths
-    exceeding capacity, never silently truncate a requested motion.
-    """
-    distance = torch.linalg.vector_norm(end - start, dim=-1)
-    if steps is None:
-        angle = 2 * torch.acos((start_q * end_q).sum(-1).abs().clamp(0.0, 1.0))
-        count = torch.maximum(torch.ceil(distance / 0.002), torch.ceil(angle / 0.03))
-        count = count.clamp_min(1).to(torch.int64)
-        length = count
-        sample = torch.arange(1, capacity + 1, device=start.device)
-    else:
-        count = steps.to(torch.int64)
-        length = count + 1
-        sample = torch.arange(capacity, device=start.device)
+def path_samples(start, end, start_q, end_q, capacity, *, steps):
+    """Sample the release motion including its initial command, without clipping length."""
+    count = steps.to(torch.int64)
+    length = count + 1
+    sample = torch.arange(capacity, device=start.device)
     fraction = (sample[None].to(start.dtype) / count[:, None]).clamp_max(1.0)
     positions = start[:, None] + fraction[..., None] * (end - start)[:, None]
     orientations = _nlerp(start_q[:, None], end_q[:, None], fraction)
@@ -111,7 +92,7 @@ def grasp_pitch_orientations(horizontal_orientation, pitches, pitch_increment_ra
     return nominal_q, angle.reshape(len(horizontal), -1)
 
 
-def pregrasp_pitch_constants(cache, pitches):
+def grasp_pitch_constants(cache, pitches):
     """GPU equivalent of pitch candidates, effective grasp, and semantic noise."""
     nominal_q, angle = grasp_pitch_orientations(
         cache['horizontal_orientation'], pitches, cache['pregrasp_pitch_increment_rad'])
@@ -287,7 +268,7 @@ class GPUStagePlanningMixin:
         )
         from gr00t.rl.auto_open.grasp_adjustment import PITCH_CANDIDATES_DEG
         cache["pitch_deg"] = tensor(PITCH_CANDIDATES_DEG)
-        cache.update(pregrasp_pitch_constants(cache, cache["pitch_deg"]))
+        cache.update(grasp_pitch_constants(cache, cache["pitch_deg"]))
         cache["panel_vertical_noise"] = tensor([row["panel"][0][2] for row in noise_rows])
         cache["panel_roll_noise"] = tensor([row["panel"][1][0] for row in noise_rows])
         cache["selected_pitch"] = torch.zeros(
@@ -308,7 +289,6 @@ class GPUStagePlanningMixin:
         end,
         end_q,
         *,
-        start_q=None,
         steps=None,
         failure_code=44,
         samples=None,
@@ -324,6 +304,9 @@ class GPUStagePlanningMixin:
         from gr00t.rl.robot_control.precision import planning_tensor, command_pose_path
 
         positions, orientations, lengths = planning_tensor(samples)
+        from gr00t.rl.robot_control.ee_commands import ee_command_start
+        start, start_q = ee_command_start(state, rows, fsm.env)
+        positions[:, 0], orientations[:, 0] = start.to(positions), start_q.to(orientations)
         valid = route_found & (lengths <= bank.capacity) & torch.isfinite(positions).all(dim=(1, 2))
         valid &= torch.isfinite(orientations).all(dim=(1, 2))
         self.path_diagnostics.append((label+'_route_admission',rows.clone(),dict(
@@ -356,6 +339,7 @@ class GPUStagePlanningMixin:
         positions[owner, sample] = result.command_position_world
         orientations[owner, sample] = result.command_orientation_world_wxyz
         positions, orientations, _ = command_pose_path(positions, orientations)
+        positions[:, 0], orientations[:, 0] = start[valid].to(positions), start_q[valid].to(orientations)
         finite = torch.isfinite(positions).all(dim=(1, 2)) & torch.isfinite(orientations).all(
             dim=(1, 2)
         )
@@ -425,33 +409,14 @@ class GPUStagePlanningMixin:
         )
         return rows, valid
 
-    def _pregrasp_route(self, state, rows, end, end_q):
-        from gr00t.rl.auto_open.approach_planning import approach_scene_collision
-        from gr00t.rl.auto_open.pregrasp_routes import plan_pregrasp_route
 
-        if not hasattr(self, "pregrasp_obstacles"):
-            self.pregrasp_obstacles = approach_scene_collision(
-                self.pregrasp_environment, include_panel=True
-            )
-        return plan_pregrasp_route(
-            self.pregrasp_obstacles, state, rows, self.gpu_stage_constants["geometry"],
-            end, end_q, self.arm_joint_ids, self.joint_limits,
-            dt=self.pregrasp_environment.dt,
-        )
-
-    def _pregrasp_route_clear(self, state, rows, positions, orientations, lengths):
-        from gr00t.rl.auto_open.pregrasp_routes import sampled_pregrasp_route_clear
-        return sampled_pregrasp_route_clear(
-            self.pregrasp_obstacles, state, rows, self.gpu_stage_constants["geometry"],
-            positions, orientations, lengths, dt=self.pregrasp_environment.dt,
-        )
 
     def plan_grasp(self, fsm, device_state, rows):
         if not len(rows):
             return
         cache = self.gpu_stage_constants
-        from gr00t.rl.auto_open.joint_grasp_precheck import qualify_pregrasp
-        qualification=qualify_pregrasp(self,fsm,device_state,rows)
+        from gr00t.rl.auto_open.joint_grasp_precheck import qualify_grasp
+        qualification=qualify_grasp(self,fsm,device_state,rows)
         exact=qualification['valid']
         self.gpu_stage_metadata.append(('grasp_errors',rows.clone(),{
             **{key:value.clone() for key,value in qualification['errors'].items()},
@@ -507,9 +472,6 @@ class GPUStagePlanningMixin:
         self._install_grasp(fsm,rows,result.positions[accepted],result.orientations[accepted],
                             result.apertures[accepted],result.lengths[accepted])
 
-    def plan_pregrasp(self, fsm, device_state, rows):
-        """Legacy offline entry point; runtime uses the unified grasp event."""
-        return self.plan_grasp(fsm,device_state,rows)
 
     def _install_grasp(self,fsm,rows,positions,orientations,apertures,lengths):
         from gr00t.rl.auto_open.grasp_capture import closure_is_monotone
@@ -546,16 +508,18 @@ class GPUStagePlanningMixin:
             return
         from gr00t.rl.auto_open.joint_grasp_endpoint import _world_tips
 
+        from gr00t.rl.robot_control.ee_commands import ee_command_start
+        start, start_q = ee_command_start(device_state, rows, fsm.env)
         self.joint_grasp_lever.update(device_state)
         handle_z = self.joint_grasp_lever.world_height_bounds(rows)
         tip_offsets = _world_tips(
-            self.joint_grasp_model, torch.zeros_like(device_state["ee_pos"][rows]).double(),
-            device_state["ee_orn"][rows].double(), fsm.q_open[rows].double(),
+            self.joint_grasp_model, torch.zeros_like(start).double(),
+            start_q.double(), fsm.q_open[rows].double(),
         )
-        end = release_handle_target_gpu(device_state["ee_pos"][rows], handle_z, tip_offsets)
+        end = release_handle_target_gpu(start, handle_z, tip_offsets)
         bank = fsm.release_open_path
-        samples = path_samples(device_state['ee_pos'][rows], end,
-            device_state['ee_orn'][rows], device_state['ee_orn'][rows], bank.capacity,
+        samples = path_samples(start, end,
+            start_q, start_q, bank.capacity,
             steps=torch.full_like(rows, 35))
         tick = torch.arange(bank.capacity,device=rows.device).to(end)
         fraction = (tick/35).clamp_max(1)
@@ -581,7 +545,7 @@ class GPUStagePlanningMixin:
             "release_open_path",
             "release_open_path",
             end,
-            device_state["ee_orn"][rows],
+            start_q,
             samples=(positions,orientations,lengths),
         )
         fsm.release_open_target_world[planned] = end[valid]
@@ -715,7 +679,8 @@ class GPUStagePlanningMixin:
         self._record_stats("panel_contact", len(planned), errors=errors)
 
     def _forecast_panel_push(
-        self, fsm, state, rows, desired, orientation, normal, tangent, jaw_local, handle_z_bounds
+        self, fsm, state, rows, desired, orientation, normal, tangent, jaw_local, handle_z_bounds,
+        *, candidate_reach_radius=None, recover_arc_branches=False
     ):
         from gr00t.rl.auto_open.panel_motion import fingertip_arc_position
         from gr00t.rl.auto_open.panel_push_forecast import (
@@ -744,7 +709,8 @@ class GPUStagePlanningMixin:
             cache["panel_bottom_z"][rows],
             cache["panel_top_z"][rows],
             cache["panel_contact_edge_margin"][rows],
-            torch.full_like(fsm.push_comfort_reach_radius[rows], PANEL_CANDIDATE_REACH_RADIUS_M),
+            (torch.full_like(fsm.push_comfort_reach_radius[rows], PANEL_CANDIDATE_REACH_RADIUS_M)
+             if candidate_reach_radius is None else candidate_reach_radius),
             handle_z_bounds,
             sign,
             height_upper_offset_m=0.20 if pull_door else 0.30,
@@ -766,6 +732,10 @@ class GPUStagePlanningMixin:
             quats[owner].flatten(0, 1),
         )
         static_valid = reachable.reshape(bucket, count)[: len(rows)]
+        original_endpoint = (static_valid & candidate_valid).any(-1)
+        from gr00t.rl.auto_open.panel_joint_arrival import recover_joint_goals
+        static_valid = recover_joint_goals(self, fsm, state, rows, bank, static_valid,
+                                          force=recover_arc_branches)
         start = state["door_joint_position"][rows, fsm.hinge_idx].double()
         goal = torch.maximum(start, fsm.through_goal_hinge[rows].double())
         angle = torch.minimum(
@@ -792,14 +762,19 @@ class GPUStagePlanningMixin:
             > fsm.push_comfort_reach_radius[rows, None, None]
         )
         index = torch.arange(91, device=fsm.device)[None, None]
-        first_exit = torch.where(outside, index, 90).amin(-1)
+        first_exit = torch.where(outside, index, angle.shape[-1]).amin(-1)
         first_goal = torch.where(angle >= goal[:, None, None] - 1.0e-8, index, 90).amin(-1)
-        lengths = torch.minimum(first_exit, first_goal) + 2
+        lengths = torch.minimum(first_exit + 1, first_goal + 2)
         lengths = torch.where(candidate_valid & static_valid, lengths, torch.zeros_like(lengths))
         positions = torch.cat((targets[:, :, None], arc), dim=2).flatten(0, 1)
         orientations = quats[:, :, None].expand(-1, -1, positions.shape[1], -1).flatten(0, 1)
+        inverse_options = {}
+        if 'joint_arrival_mask' in bank:
+            initial = state['dof_pos'][rows][:,self.arm_joint_ids].double()[:,None].expand(-1,count,-1)
+            initial = torch.where(bank['joint_arrival_mask'][...,None],bank['joint_arrival_goals'],initial)
+            inverse_options['initial_arm_joint_positions'] = initial.flatten(0,1)[:,None].expand(-1,positions.shape[1],-1)
         result, owner, sample = self._inverse_pose_bank(
-            fsm, state, rows.repeat_interleave(count), positions, orientations, lengths.flatten()
+            fsm, state, rows.repeat_interleave(count), positions, orientations, lengths.flatten(), **inverse_options
         )
         errors = torch.linalg.vector_norm(result.position_error, dim=-1)
         rotation_error = 2 * torch.asin(
@@ -888,7 +863,19 @@ class GPUStagePlanningMixin:
         )
         diagnostics["workspace_radial_bounds_m"] = bank["radial_bounds"]
         self.path_diagnostics.append(("panel_push_forecast", rows.clone(), diagnostics))
-        fsm.fail(rows[~accepted], 45)
+        retry = torch.zeros_like(accepted)
+        if candidate_reach_radius is None:
+            retry = ~accepted & (fsm.push_comfort_reach_radius[rows] > PANEL_CANDIDATE_REACH_RADIUS_M+1e-6)
+        branch_retry = torch.zeros_like(accepted)
+        joint_mode = state.get('arm_joint_control_mask')
+        if not recover_arc_branches and joint_mode is not None:
+            branch_retry = ~accepted & ~retry & original_endpoint & joint_mode[rows]
+            if hasattr(fsm,'panel_joint_arrival_visit'):
+                branch_retry &= fsm.panel_joint_arrival_visit[rows] != fsm.stage_visit[rows,int(fsm.Stage.MOVE_TO_PANEL_STANDOFF)]
+        # The fast bank is a support subset, not a stricter workspace gate.
+        # Preserve successes; retry misses on the actual workspace, then only
+        # joint-controlled failed arcs on alternative IK branches, each once.
+        fsm.fail(rows[~accepted & ~retry & ~branch_retry], 45)
         fsm.push_planned_stop_hinge[rows[accepted]] = stop[accepted].float()
         fsm.panel_push_tip_offset_local[rows[accepted]] = _quat_rotate(
             _quat_conjugate(quats[ids, selected][accepted]), tip_offset[ids, selected][accepted]
@@ -897,12 +884,27 @@ class GPUStagePlanningMixin:
             accepted
         ].float()
         fsm.panel_push_tip_hinge_angle[rows[accepted]] = start[accepted].float()
-        return (
+        output = (
             rows[accepted],
             targets[ids, selected][accepted].float(),
             quats[ids, selected][accepted].float(),
             normal[accepted],
         )
+        if bool(retry.any()):
+            recovered = GPUStagePlanningMixin._forecast_panel_push(
+                self,fsm,state,rows[retry],desired[retry],orientation[retry],normal[retry],
+                tangent[retry],jaw_local[retry],handle_z_bounds[retry],
+                candidate_reach_radius=fsm.push_comfort_reach_radius[rows[retry]])
+            output=tuple(torch.cat((original,extra),0)for original,extra in zip(output,recovered))
+        if bool(branch_retry.any()):
+            radius=(torch.full_like(fsm.push_comfort_reach_radius[rows[branch_retry]],PANEL_CANDIDATE_REACH_RADIUS_M)
+                    if candidate_reach_radius is None else candidate_reach_radius[branch_retry])
+            recovered = GPUStagePlanningMixin._forecast_panel_push(
+                self,fsm,state,rows[branch_retry],desired[branch_retry],orientation[branch_retry],normal[branch_retry],
+                tangent[branch_retry],jaw_local[branch_retry],handle_z_bounds[branch_retry],
+                candidate_reach_radius=radius,recover_arc_branches=True)
+            output=tuple(torch.cat((original,extra),0)for original,extra in zip(output,recovered))
+        return output
 
     def _retract_geometry(self, state, rows):
         from gr00t.rl.auto_open.gripper_transit_geometry import GripperTransitGeometry
@@ -910,38 +912,46 @@ class GPUStagePlanningMixin:
         return GripperTransitGeometry(self.retract_scene, rows, self.joint_grasp_model,
                                       state['gripper_position'][rows])
 
+    def _retract_handle_geometry(self, state, rows, apertures):
+        """The handle-only soft objective, also at scheduled closing apertures."""
+        from copy import copy
+        from gr00t.rl.auto_open.gripper_transit_geometry import GripperTransitGeometry
+        handle = copy(self.retract_scene)
+        handle.room = None
+        index = self.gpu_stage_constants['geometry']['handle_body_idx']
+        handle.mesh_groups = [(i,g) for i,g in handle.mesh_groups if i == index]
+        handle.box_groups = [(i,c,a,h) for i,c,a,h in handle.box_groups if i == index]
+        return GripperTransitGeometry(handle, rows, self.joint_grasp_model, apertures)
+
     def _stow_endpoint_geometry(self, fsm, state, rows):
         from gr00t.rl.auto_open.gripper_transit_geometry import GripperTransitGeometry
         self.retract_scene.update(state)
         return GripperTransitGeometry(self.retract_scene, rows, self.joint_grasp_model,
                                       fsm.q_closed[rows, None])
 
-    def _closing_retract_clear(self, fsm, state, rows, positions, orientations, lengths):
-        from gr00t.rl.auto_open.gripper_transit_geometry import stow_path_clear
-        return stow_path_clear(self, fsm, state, rows, positions, orientations, lengths)
 
-    def _retract_route(self, state, rows, end, end_q):
+    def _retract_route(self, state, rows, end, end_q, *, handle_cost=False):
         from gr00t.rl.robot_control.ee_planning import plan_ee_path
         geometry = self._retract_geometry(state, rows)
-        local = {key: state[key][rows] for key in ('ee_pos', 'ee_orn', 'root_states')}
+        from gr00t.rl.robot_control.ee_commands import ee_command_route_state
+        local = ee_command_route_state(state, rows, self.planning_environment)
         local['arm_joint_positions'] = state['dof_pos'][rows][:, self.arm_joint_ids]
+        if not handle_cost:
+            return plan_ee_path(local, end, end_q, self.joint_limits, geometry, geometry,
+                                dt=self.planning_environment.dt)
+        handle_geometry = self._retract_handle_geometry(state, rows, state['gripper_position'][rows])
+        def cost(owners, positions, orientations, active):
+            selected = handle_geometry.select(owners)
+            gap = selected.clearance(positions, orientations, .0301, active)
+            return 8.*((.03-gap.clamp_min(0)).clamp_min(0)/.03).square()
         return plan_ee_path(local, end, end_q, self.joint_limits, geometry, geometry,
-                            dt=self.pregrasp_environment.dt)
+                            dt=self.planning_environment.dt, clearance_cost=cost)
 
-    def _retract_route_clear(self, state, rows, positions, orientations, lengths, *, measured_start=False):
+    def _retract_route_clear(self, state, rows, positions, orientations, lengths):
         from gr00t.rl.robot_control.ee_planning import sampled_ee_contact_clear
         geometry = self._retract_geometry(state, rows)
-        if measured_start:
-            from gr00t.rl.robot_control.path_acceptance import contact_departure
-            positions = torch.cat((state['ee_pos'][rows, None].to(positions), positions), 1)
-            orientations = torch.cat((state['ee_orn'][rows, None].to(orientations), orientations), 1)
-            active = torch.arange(positions.shape[1],device=rows.device)[None] < lengths[:,None]+1
-            gap = geometry.clearance(positions,orientations,.0061,active)
-            clock = (torch.arange(positions.shape[1],device=rows.device).to(positions)-1).clamp_min(0)[None]*self.pregrasp_environment.dt
-            return contact_departure(gap,active,self.pregrasp_environment.dt,
-                                     sample_times_s=clock,endpoint_clearance_m=.006)
         return sampled_ee_contact_clear(geometry,geometry,positions,orientations,lengths,
-                                       self.pregrasp_environment.dt)
+                                       self.planning_environment.dt)
 
     def _sample_gpu_retract(self, fsm, state, rows):
         from gr00t.rl.auto_open.planning_ik import solve_candidate_ik
@@ -1077,11 +1087,10 @@ class GPUStagePlanningMixin:
             reference, local[:, :3] + fsm.env.get_goal_center_offset_local()[rows]
         )
         end_q = _quat_multiply(reference, _euler_xyz_quat(local[:, 3:]))
-        # Search and publish from measured state. A previous pushing command
-        # can lie further inside the contact geometry than the actual hand;
-        # replacing reference zero with it invalidates the certified departure.
+        # Continue the previous EE command; measured state remains the IK seed
+        # and physical collision/contact evidence, never a Cartesian reset.
         points, quats, waypoint_lengths, found = self._retract_route(
-            device_state, rows, end, end_q)
+            device_state, rows, end, end_q, handle_cost=True)
         self.path_diagnostics.append(("retract_route", rows.clone(), {
             "route_found": found.clone(), "waypoint_lengths": waypoint_lengths.clone()}))
         fsm.fail(rows[~found], 44)
@@ -1101,13 +1110,16 @@ class GPUStagePlanningMixin:
             fsm, device_state, rows, "release_restore_path", "release_restore_path", end, end_q,
             samples=(positions[clear, :capacity], orientations[clear, :capacity], lengths[clear]),
             inverse_tolerance_m=PLANNING_POSITION_TOLERANCE_M)
-        # Certify the installed references after IK, quantization and boundary
-        # replacement, with history anchored to the original measured start.
-        published_clear = self._closing_retract_clear(
-            fsm, device_state, planned, fsm.release_restore_path.positions[planned],
+        # Certify the continued commands after IK and quantization. Measured
+        # contact history is independent evidence, never a replacement command.
+        from gr00t.rl.auto_open.gripper_transit_geometry import select_stow_closure
+        published_clear, closure_delay, closure_checks = select_stow_closure(
+            self, fsm, device_state, planned, fsm.release_restore_path.positions[planned],
             fsm.release_restore_path.orientations[planned], fsm.release_restore_path.length[planned])
+        fsm.release_restore_closure_delay[planned] = closure_delay.to(fsm.release_restore_closure_delay)
+        fsm.release_restore_gripper_hold[planned] = device_state['gripper_command'][planned,0].to(fsm.release_restore_gripper_hold)
         self.path_diagnostics.append(('release_restore_final_geometry',planned.clone(),dict(
-            admitted=published_clear.clone())))
+            admitted=published_clear.clone(),**closure_checks)))
         from gr00t.rl.data_collection.planning import record_trajectory
         record_trajectory(rows=planned,label='release_restore_final',channels={
             'ee_position_world_m':fsm.release_restore_path.positions[planned],
@@ -1148,7 +1160,7 @@ class GPUStagePlanningMixin:
         rejected = {}
         for label, rows, tensors in self.gpu_stage_metadata:
             values = {key: value.detach().cpu().numpy() for key, value in tensors.items()}
-            if label in ("pregrasp_errors","grasp_errors"):
+            if label == "grasp_errors":
                 count = values["pitch_deg"].shape[1]
                 for index, env_id in enumerate(rows.detach().cpu().tolist()):
                     diagnostics = []
@@ -1204,15 +1216,12 @@ class GPUStagePlanningMixin:
                 continue
             for index, env_id in enumerate(rows.detach().cpu().tolist()):
                 controller = self.controllers[env_id]
-                if label in ("pregrasp","grasp"):
+                if label == "grasp":
                     candidate = {
                         key: values[key][index]
                         for key in ("pitch_deg", "orientation", "end_position")
                     }
                     apply_pregrasp_metadata(controller, candidate)
-                    controller.arm_align_desired_target_world = values["desired_target"][
-                        index
-                    ].copy()
                 elif label == "retract_candidates":
                     key = (env_id, int(values["entry_index"][index]))
                     records = rejected.setdefault(key, [])

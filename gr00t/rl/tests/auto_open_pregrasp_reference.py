@@ -99,7 +99,7 @@ def grasp_followup_samples(
 def select_pregrasp_candidate_from_errors(candidates, position_errors, orientation_errors):
     """Reduce ragged batched inverse errors into the smallest valid pitch."""
     if not candidates:
-        raise ValueError("MOVE_TO_PREGRASP requires at least one pitch candidate")
+        raise ValueError("Grasp qualification requires at least one pitch candidate")
     if len(position_errors) != len(candidates) or len(orientation_errors) != len(candidates):
         raise ValueError("inverse error rows must match pitch candidates")
 

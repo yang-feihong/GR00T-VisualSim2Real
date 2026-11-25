@@ -99,11 +99,8 @@ class RoomClearance:
         # stage for unavailable rows; never invent another lateral route.
         fsm.room_traversal_available=available
         best=torch.where(available,best,desired)
-        from gr00t.rl.auto_open.control import THROUGH_TAIL_TARGET_DISTANCE, THROUGH_TAIL_RELEASE_DISTANCE
         shortening=(desired-best).clamp_min(0.)
         fsm.through_command_xy=fsm.through_command_xy-shortening[:,None]*forward
-        fsm.through_tail_target_distance=THROUGH_TAIL_TARGET_DISTANCE-shortening
-        fsm.through_tail_release_distance=THROUGH_TAIL_RELEASE_DISTANCE-shortening
         fsm.room_traversal_depth=best
         fsm.room_original_traversal_depth=desired
 

@@ -67,10 +67,10 @@ def test_local_station_coordinates_include_wall_and_frame_origin(side):
         torch.tensor([1.2]),
         torch.tensor([0.01]),
         torch.full((1, 2, 3), 0.5),
-        config,
+        config, clearance_m=torch.tensor([.12]),
     )
     from gr00t.rl.auto_open.gap_stance_sampling import sample_gap_stances
-    expected = sample_gap_stances(torch.tensor([0.5]))[0]
+    expected = sample_gap_stances(torch.tensor([[0.5]]), clearance_m=torch.tensor([.12]))[0,0]
     torch.testing.assert_close(local[0, 0], expected)
     torch.testing.assert_close(
         xy[0, 0], torch.stack((3.01 + expected[0], -2.0 + side * (1.2 + expected[1])))
@@ -137,6 +137,7 @@ def test_coordinator_uses_offline_stances_without_manipulation_prechecks(
             get_goal_center_offset_local=lambda: torch.zeros(1, 3),
         ),
         pull_first_station_attempts=torch.zeros(1, dtype=torch.int64),
+        _gap_clearance_sections={0: SimpleNamespace(measure=lambda angle: .12)},
         hinge_world=torch.zeros(1, 3),
         door_normal=torch.tensor([[1.0, 0.0, 0.0]]),
         pull_free_direction=torch.tensor([[0.0, 1.0]]),
@@ -266,24 +267,6 @@ def test_failure_reason_codes_are_unique():
             assert len(codes) == len(set(codes))
 
 
-def test_retry_reuses_station_entry_preserves_other_cycles_and_passes_measured_error():
-    root = torch.zeros(2, 13)
-    root[:, 3] = 1.0
-    root[0, :2] = torch.tensor([0.42, 0.73])
-    entries, plans = [], []
-    fsm = SimpleNamespace(
-        pull_cycle=torch.tensor([1, 3]),
-        pull_station_xy=torch.tensor([[0.40, 0.79], [0.0, 0.0]]),
-        pull_station_yaw=torch.zeros(2),
-        begin_move_to_gap_station=lambda state, rows: entries.append(rows.tolist()),
-    )
-    planner = TensorPlanningCoordinator.__new__(TensorPlanningCoordinator)
-    planner.plan_initial_pull_station = lambda fsm, state, rows, **kwargs: plans.append(kwargs)
-    planner.retry_first_pull_station(fsm, dict(root_states=root), torch.tensor([0]))
-    assert entries == [[0]]
-    assert fsm.pull_cycle.tolist() == [0, 3]
-    torch.testing.assert_close(plans[0]["arrival_xy_error"], torch.tensor([[0.02, -0.06]]))
-    torch.testing.assert_close(plans[0]["arrival_yaw_error"], torch.zeros(1))
 
 
 @pytest.mark.parametrize("inverse_dtype", [torch.float32, torch.float64])

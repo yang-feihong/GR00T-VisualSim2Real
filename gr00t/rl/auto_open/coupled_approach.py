@@ -28,7 +28,9 @@ def arm_mask(model, env):
 
 
 @planning_precision
-def plan_arm(env, state, goal, routes, body_valid, obstacles, *, rows=None):
+def plan_arm(env, state, goal, routes, body_valid, obstacles, *, rows=None, joint_candidates=None, terminal_candidate=None,
+             joint_speed_limits=None, minimum_frames=None, terminal_frames=None, clearance_margin=None,
+             command_filter=None, publish_ee=True):
     """Layered 1cm retraction search along a fixed, time-indexed base route.
 
     Graph layers are five control frames apart, with adjacent displacement
@@ -58,26 +60,43 @@ def plan_arm(env, state, goal, routes, body_valid, obstacles, *, rows=None):
     start = torch.cat((roots[:,:2], _yaw_from_wxyz(roots[:,3:7])[:,None]), -1)
     timeline = BasePoseTrajectory(n, device)
     timeline.install(rows, start, routes, float(env.dt))
+    if terminal_frames is not None:
+        # An arm blocked until the dog clears the doorway still needs time
+        # after body arrival. The body bank already holds its final pose here.
+        timeline.length += terminal_frames.to(timeline.length)
+    if minimum_frames is not None:
+        timeline.length = torch.maximum(timeline.length, minimum_frames.to(timeline.length))
+    if (timeline.length > timeline.capacity).any():
+        raise ValueError("coupled route exceeds sample capacity")
     model = env._shared_robot_collision_model
     mask = arm_mask(model, env)
     # Actual initial FK is used, rather than a prescribed posture or nominal EE.
     q0 = allq[:,env.arm_joint_ids]
-    p0, r0, _ = b2z1_gripper_pose_and_jacobian(
-        roots[:,:3].double(), roots[:,[4,5,6,3]].double(), q0.double())
-    from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
-    ori = _matrix_to_quaternion_wxyz(r0)
-    d = roots.new_tensor([i*.01 for i in range(61)])
-    k = len(d)
     yaw = start[:,2]
-    direction = torch.stack((yaw.cos(), yaw.sin(), torch.zeros_like(yaw)), -1).double()
-    targets = p0[:,None]-d.double()[None,:,None]*direction[:,None]
-    solved = solve_pose_targets(targets.reshape(-1,3), ori[:,None].expand(-1,k,-1).reshape(-1,4),
-        base_position_world=roots[:,None,:3].double().expand(-1,k,-1).reshape(-1,3),
-        base_orientation_world_xyzw=roots[:,None,[4,5,6,3]].double().expand(-1,k,-1).reshape(-1,4),
-        initial_arm_joint_positions=q0[:,None].double().expand(-1,k,-1).reshape(-1,6),
-        joint_limits=env.dof_pos_limits[env.arm_joint_ids].double())
-    q = solved.arm_joint_positions.reshape(n,k,6).to(roots)
-    reachable = solved.exact.reshape(n,k)
+    if joint_candidates is None:
+        p0, r0, _ = b2z1_gripper_pose_and_jacobian(
+            roots[:,:3].double(), roots[:,[4,5,6,3]].double(), q0.double())
+        from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
+        ori = _matrix_to_quaternion_wxyz(r0)
+        d = roots.new_tensor([i*.01 for i in range(61)])
+        k = len(d)
+        yaw = start[:,2]
+        direction = torch.stack((yaw.cos(), yaw.sin(), torch.zeros_like(yaw)), -1).double()
+        targets = p0[:,None]-d.double()[None,:,None]*direction[:,None]
+        solved = solve_pose_targets(targets.reshape(-1,3), ori[:,None].expand(-1,k,-1).reshape(-1,4),
+            base_position_world=roots[:,None,:3].double().expand(-1,k,-1).reshape(-1,3),
+            base_orientation_world_xyzw=roots[:,None,[4,5,6,3]].double().expand(-1,k,-1).reshape(-1,4),
+            initial_arm_joint_positions=q0[:,None].double().expand(-1,k,-1).reshape(-1,6),
+            joint_limits=env.dof_pos_limits[env.arm_joint_ids].double())
+        q = solved.arm_joint_positions.reshape(n,k,6).to(roots)
+        reachable = solved.exact.reshape(n,k)
+    else:
+        q = joint_candidates.to(roots).clone()
+        k = q.shape[1]
+        d = roots.new_tensor([i*.01 for i in range(k)])
+        limits = env.dof_pos_limits[env.arm_joint_ids].to(q)
+        reachable = (torch.isfinite(q).all(-1) & (q >= limits[None,None,:,0]).all(-1)
+                     & (q <= limits[None,None,:,1]).all(-1))
     # Zero withdrawal exactly preserves measured joints, independently of IK branch.
     q[:,0] = q0
     reachable[:,0] = True
@@ -103,9 +122,6 @@ def plan_arm(env, state, goal, routes, body_valid, obstacles, *, rows=None):
     predecessors = predecessors.clamp(0,k-1)
     previous_q = q[:,predecessors]
     next_q = q[:,:,None].expand_as(previous_q)
-    radii = model.joint_motion_radii[env.arm_joint_ids]
-    joint_motion = ((next_q-previous_q).abs()*radii).sum(-1)
-    arm_radius = local.norm(dim=-1).amax((1,2,3))
     # Materialize only edges admitted by the current graph frontier. The full
     # environment x 61 x 3 x 6 x collider bank used GiB for unused edges.
     def edge_geometry(duration, owner, target, edge):
@@ -126,31 +142,24 @@ def plan_arm(env, state, goal, routes, body_valid, obstacles, *, rows=None):
             pieces.append(rotate_z(cloud,-yaw[selected,None,None]))
         return torch.cat(pieces).reshape(len(owner),stride+1,*local.shape[2:])
 
+    margin = (roots.new_full((3,), .006) if clearance_margin is None
+              else clearance_margin.to(roots))
     initial_world = rotate_z(local[:, 0], yaw[:, None, None]) + roots[:, None, None, :3]
     from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
     departure = SceneContactDeparture(obstacles, rows, initial_world,
-        roots.new_full((3,), .006), timeline.capacity)
+        margin, int(length.max()))
 
-    def query(owner,cloud,poses,padding, times_s=None):
-        result = torch.ones(len(owner),device=device,dtype=torch.bool)
-        # Chunk before transforms/padding too, rather than only chunking the
-        # final collision call while retaining whole-batch world-space arrays.
+    from gr00t.rl.robot_control.coupled_arm_sweep import CoupledArmSweep
+    sweep = CoupledArmSweep(model, roots, allq, env.arm_joint_ids, mask,
+                            departure, margin, env.dt)
+
+    def endpoint_query(owner, cloud, poses):
+        result = torch.ones(len(owner), device=device, dtype=torch.bool)
         for begin in range(0,len(owner),1024):
-            group = slice(begin, begin+1024)
-            pose = poses[group]
-            world = rotate_z(cloud[group],pose[:,None,None,2])
-            world += torch.cat((pose[:,:2],roots[owner[group],2:3]),-1)[:,None,None]
-            center = world.mean(-2)
-            vectors = torch.stack((world[:,:,4]-world[:,:,0],world[:,:,2]-world[:,:,0],world[:,:,1]-world[:,:,0]),-1)
-            widths = vectors.norm(dim=-2).clamp_min(1e-8)
-            axes = vectors/widths[...,None,:]
-            half = widths/2+padding[group,None,None]
-            world = center[:,:,None]+torch.einsum('nbij,nbkj->nbki',axes,signs[None,None]*half[:,:,None])
-            if times_s is None:
-                result[group] = obstacles.clear(owner[group], world, margin=roots.new_full((3,),.006)).all(-1)
-            else:
-                result[group] = departure.screen(owner[group], world,
-                    roots.new_full((3,), .006), times_s[group])
+            group = slice(begin,begin+1024)
+            world = rotate_z(cloud[group],poses[group,None,None,2])
+            world += torch.cat((poses[group,:2],roots[owner[group],2:3]),-1)[:,None,None]
+            result[group] = obstacles.clear(owner[group],world,margin=margin).all(-1)
         return result
 
     initial_clear = departure.initial_clear
@@ -159,31 +168,51 @@ def plan_arm(env, state, goal, routes, body_valid, obstacles, *, rows=None):
     parents = torch.zeros(n,ticks,k,device=device,dtype=torch.long)
     endpoint_poses = goal.to(roots)
     endpoint_poses = torch.where(body_valid[:,None],endpoint_poses,start)
-    endpoint_clear = query(rows[:,None].expand(-1,k).flatten(),local.flatten(0,1),
-                           endpoint_poses[:,None].expand(-1,k,-1).reshape(-1,3),roots.new_zeros(n*k)).reshape(n,k)&reachable
+    endpoint_clear = endpoint_query(rows[:,None].expand(-1,k).flatten(),local.flatten(0,1),
+                           endpoint_poses[:,None].expand(-1,k,-1).reshape(-1,3)).reshape(n,k)&reachable
+    # Coarse screens intentionally have no selected-path contact history. Keep
+    # their certified edges so a failed dense realization can select another
+    # prefix without repeating FK or scene queries for the entire graph.
+    cached_edges = (torch.zeros((n,ticks,k,3),device=device,dtype=torch.bool)
+                    if command_filter is not None or not initial_clear.all() else None)
     for tick in range(1,ticks):
+        # Frontier sizes vary by layer. Return idle blocks occasionally so
+        # their growing storage sizes do not accumulate as allocator reserve.
+        if tick % 32 == 0 and roots.is_cuda:
+            idle = torch.cuda.memory_reserved(roots.device) - torch.cuda.memory_allocated(roots.device)
+            if idle >= 512 * 1024 * 1024:
+                from gr00t.rl.scene.resources import release_idle_torch_cache
+                release_idle_torch_cache(roots.device)
         before = torch.minimum(torch.full_like(length,(tick-1)*stride),length-1)
         after = torch.minimum(torch.full_like(length,tick*stride),length-1)
         duration = after-before
         candidate = torch.isfinite(costs[:,predecessors]) & boundary[None] & reachable[:,:,None] & reachable[:,predecessors]
-        candidate &= ((next_q-previous_q).abs().amax(-1) <= (duration*float(env.dt))[:,None,None]+1e-7)
+        if joint_speed_limits is None:
+            candidate &= ((next_q-previous_q).abs().amax(-1) <= (duration*float(env.dt))[:,None,None]+1e-7)
+        else:
+            limit = joint_speed_limits.to(q)*float(env.dt)
+            candidate &= ((next_q-previous_q).abs() <= duration[:,None,None,None]*limit[:,None,None]+1e-7).all(-1)
         candidate &= (duration>0)[:,None,None]
         edge_clear = torch.zeros_like(candidate)
         for steps in range(1,stride+1):
             owner,target,edge = torch.where(candidate & (duration==steps)[:,None,None])
             if not len(owner):
                 continue
-            cloud = edge_geometry(steps,owner,target,edge)
-            time = before[owner,None]+torch.arange(stride+1,device=device)[None].clamp_max(steps)
-            poses = timeline.poses[owner[:,None],time]
-            # The same sweep bound used by the final selected-route validator.
-            velocity = timeline.velocities[owner[:,None],time]
-            sweep = float(env.dt)*(velocity[...,:2].norm(dim=-1)+arm_radius[owner,None]*velocity[...,2].abs())
-            sweep += joint_motion[owner,target,edge,None]/steps
-            padding = .5*sweep.amax(-1,keepdim=True).expand_as(time)
-            ok = query(owner[:,None].expand_as(time).flatten(),cloud.flatten(0,1),poses.flatten(0,1),padding.flatten(),
-                       time.flatten().to(roots)*float(env.dt))
-            edge_clear[owner,target,edge] = ok.reshape(len(owner),stride+1).all(-1)
+            cloud = edge_geometry(steps,owner,target,edge)[:,:steps+1]
+            time = before[owner,None]+torch.arange(steps+1,device=device)[None]
+            poses = timeline.poses[owner[:,None],time].to(roots)
+            world = rotate_z(cloud,poses[:,:,None,None,2])
+            world += torch.cat((poses[:,:,:2],roots[owner,None,2:3].expand(-1,steps+1,-1)),-1)[:,:,None,None]
+            fraction = torch.arange(steps+1,device=device).to(roots)/steps
+            joints = torch.lerp(previous_q[owner,target,edge,None],next_q[owner,target,edge,None],fraction[None,:,None])
+            ok = sweep.check(owner[:,None].expand(-1,steps).flatten(),
+                joints[:,:-1].flatten(0,1),joints[:,1:].flatten(0,1),
+                poses[:,:-1].flatten(0,1),poses[:,1:].flatten(0,1),
+                world[:,:-1].flatten(0,1),world[:,1:].flatten(0,1),
+                time[:,:-1].flatten().to(roots)*float(env.dt))
+            edge_clear[owner,target,edge] = ok.reshape(len(owner),steps).all(-1)
+        if cached_edges is not None:
+            cached_edges[:,tick] = edge_clear
         alternatives = costs[:,predecessors].masked_fill(~edge_clear,float('inf'))
         best, parent = alternatives.min(-1)
         parents[:,tick] = predecessors[columns[None],parent]
@@ -191,6 +220,8 @@ def plan_arm(env, state, goal, routes, body_valid, obstacles, *, rows=None):
         parents[finished,tick] = columns
         costs = torch.where(finished[:,None],costs,best+d[None])
     final_reachable = torch.isfinite(costs)
+    if terminal_candidate is not None:
+        final_reachable &= columns[None] == terminal_candidate[:, None]
     valid = body_valid & final_reachable.any(-1)
     chosen = final_reachable.long().argmax(-1)  # ascending d => minimum endpoint
     minimum_endpoint = endpoint_clear.long().argmax(-1)
@@ -204,49 +235,124 @@ def plan_arm(env, state, goal, routes, body_valid, obstacles, *, rows=None):
     right = (left+1).clamp_max(ticks-1)
     remaining = (length[:,None]-1-left[None]*stride).clamp(1,stride)
     fraction = ((times%stride)[None].to(roots.dtype)/remaining).clamp_max(1)
-    commands = torch.lerp(q[rows[:,None],indices[:,left]],q[rows[:,None],indices[:,right]],fraction[:,:,None])
-    commands = torch.where((times[None]>=length[:,None]-1)[...,None],q[rows,chosen][:,None],commands)
-    command_speed = (commands[:,1:]-commands[:,:-1]).abs().amax(-1)/float(env.dt)
-    speed_ok = (command_speed <= 1.0001).all(-1)
-    dense_ok = valid & speed_ok
-    # Dense validation of actual interpolated commands, not just the graph nodes.
-    for begin in range(0,int(length.max()),16):
-        rr, tt = torch.where((times[None,begin:begin+16]<length[:,None]) & dense_ok[:,None])
-        if not len(rr):
-            continue
-        tt = tt+begin
-        joints = allq[rr].clone(); joints[:,env.arm_joint_ids] = commands[rr,tt]
-        center, axes = model.local_boxes(joints)
-        center, axes = center.to(roots), axes.to(roots)
-        corners = center[:,mask,None]+torch.einsum('nbij,bkj->nbki',axes[:,mask],signs[None]*model.half.to(roots)[mask,None])
-        initial_q = roots[rr,None,None,3:7].expand(*corners.shape[:-1],4)
-        corners = _quat_rotate(initial_q.reshape(-1,4),corners.reshape(-1,3)).reshape_as(corners)
-        corners = rotate_z(corners,(timeline.poses[rr,tt,2]-yaw[rr])[:,None,None])
-        corners += torch.cat((timeline.poses[rr,tt,:2],roots[rr,2:3]),-1)[:,None,None]
-        after = (tt+1).minimum(length[rr]-1)
-        bound = ((commands[rr,after]-commands[rr,tt]).abs()*radii).sum(-1)
-        velocity = timeline.velocities[rr,tt]
-        radius = arm_radius[rr]
-        bound += float(env.dt)*(velocity[:,:2].norm(dim=-1)+radius*velocity[:,2].abs())
-        # Scene API accepts shared xyz margin; per-query sweep represented in OBB corners.
-        center_world = corners.mean(-2)
-        vectors = torch.stack((corners[:,:,4]-corners[:,:,0],corners[:,:,2]-corners[:,:,0],corners[:,:,1]-corners[:,:,0]),-1)
-        lengths = vectors.norm(dim=-2).clamp_min(1e-8)
-        world_axes = vectors/lengths[...,None,:]
-        half = lengths/2+.5*bound[:,None,None]
-        corners = center_world[:,:,None]+torch.einsum('nbij,nbkj->nbki',world_axes,signs[None,None]*half[:,:,None])
-        ok = departure.observe(rr, tt, corners, roots.new_full((3,), .006), float(env.dt))
-        bad = rr[~ok]; dense_ok[bad] = False
-    dense_ok &= departure.finish(length, float(env.dt))
+    def realize():
+        commands = torch.lerp(q[rows[:,None],indices[:,left]],
+                              q[rows[:,None],indices[:,right]],fraction[:,:,None])
+        commands = torch.where((times[None]>=length[:,None]-1)[...,None],
+                               q[rows,chosen][:,None],commands)
+        raw = published_tensor(commands)
+        if command_filter is not None:
+            commands = command_filter(raw).to(commands)
+        delta = (commands[:,1:]-commands[:,:-1]).abs()/float(env.dt)
+        speed_ok = ((delta.amax(-1)<=1.0001).all(-1) if joint_speed_limits is None else
+                    (delta<=joint_speed_limits[:,None].to(commands)+1e-4).all((-1,-2)))
+        return commands, raw, speed_ok
+
+    def certify(active):
+        dense_ok = active.clone()
+        first_bad = torch.full_like(length,timeline.capacity)
+        # Validate the actual published/filter-limited realization on every interval.
+        for begin in range(0,int(length.max()),16):
+            rr, tt = torch.where((times[None,begin:begin+16]<length[:,None]) & dense_ok[:,None])
+            if not len(rr):
+                continue
+            tt = tt+begin
+            joints = allq[rr].clone(); joints[:,env.arm_joint_ids] = commands[rr,tt]
+            center, axes = model.local_boxes(joints)
+            center, axes = center.to(roots), axes.to(roots)
+            corners = center[:,mask,None]+torch.einsum('nbij,bkj->nbki',axes[:,mask],signs[None]*model.half.to(roots)[mask,None])
+            initial_q = roots[rr,None,None,3:7].expand(*corners.shape[:-1],4)
+            corners = _quat_rotate(initial_q.reshape(-1,4),corners.reshape(-1,3)).reshape_as(corners)
+            corners = rotate_z(corners,(timeline.poses[rr,tt,2]-yaw[rr])[:,None,None])
+            corners += torch.cat((timeline.poses[rr,tt,:2],roots[rr,2:3]),-1)[:,None,None]
+            after = (tt+1).minimum(length[rr]-1)
+            poses0 = timeline.poses[rr,tt].to(roots)
+            poses1 = timeline.poses[rr,after].to(roots)
+            next_corners = sweep.world(rr,commands[rr,after],poses1)
+            ok = sweep.check(rr,commands[rr,tt],commands[rr,after],poses0,poses1,
+                             corners,next_corners,tt.to(roots)*float(env.dt),
+                             samples=tt,block_start=begin)
+            bad = rr[~ok]
+            first_bad.scatter_reduce_(0,bad,tt[~ok],reduce="amin")
+            dense_ok[bad] = False
+        sample_ok = departure.sample_acceptance(length, float(env.dt))
+        history_times = times[:sample_ok.shape[1]][None]
+        first_bad = torch.minimum(first_bad, history_times.expand_as(sample_ok).masked_fill(
+            sample_ok | (history_times>=length[:,None]),timeline.capacity).amin(-1))
+        dense_ok &= sample_ok.all(-1)
+        return dense_ok, first_bad
+
+    commands, raw_commands, speed_ok = realize()
+    dense_ok, first_bad = certify(valid & speed_ok)
+    first_dense_rejection = torch.where(valid & speed_ok & ~dense_ok,first_bad,-1)
+    dense_replans = torch.zeros(n,device=device,dtype=torch.int64)
+    rejected_endpoints = torch.zeros_like(endpoint_clear)
+    # Bounded lazy graph search: an invalid dense path is not evidence that
+    # every path through the same candidate bank fails. Exclude its first bad
+    # transition, rerun the same cost search on cached edges, then apply the
+    # SAME dense interval/departure and command-limiter certification again.
+    # The original successful path and all physical thresholds stay unchanged.
+    for _ in range(4):
+        retry = torch.where(valid & speed_ok & ~dense_ok)[0]
+        if cached_edges is None or not len(retry):
+            break
+        at_endpoint = first_bad[retry]>=length[retry]-1
+        end_rows = retry[at_endpoint]
+        rejected_endpoints[end_rows,chosen[end_rows]] = True
+        moving_rows = retry[~at_endpoint]
+        layer = (first_bad[moving_rows]//stride+1).clamp(1,ticks-1)
+        target = indices[moving_rows,layer]
+        previous = indices[moving_rows,layer-1]
+        edge = previous-target+1
+        cached_edges[moving_rows,layer,target,edge] = False
+        dense_replans[retry] += 1
+        count = len(retry)
+        local_rows = torch.arange(count,device=device)
+        local_costs = roots.new_full((count,k),float('inf'))
+        local_costs[:,0] = torch.where(body_valid[retry] & departure.initial_strict[retry],0.,float('inf'))
+        local_parents = torch.zeros(count,ticks,k,device=device,dtype=torch.long)
+        for tick in range(1,ticks):
+            alternatives = local_costs[:,predecessors].masked_fill(
+                ~cached_edges[retry,tick],float('inf'))
+            best,parent = alternatives.min(-1)
+            local_parents[:,tick] = predecessors[columns[None],parent]
+            finished = (tick-1)*stride >= length[retry]-1
+            local_parents[finished,tick] = columns
+            local_costs = torch.where(finished[:,None],local_costs,best+d[None])
+        feasible = torch.isfinite(local_costs) & ~rejected_endpoints[retry]
+        if terminal_candidate is not None:
+            feasible &= columns[None] == terminal_candidate[retry,None]
+        valid[retry] = body_valid[retry] & feasible.any(-1)
+        chosen[retry] = feasible.long().argmax(-1)
+        indices[retry,-1] = chosen[retry]
+        for tick in range(ticks-1,0,-1):
+            indices[retry,tick-1] = local_parents[local_rows,tick,indices[retry,tick]]
+        commands, raw_commands, speed_ok = realize()
+        departure.pairs[retry] = True
+        departure.strict[retry] = True
+        departure.observed[retry] = False
+        departure.pair_clear[retry] = True
+        sweep.separated[retry] = departure.initial_pairs[retry]
+        active = torch.zeros_like(valid)
+        active[retry] = valid[retry] & speed_ok[retry]
+        certified, bad = certify(active)
+        dense_ok[retry], first_bad[retry] = certified[retry],bad[retry]
     commands = published_tensor(commands)
-    positions, orientations = ee_paths(roots, timeline, commands)
-    env.coupled_approach_ee_positions = positions
-    env.coupled_approach_ee_orientations = orientations
+    if publish_ee:
+        positions, orientations = ee_paths(roots, timeline, commands)
+        env.coupled_approach_ee_positions = positions
+        env.coupled_approach_ee_orientations = orientations
     report = dict(arm_graph_valid=valid,arm_joint_speed_valid=speed_ok,arm_dense_valid=dense_ok,
         arm_retraction_m=d[chosen],arm_peak_retraction_m=d[indices].amax(-1),arm_initial_clear=initial_clear,arm_minimum_endpoint_retraction_m=d[minimum_endpoint],
         arm_endpoint_available=endpoint_clear.any(-1),arm_endpoint_candidates=endpoint_clear,
         arm_ik_candidates=reachable,base_path_frames=length)
-    return timeline, commands, dense_ok, report
+    report["arm_sweep_refinement_queries"] = sweep.refinement_queries
+    report["arm_dense_replans"] = dense_replans
+    report["arm_first_dense_rejection_frame"] = first_dense_rejection
+    if command_filter is not None:
+        report["arm_filtered_endpoint_valid"] = (commands[rows, length-1]-q[rows, chosen]).abs().amax(-1) <= 1e-6
+        dense_ok &= report["arm_filtered_endpoint_valid"]
+    return timeline, (raw_commands if command_filter is not None else commands), dense_ok, report
 
 
 @planning_precision
@@ -282,9 +388,8 @@ class CoupledRouteAcceptance:
     obstacle owners always refer back to the original environment batch.
     """
 
-    def __init__(self, env, state, obstacles, *, grasp_acceptor=None):
+    def __init__(self, env, state, obstacles):
         self.env, self.state, self.obstacles = env, state, obstacles
-        self.grasp_acceptor = grasp_acceptor
         roots = state['root_states']
         n = len(roots)
         self.timeline = BasePoseTrajectory(n, roots.device)
@@ -298,13 +403,15 @@ class CoupledRouteAcceptance:
         self.report = {}
         self.body_candidates = torch.zeros(n, device=roots.device, dtype=torch.long)
         self.arm_rejections = torch.zeros_like(self.body_candidates)
-        self.grasp_rejections = torch.zeros_like(self.body_candidates)
         self.arm_candidates = torch.zeros_like(self.body_candidates)
         self.timing_attempts = torch.zeros_like(self.body_candidates)
         self.timing_successes = torch.zeros_like(self.body_candidates)
         self.timing_extra_s = roots.new_zeros(n)
 
     def __call__(self, rows, goal, routes):
+        # Base-route query temporaries are dead before the arm graph starts.
+        from gr00t.rl.scene.resources import release_idle_torch_cache
+        release_idle_torch_cache(self.state['root_states'].device)
         timeline, commands, valid, report = plan_arm(
             self.env, self.state, goal, routes,
             torch.ones(len(rows),device=rows.device,dtype=torch.bool),
@@ -343,25 +450,9 @@ class CoupledRouteAcceptance:
             positions, orientations = ee_paths(self.state['root_states'][rows],timeline,commands)
             self.env.coupled_approach_ee_positions = positions
             self.env.coupled_approach_ee_orientations = orientations
-        arm_valid = valid.clone()
-        # A navigable stance is only a candidate until the actual grasp planner
-        # accepts its planned terminal state. The IK distribution is a prior.
-        report['grasp_checked'] = torch.zeros_like(valid)
-        report['grasp_valid'] = torch.zeros_like(valid)
-        if self.grasp_acceptor is not None:
-            selected = torch.where(valid)[0]
-            if len(selected):
-                qualified = self.grasp_acceptor(
-                    rows[selected], timeline, commands, selected,
-                    self.env.coupled_approach_ee_positions,
-                    self.env.coupled_approach_ee_orientations)
-                report['grasp_checked'][selected] = True
-                report['grasp_valid'][selected] = qualified
-                valid[selected] &= qualified
-        self.arm_candidates[rows] += arm_valid.long()
-        self.grasp_rejections[rows] += (arm_valid & ~valid).long()
+        self.arm_candidates[rows] += valid.long()
         self.body_candidates[rows] += 1
-        self.arm_rejections[rows] += (~arm_valid).long()
+        self.arm_rejections[rows] += (~valid).long()
         # Retain the last rejected plan for diagnostics only. It is never executed.
         for name in ('poses','velocities','length','index','first_segment_end'):
             getattr(self.timeline,name)[rows] = getattr(timeline,name)
@@ -380,7 +471,6 @@ class CoupledRouteAcceptance:
         self.env.coupled_approach_ee_orientations = self.orientations
         self.report.update(body_route_candidates=self.body_candidates,
                            arm_plan_rejections=self.arm_rejections,
-                           grasp_plan_rejections=self.grasp_rejections,
                            arm_route_available=self.arm_candidates>0,
                            body_route_available=self.body_candidates>0,
                            local_timing_attempts=self.timing_attempts,

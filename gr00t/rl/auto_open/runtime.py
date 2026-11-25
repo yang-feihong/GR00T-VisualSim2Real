@@ -27,8 +27,8 @@ from gr00t.rl.auto_open.geometry import (
 )
 from gr00t.rl.auto_open.io import (
     door_asset_stage_snapshot as _door_asset_stage_snapshot,
-    usd_json_value,
 )
+from gr00t.rl.simulator.isaacsim.asset_provenance import usd_json_value
 from gr00t.rl.auto_open.io import standard_simulation_provenance as _standard_simulation_provenance
 from gr00t.rl.auto_open.lifecycle import reset_controller
 from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
@@ -139,6 +139,7 @@ def _episode_runtime_diagnostics(
         },
         "robot_state": {
             "initial_approach_clearance": controller.initial_approach_clearance,
+            "initial_settling": getattr(controller, "initial_settling", None),
             "initial_base_pose_w": initial_root_state.tolist(),
             "initial_base_pose_env": initial_root_local.tolist(),
             "initial_arm_joint_position": initial_dof_position[arm_joint_ids].tolist(),
@@ -195,6 +196,7 @@ def _finish_standard_collection(
             "initial_dof_position": initial_dof_position.tolist(),
             "initial_gripper_position": float(initial_gripper_position),
             "initial_approach_clearance": controller.initial_approach_clearance,
+            "initial_settling": getattr(controller, "initial_settling", None),
             "door_randomization": door_randomization,
             "vlnverse_doorway": (runner.env.vlnverse_doorways[controller.env_id]
                                  if hasattr(runner.env,'vlnverse_doorways') else None),
@@ -213,8 +215,7 @@ def _finish_standard_collection(
             "camera_mode": args.collection_camera_mode,
         },
     )
-    episode.task = {"kind": "door_open", "variant": getattr(args, "door_motion", None)
-                    or ("pull" if args.doorman_door_open_io == "out" else "push"), "operation": "open"}
+    episode.task = {"kind": "door_open", "variant": args.door_motion, "operation": "open"}
     episode.outcome = {"execution_status": "finished", "terminal_success": success,
                        "task_success": success if args.terminal_stage == "SUCCESS" else None,
                        "requested_terminal_stage": args.terminal_stage,
@@ -281,10 +282,8 @@ def _run_tensor_fsm_loop(
     fsm.coupled_approach_ee.install_tensor(torch.arange(num_envs,device=env.device),
         env.coupled_approach_ee_positions,env.coupled_approach_ee_orientations,timeline.length)
     body_available = arm_report['body_route_available']
-    fsm.fail(torch.where(~body_available)[0], 56)
-    arm_available = arm_report['arm_route_available']
-    fsm.fail(torch.where(body_available & ~arm_available)[0], 57)
-    fsm.fail(torch.where(arm_available & ~arm_valid)[0], 47)
+    fsm.fail(torch.where(fsm.mask(Stage.APPROACH_HANDLE) & ~body_available)[0], 56)
+    fsm.fail(torch.where(fsm.mask(Stage.APPROACH_HANDLE) & body_available & ~arm_valid)[0], 57)
     buffers = TensorCommandBuffers.from_env(env)
     planner = approach_planner
     from gr00t.rl.data_collection.progress import CompletedPlanningWork
@@ -408,11 +407,19 @@ def _run_tensor_fsm_loop(
         contacts_by_env = standard_collectors[0].contact_audit.end_tick_by_env()
         post_state = dict(result["state"])
         separating = torch.zeros((num_envs, 2), dtype=torch.bool, device=env.device)
+        interval_blocking = torch.zeros_like(separating)
         release_rows = torch.where(
             fsm.mask(Stage.RELEASE_HANDLE) | fsm.mask(Stage.STOW_ARM_AND_CLOSE_GRIPPER)
         )[0]
         if len(release_rows):
-            separating[release_rows] = fsm.release_separating_handle_contacts(post_state, release_rows)
+            from gr00t.rl.auto_open.contact_surface import audit_separating_rear_contacts
+            separating, interval_blocking = audit_separating_rear_contacts(
+                post_state, contacts_by_env, release_rows, fsm.release_contact_body_indices,
+                fsm.release_contact_triangles, fsm.door_normal, return_blocking=True)
+        # The FSM advances after this callback. A last-substep sensor's
+        # representative point must not hide a blocking contact present in
+        # the same physics interval used by canonical acceptance.
+        result["state"]["release_interval_blocking_handle_contacts"] = interval_blocking
         post_state["release_separating_handle_contacts"] = separating
         post_state["doorway_projection_gap_m"] = fsm._doorway_gap(
             post_state, torch.arange(num_envs, device=env.device)
@@ -609,6 +616,8 @@ def _run_tensor_fsm_loop(
         56: "approach_no_body_route_in_height_conditioned_ideal_region",
         57: "approach_no_collision_free_arm_retraction_on_fixed_base_route",
         58: "doorway_clear_endpoint_exists_but_no_certified_body_route",
+        59: "follow_wall_clearance_failed",
+        60: "initial_robot_not_settled_before_planning",
     }
 
     def failure_reason(code, origin):
@@ -649,15 +658,19 @@ def _run_tensor_fsm_loop(
             origin = int(failure_from_stages[env_id])
             code = int(failure_codes[env_id])
             controller.failure_reason = failure_reason(code, origin)
-            controller.failure_stage = Stage(origin).name if origin else Stage.FAILURE.name
+            controller.failure_stage = ("INITIALIZATION" if code == 60
+                                        else Stage(origin).name if origin else Stage.FAILURE.name)
         root, root_frame, root_source = standard_collectors[env_id].recorded_root_state(
             initial_control_roots_host[env_id])
         if int(fsm.stage_visit[env_id,int(Stage.GRASP_HANDLE)].item()):
             feedback=fsm.grasp_feedback
             controller.last_acceptance_diagnostics['joint_grasp_feedback']={
                 'rejections':dict(zip(feedback.rejection_names,feedback.rejection_counts[env_id].detach().cpu().tolist())),
+                # An inverse rejection count covers evaluated proposals only.
+                'last_segment_inverse_evaluated':bool(feedback.last_inverse_evaluated[env_id].item()),
                 'actuator_lag_recovery_steps':int(feedback.recovery_steps[env_id].item()),
                 'lost_contact_recenter_steps':int(feedback.recenter_steps[env_id].item()),
+                'geometric_clearance_recovery_steps':int(feedback.geometric_recovery_steps[env_id].item()),
                 'last_segment_target_gaps_m':[v if math.isfinite(v) else None
                     for v in feedback.last_segment_gaps[env_id].detach().cpu().tolist()],
                 'route_index':int(fsm.grasp_path.index[env_id].item()),
@@ -927,7 +940,20 @@ def _run_batched(args, *, controller_cls, stage_enum):
         (num_envs, env.num_actions), dtype=torch.float32, device=env.device
     )
     runner.obs, *_ = env.step(neutral_actions)
-    device_state = runner.get_control_state()
+    # One contact step still leaves the reset robot falling. Freeze the
+    # approach's root-height/tilt assumptions only after supported policy hold.
+    from gr00t.rl.auto_open.startup_settling import settle_initial_robot
+    device_state, settling = settle_initial_robot(runner)
+    Path(args.output_dir).mkdir(parents=True, exist_ok=True)
+    (Path(args.output_dir) / 'startup_settling.json').write_text(
+        json.dumps(settling, indent=2) + '\n')
+    startup_ready = torch.ones(num_envs, device=env.device, dtype=torch.bool)
+    startup_rejected = torch.tensor(settling['unresolved_env_ids'], device=env.device,
+                                    dtype=torch.long)
+    startup_ready[startup_rejected] = False
+    if len(startup_rejected):
+        print('[doorman][startup] initialization rejected before planning: '
+              + str([episode_seeds[i] for i in settling['unresolved_env_ids']]), flush=True)
     full_state = _control_state_to_host(device_state, num_envs)
     state_rows = _slice_all_control_states(full_state, num_envs)
     shared_arm_joint_limits = read_arm_joint_limits(
@@ -941,7 +967,6 @@ def _run_batched(args, *, controller_cls, stage_enum):
             runner,
             robot_side=(env.vlnverse_robot_sides[env_id]
                         if hasattr(env,'vlnverse_robot_sides') else args.robot_side),
-            disable_push_base_assist=args.disable_push_base_assist,
             env_id=env_id,
             shared_arm_joint_limits=shared_arm_joint_limits,
             shared_robot_geometry=shared_robot_geometry,
@@ -957,6 +982,13 @@ def _run_batched(args, *, controller_cls, stage_enum):
             reset_env=False,
             close_gripper=False,
         )
+        controller.initial_settling = {
+            'ready': bool(startup_ready[env_id]),
+            'policy_steps': settling['extra_policy_steps'],
+            'max_policy_steps_per_attempt': settling['max_policy_steps_per_attempt'],
+            'initial_root_state': settling['initial_root_states'][env_id],
+            'settled_root_state': settling['settled_root_states'][env_id],
+        }
         from gr00t.rl.auto_open.scene_adapters import opening_goal_from_asset
         controller.push_goal_hinge_angle=opening_goal_from_asset(
             env.sim.stage,controller._door_prim_path(),controller.push_goal_hinge_angle)
@@ -1060,16 +1092,15 @@ def _run_batched(args, *, controller_cls, stage_enum):
     handle_center = handle_body[:,:3]+_quat_rotate(handle_body[:,3:7],geometry_cache['handle_center_local'].to(handle_body))
     from gr00t.rl.data_collection.planning import PlanningJournal, record_trajectory
     env.planning_journal = PlanningJournal()
-    # Build these once so target qualification and stage execution share models,
-    # pitch targets, joint limits and the complete grasp/followup planner.
+    # Build the FSM and planner once for approach and subsequent execution stages.
     approach_fsm = TensorDoorFSM(
         stage_enum=Stage, controllers=controllers, env=env,
         terminal_stage=Stage[args.terminal_stage],
-        pull_door=(args.door_motion == "pull" if getattr(args, "door_motion", None)
-                   else args.doorman_door_open_io == "out"))
+        pull_door=args.door_motion == "pull")
+    # A rejected initialization is a zero-frame native failure for this seed,
+    # not permission to plan from an unsettled pose or abort unrelated rows.
+    approach_fsm.fail(startup_rejected, 60)
     approach_planner = TensorPlanningCoordinator(controllers, Stage)
-    from gr00t.rl.auto_open.approach_grasp import ApproachGraspAcceptance
-    grasp_acceptor = ApproachGraspAcceptance(approach_planner, approach_fsm, device_state)
     rows = torch.arange(env.num_envs, device=env.device)
     with env.planning_journal.decision(
         rows=rows, stage=torch.full_like(rows, int(Stage.APPROACH_HANDLE)),
@@ -1080,9 +1111,8 @@ def _run_batched(args, *, controller_cls, stage_enum):
         approach_goal, approach_routes, approach_valid, approach_noise_record, coupled_approach_plan = plan_approach(
             env, device_state, station_xy, geometry_cache["door_normal"][:, :2],
             hinge_xy, approach_seeds,
-            standoff=approach_clearance['approach_distance_m'], handle_center=handle_center, motion=(getattr(args, 'door_motion', None) or
-                    ('pull' if args.doorman_door_open_io == 'out' else 'push')),
-            grasp_acceptor=grasp_acceptor,
+            standoff=approach_clearance['approach_distance_m'], handle_center=handle_center, motion=args.door_motion,
+            eligible=startup_ready,
         )
         timeline, joints, valid, _ = coupled_approach_plan
         record_trajectory(channels={"base_pose_world_xy_yaw_rad": timeline.poses,
@@ -1090,6 +1120,7 @@ def _run_batched(args, *, controller_cls, stage_enum):
                           "ee_orientation_world_wxyz": env.coupled_approach_ee_orientations},
                           lengths=timeline.length, accepted=valid)
         env.planning_journal.diagnostics(rows, "initial_geometry", {
+            "startup_ready": startup_ready,
             "robot_collision_corners_local_m": env.approach_collision_prediction.corners,
             "origins_world_m": env.scene.env_origins, "joint_names": list(env.dof_names),
             "door_centers_world_m": env._door_reset_obstacles[0],

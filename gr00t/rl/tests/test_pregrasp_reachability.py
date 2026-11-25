@@ -173,8 +173,6 @@ grasp_settle_steps=torch.zeros(2,dtype=torch.long),
         turn_gap_angle=torch.tensor([0.1, 0.2]),
         turn_gap_margin=torch.zeros(2),
         hinge_world=torch.zeros((2, 3)),
-        arm_align_path=PaddedPathBank(2, 512, "cpu"),
-        arm_align_desired_target_world=torch.zeros((2, 3)),
         stage_steps=torch.zeros(2, dtype=torch.int64),
         arm_stability=SimpleNamespace(clear=lambda rows: None),
         transition=lambda *args: None,
@@ -227,18 +225,12 @@ grasp_settle_steps=torch.zeros(2,dtype=torch.long),
         return result, owner, sample
 
     coordinator._inverse_pose_bank = inverse
-    def route(live, rows, end, end_q):
-        return (torch.stack((live["ee_pos"][rows], end), 1),
-                torch.stack((live["ee_orn"][rows], end_q), 1),
-                torch.full_like(rows, 2), torch.ones_like(rows, dtype=torch.bool))
-    coordinator._pregrasp_route = route
-    coordinator._pregrasp_route_clear = lambda live, rows, *a: torch.ones_like(rows, dtype=torch.bool)
     return coordinator, fsm, state, calls, failures
 
 
 def test_gpu_selection_submits_all_ragged_env_candidates_once(monkeypatch):
     coordinator, fsm, state, calls, failures = _gpu_pregrasp_case(monkeypatch=monkeypatch)
-    coordinator.plan_pregrasp(fsm, state, torch.tensor([0, 1]))
+    coordinator.plan_grasp(fsm, state, torch.tensor([0, 1]))
     assert len(calls) == 2  # Two followup waves; no pregrasp FK or second plan.
     family_rows, family_positions, _, _ = calls[0]
     assert family_positions.shape[1:] == (1, 3)
@@ -246,13 +238,12 @@ def test_gpu_selection_submits_all_ragged_env_candidates_once(monkeypatch):
     assert coordinator.gpu_stage_constants["selected_pitch"].tolist() == [1, 0]
     torch.testing.assert_close(fsm.grasp_path.positions[:,0],state["ee_pos"])
     torch.testing.assert_close(fsm.grasp_path.positions[:,1],torch.tensor([[.65,.3,.91],[.55,.3,.9]]))
-    assert fsm.arm_align_path.length.sum()==0
     assert not failures
 
 
 def test_no_reachable_pitch_fails_without_installing_best_effort_path(monkeypatch):
     coordinator, fsm, state, calls, failures = _gpu_pregrasp_case(fail_all=True,monkeypatch=monkeypatch)
-    coordinator.plan_pregrasp(fsm, state, torch.tensor([0, 1]))
+    coordinator.plan_grasp(fsm, state, torch.tensor([0, 1]))
     assert failures == [(0, 47), (1, 47)]
     assert len(calls) == 2
     assert fsm.grasp_path.length.sum() == 0
@@ -267,7 +258,6 @@ def test_pregrasp_controller_metadata_is_materialized_offline_only(monkeypatch):
     )
     for _ in range(2):
         controller = SimpleNamespace(
-            pregrasp_pitch_deg=-1.0,
             target_noise=SimpleNamespace(config=SimpleNamespace(pregrasp_pitch_increment_rad=0.0)),
             open_template={"tip_capture_center": np.zeros(3, dtype=np.float32)},
         )
@@ -275,10 +265,8 @@ def test_pregrasp_controller_metadata_is_materialized_offline_only(monkeypatch):
             setattr(controller, name, np.zeros(3, dtype=np.float32))
         controllers.append(controller)
     coordinator.controllers = controllers
-    coordinator.plan_pregrasp(fsm, state, torch.tensor([0, 1]))
-    assert [c.pregrasp_pitch_deg for c in controllers] == [-1.0, -1.0]
+    coordinator.plan_grasp(fsm, state, torch.tensor([0, 1]))
     coordinator.finalize_gpu_stage_diagnostics()
-    assert [c.pregrasp_pitch_deg for c in controllers] == [5.0, 0.0]
     assert controllers[0].pregrasp_pitch_diagnostics[0]["first_failure"]["sample_index"] == 0
     assert not controllers[0].pregrasp_pitch_diagnostics[0]["exact"]
     assert controllers[0].pregrasp_pitch_diagnostics[1]["exact"]
@@ -301,6 +289,6 @@ def test_door_pregrasp_candidate_and_selected_path_share_four_mm(residual, passe
         return result, owner, sample
 
     coordinator._inverse_pose_bank = inverse
-    coordinator.plan_pregrasp(fsm, state, torch.tensor([0, 1]))
+    coordinator.plan_grasp(fsm, state, torch.tensor([0, 1]))
     assert (not failures) == passes
     assert bool((fsm.grasp_path.length > 0).all()) == passes

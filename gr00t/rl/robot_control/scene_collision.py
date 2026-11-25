@@ -112,6 +112,37 @@ class MeshSceneCollision:
         return result
 
     @planning_precision
+    def clear_distance_margin(self, rows, corners, margin, *, return_pairs=False):
+        result = torch.ones(corners.shape[:-2],device=corners.device,dtype=torch.bool)
+        pairs = None
+        if return_pairs:
+            count = max((getattr(g, "group_count", 0) for g in self.geometries), default=0)
+            pairs = torch.ones((*corners.shape[:-2], count),
+                               device=corners.device, dtype=torch.bool)
+        for index,geometry in enumerate(self.geometries):
+            selected = torch.where(self.scene_indices[rows]==index)[0]
+            if not len(selected): continue
+            owner = rows[selected]
+            local = corners[selected]-self.origins[owner,None,None]
+            up = local.new_tensor([0.,0.,1.]).expand(*local.shape[:-2],3)
+            if self.orientations is not None:
+                q = self.orientations[owner,None,None].expand(*local.shape[:-1],4)
+                local = _quat_rotate_inverse(q.reshape(-1,4),local.reshape(-1,3)).reshape_as(local)
+                qu = self.orientations[owner,None].expand(*up.shape[:-1],4)
+                up = _quat_rotate_inverse(qu.reshape(-1,4),up.reshape(-1,3)).reshape_as(up)
+            floor = (None if self.ground_z is None else
+                (self.ground_z[owner]-self.origins[owner,2])[:,None].expand(local.shape[:2]))
+            size = getattr(geometry, "group_count", 0)
+            if return_pairs and size:
+                value = geometry.clear_distance_margin(local,margin,ground_z=floor,up=up,return_pairs=True)
+                if isinstance(value,tuple):
+                    value,required=value;result[selected]&=required
+                pairs[selected,:,:size]=value
+            else:
+                result[selected] = geometry.clear_distance_margin(local,margin,ground_z=floor,up=up)
+        return (pairs, result) if return_pairs else result
+
+    @planning_precision
     def clear_pairs(self,rows,corners,margin):
         """Retain authored collider identities inside a shared mesh BVH."""
         count=max((getattr(g,'group_count',0)for g in self.geometries),default=0)
@@ -145,6 +176,55 @@ class BoxSceneCollision:
     @planning_precision
     def clear(self, rows, corners, margin):
         return self.clear_pairs(rows, corners, margin).all(-1)
+
+    @planning_precision
+    def clear_distance_margin(self, rows, corners, margin, *, return_pairs=False):
+        """Horizontal Euclidean/vertical clearance, without OBB-axis inflation.
+
+        The clearance envelope is an upright cylinder: radius margin[0] and
+        half-height margin[2]. The old box-padding query is only a conservative
+        candidate filter here; its overlap is never itself a rejection.
+        """
+        from gr00t.rl.robot_control.convex_margin import convex_margin_certificate
+
+        padding = torch.as_tensor(margin, device=corners.device, dtype=corners.dtype)
+        if padding.shape != (3,) or not torch.equal(padding[:1], padding[1:2]):
+            raise ValueError('Distance margin requires equal horizontal radii and one vertical margin')
+        if not torch.isfinite(padding).all() or (padding < 0).any():
+            raise ValueError('Distance margins must be finite and nonnegative')
+        pairs = self.clear_pairs(rows, corners, padding)
+        owner, robot, obstacle = torch.where(~pairs)
+        if not len(owner):
+            return pairs if return_pairs else pairs.all(-1)
+        center = corners.mean(-2)
+        vectors = torch.stack((corners[:, :, 4]-corners[:, :, 0],
+                               corners[:, :, 2]-corners[:, :, 0],
+                               corners[:, :, 1]-corners[:, :, 0]), -1)
+        length = vectors.norm(dim=-2).clamp_min(1e-12)
+        axes = vectors/length[..., None, :]
+        for begin in range(0, len(owner), 4096):
+            a, b, c = owner[begin:begin+4096], robot[begin:begin+4096], obstacle[begin:begin+4096]
+            delta = center[a, b]-self.centers[rows[a], c]
+            aa, ab = axes[a, b], self.axes[rows[a], c]
+            ha, hb = length[a, b]/2, self.half[rows[a], c]
+
+            def support(ids, direction):
+                def box(rotation, half):
+                    local = (rotation[ids].transpose(-1, -2) @ direction[..., None]).squeeze(-1)
+                    return (rotation[ids] @ (half[ids]*local.sign())[..., None]).squeeze(-1)
+                envelope = torch.cat((padding[0]*direction[:, :2]/
+                    direction[:, :2].norm(dim=-1, keepdim=True).clamp_min(1e-30),
+                    padding[2]*direction[:, 2:].sign()), -1)
+                return delta[ids]+box(aa, ha)+box(ab, hb)+envelope
+
+            if delta.is_cuda and delta.dtype == torch.float64:
+                from gr00t.rl.robot_control.box_distance_certificate import box_distance_certificate
+                safe, _ = box_distance_certificate(delta, aa, ab, ha, hb, padding,
+                                                   max_iterations=64)
+            else:
+                safe, _ = convex_margin_certificate(support, delta, 0., max_iterations=64)
+            pairs[a, b, c] = safe
+        return pairs if return_pairs else pairs.all(-1)
 
     @planning_precision
     def clear_pairs(self, rows, corners, margin):

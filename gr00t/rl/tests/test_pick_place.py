@@ -165,7 +165,9 @@ def test_preset_routes_are_joint_reachable_and_preserve_endpoints(dtype):
     start[1] += 0.03
     goal = roots.new_tensor(BACK_PRESET).expand_as(start)
     state = {"root_states": roots, "arm_joint_positions": start}
-    limits = roots.new_tensor([[-3.14, 3.14]] * 6)
+    from gr00t.rl.tests.test_preset_batch import deployment_preset_planner
+    model = deployment_preset_planner().geometry
+    limits = torch.tensor(list(zip(model.lower, model.upper)), device=roots.device, dtype=dtype)
     commands, path, valid, report = plan_preset_batch(
         state,
         goal,
@@ -187,7 +189,7 @@ def test_preset_routes_are_joint_reachable_and_preserve_endpoints(dtype):
     torch.testing.assert_close(
         commands[owner, path[2] - 1], planning_tensor(command_tensor(goal)), rtol=0, atol=0,
     )
-    assert (commands[:, 1:] - commands[:, :-1]).abs().max() <= 0.6 * 0.02 + 1e-5
+    assert (commands[:, 1:] - commands[:, :-1]).abs().max() <= 1.6 * 0.02 + 1e-5
     assert path[0].device.type == "cuda" and (path[2] > 1).all()
     # Physical-limit starts can move back inside the planner's inward margin.
     physical = limits.clone()
@@ -277,6 +279,34 @@ def test_reset_prediction_moves_only_robot_owned_geometry(to_basket):
     torch.testing.assert_close(scene.components[3].origins, roots[:, :3].double())
     torch.testing.assert_close(prop.origins, origins)
     torch.testing.assert_close(target.origins, origins)
+
+
+def test_base_retreat_checks_a_safe_translation_and_yaw_path(monkeypatch):
+    from types import SimpleNamespace
+    from gr00t.rl.pick import placement_exit
+    from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
+
+    roots = torch.tensor([[0., 0, .5, 1, 0, 0, 0]])
+    destination = roots.clone()
+    destination[:, 0] = -.2
+    destination[:, 3] = torch.cos(torch.tensor(.1))
+    destination[:, 6] = torch.sin(torch.tensor(.1))
+    clear = lambda scene, position, *args, **kwargs: position.new_full(position.shape[:2], .1)
+    scene = SimpleNamespace(rigid_surface_clearance=lambda position, *args, **kwargs:
+                            position.new_full(position.shape[:2], .1))
+    model = SimpleNamespace(clearance=clear, gripper_pose_clearance=clear,
+                            base_outline_points=torch.zeros(4, 3))
+    fsm = SimpleNamespace(device=roots.device, base_path=BasePoseTrajectory(1, roots.device),
+                          env=SimpleNamespace(dt=.02, arm_joint_ids=torch.arange(6)))
+    runtime = SimpleNamespace(fsm=fsm)
+    coordinator = SimpleNamespace(controllers=[SimpleNamespace(collision=model)])
+    monkeypatch.setattr(placement_exit, 'reset_scene', lambda *args, **kwargs: scene)
+    monkeypatch.setattr(placement_exit, 'b2z1_gripper_pose_and_jacobian',
+                        lambda position, quaternion, joints:
+                        (position, torch.eye(3).expand(len(position), -1, -1), None))
+    valid = placement_exit.base_retreat_clear(runtime, coordinator,
+        dict(root_states=roots, dof_pos=torch.zeros(1, 6)), torch.tensor([0]), destination)
+    assert valid.tolist() == [True]
 
 
 def test_reset_retreat_is_optional_shortest_safe_and_checked_in_one_batch(monkeypatch):

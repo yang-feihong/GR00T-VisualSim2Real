@@ -79,6 +79,23 @@ def test_parallel_duplicate_requests_generate_once_and_keep_failures_local(tmp_p
     assert isinstance(results[-1], Exception)
 
 
+def test_cold_parallel_scene_loading_finishes(tmp_path):
+    import subprocess
+    import sys
+    path = room(tmp_path)
+    other = tmp_path / 'other.usda'
+    other.write_text(path.read_text())
+    # Existing tests initialize USD while creating fixtures. A fresh process is
+    # needed to exercise the first schema lookup performed by parallel workers.
+    subprocess.run([
+        sys.executable, '-c',
+        'import sys; from gr00t.rl.scene.occupancy import prepare_scene_occupancies; '
+        'results = prepare_scene_occupancies([dict(usd_path=p) for p in sys.argv[1:]]); '
+        'assert len(results) == 2 and not any(isinstance(r, Exception) for r in results), results',
+        str(path), str(other),
+    ], check=True, timeout=30)
+
+
 @pytest.mark.parametrize('device', ['cpu', 'cuda:0'])
 def test_no_navigation_files_required_for_gpu_sampling(tmp_path, monkeypatch, device):
     if device.startswith('cuda') and not torch.cuda.is_available():

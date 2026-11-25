@@ -100,6 +100,8 @@ def test_first_search_center_is_converted_from_surface_to_ee_reference():
     fsm.panel_station_moving_points = fsm.panel_station_fixed_points.clone()
     state['ee_pos'] = torch.tensor([[.2, 0., .7]])
     state['ee_orn'] = torch.tensor([[1., 0., 0., 0.]])
+    state['ee_goal_cart_world'] = state['ee_pos'].clone()
+    state['ee_goal_orn_quat_world'] = state['ee_orn'].clone()
     state['robot_body_state_w'].zero_()
     state['robot_body_state_w'][:, :, :3] = state['ee_pos'][:, None]
     state['robot_body_state_w'][:, :, 3] = 1
@@ -152,6 +154,8 @@ def test_first_panel_station_is_one_path_with_only_final_acceptance():
     state['root_states'][:, 1] = .4
     state['ee_pos'] = torch.tensor([[.2, .4, .8]])
     state['ee_orn'] = torch.tensor([[1., 0., 0., 0.]])
+    state['ee_goal_cart_world'] = state['ee_pos'].clone()
+    state['ee_goal_orn_quat_world'] = state['ee_orn'].clone()
     fsm._initialize_first_push_reference = lambda *args: None
     fsm.panel_station_command_xy = torch.zeros(1, 2)
     fsm.panel_station_command_yaw = torch.tensor([.08])

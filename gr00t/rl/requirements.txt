@@ -27,3 +27,4 @@ git+https://github.com/ZhengyiLuo/smplx.git@master
 git+https://github.com/ZhengyiLuo/SMPLSim.git@master
 numba
 pytest
+shapely>=2.0

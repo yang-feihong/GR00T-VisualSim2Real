@@ -173,10 +173,8 @@ def _handle_release_contact_pairs(episode, stages):
         for body in leaves & {"link06", "gripperMover"}:
             contacts.add((int(row.get("frame_index", -1)), body))
     allowed = set()
-    # Keep legacy withdrawal recordings readable; current runs retract directly.
-    stow_stages = {"STOW_ARM_AND_CLOSE_GRIPPER", "WITHDRAW_FROM_HANDLE"}
     for frame in range(1, len(stages)):
-        if stages[frame - 1] != "RELEASE_HANDLE" or stages[frame] not in stow_stages:
+        if stages[frame - 1] != "RELEASE_HANDLE" or stages[frame] != "STOW_ARM_AND_CLOSE_GRIPPER":
             continue
         for finger, body in enumerate(("link06", "gripperMover")):
             if (frame - 1, body) not in contacts or not separating[frame - 1, finger]:
@@ -382,7 +380,7 @@ def _physical_acceptance_reasons(episode, boundary):
     arm_targets = np.asarray(audit["arm_joint_target_dispatched"], dtype=np.float64)
     gripper_dispatched = np.asarray(audit["gripper_target_dispatched"], dtype=np.float64)
     stage2_entries = (
-        np.flatnonzero(np.isin(stages[1:], ("GRASP_HANDLE", "MOVE_TO_PREGRASP")) & (stages[:-1] == "APPROACH_HANDLE")) + 1
+        np.flatnonzero((stages[1:] == "GRASP_HANDLE") & (stages[:-1] == "APPROACH_HANDLE")) + 1
     )
     if len(stage2_entries) != 1:
         reasons.append(f"stage2_entry_count:{len(stage2_entries)}")
@@ -636,7 +634,7 @@ def _episode_acceptance_metrics(episode, boundary, reasons):
     }
     target_steps = np.abs(np.diff(arm_targets, axis=0)) if frames > 1 else np.zeros((0, 6))
     stage2_entries = (
-        np.flatnonzero(np.isin(stages[1:], ("GRASP_HANDLE", "MOVE_TO_PREGRASP")) & (stages[:-1] == "APPROACH_HANDLE")) + 1
+        np.flatnonzero((stages[1:] == "GRASP_HANDLE") & (stages[:-1] == "APPROACH_HANDLE")) + 1
     )
     stage2_entry = int(stage2_entries[0]) if len(stage2_entries) == 1 else None
     terminal_slice = slice(max(0, frames - CONTROL_HZ), frames)

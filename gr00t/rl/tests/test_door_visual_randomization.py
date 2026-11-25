@@ -12,7 +12,8 @@ import numpy as np
 import pytest
 from pxr import Gf, Usd, UsdGeom, UsdLux
 
-from gr00t.rl.auto_open.io import door_asset_stage_snapshot, usd_json_value
+from gr00t.rl.auto_open.io import door_asset_stage_snapshot
+from gr00t.rl.simulator.isaacsim.asset_provenance import usd_json_value
 
 SOURCE = Path(__file__).parents[1] / "isaac_utils/playground/env_rand/door.py"
 TREE = ast.parse(SOURCE.read_text())

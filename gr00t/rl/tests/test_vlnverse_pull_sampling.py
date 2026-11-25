@@ -26,7 +26,7 @@ def test_direction_pools_are_exact_and_catalog_is_not_mutated(policy):
                  task_environment=dict(classification='interior')) for k in ids]
     data = dict(selection_contract='user_final_1187_v1', doorways=rows)
     before = json.dumps(data)
-    for motion, count in [('push', 571), ('pull', 478)]:
+    for motion, count in [('push', 562), ('pull', 474)]:
         selected = runtime.catalog_candidates(data, motion)
         assert len(selected) == count
         assert {r['asset_id'] for r in selected} == set(payload['motions'][motion])

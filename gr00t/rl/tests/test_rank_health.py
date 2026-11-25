@@ -289,3 +289,21 @@ def test_stage_entry_records_completed_search_work_in_rank_directory(tmp_path):
     assert data['label']=='newly_checked_edges'
     completed_planning_work('outside_stage',10)
     assert json.loads((tmp_path/'planning_progress.json').read_text())==data
+
+
+def test_timeout_trace_only_signals_managed_entry_with_registered_handler(tmp_path):
+    import signal
+    from gr00t.rl.rank_health import request_process_trace
+    proc=tmp_path/'123';proc.mkdir()
+    (proc/'cmdline').write_bytes(b'python3\0/workspace/gr00t/rl/scripts/doorman_auto_open.py\0')
+    (proc/'status').write_text('SigCgt:\t0000000000000000\n')
+    calls=[]
+    send=lambda *args:calls.append(args)
+    assert not request_process_trace(123,proc_root=tmp_path,send_signal=send)['requested']
+    assert not calls
+    (proc/'status').write_text(f'SigCgt:\t{1 << (signal.SIGUSR1-1):016x}\n')
+    assert request_process_trace(123,proc_root=tmp_path,send_signal=send)['requested']
+    assert calls==[(123,signal.SIGUSR1)]
+    (proc/'cmdline').write_bytes(b'python3\0/unrelated.py\0')
+    assert not request_process_trace(123,proc_root=tmp_path,send_signal=send)['requested']
+    assert len(calls)==1

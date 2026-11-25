@@ -142,6 +142,13 @@ class ArmCollisionSamples:
             )
             result.reshape(-1)[active] = values.reshape(-1)
             return result
+        bind_roots = getattr(geometry, "at_robot_roots", None)
+        query_shape = shape
+        if bind_roots is not None:
+            geometry = bind_roots(roots)
+            # Each trajectory sample has its own basket frame, while room BVHs
+            # and their fixed world transforms are shared with the source view.
+            query_shape = (-1, 1)
         transforms = self.link_transforms(roots.reshape(-1, 13), joints.reshape(-1, 6))
         minima = roots.new_full(shape, maximum_distance_m)
         for index, local in self.parts:
@@ -149,14 +156,14 @@ class ArmCollisionSamples:
                 continue
             position, rotation = transforms[index]
             distance = geometry.rigid_surface_clearance(
-                position.reshape(*shape, 3),
-                _matrix_to_quaternion_wxyz(rotation).reshape(*shape, 4),
+                position.reshape(*query_shape, 3),
+                _matrix_to_quaternion_wxyz(rotation).reshape(*query_shape, 4),
                 local,
                 check_rays=False,
                 maximum_distance_m=maximum_distance_m,
                 **({} if query_mask is None else {"query_mask": query_mask}),
             )
-            minima = torch.minimum(minima, distance)
+            minima = torch.minimum(minima, distance.reshape(shape))
         return minima
 
     def _gripper_local_surfaces(self, positions):

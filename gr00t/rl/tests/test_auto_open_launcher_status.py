@@ -25,6 +25,7 @@ def _run_phase(
     aggregate_status=0,
     all_fail=False,
     cancel=False,
+    camera_mode="none",
 ):
     source = LAUNCHER.read_text()
     phase = (
@@ -70,6 +71,7 @@ args.dataset_dir = args.output_dir / 'shards'
 args.output_dir = args.output_dir / 'logs' / f"rank{os.environ['AUTO_OPEN_RANK']}-control"
 time.sleep(0.1)
 gpu = os.environ['CUDA_VISIBLE_DEVICES']
+(Path(os.environ['STUB_ROOT']) / f'timeout_gpu{gpu}').write_text(os.environ['AUTO_OPEN_INIT_TIMEOUT_S'])
 if os.environ['STUB_HANG'] == '1':
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     (Path(os.environ['STUB_ROOT']) / f'worker_{gpu}.pid').write_text(str(os.getpid()))
@@ -130,7 +132,7 @@ remove_batch_derived_cache() { :; }
         )
         + phase
         + """
-run_phase "$STUB_ROOT/phase" none "" ALL_SEEDS
+run_phase "$STUB_ROOT/phase" "$STUB_CAMERA_MODE" "" ALL_SEEDS
 touch "$STUB_ROOT/continued"
 """
     )
@@ -144,6 +146,7 @@ touch "$STUB_ROOT/continued"
         "STUB_MISSING_SUMMARY": str(int(missing_summary)),
         "STUB_AGGREGATE_STATUS": str(aggregate_status),
         "STUB_HANG": str(int(cancel)),
+        "STUB_CAMERA_MODE": camera_mode,
     }
     if not cancel:
         return subprocess.run(
@@ -230,6 +233,21 @@ def test_success_waits_for_all_four_ranks_before_aggregation(tmp_path, force_for
     assert (tmp_path / "aggregated").exists()
     assert (tmp_path / "continued").exists()
     assert "phase completed" in result.stdout
+
+
+@pytest.mark.parametrize('camera_mode, expected', [('none', '1800'), ('dual', '3600')])
+def test_camera_startup_allowance_is_separate_from_physical_collection(tmp_path, monkeypatch, camera_mode, expected):
+    monkeypatch.delenv('AUTO_OPEN_INIT_TIMEOUT_S', raising=False)
+    result = _run_phase(tmp_path, camera_mode=camera_mode)
+    assert result.returncode == 0, result.stderr
+    assert [p.read_text() for p in sorted(tmp_path.glob('timeout_gpu*'))] == [expected] * 4
+
+
+def test_explicit_startup_timeout_is_preserved(tmp_path, monkeypatch):
+    monkeypatch.setenv('AUTO_OPEN_INIT_TIMEOUT_S', '1234')
+    result = _run_phase(tmp_path, camera_mode='dual')
+    assert result.returncode == 0, result.stderr
+    assert [p.read_text() for p in sorted(tmp_path.glob('timeout_gpu*'))] == ['1234'] * 4
 
 
 def test_aggregation_failure_cannot_report_phase_success(tmp_path):

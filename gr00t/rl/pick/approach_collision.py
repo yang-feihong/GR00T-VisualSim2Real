@@ -11,7 +11,8 @@ from gr00t.rl.robot_control.triangle_collision import TriangleCollision
 def scene_collision(geometry, ground_z):
     # A base-mounted basket moves with the robot, rather than staying at its
     # current world pose as an environmental obstacle. Gaze checks own self-clearance.
-    geometry = getattr(geometry, "nonrobot_geometry", geometry)
+    geometry = getattr(geometry, "route_environment",
+                       getattr(geometry, "nonrobot_geometry", geometry))
     if hasattr(geometry, "components"):
         return CompositeSceneCollision(
             [scene_collision(part, ground_z) for part in geometry.components]
@@ -52,6 +53,18 @@ def plan_pick_approach(
     checker = RobotPoseCollision.from_env(
         env, state, scene_collision(geometry, ground_z), ground_z=ground_z
     )
+    carried = getattr(geometry, "carried_corners", None)
+    if carried is not None:
+        from gr00t.rl.robot_control.pose_collision import rotate_z
+        carried = carried.to(checker.corners)
+        relative = carried - state["root_states"][:, None, None, :3].to(carried)
+        local = rotate_z(relative, -checker.departure_start[:, None, None, 2])
+        checker.corners = torch.cat((checker.corners, local), 1)
+        checker.nonfoot = torch.cat((
+            checker.nonfoot,
+            torch.ones(carried.shape[1], device=carried.device, dtype=torch.bool),
+        ))
+        checker.radius = checker.corners[..., :2].norm(dim=-1).amax((1, 2))
 
     def sample(pending, attempt):
         destination, diagnostics = approach_station(

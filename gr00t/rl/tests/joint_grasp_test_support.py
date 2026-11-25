@@ -2,6 +2,16 @@
 import torch
 
 
+def install_abstract_hand_scene_adapter(monkeypatch):
+    """Adapt legacy geometry-less control fixtures, retaining real mesh tests."""
+    from gr00t.rl.auto_open import joint_grasp, grasp_feedback, joint_grasp_execution
+    original=joint_grasp.original_hand_scene
+    def scene_for_fixture(model,scene):
+        return original(model,scene) if hasattr(model,'original_mesh_spec') else scene
+    monkeypatch.setattr(grasp_feedback,'original_hand_scene',scene_for_fixture)
+    monkeypatch.setattr(joint_grasp_execution,'original_hand_scene',scene_for_fixture)
+
+
 def install_endpoint_bank(monkeypatch,positions,angle=-.2):
     from gr00t.rl.auto_open import joint_grasp as planner,joint_grasp_endpoint as endpoint
     from gr00t.rl.auto_open import grasp_routes

@@ -68,6 +68,7 @@ def test_no_identifiable_contact_pairs_keeps_strict_scene_rejection(monkeypatch)
         return torch.zeros(1,2,dtype=torch.bool),dict(fixed_gap=torch.ones(1,2)*.003,
             moving_gap=torch.ones(1,2)*.003,fixed_normal=torch.zeros(1,2,3),moving_normal=torch.zeros(1,2,3))
     monkeypatch.setattr(grasp,'trajectory_geometry',geometry)
+    monkeypatch.setattr(grasp,'original_hand_scene',lambda model,scene:scene)
     good,_=grasp.grasp_route_geometry(None,scene,torch.tensor([0]),p,q,a,p[:,0],p[:,0],
         a[:,0],a[:,0],torch.tensor([2]),.02,lever=None,query_mask=torch.ones(1,2,dtype=torch.bool))
     assert not good.any()

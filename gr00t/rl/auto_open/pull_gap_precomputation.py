@@ -125,56 +125,32 @@ def precompute_gap(cache,state,rows,pairs,limits,joint_ids,*,start_angles,hinge_
     return result
 
 
-def insertion_targets_from_field(field):
-    """Only the chosen fixed pair's feasible starting EE targets enter routing."""
-    p=field['positions'][:,0]
-    q=field['orientations']
-    tip=field['tip_local'][:,None].expand_as(p)
-    return dict(endpoint=p,orientation=q,contact_point=p+quat_rotate(q,tip),
-                face_offset_local=tip,feasible=field['yaw_feasible'][:,0]&field['valid'][:,None])
 
 
-def select_yaw_sequence(field, selector=None, *, direction=None, generator=None):
-    """Straight-line monotone selection, or an explicitly supplied legacy selector.
+def select_yaw_sequence(field, *, generator=None):
+    """Sample a straight monotone yaw sequence in the physical door direction.
 
-    selector receives (absolute door angles, canonical EE yaw axis, feasible
-    yaw sets, unpadded angle lengths) and returns [owner,angle] yaw indices.
-    Default selection uses the signed door direction, permits constant yaw,
-    handles periodic wrapping and samples feasible endpoint pairs randomly.
-    Output poses are proposals requiring geometric/IK trajectory certification.
+    Interpolated poses remain proposals for the subsequent geometric and IK
+    trajectory certification.
     """
-    linear=None
-    if selector is None:
-        from gr00t.rl.auto_open.linear_yaw_sequence import sample_linear_yaw_sequence
-        direction=field['yaw_direction'] if direction is None else direction
-        linear=sample_linear_yaw_sequence(field['angles_deg'],field['yaw_deg'],
-            field['yaw_feasible'],field['angle_lengths'],direction=direction,generator=generator)
-        indices=linear['indices']
-    else:
-        indices=selector(field['angles_deg'],field['yaw_deg'],field['yaw_feasible'],field['angle_lengths'])
-    mask=field['yaw_feasible']
-    if indices.dtype!=torch.long or indices.shape!=mask.shape[:2] or indices.device!=mask.device:
-        raise ValueError('Sequence selector must return long [owner,angle] yaw indices on the field device')
-    if ((indices<0)|(indices>=mask.shape[-1])).any():
-        raise ValueError('Sequence selector returned an out-of-range yaw index')
-    active=torch.arange(mask.shape[1],device=mask.device)[None]<field['angle_lengths'][:,None]
-    valid=field['valid'] & (mask.gather(-1,indices[...,None])[...,0]|~active).all(-1)
-    p=field['positions'].gather(2,indices[...,None,None].expand(-1,-1,1,3))[:,:,0]
-    q=field['orientations'].gather(1,indices[...,None].expand(-1,-1,4))
-    result=dict(positions=p,orientations=q,valid=valid,indices=indices,lengths=field['angle_lengths'])
-    if linear is not None:
-        # Exact straight-line yaw; nearest indices are diagnostic witnesses only.
-        # Interpolated positions are proposals, not newly certified IK poses.
-        low=field['positions'].gather(2,linear['lower_indices'][...,None,None].expand(-1,-1,1,3))[:,:,0]
-        high=field['positions'].gather(2,linear['upper_indices'][...,None,None].expand(-1,-1,1,3))[:,:,0]
-        from gr00t.rl.auto_open.pull_pry_planning import yaw_rotate_quaternion
-        result['positions']=torch.lerp(low,high,linear['fractions'][...,None])
-        result['orientations']=yaw_rotate_quaternion(field['orientations'][:,:1],
-            torch.deg2rad(linear['yaw_deg']-field['yaw_deg'][0])*field.get('yaw_tangent_sign',torch.ones_like(field['yaw_direction']))[:,None])
-        result.update(yaw_deg=linear['yaw_deg'],slope_deg_per_door_deg=linear['slope_deg_per_door_deg'],
-            tested_lines=linear['tested_lines'],requires_pose_recheck=True)
-        result['valid'] &= linear['valid']
-    return result
+    from gr00t.rl.auto_open.linear_yaw_sequence import sample_linear_yaw_sequence
+    from gr00t.rl.auto_open.pull_pry_planning import yaw_rotate_quaternion
+    linear = sample_linear_yaw_sequence(field['angles_deg'], field['yaw_deg'],
+        field['yaw_feasible'], field['angle_lengths'], direction=field['yaw_direction'],
+        generator=generator)
+    indices = linear['indices']
+    mask = field['yaw_feasible']
+    active = torch.arange(mask.shape[1], device=mask.device)[None] < field['angle_lengths'][:,None]
+    valid = (field['valid'] & linear['valid']
+             & (mask.gather(-1, indices[...,None])[...,0] | ~active).all(-1))
+    low = field['positions'].gather(2, linear['lower_indices'][...,None,None].expand(-1,-1,1,3))[:,:,0]
+    high = field['positions'].gather(2, linear['upper_indices'][...,None,None].expand(-1,-1,1,3))[:,:,0]
+    orientation = yaw_rotate_quaternion(field['orientations'][:,:1],
+        torch.deg2rad(linear['yaw_deg']-field['yaw_deg'][0])*field['yaw_tangent_sign'][:,None])
+    return dict(positions=torch.lerp(low, high, linear['fractions'][...,None]),
+        orientations=orientation, valid=valid, indices=indices, lengths=field['angle_lengths'],
+        yaw_deg=linear['yaw_deg'], slope_deg_per_door_deg=linear['slope_deg_per_door_deg'],
+        tested_lines=linear['tested_lines'], requires_pose_recheck=True)
 
 
 @planning_precision

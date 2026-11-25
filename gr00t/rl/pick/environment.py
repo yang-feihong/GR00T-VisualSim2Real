@@ -79,12 +79,6 @@ class PickEnvironment(ManipLocoIsaacLab):
         self.gripper_control_options = {
             "contact_force_threshold": BILATERAL_CONTACT_FORCE_N,
         }
-        if episode[0].get("pick_operation", "pick_only") == "pick_place":
-            self.gripper_control_options.update(
-                bilateral_preload_rad=0.012,
-                bilateral_close_speed_rad_s=0.03,
-                contact_force_limit_n=8.0,
-            )
         super().__init__(cfg)
         self._arm_raw_pos_targets_for_step = None
 

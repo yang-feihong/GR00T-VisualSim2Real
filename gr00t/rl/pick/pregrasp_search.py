@@ -118,6 +118,19 @@ def candidate_side_placement(state, points, mask, candidates, orientations, axes
                              allowed, geometry, basket_model, diagnostics):
     """Validate sampled placements without moving them; bound query memory."""
     n, count = allowed.shape
+    conflict = torch.zeros(n*count, device=points.device, dtype=torch.bool)
+    fields = {}
+    if diagnostics is not None:
+        # Empty banks still participate in the per-object report merge.
+        # False means untested; NaN preserves the absence of a measurement.
+        diagnostics['pregrasp_candidate_side_evaluated'] = allowed.clone()
+        diagnostics['pregrasp_candidate_side_conflict'] = conflict.reshape(n, count)
+        for key, width in (('start_plane_side_gaps_m', 2),
+                           ('start_plane_shift_interval_m', 2),
+                           ('start_wall_adjustment_world_m', 3),
+                           ('start_prism_axial_interval_m', 2)):
+            fields[key] = candidates.new_full((n*count, width), torch.nan)
+            diagnostics['pregrasp_candidate_' + key] = fields[key].reshape(n, count, width)
     active = torch.where(allowed.flatten())[0]
     if not len(active):
         return candidates, allowed
@@ -126,9 +139,7 @@ def candidate_side_placement(state, points, mask, candidates, orientations, axes
     world = _quat_rotate(state['object_state'][:, None, 3:7], points) + state['object_state'][:, None, :3]
     flat = candidates.flatten(0, 1)
     turns, directions = orientations.flatten(0, 1), axes.flatten(0, 1)
-    conflict = torch.zeros(n*count, device=points.device, dtype=torch.bool)
     chunk = max(1, SIDE_QUERY_POINT_BUDGET // max(1, points.shape[1]))
-    fields = {}
     for begin in range(0, len(active), chunk):
         ids = active[begin:begin+chunk]
         owner = ids // count
@@ -152,14 +163,7 @@ def candidate_side_placement(state, points, mask, candidates, orientations, axes
                 value = detail[key]
                 if key == 'start_wall_adjustment_world_m':
                     value = torch.zeros_like(value)  # No displacement was applied.
-                if key not in fields:
-                    fields[key] = value.new_full((n*count, *value.shape[1:]), torch.nan)
                 fields[key][ids] = value
-    if diagnostics is not None:
-        diagnostics['pregrasp_candidate_side_evaluated'] = allowed.clone()
-        diagnostics['pregrasp_candidate_side_conflict'] = conflict.reshape(n, count)
-        for key, value in fields.items():
-            diagnostics['pregrasp_candidate_' + key] = value.reshape(n, count, *value.shape[1:])
     return candidates, allowed & ~conflict.reshape(n, count)
 
 

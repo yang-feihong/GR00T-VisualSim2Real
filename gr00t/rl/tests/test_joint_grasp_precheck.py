@@ -48,12 +48,12 @@ def test_live_start_no_pregrasp_gate_and_single_selected_bank(monkeypatch,reject
             orientations=hyp['ee_orn'][actual,None].expand(-1,512,-1),
             apertures=torch.full((1,512),-.2),lengths=torch.tensor([2]),diagnostics=dict(candidate_label=torch.tensor([label])))
     monkeypatch.setattr(precheck,'plan_joint_grasp',joint)
-    result=precheck.qualify_pregrasp(planner,fsm,state,rows)
-    assert joint_calls==([1,2,3] if reject_early else [1])
-    assert result['valid'].tolist()==([[False,False,True]] if reject_early else [[True,False,False]])
-    assert result['joint_checked'].tolist()==([[True,True,True]] if reject_early else [[True,False,False]])
+    result=precheck.qualify_grasp(planner,fsm,state,rows)
+    assert joint_calls == ([1,2,3] if reject_early else [1])
+    assert result['valid'].tolist() == ([[False,False,True]] if reject_early else [[True,False,False]])
+    assert result['joint_checked'].tolist() == ([[True,True,True]] if reject_early else [[True,False,False]])
     labels=result['diagnostics']['candidate_label'][0].tolist()
-    assert labels==([1,2,3] if reject_early else [1,0,0])
+    assert labels == ([1,2,3] if reject_early else [1,0,0])
     expected_label=1
     torch.testing.assert_close(post_starts[0],torch.tensor([.1+.123*expected_label,0.,.87]))
     selected_label=3 if reject_early else 1

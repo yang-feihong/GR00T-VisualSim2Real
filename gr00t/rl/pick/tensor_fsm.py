@@ -923,6 +923,9 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                 }
             if stage == int(self.Stage.LIFT_OBJECT):
                 conditions = retention_conditions(state)
+                # Count retention only while the measured EE is stable. A loss
+                # of stability resets the same streak as either contact guard.
+                conditions["arm_stable"] = (stable, stable.float(), "==", 1)
             local = {
                 name: (
                     value[0][rows],
@@ -940,6 +943,10 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             ready = rows[self.settled[rows] >= required]
             completed[stage_enum] = ready
             limit = self.stage_limits[stage]
+            if stage in (16, 17, 21):
+                # Preserve the upstream duration: let long splines finish and
+                # allow one second for measured-joint arrival, per environment.
+                limit = torch.maximum(limit, self.arm_path.length[rows] + math.ceil(1. / self.env.dt))
             timed_out = self.stage_steps[rows] >= limit
             expired = rows[timed_out & (self.settled[rows] < required)]
             expired_by_stage[stage_enum] = expired

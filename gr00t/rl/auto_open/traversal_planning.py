@@ -14,10 +14,14 @@ EXIT_GOAL_CLEARANCE_M = .10
 
 class SupportedScene:
     """Use the same native foot-support predicate for goals and route samples."""
-    def __init__(self, scene, support, foot_mask):
+    def __init__(self, scene, support, foot_mask, *, distance_margin=False):
         self.scene, self.support, self.foot_mask = scene, support, foot_mask
+        self.distance_margin = distance_margin
 
     def clear(self, rows, corners, margin):
+        if self.distance_margin:
+            pairs, strict = self.clear_pairs(rows, corners, margin)
+            return strict & pairs.all(-1)
         result = self.scene.clear(rows, corners, margin)
         result[:, 0] &= self.support(rows, corners[:, self.foot_mask])
         return result
@@ -26,7 +30,12 @@ class SupportedScene:
         # Preserve collider identities through the support adapter so the
         # shared real-start departure rule can recognize inherited contacts.
         if hasattr(self.scene, 'clear_pairs'):
-            result = self.scene.clear_pairs(rows, corners, margin)
+            from gr00t.rl.robot_control.scene_collision import BoxSceneCollision
+            if self.distance_margin and isinstance(self.scene, BoxSceneCollision):
+                result = self.scene.clear_distance_margin(rows, corners, margin, return_pairs=True)
+            else:
+                result = (self.scene.clear_pairs(rows, corners, margin, distance_margin=True)
+                          if self.distance_margin else self.scene.clear_pairs(rows, corners, margin))
             if isinstance(result, tuple):
                 pairs, strict = result
             else:
@@ -120,25 +129,58 @@ class _PassageSide:
 
 @planning_precision
 def select_traversal_goal(middle_checker, rows, plane_origin, forward, away_sign,
-                          pull, seeds, *, lateral_offset=None):
+                          pull, seeds, *, lateral_offset=None, excluded=None):
     """One endpoint contract for runtime planning and asset candidate audits."""
     goals, sides = traversal_candidates(middle_checker.corners[rows], plane_origin,
                                        forward, away_sign, lateral_offset=lateral_offset)
     owners = rows[:, None].expand(goals.shape[:2])
     feasible = middle_checker.clear(owners.reshape(-1), goals.reshape(-1, 3)).reshape(goals.shape[:2])
     feasible &= pull[:, None] | (sides == 0)[None] | (sides[None] == away_sign[:, None])
+    if excluded is not None:
+        feasible &= ~excluded
     choice, available = choose_traversal_goal(feasible, sides, away_sign, pull, seeds)
     goal = goals[torch.arange(len(rows), device=rows.device), choice]
     return goal, goals, feasible, available, choice
 
 
 @planning_precision
+def narrow_traversal_detours(checker, rows, start, goal):
+    """Certify small lateral bypasses missed by the coarse local/roadmap search.
+
+    This is a last fallback: keep the selected endpoint, initial heading while
+    translating, complete turn sweeps, and every existing collision predicate.
+    """
+    routes = goal[:, None].expand(-1, 4, -1).clone()
+    found = torch.zeros(len(rows), device=rows.device, dtype=torch.bool)
+    delta = goal[:, :2]-start[:, :2]
+    heading = torch.atan2(delta[:, 1], delta[:, 0])
+    tangent = torch.stack((-heading.sin(), heading.cos()), -1)
+    for distance in (.025, .05, .075, .10, .15, .20):
+        for sign in (1., -1.):
+            active = torch.where(~found)[0]
+            if not len(active):
+                return routes, found
+            route = goal[active, None].expand(-1, 4, -1).clone()
+            shift = tangent[active]*(sign*distance)
+            route[:, 0] = start[active]
+            route[:, 0, :2] += shift
+            route[:, 1, :2] += shift
+            route[:, 1:3, 2] = start[active, None, 2]
+            valid = route_is_clear(checker, rows[active], start[active], route)
+            accepted = active[valid]
+            routes[accepted] = route[valid]
+            found[accepted] = True
+    return routes, found
+
+
+@planning_precision
 def plan_traversal(checker, middle_checker, rows, start, plane_origin, forward,
-                   away_sign, pull, seeds, *, lateral_offset=None, frame_points=None, body_mask=None):
+                   away_sign, pull, seeds, *, lateral_offset=None, frame_points=None, body_mask=None,
+                   route_acceptor=None, excluded=None):
     """Select a valid target, then reuse the shared SE(2) route planners."""
     goal, goals, feasible, available, choice = select_traversal_goal(
         middle_checker, rows, plane_origin, forward, away_sign, pull, seeds,
-        lateral_offset=lateral_offset)
+        lateral_offset=lateral_offset, excluded=excluded)
     checker = _PassageSide(checker, rows, plane_origin, forward, away_sign, pull, lateral_offset)
     routes = goal[:, None].expand(-1, 64, -1).clone()
     found = torch.zeros_like(available)
@@ -155,6 +197,16 @@ def plan_traversal(checker, middle_checker, rows, start, plane_origin, forward,
                 goal_candidates=goals[pending], goal_candidate_mask=feasible[pending])
             routes[pending] = detour
             found[pending] = valid
+        # The existing detours move 40/80cm, which can cross a jamb even when
+        # a 5cm bypass of the handle is legal. Do not replace successful paths.
+        pending = active[~found[active]]
+        if len(pending):
+            detour, valid = narrow_traversal_detours(
+                checker, rows[pending], start[pending], goal[pending])
+            accepted = pending[valid]
+            routes[accepted] = goal[accepted, None]
+            routes[accepted, :4] = detour[valid]
+            found[accepted] = True
         ray_detail = {}
         optimized = torch.where(found)[0]
         if frame_points is not None and body_mask is not None and len(optimized):
@@ -182,5 +234,10 @@ def plan_traversal(checker, middle_checker, rows, start, plane_origin, forward,
             corners += torch.cat((goal[accepted, :2], middle_checker.height[rows[accepted], None]), -1)[:, None, None]
             found[accepted] &= crossing_clearance(corners, plane_origin[accepted], forward[accepted]) >= EXIT_GOAL_CLEARANCE_M
             found[accepted] &= route_is_clear(checker, rows[accepted], start[accepted], routes[accepted])
+    choice = (goals-goal[:, None]).abs().amax(-1).argmin(-1)
+    if route_acceptor is not None:
+        selected = torch.where(found)[0]
+        if len(selected):
+            found[selected] &= route_acceptor(rows[selected], goal[selected], routes[selected])
     return goal, routes, found, dict(candidate_feasible=feasible,
                                     endpoint_available=available, selected_candidate=choice, **ray_detail)

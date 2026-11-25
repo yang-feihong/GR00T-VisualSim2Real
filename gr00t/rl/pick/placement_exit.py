@@ -253,7 +253,7 @@ def reset_routes(runtime, coordinator, state, owners, roots):
         roots.new_tensor(MIDDLE_PRESET).expand(len(owners), -1),
         coordinator.controllers[0].limits,
         model,
-        reset_scene(runtime, coordinator, state, owners, roots),
+        None,  # The deployed preset algorithm does not query room geometry.
         float(fsm.env.dt),
         points=runtime.points[owners],
         mask=runtime.point_mask[owners],
@@ -305,8 +305,8 @@ def base_retreat_clear(runtime, coordinator, state, owners, roots):
     )[:, 0]
     gap = torch.minimum(gap, body_gap).reshape(len(owners), len(phase))
     # Same straight segment timing as the installed BasePoseTrajectory.
-    from gr00t.rl.robot_control.base_trajectory import BaseTrajectoryConfig
-    from gr00t.rl.robot_control.motion_math import wrapped_angle, _yaw_from_wxyz
+    from gr00t.rl.robot_control.base_trajectory import BaseTrajectoryConfig, wrapped_angle
+    from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
     config = getattr(fsm.base_path, 'config', BaseTrajectoryConfig())
     duration = torch.maximum((roots[:, :2]-start[:, :2]).norm(dim=-1)/config.linear_speed_m_s,
         wrapped_angle(_yaw_from_wxyz(roots[:, 3:7])-_yaw_from_wxyz(start[:, 3:7])).abs()/config.angular_speed_rad_s)

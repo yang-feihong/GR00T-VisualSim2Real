@@ -28,14 +28,11 @@ assert len(ACTION_NAMES) == 25
 
 AUTOOPEN_HANDLE_PRESS_STAGES = frozenset(
     {
-        "MOVE_TO_PREGRASP",
-        "OPEN_GRIPPER",
         "GRASP_HANDLE",
         "PRESS_HANDLE",
         "OPEN_DOOR_WITH_HANDLE",
         "RESET_HANDLE",
         "RELEASE_HANDLE",
-        "WITHDRAW_FROM_HANDLE",  # Historical recordings only (retired stage 10).
         "STOW_ARM_AND_CLOSE_GRIPPER",
     }
 )

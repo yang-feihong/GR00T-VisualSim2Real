@@ -503,25 +503,6 @@ def _physical_handle_grasp_position(self, handle_state):
     return handle_state[:3] + _quat_rotate_np(handle_state[3:7], self.handle_collider_center_local)
 
 
-def _initialize_panel_push_tcp(self):
-    """Build geometry shared by feedback and open-loop panel pushing."""
-    if (
-        self.panel_push_world is None
-        or self.panel_center_world is None
-        or self.final_min_normal_offset is None
-    ):
-        raise RuntimeError("panel push geometry is incomplete")
-    panel_surface = self.panel_push_world.copy()
-    surface_projection = (
-        float(np.dot(self.panel_center_world, self.door_normal)) + self.panel_half_thickness
-    )
-    panel_surface += (
-        surface_projection - float(np.dot(panel_surface, self.door_normal))
-    ) * self.door_normal
-    panel_tcp = panel_surface.copy()
-    tcp_projection = surface_projection - self.final_min_normal_offset - self.panel_push_preload
-    panel_tcp += (tcp_projection - float(np.dot(panel_tcp, self.door_normal))) * self.door_normal
-    self.panel_tcp_world = panel_tcp.astype(np.float32)
 
 
 def _rotate_about_z(point, origin, angle):

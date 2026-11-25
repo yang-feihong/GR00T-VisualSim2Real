@@ -78,24 +78,31 @@ def test_planner_samples_full_joint_distribution_with_body_only_geometry_and_ful
     monkeypatch.setattr(planning,'approach_scene_collision',lambda env,**kwargs:None)
     monkeypatch.setattr(coupled_approach,'arm_mask',lambda model,env:torch.tensor([False,True]))
     monkeypatch.setattr(coupled_approach,'CoupledRouteAcceptance',
-        lambda env,state,obstacles,*,grasp_acceptor:SimpleNamespace(finish=lambda:(None,None,None,{})))
-    def sample(checker,rows,start,sampler,*,max_attempts,route_acceptor):
+        lambda env,state,obstacles:SimpleNamespace(finish=lambda:(None,None,None,{})))
+    def sample(checker,rows,start,sampler,*,max_attempts,max_route_attempts,route_acceptor,eligible):
+        assert eligible is None
         assert max_attempts==50
+        assert max_route_attempts==3
         assert checker.corners.shape==(2,1,8,3)
         torch.testing.assert_close(checker.margin, torch.tensor([.045, .045, .025]))
         assert (checker.radius<1).all()
-        goals,record=sampler(rows,49)
+        goals,record=sampler(rows,max_attempts-1)
         from gr00t.rl.auto_open.stance_sampling import JointStanceDistribution
         distribution=JointStanceDistribution(torch.tensor([1.,1.]),'push')
         values=record['ideal_coordinates']
         torch.testing.assert_close(goals[:,:2],values[:,:2])
         delta=torch.pi-goals[:,2]
-        torch.testing.assert_close(torch.rad2deg(torch.atan2(delta.sin(),delta.cos())),values[:,2])
+        # Compare unit directions: a float32 pi round trip is ill-conditioned
+        # in degrees near a zero-yaw candidate.
+        expected=torch.deg2rad(values[:,2])
+        torch.testing.assert_close(delta.sin(),expected.sin(),atol=1e-6,rtol=1e-6)
+        torch.testing.assert_close(delta.cos(),expected.cos(),atol=1e-6,rtol=1e-6)
         indices=record['ideal_joint_candidate_index']
         torch.testing.assert_close(values,distribution.points[indices])
         assert (record['ideal_joint_candidate_rate'] >= .95-1e-7).all()
         valid=torch.tensor([True,False])
-        record['sampling_attempts']=torch.full((2,),50)
+        record['sampling_attempts']=torch.full((2,),max_attempts)
+        record['route_planning_attempts']=torch.full((2,),max_route_attempts)
         return goals,goals[:,None],valid,record
     monkeypatch.setattr(planning,'sample_pose_routes',sample)
     env=SimpleNamespace(arm_joint_ids=torch.arange(6),env_origins=torch.zeros(2,3))
@@ -105,6 +112,6 @@ def test_planner_samples_full_joint_distribution_with_body_only_geometry_and_ful
     _,_,valid,record,_=planning.plan_approach(env,state,torch.tensor([[1.,0.]]*2),
         torch.tensor([[1.,0.]]*2),torch.tensor([[0.,1.]]*2),torch.arange(2),
         standoff=torch.tensor([.85,.85],dtype=torch.float64),
-        handle_center=torch.tensor([[0.,0.,1.]]*2),motion='push',grasp_acceptor=object())
+        handle_center=torch.tensor([[0.,0.,1.]]*2),motion='push')
     assert valid.tolist()==[True,False]
     torch.testing.assert_close(state['dof_pos'],joints)

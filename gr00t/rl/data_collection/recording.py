@@ -10,6 +10,26 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 from .schema import CONTROL_HZ
 
+
+def prepare_recording_runtime(*, video=False):
+    """Load native data libraries before Kit installs its native plugins."""
+    import pyarrow
+    import pyarrow.dataset
+    import pyarrow.parquet
+
+    versions = {"pyarrow": pyarrow.__version__}
+    if video:
+        try:
+            import av
+        except ImportError as exc:
+            raise RuntimeError(
+                "dataset video writing requires PyAV; install gr00t[dataset]"
+            ) from exc
+        av.Codec("libx264", "w")
+        versions["pyav"] = av.__version__
+    return versions
+
+
 def _json_dump(path: Path, value):
     from .episode import atomic_json
     atomic_json(path, value)

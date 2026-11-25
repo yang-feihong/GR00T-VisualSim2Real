@@ -1,5 +1,49 @@
 """Physics ownership and cloning for imported rooms, independent of task."""
 
+
+def normalize_static_sdf_colliders(stage, scene_roots):
+    """Use source triangles for static meshes before PhysX parses the room.
+
+    Frozen mechanisms can retain their dynamic SDF approximation after their
+    rigid-body owners are removed. Exact static triangle meshes avoid needless
+    GPU SDF cooking. Every enabled rigid-body owner retains its authored shape.
+    Points, topology, transforms, materials and collision enablement stay intact.
+    """
+    from pxr import Usd, UsdGeom, UsdPhysics
+
+    templates, repaired = {}, []
+    for root_path, asset_path in scene_roots:
+        root = stage.GetPrimAtPath(root_path)
+        if asset_path not in templates:
+            templates[asset_path] = [
+                prim.GetPath().MakeRelativePath(root.GetPath())
+                for prim in Usd.PrimRange(root)
+                if prim.IsA(UsdGeom.Mesh)
+                and prim.HasAPI(UsdPhysics.MeshCollisionAPI)
+                and UsdPhysics.MeshCollisionAPI(prim).GetApproximationAttr().Get() == 'sdf'
+            ]
+        for relative in templates[asset_path]:
+            prim = stage.GetPrimAtPath(root.GetPath().AppendPath(relative))
+            if not prim or not prim.IsActive() or not prim.HasAPI(UsdPhysics.CollisionAPI):
+                continue
+            if UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get() is False:
+                continue
+            owner = prim
+            while owner and not owner.IsPseudoRoot():
+                if (owner.HasAPI(UsdPhysics.RigidBodyAPI)
+                        and UsdPhysics.RigidBodyAPI(owner).GetRigidBodyEnabledAttr().Get() is not False):
+                    break
+                owner = owner.GetParent()
+            if owner and not owner.IsPseudoRoot():
+                continue
+            mesh = UsdPhysics.MeshCollisionAPI(prim)
+            if mesh.GetApproximationAttr().Get() == 'sdf':
+                mesh.GetApproximationAttr().Set('none')
+                prim.RemoveAppliedSchema('PhysxSDFMeshCollisionAPI')
+                repaired.append(str(prim.GetPath()))
+    return repaired
+
+
 def normalize_mirrored_cube_colliders(stage, scene_roots):
     """Remove unsupported Cube reflections while preserving its world point set.
 

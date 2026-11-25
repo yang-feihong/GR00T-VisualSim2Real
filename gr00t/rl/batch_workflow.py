@@ -89,7 +89,7 @@ def run_rank_batches(
     timeouts=None,
 ):
     from gr00t.rl.task_runtime import BatchIdentity
-    from gr00t.rl.rank_health import RankHealth, RankTimeouts, process_snapshot
+    from gr00t.rl.rank_health import RankHealth, RankTimeouts, process_snapshot, request_process_trace
 
     root = Path(root)
     seeds = tuple(seeds)
@@ -139,6 +139,11 @@ def run_rank_batches(
     last_health_write = float("-inf")
 
     def record_fault(rank, details):
+        if details.get('reason') == 'rank_stalled':
+            details = dict(details, stack_trace=request_process_trace(processes[rank].pid))
+            if details['stack_trace']['requested']:
+                # Let faulthandler write its signal-safe trace before teardown.
+                time.sleep(0.2)
         details = dict(details, rank=rank, gpu=assignments[rank][0],
                        pid=processes[rank].pid, wave=wave_indices[rank] + 1,
                        seeds=waves[rank][wave_indices[rank]], entire_batch_invalid=True,
@@ -236,8 +241,12 @@ def run_rank_batches(
                     # Drain every final log block before accepting a stopped rank.
                     continue
                 progress = root / "logs" / f"rank{rank}-control/progress.txt"
-                if progress.is_file():
+                try:
                     text = progress.read_text()
+                except FileNotFoundError:
+                    # Reset/publication can replace the progress path between polls.
+                    text = None
+                if text is not None:
                     if previous.get(rank) != text:
                         print(
                             "".join(f"[rank{rank}] {line}\n" for line in text.splitlines()),

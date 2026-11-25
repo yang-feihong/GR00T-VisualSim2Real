@@ -4,12 +4,8 @@ import math
 from types import SimpleNamespace
 
 import torch
-from legged_gym.utils.ee_steady_inverse_gpu import (
-    _quaternion_multiply_wxyz,
-    batched_steady_ee_inverse_no_gravity,
-)
+from legged_gym.utils.ee_steady_inverse_gpu import _quaternion_multiply_wxyz
 
-from gr00t.rl.auto_open.first_pull_entry import plan_first_pull_entry
 from gr00t.rl.auto_open.pull_entry_gpu import _matrix_quat
 from gr00t.rl.auto_open.pull_station import robot_motion_envelope
 from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian

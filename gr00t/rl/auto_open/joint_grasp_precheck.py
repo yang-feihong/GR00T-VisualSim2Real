@@ -91,15 +91,15 @@ def grasp_followup_inverse(planner, fsm, state, rows, grasp, grasp_q, seeds):
     return total,pe,qe,pp[packed],qq[packed],follow_owner[packed]
 
 
-def qualify_pregrasp(planner,fsm,state,rows):
-    """Legacy API name: qualify complete grasps from the actual current state.
+def qualify_grasp(planner,fsm,state,rows):
+    """Qualify complete grasp trajectories and their followup motion.
 
     Pitch is an endpoint orientation, never a mandatory pregrasp position.
     Preserve the selected, certified trajectory for execution without replanning.
     """
     from gr00t.rl.auto_open.joint_grasp import JointGraspPlan
     cache=planner.gpu_stage_constants;g=cache['geometry'];count=cache['quat'].shape[1]
-    number=len(rows)*count;device=rows.device
+    device=rows.device
     checked=torch.zeros((len(rows),count),device=device,dtype=torch.bool)
     joint_ok=torch.zeros_like(checked);followup_ok=torch.zeros_like(checked)
     bad_samples=torch.zeros_like(checked,dtype=torch.long)

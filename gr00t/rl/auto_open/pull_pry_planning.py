@@ -24,9 +24,6 @@ class PanelArcDeparture(SceneContactDeparture):
             pairs=strict.new_ones((*strict.shape,0))
         return pairs.reshape(len(owners),-1),strict.reshape(len(owners),-1).all(-1)
 
-    def screen_at(self,owners,corners,margin,delta,times):
-        self.query_delta=delta
-        return self.screen(owners,corners,margin,times)
 
     def observe_at(self,owners,samples,corners,margin,delta,times,dt):
         self.query_delta=delta
@@ -92,7 +89,6 @@ def certify_linear_arc(state, rows, arc, geometry, scene, hinge, panel_index,
         oi,ss = owners[begin:begin+1024],samples[begin:begin+1024]
         boxes = p[oi,ss,None,None]+quat_rotate(q[oi,ss,None,None],boxes_local[oi])
         # Match candidate separation and insertion: one local 3mm OBB padding.
-        from gr00t.rl.auto_open.gap_panel_separation import panel_margin_corners
         measured = hinge[oi,None,None]+_yaw_rotate(-delta[oi,ss,None,None].expand(boxes.shape[:-1]), boxes-hinge[oi,None,None])
         clear[oi,ss] &= scene.panel_clear(rows[oi],measured,p.new_full((3,),.003-1e-7),panel_index).all(-1)
         departure.observe_at(oi,ss,boxes,p.new_full((3,),.003),delta[oi,ss],clock[oi,ss],dt)

@@ -27,13 +27,11 @@ def recorded_inputs(dataset, seeds):
         audit = pq.read_table(paths[0]).to_pydict()
         stages = np.asarray(audit["autoopen_stage"])
         for stage in (
-            "MOVE_TO_PREGRASP",
             "GRASP_HANDLE",
             "PRESS_HANDLE",
             "OPEN_DOOR_WITH_HANDLE",
             "RESET_HANDLE",
             "RELEASE_HANDLE",
-            "WITHDRAW_FROM_HANDLE",
             "STOW_ARM_AND_CLOSE_GRIPPER",
         ):
             rows = np.flatnonzero(stages == stage)

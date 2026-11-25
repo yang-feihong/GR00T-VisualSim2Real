@@ -10,7 +10,8 @@ from gr00t.rl.robot_control.scene_collision import (
     authored_subtree_collision,
 )
 
-APPROACH_TARGET_BUDGET = 50
+APPROACH_SAMPLE_BUDGET = 50
+APPROACH_ROUTE_TARGET_BUDGET = 3
 
 
 def _approach_obstacle(prim):
@@ -47,7 +48,7 @@ def approach_scene_collision(env, *, include_panel=False):
 
 
 def plan_approach(env, state, nominal_xy, normal_xy, hinge_xy, seeds, *,
-                  standoff, handle_center, motion, grasp_acceptor):
+                  standoff, handle_center, motion, eligible=None):
     roots = state["root_states"]
     nominal_xy,normal_xy,hinge_xy,standoff = (
         value.to(roots) for value in (nominal_xy,normal_xy,hinge_xy,standoff))
@@ -84,11 +85,11 @@ def plan_approach(env, state, nominal_xy, normal_xy, hinge_xy, seeds, *,
 
     # A target is accepted only after both planners succeed on the same route.
     from gr00t.rl.auto_open.coupled_approach import CoupledRouteAcceptance
-    acceptance = CoupledRouteAcceptance(env, state, approach_scene_collision(env, include_panel=True),
-                                        grasp_acceptor=grasp_acceptor)
+    acceptance = CoupledRouteAcceptance(env, state, approach_scene_collision(env, include_panel=True))
     goal, routes, valid, record = sample_pose_routes(
-        checker, rows, start, sample, max_attempts=APPROACH_TARGET_BUDGET,
-        route_acceptor=acceptance)
+        checker, rows, start, sample, max_attempts=APPROACH_SAMPLE_BUDGET,
+        max_route_attempts=APPROACH_ROUTE_TARGET_BUDGET,
+        route_acceptor=acceptance, eligible=eligible)
     grasp_xy = nominal_xy-standoff[:, None]*normal_xy
     record.update(
         actual_base_normal_standoff_m=torch.where(
@@ -98,7 +99,9 @@ def plan_approach(env, state, nominal_xy, normal_xy, hinge_xy, seeds, *,
     env.approach_collision_prediction = checker
     plan = acceptance.finish()
     record.update(plan[3])
-    record['target_retry_budget_exhausted'] = ~valid & (record['sampling_attempts'] >= APPROACH_TARGET_BUDGET)
+    record['sampling_budget_exhausted'] = ~valid & (record['sampling_attempts'] >= APPROACH_SAMPLE_BUDGET)
+    record['target_retry_budget_exhausted'] = ~valid & (
+        record['route_planning_attempts'] >= APPROACH_ROUTE_TARGET_BUDGET)
     return goal, routes, valid, record, plan
 
 

@@ -114,6 +114,7 @@ def test_restore_completion_can_be_the_terminal_stage():
     fsm.release_endpoint_world = torch.zeros((1, 3))
     fsm.release_endpoint_quat = torch.tensor([[1.0, 0.0, 0.0, 0.0]])
     fsm.release_stable_steps = torch.tensor([9], dtype=torch.int32)
+    fsm.release_restore_closure_delay = torch.zeros(1, dtype=torch.int32)
     fsm.arm_stability = SimpleNamespace(
         update=lambda state, rows: (
             torch.ones(len(rows), dtype=torch.bool),

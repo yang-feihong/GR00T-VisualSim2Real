@@ -49,6 +49,12 @@ def test_coupled_path_and_environment_rejection(monkeypatch):
     monkeypatch.setattr(shared,'solve_pose_targets',exact)
     dtype=torch.float64;dev='cuda'
     scene=BoxSceneCollision(torch.tensor([[[.85,0.,.9]]],device=dev,dtype=dtype),torch.eye(3,device=dev,dtype=dtype)[None,None],torch.tensor([[[.025,.5,1.]]],device=dev,dtype=dtype))
+    # This endpoint-bank fixture substitutes legacy box queries for the real
+    # original-mesh adapter. Adapt that fixture's xyz margin API to the scalar
+    # uniform margin used by the production EE caller.
+    box_pairs=scene.clear_pairs
+    scene.clear_pairs=lambda rows,corners,margin:box_pairs(
+        rows,corners,torch.as_tensor(margin,device=corners.device,dtype=corners.dtype).expand(3))
     state=dict(ee_pos=torch.tensor([[.35,0.,.9]],device=dev,dtype=dtype),ee_orn=torch.tensor([[1.,0.,0.,0.]],device=dev,dtype=dtype),root_states=torch.tensor([[0.,0.,.5,1.,0.,0.,0.,0.,0.,0.,0.,0.,0.]],device=dev,dtype=dtype),dof_pos=torch.zeros((1,6),device=dev,dtype=dtype),gripper_position=torch.tensor([[-1.04719755]],device=dev,dtype=dtype))
     state.update(ee_goal_cart_world=state['ee_pos'].clone(),ee_goal_orn_quat_world=state['ee_orn'].clone(),gripper_command=state['gripper_position'].clone())
     options=dict(state=state,rows=torch.tensor([0],device=dev),model=model,scene=scene,center=torch.tensor([[.76,0.,.9]],device=dev,dtype=dtype),axis=torch.tensor([[0.,1.,0.]],device=dev,dtype=dtype),radius=torch.tensor([.012],device=dev,dtype=dtype),half=torch.tensor([.08],device=dev,dtype=dtype),q_open=torch.tensor([-1.04719755],device=dev,dtype=dtype),q_closed=torch.tensor([0.],device=dev,dtype=dtype),end_orientation=state['ee_orn'],joint_ids=torch.arange(6,device=dev),joint_limits=torch.tensor([[-3,3]]*6,device=dev,dtype=dtype),capacity=512,panel_body_index=0,door_normal=state['ee_pos'].new_tensor([-1.,0.,0.]).expand(len(state['ee_pos']),3))

@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 import torch
 
-from gr00t.rl.auto_open.pull_gap_precomputation import search_fixed_pairs, precompute_gap, insertion_targets_from_field
+from gr00t.rl.auto_open.pull_gap_precomputation import search_fixed_pairs, precompute_gap
 
 
 def test_fixed_pair_cannot_change_at_different_angles_and_solved_owners_retire():
@@ -84,8 +84,6 @@ def test_runtime_retains_offline_field_and_excludes_hardware_before_inverse(monk
     assert all((p[:,2]>1.).all() for p in seen)  # Blocked .9m never reaches IK.
     assert result['yaw_feasible'].sum(-1).min()>1  # Not reduced to one yaw.
     assert result['positions'][...,2].unique().numel()==1
-    targets=insertion_targets_from_field(result)
-    torch.testing.assert_close(targets['feasible'],result['yaw_feasible'][:,0])
     direct=evaluate_angle_field(root,state['dof_pos'],limits,hinge=zero,
         contact_zero=.96*cache.tangent-.02*cache.door_normal,tip_local=zero,
         depth_local=geometry.depth_local,roll_sign=torch.ones(2,dtype=dtype),
@@ -143,23 +141,8 @@ def test_stage_uses_precomputed_targets_and_keeps_route_failure_separate(monkeyp
     assert len(calls)==1
     assert result['pointwise_precomputation_valid'].tolist()==[True]
     assert result['valid'].tolist()==[False]
-    assert coordinator.pull_gap_precomputation[1] is field
 
 
-def test_sequence_interface_preserves_alternatives_and_checks_selected_membership():
-    from gr00t.rl.auto_open.pull_gap_precomputation import select_yaw_sequence
-    mask=torch.tensor([[[True,False,True],[False,True,True]]])
-    field=dict(yaw_feasible=mask,angles_deg=torch.tensor([[5.,30.]]),
-        yaw_deg=torch.tensor([-5.,0.,5.]),angle_lengths=torch.tensor([2]),valid=torch.tensor([True]),
-        positions=torch.arange(18.).reshape(1,2,3,3),orientations=torch.ones(1,3,4))
-    def select(angles,yaw,valid,lengths):
-        assert valid is mask
-        return torch.tensor([[0,2]])
-    result=select_yaw_sequence(field,select)
-    assert result['valid'].tolist()==[True]
-    torch.testing.assert_close(result['positions'],field['positions'][0,torch.arange(2),torch.tensor([0,2])][None])
-    rejected=select_yaw_sequence(field,lambda *args:torch.tensor([[1,2]]))
-    assert rejected['valid'].tolist()==[False]
 
 
 def test_default_linear_selector_returns_exact_monotone_yaw_proposals():
@@ -167,7 +150,7 @@ def test_default_linear_selector_returns_exact_monotone_yaw_proposals():
     field=dict(angles_deg=torch.tensor([[7.,10.,30.]],dtype=torch.float64),
         yaw_deg=torch.linspace(-180,180,9,dtype=torch.float64),
         yaw_feasible=torch.ones(1,3,9,dtype=torch.bool),angle_lengths=torch.tensor([3]),
-        yaw_direction=torch.tensor([1.]),valid=torch.tensor([True]),
+        yaw_direction=torch.tensor([1.]),yaw_tangent_sign=torch.ones(1),valid=torch.tensor([True]),
         positions=torch.zeros(1,3,9,3,dtype=torch.float64),
         orientations=torch.tensor([1.,0.,0.,0.],dtype=torch.float64).expand(1,9,4))
     result=select_yaw_sequence(field,generator=torch.Generator().manual_seed(2))

@@ -72,7 +72,12 @@ class NativeArmWall:
         need bounded support-map work. Unknown GJK queries fail closed.
         """
         from gr00t.rl.robot_control.planning_geometry import _quat_rotate
-        while hasattr(scene,'source'):scene = scene.source
+        from gr00t.rl.robot_control.convex_mesh_collision import OriginalMeshScene
+        # The hand adapter reconstructs hand vertices for carrier queries. This
+        # check already uses the authored full-arm shapes, so read the same
+        # underlying scene without requiring the hand adapter's query API.
+        while isinstance(scene,OriginalMeshScene) or hasattr(scene,'source'):
+            scene = scene.scene if isinstance(scene,OriginalMeshScene) else scene.source
         frames = []
         unsupported = torch.zeros(len(rows),device=rows.device,dtype=torch.bool)
         # Imported frame meshes need a separate mesh narrow phase. Do not

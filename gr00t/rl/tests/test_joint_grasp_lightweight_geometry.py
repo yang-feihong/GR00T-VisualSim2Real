@@ -34,7 +34,7 @@ def test_fused_handle_queries_match_reference_with_large_world_origins(cap):
     model=SimpleNamespace(fixed=MeshDistance(triangles,device),moving=MeshDistance(triangles,device),pivot=pivot,
         moving_pose=lambda a:_axis_angle_quat(a.new_tensor([0.,1.,0.]).expand(len(a),3),a))
     cloud=np.array([[0.,0.,0.],[.018,.013,.011],[-.034,.021,.027],[.19,0.,0.],[.24,.02,.01]])
-    lever=LeverSurfaces([cloud,cloud],0,torch.zeros(2,3),torch.tensor([[0.,1.,0.]]*2),torch.ones(2),torch.ones(2),device)
+    lever=LeverSurfaces([cloud,cloud],0,device)
     pose=torch.tensor([[[10000.,-20000.,.5,1.,0.,0.,0.]],[[10050.,-20050.,.5,1.,0.,0.,0.]]],device=device,dtype=dtype)
     lever.update(dict(door_body_state_w=pose));rows=torch.tensor([0,1,0,1],device=device)
     angles=torch.tensor([0.,.2,-.1,.4],device=device,dtype=dtype)
@@ -120,7 +120,7 @@ def test_fused_rim_query_matches_capped_contact_solver():
     mesh=MeshDistance(triangle,'cuda')
     q=torch.tensor([[1.,0.,0.,0.]],device='cuda',dtype=torch.float64)
     model=SimpleNamespace(fixed=mesh,moving=mesh,pivot=torch.zeros(3,device='cuda',dtype=torch.float64),moving_pose=lambda a:q.expand(len(a),4))
-    lever=LeverSurfaces([np.array([[.06,.11,-.01],[-.02,.02,-.03]])],0,torch.zeros(1,3),torch.tensor([[0.,1.,0.]]),torch.ones(1),torch.ones(1),'cuda')
+    lever=LeverSurfaces([np.array([[.06,.11,-.01],[-.02,.02,-.03]])],0,'cuda')
     lever.update(dict(door_body_state_w=torch.tensor([[[10000.,-20000.,.5,1.,0.,0.,0.]]],device='cuda',dtype=torch.float64)))
     p=lever.pose[:,:3];rows=torch.tensor([0],device='cuda');angle=torch.zeros(1,device='cuda',dtype=torch.float64)
     full=lever.gaps(rows,model,p,q,angle,maximum_distance=2.)

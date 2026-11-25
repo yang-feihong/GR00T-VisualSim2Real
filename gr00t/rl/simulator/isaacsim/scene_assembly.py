@@ -111,8 +111,9 @@ class SceneAssembly:
             if install_task_assets is not None:
                 install_task_assets()
             record("task_assets")
-            from .scene_physics import normalize_mirrored_cube_colliders
+            from .scene_physics import normalize_mirrored_cube_colliders, normalize_static_sdf_colliders
             cube_repairs = normalize_mirrored_cube_colliders(stage, self.roots)
+            static_sdf_repairs = normalize_static_sdf_colliders(stage, self.roots)
             scene.filter_collisions(global_prim_paths=[terrain_prim_path])
             record("collision_filter")
             variants = tuple(paths + (('dynamic_mechanisms', tuple(sorted(row))),)
@@ -132,6 +133,7 @@ class SceneAssembly:
                 "source_replacements": sum(map(len, replacements)),
                 "selected_scene_mechanisms": sum(map(len, selections)),
                 "mirrored_cube_corrections": len(cube_repairs),
+                "static_sdf_triangle_colliders": len(static_sdf_repairs),
                 "nested_background_body_corrections": len(self.normalized_background_bodies),
                 "physics_sources": getattr(self._static_room_replication, "parsed_source_units", len(self.roots) - copies),
                 "physics_partition_units": getattr(self._static_room_replication, "total_units", len(self.roots)),

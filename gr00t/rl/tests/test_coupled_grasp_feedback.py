@@ -1,7 +1,14 @@
 from types import SimpleNamespace
 import torch
+import pytest
 from gr00t.rl.auto_open.grasp_feedback import CoupledGraspFeedback
 from gr00t.rl.auto_open.joint_grasp import rotate,_quat_conjugate
+
+
+@pytest.fixture(autouse=True)
+def abstract_scene_adapter(monkeypatch):
+    from gr00t.rl.tests.joint_grasp_test_support import install_abstract_hand_scene_adapter
+    install_abstract_hand_scene_adapter(monkeypatch)
 
 
 def fixture():
@@ -13,6 +20,8 @@ def fixture():
         pivot=torch.tensor([0.,0.,.02],dtype=d),moving_pose=moving)
     state=dict(ee_pos=torch.zeros(1,3,dtype=d),ee_orn=torch.tensor([[1.,0.,0.,0.]],dtype=d),
         gripper_position=torch.tensor([[-.4]],dtype=d),_grasp_route_complete=torch.tensor([False]))
+    state['ee_goal_cart_world']=state['ee_pos'].clone()
+    state['ee_goal_orn_quat_world']=state['ee_orn'].clone()
     feedback=CoupledGraspFeedback(1,'cpu')
     return feedback,model,state
 
@@ -34,6 +43,15 @@ def test_fixed_side_freezes_only_closure_axis():
     assert a.item()>-.4 and valid.item() and changed.item()
 
 
+def test_feedback_entry_keeps_previous_command_despite_tracking_error():
+    f,m,s=fixture()
+    s['ee_goal_cart_world'][:] = torch.tensor([[.005, -.003, .002]])
+    previous = s['ee_goal_cart_world'].clone()
+    proposal(f,m,s,[False,False],p=previous)
+    torch.testing.assert_close(f.position, previous)
+    assert not torch.equal(f.position, s['ee_pos'])
+
+
 def test_moving_side_couples_closure_and_orientation_without_stopping_insertion():
     f,m,s=fixture();angle=torch.tensor([.02],dtype=torch.float64)
     orientation=m.moving_pose(angle)
@@ -50,6 +68,41 @@ def test_bilateral_holds_aperture_and_closure_coordinate():
     f,m,s=fixture();(p,q,a,changed,valid),_=proposal(f,m,s,[True,True])
     assert a.item()==-.4
     torch.testing.assert_close(p,p.new_tensor([[.002,.001,0.]]))
+
+
+def test_bilateral_does_not_reanchor_held_command_to_tracking_error():
+    f,m,s=fixture()
+    f.initialized[:]=True;f.closing[:]=True
+    f.position[:]=s['ee_goal_cart_world'];f.orientation[:]=s['ee_goal_orn_quat_world']
+    f.angle[:]=s['gripper_position'][:,0]
+    previous=f.position.clone()
+    s['ee_pos'][:,2]=.0008
+    s['_grasp_route_complete'][:]=True
+    (p,q,a,changed,valid),_=proposal(f,m,s,[True,True],p=previous)
+    # No new pose/aperture motion needs material-point compensation. A
+    # physical tracking error must not become a new command or unload a hold.
+    torch.testing.assert_close(p,previous,atol=1e-12,rtol=0)
+    torch.testing.assert_close(a,f.angle,atol=1e-12,rtol=0)
+    assert valid.item()
+
+
+def test_bilateral_rotation_compensates_from_previous_command():
+    f,m,s=fixture();f.initialized[:]=True;f.closing[:]=True
+    f.position[:]=s['ee_goal_cart_world'];f.orientation[:]=s['ee_goal_orn_quat_world']
+    f.angle[:]=s['gripper_position'][:,0]
+    previous=f.position.clone();previous_q=f.orientation.clone()
+    s['ee_pos'][:,2]=.0008
+    fixed_local=s['ee_pos'].new_tensor([[.1,0.,0.]])
+    points=s['ee_pos'][:,None]+s['ee_pos'].new_tensor([[[.1,0.,0.],[.1,0.,.06]]])
+    desired_q=m.moving_pose(s['ee_pos'].new_tensor([.02]))
+    p,q,a,_,valid=f.propose(torch.tensor([0]),s,previous,desired_q,f.angle.clone(),
+        torch.tensor([True]),torch.tensor([0.]),torch.tensor([-1.]),torch.tensor([[True,True]]),
+        torch.tensor([[2.,2.]]),points,m,.02)
+    before=previous+rotate(previous_q,fixed_local)
+    after=p+rotate(q,fixed_local)
+    torch.testing.assert_close(after[:,2],before[:,2],atol=1e-10,rtol=0)
+    assert (p-previous).norm().item()<=.012*.02+1e-9
+    assert valid.item()
 
 
 def test_rejected_adjustment_retains_previous_target_without_reopening():
@@ -242,3 +295,114 @@ def test_feedback_can_reach_a_small_feasible_step_near_the_contact_boundary():
     assert f.certify(None,s,rows,p,q,a,.02).item()
     torch.testing.assert_close(p[:,0],torch.tensor([.001/64],dtype=torch.float64),atol=1e-12,rtol=0)
     assert a.item()>=-.4 and f.pause_route.item()
+
+
+def test_geometric_closure_recovery_holds_aperture_and_last_command_origin():
+    f,m,s=fixture();rows=torch.tensor([0]);f.initialized[:]=True;f.closing[:]=True
+    f.position[:]=torch.tensor([[0.,0.,.001]],dtype=torch.float64)
+    f.orientation[:]=s['ee_orn'];f.angle[:]=-.4;f.offset[:]=f.position
+    previous=f.position.clone();previous_a=f.angle.clone()
+    s['ee_pos'][:,2]=.02  # Measurement is not the next command's origin.
+    fsm=SimpleNamespace(joint_grasp_model=m,q_open=torch.tensor([-1.]),
+        _handle_contacts=lambda state,owners:(torch.zeros(len(owners),2,dtype=torch.bool),None,None))
+    calls=[]
+    def certificate(fsm,state,owners,p,q,a,dt):
+        calls.append((p.clone(),a.clone()))
+        f.last_segment_gaps[owners]=torch.tensor([[0.,-.0006]],dtype=torch.float64)
+        return (p[:,2]>previous[0,2]+.00005)&((a-previous_a).abs()<1e-12)
+    f.safe_segment=certificate
+    p=previous.clone();q=f.orientation.clone();a=previous_a+.0036
+    accepted=f.certify(fsm,s,rows,p,q,a,.02,nominal=torch.zeros_like(p))
+    assert accepted.item() and len(calls)==10
+    assert (p-previous).norm().item()<=.012*.02+1e-9
+    assert p[0,2]>previous[0,2] and p[0,2]<.002
+    torch.testing.assert_close(a,previous_a,rtol=0,atol=0)
+    assert f.geometric_recovery.item() and f.geometric_recovery_steps.item()==1
+    assert f.pause_route.item()
+    f.commit(rows,p,q,a,torch.zeros_like(p),accepted,.02)
+    # Losing force contact must not erase the clearance correction on the
+    # next tick and oscillate back to the blocked nominal target.
+    (next_p,_,_,_,_),_=proposal(f,m,s,[False,False],p=torch.zeros_like(p))
+    torch.testing.assert_close(next_p,p,rtol=0,atol=1e-12)
+    assert not f.recenter_steps.any()
+    proposal(f,m,s,[True,False],p=torch.zeros_like(p))
+    assert not f.geometric_recovery.any()
+
+
+def test_geometric_recovery_does_not_override_contacts_or_rejected_certificates():
+    for touching in (True,False):
+        f,m,s=fixture();rows=torch.tensor([0]);f.closing[:]=True
+        f.orientation[:]=s['ee_orn'];f.angle[:]=-.4
+        fsm=SimpleNamespace(joint_grasp_model=m,q_open=torch.tensor([-1.]),
+            _handle_contacts=lambda state,owners:(torch.full((len(owners),2),touching,dtype=torch.bool),None,None))
+        calls=[]
+        def reject(fsm,state,owners,p,q,a,dt):
+            calls.append(p.clone());f.last_segment_gaps[owners]=torch.tensor([[0.,-.0006]],dtype=torch.float64)
+            return torch.zeros(len(owners),dtype=torch.bool)
+        f.safe_segment=reject;p=f.position.clone();q=f.orientation.clone();a=f.angle+.0036
+        assert not f.certify(fsm,s,rows,p,q,a,.02).item()
+        assert len(calls)==(9 if touching else 17)
+        assert not f.geometric_recovery.any() and not f.geometric_recovery_steps.any()
+        assert not f.position.any() and f.angle.item()==-.4
+
+
+def test_geometric_recovery_keeps_existing_sixty_mm_offset_bound():
+    f,m,s=fixture();rows=torch.tensor([0]);f.closing[:]=True
+    f.position[:,2]=.06;f.offset[:]=f.position;f.orientation[:]=s['ee_orn'];f.angle[:]=-.4
+    fsm=SimpleNamespace(joint_grasp_model=m,q_open=torch.tensor([-1.]),
+        _handle_contacts=lambda state,owners:(torch.zeros(len(owners),2,dtype=torch.bool),None,None))
+    calls=[]
+    def certificate(fsm,state,owners,p,q,a,dt):
+        calls.append(p.clone());f.last_segment_gaps[owners]=torch.tensor([[0.,-.0006]],dtype=torch.float64)
+        return (p[:,2]>.06)&((a+.4).abs()<1e-12)
+    f.safe_segment=certificate;p=f.position.clone();q=f.orientation.clone();a=f.angle+.0036
+    assert not f.certify(fsm,s,rows,p,q,a,.02,nominal=torch.zeros_like(p)).item()
+    assert all(v[0,2]<=.06 for v in calls)
+
+
+def test_geometric_recovery_can_fit_between_two_constrained_jaws():
+    f,m,s=fixture();rows=torch.tensor([0]);f.closing[:]=True
+    f.orientation[:]=s['ee_orn'];f.angle[:]=-.4
+    fsm=SimpleNamespace(joint_grasp_model=m,q_open=torch.tensor([-1.]),
+        _handle_contacts=lambda state,owners:(torch.zeros(len(owners),2,dtype=torch.bool),None,None))
+    previous=f.position.clone();aperture=f.angle.clone()
+    def narrow_certificate(fsm,state,owners,p,q,a,dt):
+        f.last_segment_gaps[owners]=torch.tensor([[0.,-.0006]],dtype=torch.float64)
+        displacement=p[:,2]-previous[owners,2]
+        return (displacement>1.e-5)&(displacement<2.e-5)&((a-aperture[owners]).abs()<1e-12)
+    f.safe_segment=narrow_certificate
+    p=previous.clone();q=f.orientation.clone();a=aperture+.0036
+    assert f.certify(fsm,s,rows,p,q,a,.02,nominal=previous).item()
+    assert 1.e-5<float(p[0,2]-previous[0,2])<2.e-5
+    torch.testing.assert_close(a,aperture,rtol=0,atol=0)
+    assert f.geometric_recovery_steps.item()==1 and f.pause_route.item()
+
+
+def test_feedback_large_room_pairs_are_bounded_without_resetting_contact_clock(monkeypatch):
+    import gr00t.rl.auto_open.grasp_feedback as module
+    from gr00t.rl.robot_control import pose_planning
+    _,model,state=fixture();count=3
+    state={k:v.expand(count,*v.shape[1:]).clone()for k,v in state.items()}
+    feedback=CoupledGraspFeedback(count,'cpu');rows=torch.arange(count)
+    state['root_states']=torch.tensor([[0.,0.,.5,1.,0.,0.,0.]],dtype=torch.float64).expand(count,-1)
+    state['dof_pos']=torch.zeros(count,6,dtype=torch.float64)
+    monkeypatch.setattr(module,'world_boxes',lambda model,p,q,a:p[:,None,None].expand(-1,1,8,-1))
+    monkeypatch.setattr(pose_planning,'solve_pose_targets',lambda p,q,**kwargs:
+        SimpleNamespace(position_error=torch.zeros_like(p),orientation_error=torch.zeros_like(p)))
+    queries=[]
+    def pairs(owners,corners,margin):
+        result=torch.ones(len(owners),2_100_003,dtype=torch.bool)
+        x=corners[:,0,0,0]
+        result[:,0]=~(((owners!=1)&(x<=.001))|((owners==1)&(x>.002)))
+        queries.append(len(owners))
+        return result,torch.ones(len(owners),1,dtype=torch.bool)
+    scene=SimpleNamespace(update=lambda state:None,clear_pairs=pairs)
+    lever=SimpleNamespace(update=lambda state:None,gaps=lambda rows,model,p,q,a,**kwargs:
+        (p.new_full((len(p),),.002),p.new_full((len(p),),.002),torch.zeros_like(p),torch.zeros_like(p)))
+    fsm=SimpleNamespace(joint_grasp_scene=scene,joint_grasp_model=model,joint_grasp_lever=lever,
+        grasp_feedback_joint_ids=torch.arange(6),grasp_feedback_joint_limits=torch.tensor([[-3.,3.]]*6))
+    feedback.observe(fsm,state,rows);feedback.elapsed[2]=1.;queries.clear()
+    goal=state['ee_pos'].clone();goal[:,0]=.003
+    result=feedback.safe_segment(fsm,state,rows,goal,state['ee_orn'],state['gripper_position'][:,0],.02)
+    assert result.tolist()==[True,False,False]
+    assert max(queries)==1

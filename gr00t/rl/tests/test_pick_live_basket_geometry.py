@@ -141,3 +141,67 @@ def test_target_bvh_reuses_distractor_assets_and_tracks_current_pose_without_hos
     torch.testing.assert_close(
         updated.select(order).rigid_surface_clearance(p[order], q, cloud), expected[order]
     )
+
+
+@pytest.mark.parametrize('masked', [False, True])
+@pytest.mark.parametrize('gap', [.1, .005])
+def test_arm_trajectory_checks_follow_predicted_basket_frames_without_moving_room(masked, gap, monkeypatch):
+    from gr00t.rl.pick.basket_geometry import BatchedBasketPlanningGeometry
+    from gr00t.rl.pick.collision import ArmCollisionSamples
+    from gr00t.rl.scene.batched_geometry import BatchedSceneGeometry
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+    from gr00t.rl.robot_control.kinematics import quaternion_xyzw_to_matrix
+
+    faces = torch.tensor([[0, 1, 2], [0, 2, 3]], device='cuda')
+    plane = torch.tensor([[-1., -1, .2], [1., -1, .2], [1., 1, .2], [-1., 1, .2]], device='cuda')
+    baskets = [SceneGeometry(plane, faces), SceneGeometry(plane-plane.new_tensor([0, 0, .1]), faces)]
+    room = SceneGeometry(plane-plane.new_tensor([0, 0, 5.2]), faces)
+    origins = plane.new_tensor([[0, 0, .55], [10, 20, .55]])
+    rooms = BatchedSceneGeometry.from_views([room, room])
+    basket = BatchedSceneGeometry(baskets, torch.arange(2, device='cuda'), origins)
+    geometry = BatchedBasketPlanningGeometry(rooms, basket, None)
+    initial_origins, initial_rotations = basket.origins.clone(), basket.orientations.clone()
+    room_origins = rooms.origins.clone()
+    roots = plane.new_zeros(2, 2, 3, 13)
+    roots[..., :3] = origins[:, None, None]+plane.new_tensor([
+        [[0, 0, -.03], [3, 0, .04], [3, 4, .10]],
+        [[-4, 1, .10], [1, -3, -.03], [2, 5, .04]],
+    ])[None]
+    roots[..., 3:7] = _euler_xyz_quat(plane.new_tensor([
+        [[0, 0, 0], [.1, -.2, 1.57], [-.2, .1, 3.14]],
+        [[.2, .1, -1.2], [-.1, -.1, 2.], [.1, .2, -.7]],
+    ]))[None]
+    collision = ArmCollisionSamples.__new__(ArmCollisionSamples)
+    collision.parts = [(0, plane.new_zeros(1, 3))]
+    def link_transforms(root, joints):
+        q = root[:, 3:7]
+        p = root[:, :3]+_quat_rotate(q, root.new_tensor([.1, 0, .2+gap]).expand(len(root), -1))
+        return [(p, quaternion_xyzw_to_matrix(q[:, [1, 2, 3, 0]]))]
+    collision.link_transforms = link_transforms
+    joints = roots.new_zeros(*roots.shape[:-1], 6)
+    active = torch.ones(roots.shape[:-1], device='cuda', dtype=torch.bool)
+    if masked:
+        active[0, 0, 1] = active[1, 1, 0] = False
+        roots[~active] = torch.nan
+    expected = roots.new_tensor([gap, gap+.1])[:, None, None].expand(2, 2, 3).clone()
+    expected[~active] = .5
+    def forbidden(*args, **kwargs):
+        raise AssertionError('Predicted frames must remain on the GPU')
+    with monkeypatch.context() as scope:
+        for name in ('item', 'cpu', 'tolist'):
+            scope.setattr(torch.Tensor, name, forbidden)
+        actual = collision.clearance(geometry, roots, joints, maximum_distance_m=.5,
+                                     query_mask=active if masked else None)
+    torch.testing.assert_close(actual, expected, atol=5e-6, rtol=0)
+    assert bool((actual[0][active[0]] < .02).all()) == (gap < .02)
+    # Candidate selection must preserve the source scene and predicted-pose mapping.
+    order = torch.tensor([1, 0], device='cuda')
+    reordered = collision.clearance(geometry.select(order), roots[order], joints[order],
+                                    maximum_distance_m=.5, query_mask=active[order] if masked else None)
+    torch.testing.assert_close(reordered, actual[order], atol=5e-6, rtol=0)
+    torch.testing.assert_close(basket.origins, initial_origins)
+    torch.testing.assert_close(basket.orientations, initial_rotations)
+    torch.testing.assert_close(rooms.origins, room_origins)
+    bound = geometry.at_robot_roots(roots)
+    assert bound.components[1].geometries == basket.geometries
+    torch.testing.assert_close(bound.components[0].origins, room_origins.repeat_interleave(6, 0))

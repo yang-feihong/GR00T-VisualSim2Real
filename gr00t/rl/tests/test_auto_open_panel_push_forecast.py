@@ -236,19 +236,36 @@ def test_joint_safe_prefix_retains_lead_margin_and_requires_progress():
     assert math.isclose(stop[0].item(), math.radians(54.0), abs_tol=1.0e-6)
 
 
-def test_padding_does_not_reject_valid_workspace_exit():
+def test_padding_does_not_reject_valid_workspace_exit_or_claim_full_goal():
     valid = torch.ones(1, 1, 32, dtype=torch.bool)
     valid[..., 15:] = False
     angles = torch.deg2rad(torch.arange(31.0) + 40)[None, None]
     _, accepted, _, complete = select_panel_arc(
         valid, torch.tensor([[15]]), angles, torch.ones(1, 1, dtype=torch.bool)
     )
-    assert accepted.item() and complete.item()
+    assert accepted.item() and not complete.item()
 
 
 @pytest.mark.parametrize("radius", [0.36, 0.5])
-def test_forecast_batches_uniform_candidates_when_full_arc_is_safe(radius):
+@pytest.mark.parametrize("expanded", [False, True])
+@pytest.mark.parametrize("recover_branch", [False, True])
+def test_forecast_batches_uniform_candidates_when_full_arc_is_safe(radius,expanded,recover_branch,monkeypatch):
     from gr00t.rl.auto_open.tensor_stage_planning import GPUStagePlanningMixin
+    from gr00t.rl.auto_open import panel_push_forecast as module
+    original_bank=module.panel_candidate_bank
+    observed_radii=[]
+    def sampled_bank(*args,**kwargs):
+        bank=original_bank(*args,**kwargs)
+        observed_radii.append(float(args[14][0]))
+        if expanded and observed_radii[-1]<=.5+1e-6:
+            bank['geometry_valid'].zero_()
+        return bank
+    monkeypatch.setattr(module,'panel_candidate_bank',sampled_bank)
+    force_calls=[]
+    def recover(planner,fsm,state,rows,bank,original,*,force=False):
+        force_calls.append(force)
+        return original
+    monkeypatch.setattr('gr00t.rl.auto_open.panel_joint_arrival.recover_joint_goals',recover)
 
     class Coordinator(GPUStagePlanningMixin):
         def _stage_candidate_ik(self, fsm, state, rows, positions, orientations):
@@ -266,7 +283,7 @@ def test_forecast_batches_uniform_candidates_when_full_arc_is_safe(radius):
             count = len(owner)
             return (
                 SimpleNamespace(
-                    position_error=torch.zeros(count, 3),
+                    position_error=(torch.ones(count, 3) if recover_branch and not any(force_calls) else torch.zeros(count,3)),
                     orientation_error=torch.zeros(count, 3),
                     arm_joint_positions=torch.zeros(count, 6),
                 ),
@@ -323,7 +340,8 @@ def test_forecast_batches_uniform_candidates_when_full_arc_is_safe(radius):
     root = torch.tensor([[0.0, 0.0, 0.5, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]])
     rows, actual, _, _ = coordinator._forecast_panel_push(
         fsm,
-        {"root_states": root, "door_joint_position": torch.tensor([[theta]])},
+        {"root_states": root, "door_joint_position": torch.tensor([[theta]]),
+         "arm_joint_control_mask":torch.tensor([True])},
         torch.tensor([0]),
         desired,
         orientation,
@@ -337,6 +355,24 @@ def test_forecast_batches_uniform_candidates_when_full_arc_is_safe(radius):
     torch.testing.assert_close(actual[:, 2], desired[:, 2])
     distance_from_hinge = (actual * tangent).sum(-1)
     assert (distance_from_hinge >= .20).all() and (distance_from_hinge <= .70).all()
-    assert (actual[:, :2].norm(dim=-1) <= .50 + 1.0e-6).all()
+    assert (actual[:, :2].norm(dim=-1) <= (.7 if expanded or recover_branch else .5) + 1.0e-6).all()
+    assert len(observed_radii)==(3 if recover_branch else 2 if expanded else 1)
+    assert sum(force_calls)==int(recover_branch)
+    assert abs(observed_radii[0]-.5)<1e-6
+    if expanded or recover_branch:assert abs(observed_radii[1]-.7)<1e-6
     assert torch.allclose(fsm.push_planned_stop_hinge, fsm.through_goal_hinge, atol=1.0e-6)
     assert coordinator.path_diagnostics[-1][2]["candidate_geometry_valid"].any()
+
+
+def test_workspace_truncated_arc_cannot_claim_goal_or_beat_a_complete_candidate():
+    # Only the first candidate's prefix was evaluated before it left workspace.
+    # All checked IK samples pass; that does not certify the final door angle.
+    angles=torch.linspace(.8,1.5,8,dtype=torch.float64)[None,None].expand(1,2,-1)
+    valid=torch.ones(1,2,9,dtype=torch.bool)
+    lengths=torch.tensor([[6,9]])
+    selected,accepted,stop,complete=select_panel_arc(valid,lengths,angles,torch.ones(1,2,dtype=torch.bool))
+    assert accepted.item() and complete.item() and selected.item()==1
+    assert stop.item()==1.5
+    _,accepted,stop,complete=select_panel_arc(valid[:,:1],lengths[:,:1],angles[:,:1],torch.ones(1,1,dtype=torch.bool))
+    assert accepted.item() and not complete.item()
+    assert abs(stop.item()-(1.2-math.radians(4)))<1e-10

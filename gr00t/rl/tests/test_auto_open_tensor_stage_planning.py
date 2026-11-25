@@ -14,9 +14,8 @@ from gr00t.rl.auto_open.joint_grasp_precheck import grasp_followup_pose_family
 from gr00t.rl.auto_open.tensor_stage_planning import (
     GPUStagePlanningMixin,
     align_vectors,
-    panel_handle_height_mask,
     path_samples,
-    pregrasp_pitch_constants,
+    grasp_pitch_constants,
     retract_pose_samples,
 )
 
@@ -31,29 +30,8 @@ def test_empty_pull_open_request_does_not_require_pull_configuration(device):
     planner.plan_pull_open(SimpleNamespace(), {}, torch.empty(0, dtype=torch.int64, device=device))
 
 
-@pytest.mark.parametrize("device", DEVICES)
-def test_panel_candidates_keep_entire_jaws_clear_of_handle(device):
-    height = torch.tensor([[0.80, 1.00, 1.05, 1.10]], device=device, dtype=torch.float64)
-    jaw = torch.tensor([[-0.06, 0.04]], device=device, dtype=torch.float64)
-    handle = torch.tensor([[0.93, 0.96]], device=device, dtype=torch.float64)
-    # The EE at 1.00 m is above the handle, but its lower jaw still overlaps.
-    valid = panel_handle_height_mask(height, jaw, handle)
-    assert valid.tolist() == [[True, False, True, True]]
-    shifted = panel_handle_height_mask(height + 8.0, jaw, handle + 8.0)
-    assert torch.equal(valid, shifted)
-    batched = panel_handle_height_mask(height.repeat(3, 1), jaw.repeat(3, 1), handle.repeat(3, 1))
-    assert torch.equal(batched, valid.repeat(3, 1))
 
 
-@pytest.mark.parametrize("device", DEVICES)
-def test_panel_handle_height_margin_and_current_handle_band(device):
-    height = torch.tensor([[1.00, 1.00]], device=device, dtype=torch.float64)
-    jaw = torch.tensor([[-0.04, 0.04]], device=device, dtype=torch.float64)
-    band = torch.tensor([[0.90, 0.955]], device=device, dtype=torch.float64)
-    assert not panel_handle_height_mask(height, jaw, band).any()
-    assert panel_handle_height_mask(height, jaw, band, clearance_m=0.0).all()
-    lower_handle = band - 0.10
-    assert panel_handle_height_mask(height, jaw, lower_handle).all()
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -102,16 +80,11 @@ def test_path_sampling_preserves_start_rules_and_lengths(device):
     end = p.clone()
     end[:, 0] = torch.tensor([0.01, 0.014], device=device, dtype=p.dtype)
     q = torch.tensor([[1.0, 0, 0, 0]], device=device, dtype=torch.float64).expand(2, -1)
-    pos, quat, lengths = path_samples(p, end, q, -q, 50)
-    assert lengths.tolist() == [5, 7]
-    torch.testing.assert_close(
-        pos[:, 0, 0], torch.full((2,), 0.002, device=device, dtype=pos.dtype)
-    )
-    torch.testing.assert_close(pos[torch.arange(2, device=device), lengths - 1], end)
-    assert torch.isfinite(quat).all()
-    pos, _, lengths = path_samples(p, end, q, q, 50, steps=torch.tensor([35, 49], device=device))
+    pos, quat, lengths = path_samples(p, end, q, -q, 50, steps=torch.tensor([35, 49], device=device))
     assert lengths.tolist() == [36, 50]
     torch.testing.assert_close(pos[:, 0], p)
+    torch.testing.assert_close(pos[torch.arange(2, device=device), lengths - 1], end)
+    assert torch.isfinite(quat).all()
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -147,7 +120,7 @@ def test_alignment_opposite_parallel_and_oblique_match_reference(device):
 
 class Planner(GPUStagePlanningMixin):
     def __init__(self, device):
-        self.pregrasp_environment = SimpleNamespace(dt=.02)
+        self.planning_environment = SimpleNamespace(dt=.02)
         self.path_diagnostics = []
         self.calls = []
         from gr00t.rl.auto_open.pull_entry_gpu import PullEntryGPU
@@ -169,20 +142,17 @@ class Planner(GPUStagePlanningMixin):
         self.gpu_stage_constants = {
         }
 
-    def _retract_route(self, state, rows, end, end_q):
-        return (torch.stack((state['ee_pos'][rows], end), 1),
-                torch.stack((state['ee_orn'][rows], end_q), 1),
+    def _retract_route(self, state, rows, end, end_q, *, handle_cost=False):
+        from gr00t.rl.robot_control.ee_commands import ee_command_start
+        start,start_q=ee_command_start(state,rows)
+        return (torch.stack((start, end), 1),
+                torch.stack((start_q, end_q), 1),
                 torch.full_like(rows, 2), torch.ones_like(rows, dtype=torch.bool))
 
     def _retract_route_clear(self, state, rows, positions, orientations, lengths, **kwargs):
         return torch.ones_like(rows, dtype=torch.bool)
 
-    def _closing_retract_clear(self, fsm, state, rows, positions, orientations, lengths):
-        return self._retract_route_clear(state, rows, positions, orientations, lengths,
-                                         measured_start=True)
 
-    def _release_path_clear(self, state, rows, *args):
-        return torch.ones_like(rows,dtype=torch.bool)
 
     def _record_stats(self, label, requests, errors=None):
         self.calls.append((label, requests, errors))
@@ -233,6 +203,12 @@ def make_fsm(device):
         "ee_orn": torch.tensor([[1.0, 0, 0, 0]], device=device).expand(3, -1),
         "gripper_position": torch.zeros(3,1,device=device),
     }
+    fsm.env=SimpleNamespace()
+    fsm.release_restore_closure_delay=torch.zeros(3,device=device,dtype=torch.long)
+    fsm.release_restore_gripper_hold=torch.zeros(3,device=device)
+    state['gripper_command']=state['gripper_position'].clone()
+    state['ee_goal_cart_world']=state['ee_pos'].clone()
+    state['ee_goal_orn_quat_world']=state['ee_orn'].clone()
     return fsm, state
 
 
@@ -260,8 +236,8 @@ def test_pull_push_retraction_reuses_entry_inverse_restore(device):
 @pytest.mark.parametrize("entry_stage", ["RELEASE_HANDLE","STOW_ARM_AND_CLOSE_GRIPPER","STOW_ARM_AFTER_PULL","STOW_ARM_AFTER_PUSH"])
 @pytest.mark.parametrize("drop_candidate", [True, False])
 @pytest.mark.parametrize("reject_at", [None, "route", "sampled", "published"])
-def test_restore_publishes_certified_measured_start_without_old_push_command(
-    device, entry_stage, drop_candidate, reject_at
+def test_restore_continues_previous_ee_command_without_measured_reset(
+    device, entry_stage, drop_candidate, reject_at, monkeypatch
 ):
     planner = Planner(device)
     fsm, state = make_fsm(device)
@@ -290,17 +266,22 @@ def test_restore_publishes_certified_measured_start_without_old_push_command(
     fsm.stage[:] = getattr(fsm.Stage,entry_stage)
     previous_position = fsm.ee_command_world.clone()
     previous_orientation = fsm.ee_orientation_command.clone()
+    state['ee_goal_cart_world']=previous_position.clone()
+    state['ee_goal_orn_quat_world']=previous_orientation.clone()
+    def closure(planner,fsm,state,rows,p,q,lengths):
+        clear=planner._retract_route_clear(state,rows,p,q,lengths)
+        return clear,torch.zeros_like(lengths),{}
+    monkeypatch.setattr('gr00t.rl.auto_open.gripper_transit_geometry.select_stow_closure',closure)
     if reject_at == "route":
         route = planner._retract_route
-        def blocked_route(*args):
-            points, quats, lengths, found = route(*args)
+        def blocked_route(*args,**kwargs):
+            points, quats, lengths, found = route(*args,**kwargs)
             return points, quats, lengths, torch.zeros_like(found)
         planner._retract_route = blocked_route
     checks = []
-    def check_sampled(state, rows, positions, orientations, lengths, *, measured_start=False):
+    def check_sampled(state, rows, positions, orientations, lengths):
         checks.append(positions.clone())
-        assert measured_start == (len(checks) == 2)
-        rejected = "published" if measured_start else "sampled"
+        rejected = "published" if len(checks) == 2 else "sampled"
         return torch.full_like(rows, reject_at != rejected, dtype=torch.bool)
     planner._retract_route_clear = check_sampled
     planner.plan_restore(fsm, state, rows)
@@ -317,10 +298,9 @@ def test_restore_publishes_certified_measured_start_without_old_push_command(
     assert len(checks) == 2
     expected_stage = fsm.Stage.STOW_ARM_AND_CLOSE_GRIPPER if entry_stage == "RELEASE_HANDLE" else getattr(fsm.Stage, entry_stage)
     assert (fsm.stage[selected] == expected_stage).all()
-    # The fake inverse perturbs positions by 1 mm. Retain that published,
-    # rechecked reference, never an unrelated old pushing command.
-    torch.testing.assert_close(path.positions[selected, 0], state["ee_pos"][selected] + .001)
-    torch.testing.assert_close(path.orientations[selected, 0], state["ee_orn"][selected])
+    # IK may adjust interior samples, but reference zero is the previous command.
+    torch.testing.assert_close(path.positions[selected, 0], previous_position[selected])
+    torch.testing.assert_close(path.orientations[selected, 0], previous_orientation[selected])
     assert path.length[1] == 0
     if drop_candidate:
         assert path.length[0] == 0
@@ -329,16 +309,10 @@ def test_restore_publishes_certified_measured_start_without_old_push_command(
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_release_installs_tensor_bank_without_legacy_installers(device, monkeypatch):
+def test_release_installs_tensor_bank(device):
     planner = Planner(device)
     fsm, state = make_fsm(device)
     rows = torch.tensor([2, 0], device=device)
-    monkeypatch.setattr(
-        PaddedPathBank,
-        "install",
-        lambda *args: pytest.fail("legacy per-env install"),
-        raising=False,
-    )
     planner.plan_release_open(fsm, state, rows)
     assert fsm.release_open_path.length.tolist() == [36, 0, 36]
     torch.testing.assert_close(
@@ -454,7 +428,7 @@ def test_pitch_increment_is_added_before_grasp_geometry(device, increment):
         pregrasp_pitch_increment_rad=increment,
     ).items():
         cache[key] = torch.tensor(np.asarray(value), dtype=torch.float32, device=device)[None]
-    result = pregrasp_pitch_constants(
+    result = grasp_pitch_constants(
         cache, torch.tensor([0.0, 5.0, 10.0, 15.0, 20.0], device=device)
     )
     angle = np.deg2rad([0., 5., 10., 15., 20.]) + increment

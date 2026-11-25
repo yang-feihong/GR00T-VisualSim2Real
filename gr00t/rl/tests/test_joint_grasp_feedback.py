@@ -1,6 +1,13 @@
 """EE and aperture corrections share the same obstacle admission check."""
 from types import SimpleNamespace
 import torch
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def abstract_scene_adapter(monkeypatch):
+    from gr00t.rl.tests.joint_grasp_test_support import install_abstract_hand_scene_adapter
+    install_abstract_hand_scene_adapter(monkeypatch)
 
 
 def test_execution_keeps_last_safe_command_when_correction_is_blocked():

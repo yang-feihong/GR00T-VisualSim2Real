@@ -1,6 +1,6 @@
 """Read actual enabled USD panel/frame sections once at scene initialization."""
 import numpy as np
-from .gap_clearance import GapSection, horizontal_section, DEFAULT_HEIGHT_M
+from .gap_clearance import GapSection, horizontal_section
 
 
 def _free_side(segments, hinge, tangent, cutoff):
@@ -46,16 +46,28 @@ def gap_section_from_stage(stage, door_path, *, hinge_xy, free_direction_xy,
     for prim in Usd.PrimRange(root, Usd.TraverseInstanceProxies()):
         if not (prim.IsA(UsdGeom.Mesh) or prim.IsA(UsdGeom.Cube)):
             continue
-        role = (roles or {}).get(str(prim.GetPath()))
-        if role is None:
-            native_role = prim.GetCustomDataByKey('native_cad_role')
-            role = {'panel_body': 'panel', 'frame': 'frame'}.get(native_role)
-            if native_role is None and root.GetCustomDataByKey('native_cad_mode') != 'complete_source_cad_v1':
-                path = str(prim.GetPath())
-                if prim.GetName() in ('left_frame', 'right_frame', 'top_frame'):
+        # Strike pockets replace a disabled frame parent with independently
+        # enabled child solids. Their CAD role belongs to the ancestor, while
+        # collision enablement below still belongs to each actual collider.
+        role = None
+        owner = prim
+        while owner and owner.GetPath().HasPrefix(root.GetPath()):
+            role = (roles or {}).get(str(owner.GetPath()))
+            if role is not None:
+                break
+            native_role = owner.GetCustomDataByKey('native_cad_role')
+            if native_role is not None:
+                role = {'panel_body': 'panel', 'frame': 'frame'}.get(native_role)
+                break
+            if root.GetCustomDataByKey('native_cad_mode') != 'complete_source_cad_v1':
+                path = str(owner.GetPath())
+                if owner.GetName() in ('left_frame', 'right_frame', 'top_frame'):
                     role = 'frame'
-                elif path == door_path+'/door_panel' or path == door_path+'/door_panel/panel':
+                    break
+                if path == door_path+'/door_panel' or path == door_path+'/door_panel/panel':
                     role = 'panel'
+                    break
+            owner = owner.GetParent()
         if role not in parts:
             continue
         collider = prim
@@ -83,27 +95,21 @@ def gap_section_from_stage(stage, door_path, *, hinge_xy, free_direction_xy,
 def initialize_runtime_clearance(fsm, controllers):
     """Capture closed authored geometry once, before manipulation moves the door."""
     from .gap_stance_sampling import distribution_data
-    from .gap_clearance import CONDITION_TYPE
     data = distribution_data()
-    if data.get('condition_type') != CONDITION_TYPE:
-        return
     import omni.usd
     stage = omni.usd.get_context().get_stage()
     height = float(data['measurement_height_m'])
     fsm._gap_clearance_sections = {}
     for row, c in enumerate(controllers):
-        ground_z = float(c.env.env_origins[c.env_id, 2])
+        ground_z = float(c.env.scene.env_origins[c.env_id, 2])
         fsm._gap_clearance_sections[row] = gap_section_from_stage(stage, c._door_prim_path(),
             hinge_xy=c.hinge_world[:2], free_direction_xy=c.panel_hinge_to_free_direction[:2],
             width_m=c.panel_hinge_to_free_edge, height_world_m=ground_z+height)
 
 
-def runtime_clearance(fsm, rows, signed_joint_angles, data):
+def runtime_clearance(fsm, rows, signed_joint_angles):
     """Live articulation angle applied to the same immutable original sections."""
     import torch
-    from .gap_clearance import CONDITION_TYPE
-    if data.get('condition_type') != CONDITION_TYPE:
-        return None
     values = [fsm._gap_clearance_sections[row].measure(float(fsm.hinge_axis_sign[row])*angle)
               for row, angle in zip(rows.detach().cpu().tolist(),
                                     signed_joint_angles.detach().cpu().tolist())]

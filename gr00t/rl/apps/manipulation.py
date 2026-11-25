@@ -59,6 +59,15 @@ def main():
                 "trajectory replay source must contain manifest.json: "
                 f"{args.replay_source_dataset_dir}"
             )
+    # Avoid first dlopen of Arrow/FFmpeg after the threaded renderer starts.
+    # This also reports a missing codec before spending time assembling rooms.
+    from gr00t.rl.data_collection.recording import prepare_recording_runtime
+
+    versions = prepare_recording_runtime(
+        video=getattr(args, "collection_camera_mode", "none") != "none"
+        and not getattr(args, "disable_rgb_cameras", False)
+    )
+    print(f"[recording] native runtime ready before Kit: {versions}", flush=True)
     if args.task_kind != "door":
         from gr00t.rl.pick.scene import prepare_shared_rank
 

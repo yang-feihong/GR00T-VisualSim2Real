@@ -8,8 +8,8 @@ from pathlib import Path, PurePosixPath
 
 POLICY_PATH = Path(__file__).resolve().parents[1] / 'config/vlnverse/task_sampling_policy.json'
 POOL_IDENTITIES = {
-    'push': (571, '10ea12e67325c021285d2146862087a9c83548dc421c6418d62425664694436e'),
-    'pull': (478, 'aa2cfaeb61ad48dcea4c17735922bddf693a0e11d5ea48f75e35912c1828b01b'),
+    'push': (562, 'f02aa13149728a28b2ae95fe84af21533e7b0cdf03a6987e17419f103e4c4e97'),
+    'pull': (474, 'f0d2743852c32dea1be3ce4d6044afb770d4ca3e5cdc8a6aa0b0bb5694604bef'),
 }
 
 

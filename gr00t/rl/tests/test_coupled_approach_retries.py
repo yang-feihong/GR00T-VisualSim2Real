@@ -7,6 +7,87 @@ from gr00t.rl.robot_control import pose_collision as poses
 from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
 
 
+def test_endpoint_rejections_do_not_spend_three_target_planning_budget(monkeypatch):
+    planned, accepted, sampled = [], [], []
+
+    class Checker:
+        def clear(self, rows, goals, *, sampling_margin=0.):
+            if sampling_margin == 0.:
+                return torch.ones(len(rows), dtype=torch.bool)
+            draws = goals[:, 0].long()
+            return ((rows == 1) & ((draws == 5) | (draws == 9))
+                    | (rows == 2) & ((draws == 1) | (draws == 3) | (draws == 5) | (draws == 7))
+                    | (rows == 3) & (draws == 20))
+
+    def sample(rows, attempt):
+        sampled.extend((int(row), attempt+1) for row in rows)
+        return torch.tensor([attempt+1., 0., 0.]).expand(len(rows), -1).clone(), {}
+
+    def plan(checker, rows, start, goals, *, endpoint_clear):
+        assert endpoint_clear.all()
+        planned.extend((int(row), int(goal[0])) for row, goal in zip(rows, goals))
+        return goals[:, None].expand(-1, 4, -1).clone(), endpoint_clear.clone(), dict(
+            route_variant=torch.zeros(len(rows), dtype=torch.long))
+
+    def accept(rows, goals, routes):
+        accepted.extend((int(row), int(goal[0])) for row, goal in zip(rows, goals))
+        return ((rows == 1) & (goals[:, 0] == 9)) | (rows == 3)
+
+    def fallback(checker, rows, start, goals, *, goal_candidates, goal_candidate_mask):
+        assert rows.tolist() == [2]
+        assert goal_candidate_mask.sum(-1).tolist() == [3]
+        return goals[:, None].expand(-1, 64, -1).clone(), torch.zeros(len(rows), dtype=torch.bool)
+
+    monkeypatch.setattr(poses, 'plan_pose_routes', plan)
+    monkeypatch.setattr(poses, 'search_pose_routes', fallback)
+    goals, _, valid, detail = poses.sample_pose_routes(
+        Checker(), torch.arange(5), torch.zeros(5, 3), sample,
+        max_attempts=20, max_route_attempts=3, route_acceptor=accept,
+        eligible=torch.tensor([True, True, True, True, False]))
+    assert valid.tolist() == [False, True, False, True, False]
+    assert detail['sampling_attempts'].tolist() == [20, 9, 5, 20, 0]
+    assert detail['route_planning_attempts'].tolist() == [0, 2, 3, 1, 0]
+    assert detail['endpoint_rejections'].tolist() == [20, 7, 2, 19, 0]
+    assert planned == accepted == [(2, 1), (2, 3), (1, 5), (2, 5), (1, 9), (3, 20)]
+    assert (2, 7) not in sampled and not any(row == 4 for row, _ in sampled)
+    assert goals[[1, 3], 0].tolist() == [9., 20.]
+
+
+@pytest.mark.parametrize('all_rejected', [False, True])
+def test_startup_rejected_rows_never_enter_target_or_downstream_search(monkeypatch, all_rejected):
+    n = 50
+    ready = torch.ones(n, dtype=torch.bool)
+    ready[[0, 1, 20]] = False
+    if all_rejected:
+        ready[:] = False
+    expected = torch.where(ready)[0]
+    sampled, downstream = [], []
+
+    def body(checker, rows, start, goal):
+        assert torch.equal(rows, expected)
+        return goal[:, None].expand(-1, 4, -1).clone(), torch.ones(len(rows), dtype=torch.bool), dict(
+            endpoint_clear=torch.ones(len(rows), dtype=torch.bool),
+            route_variant=torch.zeros(len(rows), dtype=torch.long))
+
+    def sample(rows, attempt):
+        sampled.append(rows.clone())
+        return torch.ones(len(rows), 3), {}
+
+    def accept(rows, goal, routes):
+        downstream.append(rows.clone())
+        return torch.ones(len(rows), dtype=torch.bool)
+
+    monkeypatch.setattr(poses, 'plan_pose_routes', body)
+    checker = SimpleNamespace(clear=lambda rows, start: torch.ones(len(rows), dtype=torch.bool))
+    _, _, valid, detail = poses.sample_pose_routes(
+        checker, torch.arange(n), torch.zeros(n, 3), sample,
+        max_attempts=3, route_acceptor=accept, eligible=ready)
+    assert torch.equal(valid, ready)
+    assert torch.equal(detail['sampling_attempts'], ready.long())
+    assert len(sampled) == len(downstream) == int(ready.any())
+    assert all(torch.equal(rows, expected) for rows in sampled + downstream)
+
+
 def test_resample_complete_chain_and_preserve_accepted_rows(monkeypatch):
     n = 3
     roots = torch.zeros(n,13); roots[:,3] = 1

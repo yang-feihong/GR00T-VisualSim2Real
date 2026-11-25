@@ -66,3 +66,50 @@ def test_route_rejection_does_not_publish_arm_plan_or_revive_failed_row(monkeypa
 def test_empty_approach_does_not_read_geometry(monkeypatch):
     planner=TensorPickPlanningCoordinator([SimpleNamespace(geometry=None)])
     planner.plan_approach(None,None,torch.empty(0,dtype=torch.long))
+
+
+def test_basket_place_approaches_external_support_and_keeps_filtered_gaze_target(monkeypatch):
+    _, controls, state, fsm, planner = setup(monkeypatch, count=3)
+    fsm.basket = object()
+    fsm.place_enabled = True
+    ground = torch.tensor([10., 20., 30.])
+    fsm.command_compensation.ground_z[:] = ground
+    destinations = torch.tensor([[2., 1., 10.45], [4., 2., 20.25], [6., 3., 30.65]])
+    support_z = ground + torch.tensor([.42, .22, .62])
+    for row, c in enumerate(controls):
+        c.episode['external_support'] = {
+            'object_position': destinations[row].tolist(),
+            'support_z': float(support_z[row]),
+        }
+    # A thin basket object above 60cm would fail the external grasp gate.
+    state['object_state'][:, :3] = torch.tensor([.05, .02, .64])
+    def forbidden(*args, **kwargs):
+        pytest.fail('Basket placement approach must not classify the carried object as an external grasp')
+    monkeypatch.setattr(planner, 'current_approach_profile', forbidden)
+    planner.external_geometry = SimpleNamespace(with_target=forbidden)
+    rows = torch.tensor([2, 0])
+    def route(env, live, geometry, ground_z, selected, start, initial, target, height, seeds, outline):
+        torch.testing.assert_close(selected, rows)
+        torch.testing.assert_close(target, destinations[rows, :2])
+        torch.testing.assert_close(height, support_z[rows] - ground[rows])
+        end = start + start.new_tensor([.4, 0, 0])
+        return end, end[:, None], torch.tensor([False, True]), {}
+    gaze_targets = []
+    def gaze(roots, joints, target, *args, **kwargs):
+        gaze_targets.append(target.clone())
+        count = roots.shape[1]
+        return (
+            state['ee_pos'][:1, None].expand(-1, count, -1),
+            state['ee_orn'][:1, None].expand(-1, count, -1),
+            {'valid': torch.ones(1, dtype=torch.bool)},
+        )
+    monkeypatch.setattr(tensor_planning, 'plan_pick_approach', route)
+    monkeypatch.setattr(tensor_planning, 'plan_approach_gaze_batch', gaze)
+    monkeypatch.setattr(planner, '_install_arm_path', lambda *a, **k: torch.ones(1, dtype=torch.bool))
+    planner.plan_approach(fsm, state, rows)
+    assert fsm.failure_code.tolist() == [0, 0, 23]
+    torch.testing.assert_close(gaze_targets[0], destinations[:1])
+    torch.testing.assert_close(fsm.approach_target[:1], destinations[:1])
+    torch.testing.assert_close(fsm.support_z[rows], support_z[rows])
+    assert fsm.base_path.length[0] > 1
+    assert fsm.base_path.length[2] == 0

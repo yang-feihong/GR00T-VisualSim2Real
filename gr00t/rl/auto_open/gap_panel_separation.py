@@ -7,14 +7,6 @@ from gr00t.rl.auto_open.pull_entry_gpu import quat_rotate, quat_conjugate, _yaw_
 GAP_PANEL_CLEARANCE_M = .003
 
 
-def panel_margin_corners(corners):
-    """Apply the roadmap's 3mm local OBB padding exactly once."""
-    vectors = torch.stack((corners[...,4,:]-corners[...,0,:],
-                           corners[...,2,:]-corners[...,0,:],
-                           corners[...,1,:]-corners[...,0,:]), -2)
-    axes = vectors/vectors.norm(dim=-1,keepdim=True).clamp_min(1e-12)
-    signs = corners.new_tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)])
-    return corners + GAP_PANEL_CLEARANCE_M*torch.einsum('ka,...ai->...ki',signs,axes)
 
 
 @dataclass

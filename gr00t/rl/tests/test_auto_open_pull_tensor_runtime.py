@@ -73,7 +73,7 @@ def test_follow_station_entry_reads_environment_arm_indices(device, monkeypatch)
     fsm.pull_base_trajectory = BasePoseTrajectory(2, device)
     fsm.pull_follow_holding = torch.zeros(2, dtype=torch.bool, device=device)
     fsm.pull_other_shoulder_body_index = torch.zeros(2, dtype=torch.long, device=device)
-    fsm.pull_follow_shoulder_clearance = torch.full((2,), torch.inf, device=device)
+    fsm.pull_follow_panel_clear = torch.ones(2, dtype=torch.bool, device=device)
     fsm.panel_center_world = torch.tensor([[0., .5, 0.]], device=device).repeat(2, 1)
     fsm.pull_free_edge = torch.ones(2, device=device)
     fsm.pull_follow_velocity = torch.zeros(2, 3, device=device)
@@ -127,9 +127,16 @@ def test_follow_station_entry_reads_environment_arm_indices(device, monkeypatch)
         assert args[7] == 0.30
         return original_curve(*args, **kwargs)
 
+    import gr00t.rl.auto_open.follow_wall_clearance as clearance
+    prepared = []
+    monkeypatch.setattr(clearance, "prepare_follow_wall", lambda f, s, r: prepared.append(r.clone()))
+    monkeypatch.setattr(clearance, "panel_limited_sample", lambda f, s, r: (
+        *f.pull_base_trajectory.sample(r)[:2], torch.zeros_like(r, dtype=torch.bool),
+        torch.ones_like(r, dtype=torch.bool)))
     monkeypatch.setattr(runtime, "shoulder_wall_curve", checked_curve)
     fsm.begin_follow_wall_to_panel(state, torch.tensor([1, 0], device=device))
     assert len(captured) == 1
+    assert prepared[0].tolist() == [1, 0]
     assert fsm.pull_other_shoulder_body_index.tolist() == [1, 0]
     assert PullStationConfig().panel_side_clearance_m == 0.30
     assert torch.isinf(fsm.pending_station_distance).all()
@@ -143,71 +150,26 @@ def test_follow_station_entry_reads_environment_arm_indices(device, monkeypatch)
     assert torch.equal(fsm.pull_base_trajectory.poses, planned)
 
 
-def _follow_clearance_gate(device, count=1):
+def test_follow_update_installs_full_robot_panel_result(device, monkeypatch):
     from gr00t.rl.tests.test_auto_open_doorway_clearance import install_doorway
+    import gr00t.rl.auto_open.follow_wall_clearance as clearance
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
-    install_doorway(fsm, count, device)
-    fsm.device = device
-    fsm.hinge_idx = 0
-    fsm.hinge_axis_sign = torch.ones(count, device=device)
-    fsm.hinge_world = torch.zeros(count, 3, device=device)
-    fsm.panel_center_world = torch.tensor([[0., .5, 0.]], device=device).repeat(count, 1)
-    fsm.panel_half_thickness = torch.full((count,), .02, device=device)
-    fsm.pull_free_edge = torch.ones(count, device=device)
-    fsm.pull_free_direction = torch.tensor([[0., 1.]], device=device).repeat(count, 1)
-    fsm.door_normal = torch.tensor([[1., 0., 0.]], device=device).repeat(count, 1)
-    fsm.pull_other_shoulder_body_index = torch.ones(count, dtype=torch.long, device=device)
-    fsm.pull_station_config = PullStationConfig()
-    fsm.pull_base_trajectory = BasePoseTrajectory(count, device, capacity=8)
-    fsm.pull_base_trajectory.length[:] = 5
-    fsm.pull_base_trajectory.poses[:, :5, 2] = -math.pi / 2
-    fsm.pull_base_trajectory.velocities[:, :4, 0] = .25
-    fsm.pull_station_xy = torch.zeros(count, 2, device=device)
-    fsm.pull_station_yaw = torch.zeros(count, device=device)
-    fsm.pull_follow_holding = torch.zeros(count, dtype=torch.bool, device=device)
-    fsm.pull_follow_shoulder_clearance = torch.full((count,), torch.inf, device=device)
-    fsm.pull_follow_velocity = torch.zeros(count, 3, device=device)
-    bodies = torch.zeros(count, 2, 13, device=device)
-    bodies[:, 1, :2] = torch.tensor([.42, .5], device=device)
-    state = dict(robot_body_state_w=bodies, door_joint_position=torch.zeros(count, 1, device=device))
-    return fsm, state
-
-
-def test_follow_gate_uses_other_shoulder_surface_distance_and_shared_margin(device):
-    fsm, state = _follow_clearance_gate(device)
-    rows = torch.tensor([0], device=device)
-    bank = fsm.pull_base_trajectory
-    # The reference-side shoulder is already near the panel; it must not gate progress.
-    for x, expected_index, held in [( .42, 1, False), (.22, 1, True), (.12, 1, True), (.42, 2, False)]:
-        state['robot_body_state_w'][0, 1, 0] = x
-        fsm.update_pull_panel_station(state, rows)
-        assert bank.index.item() == expected_index
-        assert fsm.pull_follow_holding.item() == held
-        assert fsm.pull_follow_shoulder_clearance.item() == pytest.approx(x - .02, abs=1.e-6)
-        if held:
-            assert not fsm.pull_follow_velocity.any()
-    fsm.pull_station_config = PullStationConfig(panel_side_clearance_m=.50)
-    fsm.update_pull_panel_station(state, rows)
-    assert bank.index.item() == 2
-    assert fsm.pull_follow_holding.item()
-
-
-def test_follow_gate_measures_rotated_finite_panel_and_is_batch_independent(device):
-    fsm, state = _follow_clearance_gate(device, 3)
-    angle = torch.tensor([.0, .25, -.25], device=device)
-    state['door_joint_position'][:, 0] = angle
-    # Local panel coordinates: surface gaps .4m, .2m, and beyond the free edge.
-    local = torch.tensor([[.42, .5], [.22, .5], [.1, 1.5]], device=device)
-    c, sn = angle.cos(), angle.sin()
-    state['robot_body_state_w'][:, 1, 0] = c * local[:, 0] - sn * local[:, 1]
-    state['robot_body_state_w'][:, 1, 1] = sn * local[:, 0] + c * local[:, 1]
-    rows = torch.tensor([2, 0, 1], device=device)
-    fsm.update_pull_panel_station(state, rows)
-    assert fsm.pull_base_trajectory.index.tolist() == [1, 0, 1]
-    torch.testing.assert_close(fsm.pull_follow_shoulder_clearance, torch.tensor(
-        [.4, .2, (.08**2 + .5**2)**.5], device=device))
-    fsm.update_pull_panel_station(state, torch.tensor([0, 1, 2], device=device))
-    assert fsm.pull_base_trajectory.index.tolist() == [2, 0, 2]
+    install_doorway(fsm, 3, device)
+    fsm.pull_station_xy = torch.zeros(3, 2, device=device)
+    fsm.pull_station_yaw = torch.zeros(3, device=device)
+    fsm.pull_follow_holding = torch.zeros(3, dtype=torch.bool, device=device)
+    fsm.pull_follow_panel_clear = torch.ones(3, dtype=torch.bool, device=device)
+    fsm.pull_follow_velocity = torch.zeros(3, 3, device=device)
+    fsm._doorway_open = lambda state, rows: torch.zeros_like(rows, dtype=torch.bool)
+    rows = torch.tensor([2, 0], device=device)
+    reference = torch.tensor([[.2, .3, .4], [.5, .6, .7]], device=device)
+    monkeypatch.setattr(clearance, 'panel_limited_sample', lambda f, s, r: (
+        reference, torch.zeros_like(reference), torch.tensor([True, False], device=device),
+        torch.tensor([False, True], device=device)))
+    fsm.update_pull_panel_station({}, rows)
+    torch.testing.assert_close(fsm.pull_station_xy[rows], reference[:, :2])
+    assert fsm.pull_follow_holding.tolist() == [False, False, True]
+    assert fsm.pull_follow_panel_clear.tolist() == [True, True, False]
 
 
 @pytest.mark.parametrize("reference_drift_m", [0., .03])
@@ -458,19 +420,6 @@ def test_hash_stream_matches_cpu_at_integer_limits(device):
     assert (actual >= 0).all() and (actual < 1).all()
 
 
-def test_legacy_list_installation_apis_are_removed():
-    assert not hasattr(PaddedPathBank, "install")
-    for name in (
-        "install_pregrasp_plan",
-        "install_center_plan",
-        "install_release_open_plan",
-        "install_retreat_plan",
-        "install_restore_plan",
-        "install_contact_plan",
-        "install_pull_insert_plan",
-        "install_push_retract_pose",
-    ):
-        assert not hasattr(TensorDoorFSM, name)
 
 
 def test_history_snapshots_online_and_materializes_only_on_access(device, monkeypatch):

@@ -11,14 +11,13 @@ import contextlib
 import hashlib
 import io
 import json
-import math
 from pathlib import Path
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 from .input_storage import read_input, publish_inputs
 import numpy as np
 import torch
-from pxr import Usd, UsdGeom, Gf
+from pxr import Usd, UsdGeom
 from gr00t.rl.auto_open import lifecycle
 from gr00t.rl.auto_open.geometry import _matrix_to_quat_np
 from gr00t.rl.robot_control.geometry import (

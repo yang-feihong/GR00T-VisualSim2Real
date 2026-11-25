@@ -98,8 +98,44 @@ def test_object_broadphase_contains_rotated_padded_box(setup):
 @pytest.mark.parametrize('device',DEVICES)
 def test_initial_arm_pose_matches_existing_seed_stream(device):
     from gr00t.rl.robot_control.tensor_random import episode_uniform
+    from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
+    from gr00t.rl.pick.task_config import MIDDLE_PRESET, INITIAL_ARM_NOISE_RAD
+    from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
     config=PickRandomizationConfig();seeds=torch.tensor([101,102],device=device)
-    expected=torch.tensor([-1.57,2.6,-1.5,.4,0.,0.],device=device)+(episode_uniform(
+    limits=torch.tensor(read_arm_joint_limits(ROBOT_URDF).copy(),device=device,dtype=torch.float32)
+    assert config.arm_joint_noise_rad == INITIAL_ARM_NOISE_RAD == .25
+    expected=limits.new_tensor(MIDDLE_PRESET)+(episode_uniform(
         seeds,0x41524D,1,6)[:,0]*2-1)*config.arm_joint_noise_rad
+    expected=expected.clamp(limits[:,0],limits[:,1])
     torch.testing.assert_close(initial_arm_joints(seeds,device,config),expected,atol=0,rtol=0)
     torch.testing.assert_close(initial_arm_joints([102],device,config)[0],expected[1],atol=0,rtol=0)
+
+
+def test_external_transfer_keeps_shared_sampling_posture(monkeypatch):
+    from copy import deepcopy
+    from gr00t.rl.pick import transfer_preparation as transfer
+    from gr00t.rl.pick.task_config import MIDDLE_PRESET
+
+    # The transfer wrapper must retain exactly what sampling checked, even on
+    # later admission attempts whose pose seed differs from the episode seed.
+    episode = dict(object_position=[1., 0., .4], support_z=.4,
+                   arm_preset=list(MIDDLE_PRESET), arm_joint_noise_rad=.25,
+                   initial_arm_joints=initial_arm_joints([102], 'cpu', PickRandomizationConfig())[0].tolist())
+    monkeypatch.setattr(transfer, 'prepare_external_batch',
+                        lambda *args, **kwargs: {101: deepcopy(episode)})
+    result = transfer.prepare_transfer_batch(
+        [101], None, SimpleNamespace(geometry=SimpleNamespace(device='cpu')), task='external')[101]
+    for key in ('arm_preset', 'arm_joint_noise_rad', 'initial_arm_joints'):
+        assert result[key] == episode[key]
+
+
+def test_placement_point_checks_robot_against_room_without_ghost_object(setup, monkeypatch):
+    device, checker, _, _ = setup
+    def forbidden(*args, **kwargs):
+        raise AssertionError('Placement point must not add an external object collider')
+    monkeypatch.setattr(checker, 'object_clear', forbidden)
+    rows = [dict(base_xy=torch.tensor([[0., 0.], [1., 0.]], device=device),
+                 base_yaw=torch.zeros(2, device=device),
+                 checks={'valid': torch.ones(2, device=device, dtype=torch.bool)}) for _ in range(2)]
+    checker.filter_candidates(rows, [{}, {}], include_target=False)
+    assert all(row['checks']['valid'].tolist() == [False, True] for row in rows)

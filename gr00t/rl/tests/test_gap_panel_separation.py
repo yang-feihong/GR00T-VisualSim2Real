@@ -61,7 +61,6 @@ def test_guard_survives_float32_publication_at_large_world_origins():
 
 
 def test_rotated_hand_uses_the_same_three_mm_padding_as_route_checks():
-    from gr00t.rl.auto_open.gap_panel_separation import panel_margin_corners
     from gr00t.rl.robot_control.scene_collision import BoxSceneCollision
     g=geometry()
     p=torch.tensor([[[.1,.5,.5]]],dtype=torch.float64)
@@ -144,7 +143,6 @@ def test_offset_hinge_uses_actual_panel_midplane_for_both_opening_directions():
         local=g['centers'][:,:,None]+signs[None,None]*g['halves'][:,:,None]
         fixed=published_tensor(GapPanelSeparation(**with_vertices(g))(panel_center[:,None],q,delta))
         boxes=fixed[:,0,None,None]+local
-        from gr00t.rl.auto_open.gap_panel_separation import panel_margin_corners
         from gr00t.rl.robot_control.convex_mesh_collision import ConvexParts,OriginalMeshScene
         exact=OriginalMeshScene(panel,ConvexParts(list(with_vertices(g)['vertices'])))
         assert exact.clear(torch.tensor([0]),boxes,p.new_full((3,),.003-1e-7)).all()

@@ -34,7 +34,7 @@ def analytic_stage():
 def fixture(stage,side='positive_x',primary='handle_outside'):
     env=SimpleNamespace(num_envs=1,device='cpu',sim=SimpleNamespace(stage=stage),
         door=SimpleNamespace(body_names_for_env=lambda row:['door_handle']))
-    controller=SimpleNamespace(robot_side=side,handle_collider_path=BODY+'/'+primary)
+    controller=SimpleNamespace(robot_side=side,handle_collider_path=BODY+'/'+primary,panel_body_idx=0)
     state={'door_body_state_w':torch.tensor([[[0.,0.,0.,1.,0.,0.,0.]]])}
     return env,[controller],state
 
@@ -122,8 +122,7 @@ def test_extension_remains_subject_to_signed_contact_and_penetration_query():
         handle_radius=torch.tensor([.01]))
     full=LeverSurfaces.from_env(env,controllers,state,g)
     shaft_points,_=read_handle_surfaces(stage,(BODY+'/handle_outside',),BODY)
-    shaft=LeverSurfaces([shaft_points],0,g['handle_center_local'],g['handle_axis_local'],
-                        g['handle_half_length'],g['handle_radius'],'cpu')
+    shaft=LeverSurfaces([shaft_points],0,'cpu')
     shaft.update(state)
     vertices=np.array([[x,y,z]for x in (-.008,.008)for y in (-.008,.008)for z in (-.008,.008)])+np.array([.033,.14,.8])
     hull=ConvexHull(vertices);tri=vertices[hull.simplices].copy()

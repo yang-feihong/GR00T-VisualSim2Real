@@ -313,6 +313,8 @@ def test_approach_fixed_budget_expires_even_if_detour_reference_is_unfinished():
     fsm.stage_steps = torch.tensor([999])
     fsm.stage_limits = torch.full((max(Stage)+1,), 1000)
     fsm.approach_trajectory = SimpleNamespace(length=torch.tensor([1500]))
+    fsm.release_restore_path = SimpleNamespace(length=torch.zeros(1, dtype=torch.int64))
+    fsm.release_restore_closure_delay = torch.zeros(1, dtype=torch.int64)
     fsm.failure_from_stage = torch.zeros(1, dtype=torch.int16)
     fsm.failure_code = torch.zeros(1, dtype=torch.int16)
     assert not len(fsm.apply_timeouts())
@@ -495,22 +497,140 @@ def test_contact_history_pair_chunks_preserve_reference_predicate():
     from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture, contact_departure_mask
     generator = torch.Generator().manual_seed(137)
     n, ticks, count = 3, 70, 301
-    departure = SceneContactDeparture.__new__(SceneContactDeparture)
-    departure.initial_pairs = torch.rand(n, count, generator=generator) > .4
-    departure.pairs = torch.ones(n, ticks, count, dtype=torch.bool)
-    departure.pairs[:, :12] = departure.initial_pairs[:, None]
-    departure.pairs[0, 30, 280] = False  # A separated pair may not recontact.
-    departure.pairs[1, :55, 2] = False  # Initial contact exceeds one second.
-    departure.strict = torch.ones(n, ticks, dtype=torch.bool)
-    departure.observed = torch.ones_like(departure.strict)
-    departure.strict[2, 5] = False
+    initial_pairs = torch.rand(n, count, generator=generator) > .4
+    full_pairs = torch.ones(n, ticks, count, dtype=torch.bool)
+    full_pairs[:, :12] = initial_pairs[:, None]
+    full_pairs[0, 30, 280] = False  # A separated pair may not recontact.
+    full_pairs[1, :55, 2] = False  # Initial contact exceeds one second.
+    strict = torch.ones(n, ticks, dtype=torch.bool)
+    strict[2, 5] = False
+    class Scene:
+        def clear_pairs(self,rows,corners,margin):
+            return initial_pairs[rows,None],torch.ones(len(rows),1,dtype=torch.bool)
+    departure = SceneContactDeparture(Scene(),torch.arange(n),torch.zeros(n,1,8,3),0.,ticks)
+    owner,sample = torch.where(torch.ones(n,ticks,dtype=torch.bool))
+    departure.record(owner,sample,full_pairs[owner,sample],strict[owner,sample])
     lengths = torch.tensor([65, 60, 42])
     active = torch.arange(ticks)[None] < lengths[:, None]
-    pairs = departure.pairs.transpose(1, 2)
+    pairs = full_pairs.transpose(1, 2)
     gaps = torch.where(pairs, 1., -1.).flatten(0, 1)
     mask = active[:, None].expand_as(pairs).flatten(0, 1)
-    expected = (~active | (departure.observed & departure.strict))
+    expected = (~active | (departure.observed & strict))
     expected &= contact_departure_mask(gaps, mask, .02,
-        allow_escape=(~departure.initial_pairs).flatten()).reshape_as(pairs).all(1)
-    expected[torch.arange(n), lengths-1] &= departure.pairs[torch.arange(n), lengths-1].all(-1)
+        allow_escape=(~initial_pairs).flatten()).reshape_as(pairs).all(1)
+    expected[torch.arange(n), lengths-1] &= full_pairs[torch.arange(n), lengths-1].all(-1)
     torch.testing.assert_close(departure.sample_acceptance(lengths, .02), expected)
+    assert departure.pairs.shape[-1] == int((~initial_pairs).sum(-1).max())
+
+@pytest.mark.parametrize('device', ['cpu', 'cuda'])
+def test_measured_departure_accepts_runtime_yaw_precision_without_renewing_contact(device):
+    if device == 'cuda' and not torch.cuda.is_available():
+        pytest.skip('CUDA unavailable')
+    from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
+    from gr00t.rl.robot_control.pose_collision import rotate_z
+    # Actual failed pull seed 11: CUDA's float32 yaw differs from float64 by
+    # 1.64e-7 rad, despite both being derived from the same measured quaternion.
+    roots = torch.tensor([[0., 0., .5, .07760274410247803,
+                           -.011343180201947689, .02014453522861004,
+                           .996716320514679]], device=device)
+    q = roots[:, 3:7]
+    command = _yaw_from_wxyz(q)
+    model = SimpleNamespace(local_boxes=lambda joints: (
+        torch.zeros(1, 1, 3, device=device),
+        torch.eye(3, device=device).reshape(1, 1, 3, 3)),
+        half=torch.tensor([[.2,.1,.1]], device=device),
+        nonfoot=torch.tensor([True], device=device))
+    obstacle = BoxSceneCollision(
+        torch.tensor([[[-.2,0.,.5]]], device=device),
+        torch.eye(3, device=device).reshape(1,1,3,3),
+        torch.tensor([[[.02,.02,.1]]], device=device))
+    query = RobotPoseCollision(model, roots, torch.zeros(1,1,device=device), obstacle)
+    # Axis-aligned test body isolates identity from physical roll/pitch/yaw.
+    template = departure_checker([((-.2,0.,.5),(.02,.02,.1))])
+    query.corners = rotate_z(template.corners.to(device), -command.double()[:,None,None])
+    query.margin = template.margin.to(device)
+    rows = torch.zeros(1, dtype=torch.long, device=device)
+    start = torch.cat((roots[:,:2], command[:,None]), -1)
+    goal = start.clone();goal[:,0] = .3
+    assert not query.clear(rows,start,sampling_margin=.005).item()
+    assert route_is_clear(query,rows,start,goal[:,None]).item()
+    # A real move or turn is still a virtual node, not another departure.
+    for column, offset in [(0,.01),(2,.001)]:
+        virtual = start.clone();virtual[:,column] += offset
+        assert not route_is_clear(query,rows,virtual,goal[:,None]).item()
+    late = torch.cat((start[:,None],goal[:,None]),1)
+    late[:,0,0] = -.1  # Increasing contact first consumes the one-second grace.
+    assert not route_is_clear(query,rows,start,late).item()
+    assert torch.equal(query.departure_yaw_command,command.double())
+
+
+@pytest.mark.parametrize('device',['cpu','cuda'])
+def test_sparse_initial_contacts_keep_full_room_history_predicate(device):
+    if device=='cuda' and not torch.cuda.is_available():pytest.skip('CUDA unavailable')
+    from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture,contact_departure_mask
+    n,ticks,count=4,70,10003
+    initial=torch.ones(n,count,device=device,dtype=torch.bool)
+    for row,width in enumerate((0,1,3,7)):initial[row,:width]=False
+    class Scene:
+        def clear_pairs(self,rows,corners,margin):
+            return initial[rows,None],torch.ones(len(rows),1,device=device,dtype=torch.bool)
+    rows=torch.arange(n,device=device)
+    departure=SceneContactDeparture(Scene(),rows,torch.zeros(n,1,8,3,device=device),0.,ticks)
+    full=initial[:,None].expand(-1,ticks,-1).clone();full[:,3:]=True
+    full[0,9,9000]=False  # Newly introduced contact is never exempt.
+    full[1,30,0]=False  # Separated initial contact may not return.
+    full[2,:55,0]=False  # Grace deadline still applies.
+    strict=torch.ones(n,ticks,device=device,dtype=torch.bool)
+    owner,sample=torch.where(strict)
+    departure.record(owner,sample,full[owner,sample],strict[owner,sample])
+    active=torch.ones(n,ticks,device=device,dtype=torch.bool)
+    transposed=full.transpose(1,2)
+    expected=contact_departure_mask(torch.where(transposed,1.,-1.).flatten(0,1),
+        active[:,None].expand_as(transposed).flatten(0,1),.02,
+        allow_escape=(~initial).flatten()).reshape_as(transposed).all(1)
+    expected[:,-1]&=full[:,-1].all(-1)
+    assert torch.equal(departure.sample_acceptance(torch.full((n,),ticks,device=device),.02),expected)
+    assert departure.pairs.shape==(n,ticks,7)
+    assert departure.pairs.numel()*1000 < full.numel()
+
+
+def test_compact_history_preserves_full_endpoint_check_for_zero_length_rows():
+    from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
+    class Scene:
+        def clear_pairs(self,rows,corners,margin):
+            return torch.ones(len(rows),1,9,dtype=torch.bool),torch.ones(len(rows),1,dtype=torch.bool)
+    history=SceneContactDeparture(Scene(),torch.arange(2),torch.zeros(2,1,8,3),0.,3)
+    pairs=torch.ones(2,9,dtype=torch.bool);pairs[0,4]=False
+    history.record(torch.arange(2),torch.zeros(2,dtype=torch.long),pairs,torch.tensor([True,False]))
+    # Preserve the original endpoint-pair predicate even for an inactive row;
+    # an anonymous strict bit outside its active samples has no effect.
+    assert history.sample_acceptance(torch.zeros(2,dtype=torch.long),.02).tolist()==[[False,True,True],[True,True,True]]
+
+
+@pytest.mark.parametrize('device',['cpu','cuda'])
+def test_departure_route_streams_large_pair_bank_with_same_contact_rules(device):
+    if device=='cuda' and not torch.cuda.is_available():pytest.skip('CUDA unavailable')
+    from gr00t.rl.robot_control.pose_collision import _departure_route_clear
+    from gr00t.rl.robot_control.base_trajectory import BaseTrajectoryConfig
+    class Checker:
+        departure_config=BaseTrajectoryConfig()
+        departure_dt=.02
+        departure_start=torch.zeros(4,3,device=device,dtype=torch.float64)
+        radius=torch.zeros(4,device=device,dtype=torch.float64)
+        query_elements=[]
+        def clear_pairs(self,rows,poses,**kwargs):
+            pairs=torch.ones(len(rows),70003,device=device,dtype=torch.bool)
+            x=poses[:,0]
+            overlap=(((rows==0)|(rows==1))&(x<.1))|(((rows==1)|(rows==2))&(x>.19)&(x<.23))|(rows==3)
+            pairs[:,0]=~overlap
+            self.query_elements.append(pairs.numel())
+            return pairs,torch.ones(len(rows),device=device,dtype=torch.bool)
+        def clear(self,rows,poses,**kwargs):
+            return torch.ones(len(rows),device=device,dtype=torch.bool)
+    checker=Checker();rows=torch.arange(4,device=device)
+    start=checker.departure_start.clone();waypoints=start[:,None].clone();waypoints[:,:,0]=.3
+    assert _departure_route_clear(checker,rows,start,waypoints,.01).tolist()==[True,False,False,False]
+    assert max(checker.query_elements)<=4194304
+    # Virtual-node starts must not inherit the measured-start contacts.
+    start[:,0]=.001
+    assert not _departure_route_clear(checker,rows,start,waypoints,.01).any()

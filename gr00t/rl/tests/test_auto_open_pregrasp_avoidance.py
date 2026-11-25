@@ -16,8 +16,8 @@ def test_precomputed_route_uses_one_parallel_inverse_and_rejects_inaccurate_samp
     bank = PaddedPathBank(2, 8, "cpu")
     failures, calls = [], []
     fsm = SimpleNamespace(
-        device="cpu",
-        arm_align_path=bank,
+        device="cpu", env=None,
+        grasp_path=bank,
         fail=lambda rows, code: failures.append((rows.tolist(), code)),
     )
     positions = torch.zeros(2, 8, 3, dtype=dtype)
@@ -44,10 +44,11 @@ def test_precomputed_route_uses_one_parallel_inverse_and_rejects_inaccurate_samp
     planner._inverse_pose_bank = inverse
     planned, valid = planner._stage_path(
         fsm,
-        {},
+        dict(ee_pos=positions[:,0]+.1, ee_orn=orientations[:,0],
+             ee_goal_cart_world=positions[:,0], ee_goal_orn_quat_world=orientations[:,0]),
         torch.arange(2),
-        "arm_align_path",
-        "arm_align_path",
+        "grasp_path",
+        "grasp_path",
         positions[:, -1],
         orientations[:, -1],
         samples=(positions, orientations, lengths),

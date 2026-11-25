@@ -70,3 +70,26 @@ def test_two_meshes_in_one_bvh_keep_independent_departure_pairs():
     # The second mesh was never part of the initial contact, despite one BVH.
     assert history.sample_acceptance(torch.tensor([4]),.02).tolist()==[[True,True,False,True]]
     torch.testing.assert_close(mesh.clear_pairs(moved[:,0],margin=0.).all(-1),mesh.clear(moved[:,0],margin=0.))
+
+
+def test_distance_margin_union_preserves_labels_and_anonymous_strict_geometry():
+    from gr00t.rl.robot_control.scene_collision import MeshSceneCollision
+    from gr00t.rl.vlnverse_doors.room_geometry import SharedRoomGeometry
+    from gr00t.rl.robot_control.triangle_collision import TriangleCollision
+    signs=torch.tensor([[x,y,z]for x in(-1,1)for y in(-1,1)for z in(-1,1)],dtype=torch.float64)
+    # Vertical surfaces avoid native floor exclusions in this interface test.
+    first=torch.tensor([[[0.,-.5,0.],[0.,.5,0.],[0.,0.,1.]]])
+    second=first+torch.tensor([.4,0.,0.])
+    labelled=TriangleCollision(first,'cpu',face_groups=[0],group_count=1)
+    anonymous=TriangleCollision(second,'cpu')
+    union=SharedRoomGeometry([labelled,anonymous])
+    centers=torch.tensor([[.2,0.,.5],[.04,0.,.5],[.36,0.,.5]],dtype=torch.float64)
+    corners=centers[:,None,None]+signs[None,None]*.01
+    margin=torch.tensor([.05,.05,.025],dtype=torch.float64)
+    expected=labelled.clear_distance_margin(corners,margin)&anonymous.clear_distance_margin(corners,margin)
+    assert union.clear_distance_margin(corners,margin).equal(expected)
+    scene=MeshSceneCollision([union],torch.zeros(3,dtype=torch.long),torch.zeros(3,3))
+    pairs,strict=scene.clear_distance_margin(torch.arange(3),corners,margin,return_pairs=True)
+    assert pairs.shape==(3,1,1)
+    assert (pairs.all(-1)&strict).equal(expected)
+    assert expected[:,0].tolist()==[True,False,False]

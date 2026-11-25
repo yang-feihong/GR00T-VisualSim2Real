@@ -1,10 +1,24 @@
-"""Retention is sustained physical isolation from the original support."""
+"""Retention requires physical isolation and a stable measured EE."""
+import math
+from types import SimpleNamespace
+
 import pytest
 import torch
-from gr00t.rl.pick.retention import loaded_contact_pairs
+from gr00t.rl.pick.retention import HOLD_FRAMES, loaded_contact_pairs
 from gr00t.rl.tests.test_pick_tensor_fsm import batch
 from gr00t.rl.pick.tensor_fsm import TensorPickFSM
 from gr00t.rl.pick.controller import PickStage
+
+
+def retention_task(monkeypatch, basket):
+    env, controllers, state = batch(monkeypatch, count=1)
+    if basket:
+        for control in controllers:
+            control.basket = SimpleNamespace(boxes=torch.zeros(1, 8, 3))
+            control.object_support_points = torch.zeros(8, 3)
+    fsm = TensorPickFSM(env, controllers)
+    fsm.stage.fill_(int(PickStage.LIFT_OBJECT))
+    return state, fsm
 
 
 @pytest.mark.parametrize('device', ['cpu', 'cuda'])
@@ -18,10 +32,9 @@ def test_contact_points_do_not_cancel_and_zero_impulse_is_not_contact(device):
 
 
 @pytest.mark.parametrize('interruption', ['object_gripper_contact', 'object_support_contact'])
-def test_any_contact_interruption_requires_a_new_full_second(monkeypatch, interruption):
-    env, controllers, state = batch(monkeypatch, count=1)
-    fsm = TensorPickFSM(env, controllers)
-    fsm.stage.fill_(int(PickStage.LIFT_OBJECT))
+@pytest.mark.parametrize('basket', [False, True], ids=['external', 'basket'])
+def test_any_contact_interruption_requires_a_new_full_second(monkeypatch, interruption, basket):
+    state, fsm = retention_task(monkeypatch, basket)
     state['object_gripper_contact'].fill_(True)
     # Keep one jaw touching, without the bilateral 1N qualification.
     state['object_finger_forces'][0,0,0] = .01
@@ -36,6 +49,63 @@ def test_any_contact_interruption_requires_a_new_full_second(monkeypatch, interr
     for _ in range(49):
         fsm.advance(state)
     assert fsm.stage.item() == int(PickStage.LIFT_OBJECT)
+    fsm.advance(state)
+    assert fsm.stage.item() == int(PickStage.SUCCESS)
+
+
+@pytest.mark.parametrize('basket', [False, True], ids=['external', 'basket'])
+@pytest.mark.parametrize('motion', ['position', 'orientation'])
+def test_retention_second_starts_only_after_ee_stability(monkeypatch, basket, motion):
+    state, fsm = retention_task(monkeypatch, basket)
+    state['object_gripper_contact'].fill_(True)
+    state['object_finger_forces'][0, 0, 0] = .01
+    # Both original contact predicates hold for longer than a second, but the
+    # EE is still moving. Neither translation nor rotation may earn hold time.
+    for step in range(HOLD_FRAMES + 20):
+        if motion == 'position':
+            state['ee_pos'][:, 0] += .01
+        else:
+            angle = (step + 1) * .05
+            state['ee_orn'][0] = torch.tensor([math.cos(angle / 2), 0, 0, math.sin(angle / 2)])
+        fsm.advance(state)
+        assert fsm.settled.item() == 0
+        assert fsm.stage.item() == int(PickStage.LIFT_OBJECT)
+
+    # Fill the existing stability window before the first retention tick.
+    for _ in range(fsm.arm_stability.window_size - 2):
+        fsm.advance(state)
+        assert fsm.settled.item() == 0
+    fsm.advance(state)
+    assert fsm.settled.item() == 1
+    for _ in range(HOLD_FRAMES - 2):
+        fsm.advance(state)
+    assert fsm.settled.item() == HOLD_FRAMES - 1
+    assert fsm.stage.item() == int(PickStage.LIFT_OBJECT)
+    fsm.advance(state)
+    assert fsm.stage.item() == int(PickStage.SUCCESS)
+
+
+@pytest.mark.parametrize('basket', [False, True], ids=['external', 'basket'])
+def test_losing_ee_stability_requires_a_new_full_second(monkeypatch, basket):
+    state, fsm = retention_task(monkeypatch, basket)
+    state['object_gripper_contact'].fill_(True)
+    state['object_finger_forces'][0, 0, 0] = .01
+    for _ in range(fsm.arm_stability.window_size + HOLD_FRAMES - 2):
+        fsm.advance(state)
+    assert fsm.settled.item() == HOLD_FRAMES - 1
+    state['ee_pos'][:, 0] += .02
+    fsm.advance(state)
+    assert fsm.settled.item() == 0
+    assert fsm.stage.item() == int(PickStage.LIFT_OBJECT)
+    for _ in range(fsm.arm_stability.window_size - 2):
+        fsm.advance(state)
+        assert fsm.settled.item() == 0
+    fsm.advance(state)
+    assert fsm.settled.item() == 1
+    for _ in range(HOLD_FRAMES - 2):
+        fsm.advance(state)
+    assert fsm.stage.item() == int(PickStage.LIFT_OBJECT)
+    assert fsm.settled.item() == HOLD_FRAMES - 1
     fsm.advance(state)
     assert fsm.stage.item() == int(PickStage.SUCCESS)
 

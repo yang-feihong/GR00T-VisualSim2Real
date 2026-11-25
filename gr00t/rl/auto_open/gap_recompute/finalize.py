@@ -40,9 +40,8 @@ def main():
     done,qualified=queue.decided();assert all(done)
     points=np.stack(np.meshgrid(config['x'],config['y'],config['yaw'],indexing='ij'),-1).reshape(-1,3)
     temporary=args.run_dir/'joint_intersection.tmp.npz'
-    condition_meta = ({k:config[k] for k in ('condition_type','condition_clearance_m',
-        'measurement_height_m','condition_start_angles_deg','width_policy','typical_width_m')} if 'condition_clearance_m' in config
-        else dict(start_angles_deg=config['start_angles_deg']))
+    condition_meta = {k:config[k] for k in ('condition_type','condition_clearance_m',
+        'measurement_height_m','condition_start_angles_deg','width_policy','typical_width_m')}
     np.savez_compressed(temporary,points=points,**condition_meta,
         qualified=np.asarray(qualified,dtype=bool).T,source_fingerprint=config['fingerprint'])
     temporary.replace(args.run_dir/'joint_intersection.npz')

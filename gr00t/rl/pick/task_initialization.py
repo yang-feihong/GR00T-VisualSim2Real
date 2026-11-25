@@ -141,8 +141,6 @@ def _external_resample_proposals(episodes, rows, cache, attempt):
                 from gr00t.rl.pick.transfer_preparation import external_support_descriptor
 
                 replacement["external_support"] = external_support_descriptor(placement)
-                for name in ("arm_preset", "initial_arm_joints", "arm_joint_noise_rad"):
-                    replacement[name] = episodes[row][name]
             replacement["seed"] = episodes[row]["seed"]
             replacement["randomization_attempt_seed"] = seed
             accepted.append((row, placement, replacement))

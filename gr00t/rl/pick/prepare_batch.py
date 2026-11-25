@@ -82,22 +82,42 @@ def main():
         if requested
         else {}
     )
+    imported = {}
+    for seed in args.seeds:
+        if str(seed) not in supplied:
+            continue
+        raw = json.loads(Path(supplied[str(seed)]).read_text())
+        if "rejection" in raw:
+            if int(raw["seed"]) != seed:
+                raise ValueError("Explicit rejection seed differs from its rank assignment")
+            imported[seed] = raw
+        else:
+            episode = local_episode_descriptor(raw.get("episode", raw))
+            if int(episode["seed"]) != seed:
+                raise ValueError("Explicit episode seed differs from its rank assignment")
+            imported[seed] = {"episode": episode}
+    if not args.replay:
+        from gr00t.rl.pick.transfer_preparation import reinitialize_basket_transfer_batch
+
+        transfers = [row["episode"] for row in imported.values() if "episode" in row
+                     and row["episode"].get("task_type") == "pick_basket"
+                     and row["episode"].get("pick_operation") == "pick_place"]
+        reinitialized = reinitialize_basket_transfer_batch(transfers, args.scenes_root, scene_cache)
+        for seed, episode in reinitialized.items():
+            imported[seed] = {"episode": episode}
     for seed in args.seeds:
         output = args.output.parent / f"seed_{seed}/scene.json"
         output.parent.mkdir(parents=True, exist_ok=True)
         try:
             if str(seed) in supplied:
-                supplied_row = json.loads(Path(supplied[str(seed)]).read_text())
+                supplied_row = imported[seed]
                 if "rejection" in supplied_row:
-                    if int(supplied_row["seed"]) != seed:
-                        raise ValueError("Explicit rejection seed differs from its rank assignment")
                     rows.append({"seed": seed, "rejection": supplied_row["rejection"]})
                     output.write_text(json.dumps(rows[-1], indent=2) + "\n")
                     continue
-                episode = local_episode_descriptor(supplied_row.get("episode", supplied_row))
-                if int(episode["seed"]) != seed:
-                    raise ValueError("Explicit episode seed differs from its rank assignment")
-                output.write_text(json.dumps(episode, indent=2) + "\n")
+                episode = supplied_row["episode"]
+                if isinstance(episode, NoValidInitialScene):
+                    raise episode
             else:
                 episode = prepared[seed]
                 if isinstance(episode, NoValidInitialScene):

@@ -27,10 +27,10 @@ def places_object(episode):
     return episode.get("pick_operation", "pick_only") == "pick_place"
 
 
-def initial_middle_joints(seeds, limits):
+def initial_middle_joints(seeds, limits, *, noise_rad=INITIAL_ARM_NOISE_RAD):
     seeds = torch.as_tensor(seeds, device=limits.device, dtype=torch.int64)
     noise = episode_uniform(seeds, 0x41524D, 1, 6)[:, 0] * 2 - 1
-    return (limits.new_tensor(MIDDLE_PRESET) + noise * INITIAL_ARM_NOISE_RAD).clamp(
+    return (limits.new_tensor(MIDDLE_PRESET) + noise * noise_rad).clamp(
         limits[:, 0], limits[:, 1]
     )
 

@@ -8,7 +8,6 @@ from gr00t.rl.robot_control import execution
 from gr00t.rl.auto_open.control import (
     ALIGN_PANEL_ARRIVAL,
     APPROACH_ARRIVAL,
-    THROUGH_TAIL_RELEASE_DISTANCE,
     THROUGH_TAIL_TARGET_DISTANCE,
 )
 from gr00t.rl.robot_control.arrival import update_base_target_arrival as tensor_arrival
@@ -140,6 +139,26 @@ def test_dispatched_base_command_rejects_short_reversal():
     second = _filter_reversal(controller, np.asarray([-0.2, 0.06, 0.0], dtype=np.float32))
     assert np.allclose(first, [-0.2, 0.08, 0.1])
     assert np.allclose(second, [-0.2, 0.06, 0.0])
+
+
+def test_minimum_yaw_command_does_not_pulse_through_tiny_opposite_target():
+    # Push seed40: +.2 -> -.00008025765 -> +.2 bypassed the epsilon gate.
+    from types import SimpleNamespace
+    controller = SimpleNamespace(
+        base_command_previous=torch.tensor([[0., 0., .2]]),
+        base_reversal_pending_sign=torch.zeros(1, 3, dtype=torch.int8),
+        base_reversal_pending_steps=torch.zeros(1, 3, dtype=torch.int32),
+        base_reversal_lock_steps=torch.zeros(1, 3, dtype=torch.int32),
+    )
+    rows = torch.tensor([0])
+    first = StageExecutionMixin._stabilize_base(
+        controller, rows, torch.tensor([[0., 0., -.00008025765]]))
+    returned = StageExecutionMixin._stabilize_base(
+        controller, rows, torch.tensor([[0., 0., .2]]))
+    torch.testing.assert_close(first, torch.tensor([[0., 0., .2]]))
+    torch.testing.assert_close(returned, first)
+    stopped = StageExecutionMixin._stabilize_base(controller, rows, torch.zeros(1, 3))
+    assert not stopped.any()
 
 
 def test_dispatched_base_command_allows_sustained_reversal():
@@ -309,11 +328,6 @@ def test_point_arrival_inner_region_is_strictly_inside_outer_region():
         assert 0 < profile.inner_yaw_rad < profile.outer_yaw_rad
 
 
-def test_through_tail_hysteresis_has_five_centimeter_release_band():
-    assert np.isclose(
-        THROUGH_TAIL_TARGET_DISTANCE - THROUGH_TAIL_RELEASE_DISTANCE,
-        0.05,
-    )
 
 
 def test_door_prim_path_uses_scene_resolver_instead_of_guessing_name():

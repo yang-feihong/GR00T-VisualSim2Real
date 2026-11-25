@@ -1,8 +1,7 @@
 """Selected gap action: shared 3mm panel and hardware clearance."""
 import torch
-from gr00t.rl.auto_open.pregrasp_routes import PregraspRouteGeometry
+from gr00t.rl.auto_open.gripper_route_geometry import GripperRouteGeometry
 from gr00t.rl.auto_open.pull_entry_gpu import quat_rotate
-from gr00t.rl.auto_open.gap_panel_separation import panel_margin_corners
 
 
 class GapContactScene:
@@ -12,6 +11,20 @@ class GapContactScene:
 
     def panel_clear_with_margin(self, rows, corners):
         return self.source.panel_clear(rows,corners,corners.new_full((3,),.003-1e-7),self.panel_index)
+
+    def select_parts(self, parts):
+        return type(self)(self.source.select_parts(parts), self.hinge,
+                          self.panel_index, include_panel=self.include_panel)
+
+    def clearance_query(self, rows, corners, maximum_distance):
+        query = self.source.clearance_query(rows,corners,maximum_distance,
+            panel_index=self.panel_index,hinge=self.hinge[rows].to(corners),
+            delta=corners.new_zeros(len(rows)))
+        panel = self.panel_clear_with_margin(rows,corners) if self.include_panel else None
+        def evaluate(margin):
+            result = query(margin)
+            return result if panel is None else result & panel
+        return evaluate
 
     def clear_pairs(self, rows, corners, margin):
         pairs, strict = self.source.clear_pairs_at_panel_angle(rows, corners, margin,
@@ -25,7 +38,7 @@ class GapContactScene:
         return strict & pairs.all(-1)
 
 
-class GapContactRouteGeometry(PregraspRouteGeometry):
+class GapContactRouteGeometry(GripperRouteGeometry):
     """Inflate against other obstacles; apply the same 3mm panel padding once.
 
     The shared roadmap inflates the hand itself when measuring clearance.

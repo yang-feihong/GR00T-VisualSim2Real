@@ -10,7 +10,7 @@ import pytest
 
 @pytest.mark.parametrize("failed", [False, True])
 def test_headless_exit_preserves_task_outcome_without_running_finalizers(tmp_path, failed):
-    source = Path(__file__).resolve().parents[1] / "scripts/doorman_auto_open.py"
+    source = Path(__file__).resolve().parents[1] / "apps/manipulation.py"
     main = next(
         node for node in ast.parse(source.read_text()).body
         if isinstance(node, ast.FunctionDef) and node.name == "main"
@@ -27,8 +27,9 @@ def module(name, **values):
 
 for package in ['gr00t', 'gr00t.rl', 'gr00t.rl.pick', 'gr00t.rl.auto_open']:
     module(package, __path__=[])
-module('gr00t.rl.batch_workflow', bind_rank_parent_lifetime=lambda: None)
+module('gr00t.rl.batch_workflow', bind_rank_parent_lifetime=lambda: None, configure_output_paths=lambda args: None)
 module('gr00t.rl.apps.runtime_cache', configure_derived_cache=lambda args: None)
+module('gr00t.rl.data_collection.recording', prepare_recording_runtime=lambda **kwargs: (OUTPUT / 'io_ready').touch() or {})
 
 def collect(args):
     if FAILED:
@@ -47,7 +48,9 @@ args = SimpleNamespace(
 _parser = lambda: SimpleNamespace(parse_args=lambda: args)
 _default_paths = lambda args: None
 SemanticTargetNoiseConfig = SimpleNamespace(from_assignments=lambda values: {})
-launch_app = lambda args: SimpleNamespace(close=lambda: (OUTPUT / 'app_closed').touch())
+def launch_app(args):
+    assert (OUTPUT / 'io_ready').is_file(), 'Native I/O must load before Kit'
+    return SimpleNamespace(close=lambda: (OUTPUT / 'app_closed').touch())
 # Model the observed Kit plugin teardown hang, rather than mocking os._exit.
 atexit.register(lambda: time.sleep(30))
 """

@@ -119,7 +119,7 @@ class SpawnCollision:
             result[owner[~clear]] = False
         return result
 
-    def filter_candidates(self, candidates, assets):
+    def filter_candidates(self, candidates, assets, *, include_target=True):
         valid = torch.stack([row['checks']['valid'] for row in candidates])
         passed = torch.zeros_like(valid)
         owners, columns = torch.where(valid)
@@ -130,7 +130,9 @@ class SpawnCollision:
             end = begin+128
             room[begin:end] = self.room_clear(owners[begin:end],
                                                   poses[owners[begin:end], columns[begin:end]])
-        for seed_row, asset in enumerate(assets):
+        if not include_target:
+            passed[owners, columns] = room
+        for seed_row, asset in enumerate(assets if include_target else ()):
             active = torch.where(room & (owners == seed_row))[0]
             for batch in active.split(128):
                 if not len(batch):continue
