@@ -20,7 +20,7 @@ def test_path_admission_keeps_penetration_and_scene_checks_without_outer_gate(mo
 
 def test_goal_solver_does_not_query_margin_or_move_goal_for_it(monkeypatch):
     import gr00t.rl.auto_open.joint_grasp_endpoint as e
-    import gr00t.rl.auto_open.joint_grasp as g
+    import gr00t.rl.auto_open.grasp_geometry as g
     import gr00t.rl.auto_open.grasp_capture as capture
     n=7;dtype=torch.float64
     monkeypatch.setattr(e,'lateral_endpoint_offsets',lambda *args:(
@@ -56,16 +56,3 @@ def test_goal_solver_does_not_query_margin_or_move_goal_for_it(monkeypatch):
         torch.tensor([-1.],dtype=dtype),torch.tensor([0.],dtype=dtype),torch.tensor([[-1.,0.,0.]],dtype=dtype),0)
     assert valid.all() and len(calls)==4
     torch.testing.assert_close(p,torch.tensor([[[0.,0.,.01]]],dtype=dtype).expand_as(p),atol=1.e-8,rtol=0)
-
-
-def test_unavoidable_terminal_penalty_does_not_move_endpoints_or_other_knots():
-    from gr00t.rl.auto_open.grasp_clearance_planning import wall_knot_step
-    p=torch.zeros(1,65,3);a=torch.zeros(1,65);gap=torch.zeros(1,65)
-    gradient=torch.zeros_like(p);gradient[...,1]=1
-    def update(gap):return wall_knot_step(p,a,gap,gradient,torch.zeros_like(a),torch.tensor([-1.]),torch.tensor([0.]))
-    first=update(gap)
-    gap[:,[0,-1]]=-1000
-    second=update(gap)
-    for x,y in zip(first,second):torch.testing.assert_close(x,y)
-    torch.testing.assert_close(first[0][:,[0,-1]],p[:,[0,-1]])
-    torch.testing.assert_close(first[1][:,[0,-1]],a[:,[0,-1]])

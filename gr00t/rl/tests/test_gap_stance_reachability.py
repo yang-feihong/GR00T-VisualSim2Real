@@ -22,8 +22,9 @@ class Inverse:
 def test_angles_can_use_disconnected_yaws_without_planning_and_are_solved_once():
     calls=[]
     def inverse(p,q,**kwargs):
-        ai=len(calls);calls.append((p.clone(),q.clone()))
-        fits=q[:,3]<0 if ai==0 else q[:,3]>0
+        calls.append((p.clone(),q.clone()))
+        ai=(torch.arange(len(p))//2)%3
+        fits=torch.where(ai==0,q[:,3]<0,q[:,3]>0)
         error=torch.zeros_like(p);error[:,0]=torch.where(fits,0.,1.)
         return Inverse(error,torch.zeros_like(p),torch.zeros(len(p),6,dtype=p.dtype))
     dtype=torch.float64
@@ -35,13 +36,15 @@ def test_angles_can_use_disconnected_yaws_without_planning_and_are_solved_once()
         roll_sign=torch.ones(1,dtype=dtype),hinge_sign=torch.ones(1,dtype=dtype),
         heights=torch.tensor([.9,1.1],dtype=dtype),angles_deg=torch.tensor([5.,10.,30.],dtype=dtype),
         yaw_deg=torch.tensor([-90.,90.],dtype=dtype),reference=(zero,root[:,3:7],zero),
-        comfort_radius=torch.ones(1,dtype=dtype)*10,inverse_solver=inverse)
-    assert len(calls)==3  # The 10..30 overlap is not solved again for another start.
+        comfort_radius=torch.ones(1,dtype=dtype)*10,inverse_solver=inverse,angle_batch_size=3)
+    assert len(calls)==1  # Height, door angle and yaw share one batched solve.
     assert result['valid_by_start_angle'].tolist()==[[True,True,True]]
     assert result['witness_yaw_index'][0,0].tolist()==[0,1,1]
     assert result['selected_height_by_start_angle'].tolist()==[[0,0,0]]
     from gr00t.rl.auto_open.pull_entry_gpu import quat_rotate,_yaw_rotate
-    for angle,(p,q) in zip((5.,10.,30.),calls):
+    for ai,angle in enumerate((5.,10.,30.)):
+        p=calls[0][0].reshape(2,3,2,3)[:,ai].reshape(-1,3)
+        q=calls[0][1].reshape(2,3,2,4)[:,ai].reshape(-1,4)
         assert set(p[:,2].tolist())==set(torch.tensor([.9,1.1]).float().double().tolist())
         contact=p+quat_rotate(q,torch.tensor([.1,.02,.03],dtype=dtype).expand_as(p))
         expected=_yaw_rotate(torch.tensor(angle*torch.pi/180,dtype=dtype),torch.tensor([.5,0.,0.],dtype=dtype))

@@ -3,7 +3,9 @@ import math
 import pytest
 import torch
 
-from gr00t.rl.auto_open.doorway_clearance import DoorwayProjection, THROUGH_PROJECTION_CLEARANCE_M
+from gr00t.rl.auto_open.doorway_clearance import (
+    DoorwayProjection, THROUGH_PROJECTION_CLEARANCE_M, DOOR_OPEN_ANGLE_RAD, door_open,
+)
 from gr00t.rl.auto_open.doorway_clearance import constrain_traversal_line
 from gr00t.rl.auto_open.doorway_clearance import shared_passage_targets
 
@@ -103,9 +105,11 @@ def test_width_dependent_projection_gate_includes_panel_thickness(device):
     rows = torch.arange(2, device=device)
     angle = projection.required_angle()
     assert angle[0] > angle[1]
-    assert torch.all(angle < math.radians(89))
-    assert torch.all(projection.gap(angle, rows) >= THROUGH_PROJECTION_CLEARANCE_M)
-    assert torch.all(projection.gap(angle-.001, rows) < THROUGH_PROJECTION_CLEARANCE_M)
+    assert torch.all(angle <= DOOR_OPEN_ANGLE_RAD)
+    assert torch.all(door_open(projection.gap(angle, rows), angle))
+    assert not torch.any(door_open(projection.gap(angle-.001, rows), angle-.001))
+    # The narrow opening reaches the angular alternative before the 10 cm gap.
+    assert projection.gap(angle, rows)[0] < THROUGH_PROJECTION_CLEARANCE_M
     at_ninety = projection.gap(torch.full_like(width, math.pi/2), rows)
     torch.testing.assert_close(at_ninety, width/2-.227-.02)
 
@@ -131,46 +135,49 @@ def test_projection_is_invariant_to_hinge_side_and_world_offset(sign):
                                mirrored.gap(angle, torch.tensor([0])), atol=1e-6, rtol=1e-6)
 
 
-def test_pull_angle_alone_does_not_authorize_a_wide_robot():
+@pytest.mark.parametrize('pull_door', [False, True])
+def test_angle_handoff_is_shared_even_when_projection_margin_is_below_10cm(pull_door):
     from types import SimpleNamespace
     from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
 
-    fsm = SimpleNamespace(hinge_idx=0, pull_door=True)
+    fsm = SimpleNamespace(hinge_idx=0, pull_door=pull_door)
     install_doorway(fsm, 1)
     fsm.doorway_projection.robot_lower[:] = 0.08
     fsm.doorway_projection.robot_upper[:] = 0.92
     state = {"door_joint_position": torch.tensor([[math.radians(89.0)]])}
     fsm._doorway_gap = lambda state, rows: TensorDoorFSM._doorway_gap(fsm, state, rows)
-    assert not TensorDoorFSM._doorway_open(fsm, state, torch.tensor([0])).item()
+    assert TensorDoorFSM._doorway_open(fsm, state, torch.tensor([0])).item()
 
 
 @pytest.mark.parametrize('device', ['cpu', 'cuda'])
-def test_push_handoff_and_planning_accept_clearance_or_85_degrees(device):
+@pytest.mark.parametrize('pull_door', [False, True])
+def test_handoff_and_planning_accept_clearance_or_85_degrees(device, pull_door):
     from types import SimpleNamespace
     from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
-    from gr00t.rl.auto_open.doorway_clearance import PUSH_OPEN_ANGLE_RAD
+    from gr00t.rl.auto_open.doorway_clearance import DOOR_OPEN_ANGLE_RAD
     if device == 'cuda' and not torch.cuda.is_available():
         pytest.skip('CUDA unavailable')
-    fsm = SimpleNamespace(hinge_idx=0, pull_door=False)
+    fsm = SimpleNamespace(hinge_idx=0, pull_door=pull_door)
     fsm._doorway_gap = lambda state, rows: torch.tensor([.02, .02, .10], device=device)[rows]
-    state = {'door_joint_position': torch.tensor([[PUSH_OPEN_ANGLE_RAD],
+    state = {'door_joint_position': torch.tensor([[DOOR_OPEN_ANGLE_RAD],
              [math.radians(84.9)], [math.radians(50.)]], device=device)}
     assert TensorDoorFSM._doorway_open(fsm, state, torch.arange(3, device=device)).tolist() == [True, False, True]
     install_doorway(fsm, 1, device)
     fsm.doorway_projection.robot_lower[:] = .08
     fsm.doorway_projection.robot_upper[:] = .92
-    torch.testing.assert_close(fsm.doorway_projection.required_angle(angle_limit=PUSH_OPEN_ANGLE_RAD),
-                               torch.tensor([PUSH_OPEN_ANGLE_RAD], device=device))
+    torch.testing.assert_close(fsm.doorway_projection.required_angle(),
+                               torch.tensor([DOOR_OPEN_ANGLE_RAD], device=device))
 
 
-def test_open_push_handoff_wins_over_an_expired_no_progress_counter():
+@pytest.mark.parametrize('pull_door', [False, True])
+def test_open_handoff_wins_over_an_expired_no_progress_counter(pull_door):
     from types import SimpleNamespace
     from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.Stage = SimpleNamespace(PUSH_PANEL_OPEN=1, STOW_ARM_AFTER_PUSH=2, ADVANCE_TO_NEXT_PUSH_STATION=3)
     fsm.stage = torch.ones(3, dtype=torch.long)
     fsm.mask = lambda stage: fsm.stage == stage
-    fsm.pull_door, fsm.hinge_idx = False, 0
+    fsm.pull_door, fsm.hinge_idx = pull_door, 0
     angle = torch.deg2rad(torch.tensor([85., 84.9, 50.]))
     fsm._doorway_gap = lambda state, rows: torch.tensor([.02, .02, .10])[rows]
     fsm.push_max_observed_angular_speed = torch.zeros(3)
@@ -181,8 +188,11 @@ def test_open_push_handoff_wins_over_an_expired_no_progress_counter():
     fsm.push_no_progress_steps = torch.full((3,), 300, dtype=torch.long)
     failed = []
     fsm.fail = lambda rows, code: failed.extend(rows.tolist())
-    fsm.record_acceptance = lambda *args, **kwargs: None
+    acceptance = []
+    fsm.record_acceptance = lambda stage, rows, conditions: acceptance.append(conditions)
     through = fsm.advance_push_panel_open(dict(door_joint_position=angle[:, None],
                                              door_joint_velocity=torch.zeros(3, 1)))
     assert through.tolist() == [0, 2]
     assert failed == [1]
+    assert list(acceptance[0]) == ['doorway_clearance_or_85deg']
+    assert acceptance[0]['doorway_clearance_or_85deg'][0].tolist() == [True, False, True]

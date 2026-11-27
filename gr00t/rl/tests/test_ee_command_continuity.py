@@ -84,7 +84,7 @@ def test_stow_soft_cost_queries_only_handle_while_hard_checks_keep_entire_scene(
     class Geometry:
         def __init__(self, scene, rows, model, angles): self.scene = scene
         def select(self, owners): return self
-        def clearance(self, p, q, maximum, active):
+        def positive_clearance(self, p, q, maximum, active):
             seen.append(self.scene)
             return torch.full(p.shape[:2], .01)
     from types import MethodType

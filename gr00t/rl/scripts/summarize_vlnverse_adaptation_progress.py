@@ -34,7 +34,7 @@ def assess(entry, bank, physics_name, *, physics_result_path=None,
               and result.get('diagnostic_blocker_angle_deg') is None
               and not result.get('diagnostic_frame_contacts_disabled')
               and result.get('handle_release_angle_deg') is None
-              and not result.get('hard_latch_limit') and not result.get('sdf_collisions')
+              and result.get('hard_latch_limit') is True and not result.get('sdf_collisions')
               and result.get('contact_offset_override_m') is None
               and result.get('diagnostic_origin_spacing_m') is None
               and result.get('diagnostic_origin_translation_m') is None

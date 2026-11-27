@@ -102,7 +102,7 @@ def _references_from_vertices(vertices, capacity, speed, dt):
 @planning_precision
 def certify_joint_arrivals(planner, fsm, state, rows, goals, *, approach_normal=None, waypoints=None):
     """Certify the exact two-limiter prediction, with <=5mm collider sweeps."""
-    from gr00t.rl.auto_open.follow_wall_clearance import FollowScene
+    from gr00t.rl.auto_open.joint_arrival_scene import JointArrivalScene
     from gr00t.rl.auto_open.gripper_transit_geometry import GripperTransitGeometry
     from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
     env = fsm.env
@@ -145,7 +145,7 @@ def certify_joint_arrivals(planner, fsm, state, rows, goals, *, approach_normal=
     static_scene=copy(scene)
     static_scene.box_groups=[g for g in scene.box_groups if not bool(scene.moving_with_panel[:,g[0]].all())]
     static_scene.mesh_groups=[g for g in scene.mesh_groups if not bool(scene.moving_with_panel[:,g[0]].all())]
-    wall,all_obstacles=FollowScene(scene),FollowScene(all_scene)
+    wall,all_obstacles=JointArrivalScene(scene),JointArrivalScene(all_scene)
     aperture=fsm.q_closed[env_rows,None]
     full_hand=GripperTransitGeometry(scene,env_rows,planner.joint_grasp_model,aperture)
     static_hand=GripperTransitGeometry(static_scene,env_rows,planner.joint_grasp_model,aperture)

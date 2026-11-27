@@ -253,36 +253,24 @@ def test_acceptance_diagnostics_preserves_unobserved_rows_without_nan_conversion
 
 
 @pytest.mark.parametrize("blocking", [False, True])
-def test_open_gripper_requires_no_blocking_jaw_contact(blocking):
+def test_open_gripper_release_ignores_contact_and_height(blocking):
     from enum import IntEnum
-
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.device = torch.device("cpu")
     fsm.Stage = IntEnum("Stage", {"RELEASE_HANDLE": 1})
     fsm.mask = lambda stage: torch.tensor([True])
     fsm.q_open = torch.tensor([-1.0])
-    fsm.release_stable_steps = torch.zeros(1, dtype=torch.int32)
     fsm.stage_steps = torch.ones(1, dtype=torch.int32)
-    fsm._release_blocking_handle_contacts = lambda *_: torch.tensor([[blocking, False]])
-    fsm.release_open_path = PaddedPathBank(1, 2, "cpu")
-    fsm.release_open_path.length[:] = 2
-    fsm.release_open_path.index[:] = 1
-    fsm.release_open_target_world = torch.zeros(1, 3)
+    fsm._release_blocking_handle_contacts = lambda *_: pytest.fail('release must not inspect contacts')
     recorded = []
-    fsm.record_acceptance = lambda stage, rows, conditions, **kwargs: recorded.append(conditions)
-    state = {"gripper_position": torch.tensor([[-1.0]]), "ee_pos": torch.zeros(1, 3)}
-    for _ in range(9):
-        assert fsm.advance_release_handle(state).numel() == 0
-    assert fsm.advance_release_handle(state).tolist() == ([] if blocking else [0])
-    assert all(
-        set(conditions)
-        == {"gripper_open_error_rad", "fixed_jaw_contact_clear", "moving_jaw_contact_clear",
-            "path_complete", "release_height_error_m"}
-        for conditions in recorded
-    )
+    fsm.record_acceptance = lambda stage, rows, conditions, **kwargs: recorded.append((conditions,kwargs))
+    state = {"gripper_position": torch.tensor([[-1.0]]), "ee_pos": torch.tensor([[0.,0.,50.]]),
+             'release_interval_blocking_handle_contacts':torch.tensor([[blocking,blocking]])}
+    assert fsm.advance_release_handle(state).tolist() == [0]
+    assert set(recorded[-1][0]) == {'gripper_open_error_rad'}
+    assert recorded[-1][1]['required_streak']==1
     state["gripper_position"][:] = -0.5
     assert fsm.advance_release_handle(state).numel() == 0
-    assert fsm.release_stable_steps.item() == 0
 
 
 def _numpy_reference(
@@ -556,7 +544,6 @@ def test_push_arc_latches_physical_contact_not_inverse_command():
     fsm.push_contact_world = torch.zeros((1, 3))
     fsm.push_orientation = torch.zeros((1, 4))
     fsm.push_command_hinge_angle = torch.zeros(1)
-    fsm.push_speed_error_integral = torch.zeros(1)
     fsm.push_overspeed_steps = torch.zeros(1, dtype=torch.int32)
     fsm.push_max_observed_angular_speed = torch.zeros(1)
     fsm.push_arm_detached = torch.zeros(1, dtype=torch.bool)
@@ -878,26 +865,15 @@ def test_release_completion_dispatches_directly_to_restore_planner(pull_door):
     torch.testing.assert_close(rows, ready)
 
 
-def test_release_interval_contact_restarts_clear_streak_before_stow():
+def test_release_interval_contact_cannot_block_open_gripper_before_stow():
     from enum import IntEnum
     fsm=TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.device=torch.device('cpu')
     fsm.Stage=IntEnum('Stage',{'RELEASE_HANDLE':1})
     fsm.mask=lambda stage:torch.tensor([True])
     fsm.q_open=torch.tensor([-1.])
-    fsm.release_stable_steps=torch.tensor([9],dtype=torch.int32)
     fsm.stage_steps=torch.ones(1,dtype=torch.int32)
-    # Last-substep sensing admits the pose, but the whole interval contains
-    # a blocking original-mesh contact. It cannot finish the ten-frame window.
-    fsm._release_blocking_handle_contacts=lambda *_:torch.zeros(1,2,dtype=torch.bool)
-    fsm.release_open_path=PaddedPathBank(1,2,'cpu')
-    fsm.release_open_path.length[:]=2;fsm.release_open_path.index[:]=1
-    fsm.release_open_target_world=torch.zeros(1,3)
     fsm.record_acceptance=lambda *a,**k:None
-    state=dict(gripper_position=torch.tensor([[-1.]]),ee_pos=torch.zeros(1,3),
-               release_interval_blocking_handle_contacts=torch.tensor([[True,False]]))
-    assert fsm.advance_release_handle(state).numel()==0
-    assert fsm.release_stable_steps.item()==0
-    state['release_interval_blocking_handle_contacts'][:]=False
-    for _ in range(9):assert fsm.advance_release_handle(state).numel()==0
+    state=dict(gripper_position=torch.tensor([[-1.]]),
+               release_interval_blocking_handle_contacts=torch.tensor([[True,True]]))
     assert fsm.advance_release_handle(state).tolist()==[0]

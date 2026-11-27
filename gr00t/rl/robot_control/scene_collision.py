@@ -5,17 +5,63 @@ import torch
 from gr00t.rl.robot_control.precision import planning_tensor, planning_precision
 
 
-def paired_scene_clear(scene,rows,corners,margin):
-    """Normalize collider-aware queries; unidentified obstacles remain strict."""
-    if hasattr(scene,'clear_pairs'):
-        result=scene.clear_pairs(rows,corners,margin)
-        if isinstance(result,tuple):return result
-        return result, result.new_ones(result.shape[:-1])
-    strict=scene.clear(rows,corners,margin)
-    return strict.new_ones((*strict.shape,0)),strict
+def paired_scene_clear(scene, rows, corners, margin, *, distance_margin=False):
+    """One query protocol, independent of obstacle names and scene ownership.
+
+    Distance mode must be implemented explicitly. Never silently substitute
+    axis padding for physical distance at an unrecognized wrapper.
+    """
+    if distance_margin:
+        query = getattr(scene, 'clear_distance_margin', None)
+        if query is None:
+            raise TypeError(f'{type(scene).__name__} lacks a physical-distance query')
+        result = query(rows, corners, margin, return_pairs=True)
+    elif hasattr(scene, 'clear_pairs'):
+        result = scene.clear_pairs(rows, corners, margin)
+    else:
+        strict = scene.clear(rows, corners, margin)
+        return strict.new_ones((*strict.shape, 0)), strict
+    if isinstance(result, tuple):
+        return result
+    return result, result.new_ones(result.shape[:-1])
 
 
-def authored_subtree_collision(stage, roots, origins, *, predicate=None):
+def distance_scene_clear(scene, rows, corners, margin):
+    """Boolean physical clearance without materializing obstacle identities."""
+    query=getattr(scene,'clear_distance_margin',None)
+    if query is None:
+        raise TypeError(f'{type(scene).__name__} lacks a physical-distance query')
+    return query(rows,corners,margin,return_pairs=False)
+
+
+class DistanceScene:
+    """Transparent adapter selecting the common physical-distance protocol."""
+    def __init__(self, source):
+        self.source = source
+        self.geometry_source = source
+
+    def clear_pairs(self, rows, corners, margin):
+        return paired_scene_clear(self.source, rows, corners, margin, distance_margin=True)
+
+    def clear(self, rows, corners, margin):
+        return distance_scene_clear(self.source,rows,corners,margin)
+
+    def clear_distance_margin(self, rows, corners, margin, *, return_pairs=False):
+        if not return_pairs:return self.clear(rows,corners,margin)
+        pairs, strict = self.clear_pairs(rows, corners, margin)
+        return (pairs, strict) if return_pairs else strict & pairs.all(-1)
+
+
+def scene_ground_heights(env):
+    """Read admitted ground metadata; obstacle policy is identical for all scenes."""
+    scene = getattr(env, 'vlnverse_clearance', None)
+    if scene is not None:
+        return scene.ground_z
+    reference=getattr(env,'get_invariant_goal_reference_origin',None)
+    return reference()[:,2] if reference is not None else env.scene.env_origins[:,2]
+
+
+def authored_subtree_collision(stage, roots, origins, *, predicate=None, ground_z=None):
     """Snapshot authored initial obstacles, preserving holes in mesh colliders.
 
     Intended for pre-motion planning. Meshes use their indexed CAD surfaces;
@@ -37,6 +83,9 @@ def authored_subtree_collision(stage, roots, origins, *, predicate=None):
             if predicate is not None and not predicate(prim):
                 continue
             vertices, triangles = indexed_world_mesh(prim, transforms)
+            if ground_z is not None:
+                from gr00t.rl.scene.collision_grid import above_ground_indexed_faces
+                triangles = triangles[above_ground_indexed_faces(vertices, triangles, float(ground_z[row])+.002)]
             if not len(triangles):
                 continue
             points.append((vertices - offsets[row]).astype(np.float32))
@@ -55,7 +104,7 @@ def authored_subtree_collision(stage, roots, origins, *, predicate=None):
         else:
             indices.append(-1)
         primitives.append(collider_boxes(stage, root, relative_to=stage.GetPseudoRoot(),
-                          predicate=lambda prim: (prim.IsA(UsdGeom.Gprim) and not prim.IsA(UsdGeom.Mesh)
+                          ground_z=None if ground_z is None else float(ground_z[row]), predicate=lambda prim: (prim.IsA(UsdGeom.Gprim) and not prim.IsA(UsdGeom.Mesh)
                               and (predicate is None or predicate(prim)))))
     parts = []
     if geometries:
@@ -276,20 +325,40 @@ class CompositeSceneCollision:
             result &= component.clear(rows, corners, margin)
         return result
 
-    def clear_pairs(self, rows, corners, margin):
-        """Keep analytic collider identities across scene composition."""
+    def clear_pairs(self, rows, corners, margin, *, distance_margin=False):
         strict = torch.ones(corners.shape[:-2], device=corners.device, dtype=torch.bool)
         parts = []
         for component in self.components:
-            if hasattr(component, 'clear_pairs'):
-                result = component.clear_pairs(rows, corners, margin)
-                if isinstance(result, tuple):
-                    pairs, required = result
-                    strict &= required
-                else:
-                    pairs = result
-                parts.append(pairs)
-            else:
-                strict &= component.clear(rows, corners, margin)
-        pairs = torch.cat(parts, -1) if parts else strict.new_ones((*strict.shape, 0))
-        return pairs, strict
+            pairs, required = paired_scene_clear(component, rows, corners, margin,
+                                                  distance_margin=distance_margin)
+            parts.append(pairs)
+            strict &= required
+        return torch.cat(parts, -1), strict
+
+    def clear_distance_margin(self, rows, corners, margin, *, return_pairs=False):
+        if not return_pairs:
+            result=torch.ones(corners.shape[:-2],device=corners.device,dtype=torch.bool)
+            for component in self.components:
+                result &= distance_scene_clear(component,rows,corners,margin)
+            return result
+        pairs, strict = self.clear_pairs(rows, corners, margin, distance_margin=True)
+        return (pairs, strict) if return_pairs else strict & pairs.all(-1)
+
+
+class SelectedScene:
+    """Map batched proposal/certificate owners to the original scene batch."""
+    def __init__(self, scene, owners):
+        self.scene, self.owners = scene, owners
+
+    def clear(self, rows, corners, margin):
+        return self.scene.clear(self.owners[rows], corners, margin)
+
+    def clear_pairs(self, rows, corners, margin, *, distance_margin=False):
+        return paired_scene_clear(self.scene, self.owners[rows], corners, margin,
+                                  distance_margin=distance_margin)
+
+    def clear_distance_margin(self, rows, corners, margin, *, return_pairs=False):
+        if not return_pairs:
+            return distance_scene_clear(self.scene, self.owners[rows], corners, margin)
+        return paired_scene_clear(self.scene, self.owners[rows], corners, margin,
+                                  distance_margin=True)

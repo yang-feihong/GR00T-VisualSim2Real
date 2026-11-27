@@ -52,7 +52,7 @@ def main():
         protocol_matches=bool(control and control.get('reference_protocol_version')==REFERENCE_PROTOCOL_VERSION
             and control.get('probe_frames')==3000 and control.get('probe_joint_limit_deg')==90.
             and control.get('opening_torque_before_and_after_press_nm')==2.
-            and not control.get('diagnostic_frame_contacts_disabled') and not control.get('hard_latch_limit')
+            and not control.get('diagnostic_frame_contacts_disabled') and control.get('hard_latch_limit') is True
             and not control.get('sdf_collisions') and control.get('contact_offset_override_m') is None
             and control.get('generated_usd_sha256')==hashlib.sha256(Path(candidate['generated_usd']).read_bytes()).hexdigest())
         intrinsic_passed=bool(same_candidate and protocol_matches and not control.get('scene_obstacles_included')

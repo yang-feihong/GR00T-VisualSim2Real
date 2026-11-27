@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import torch
 
-from gr00t.rl.auto_open.pull_entry_gpu import quat_rotate, quat_conjugate, _yaw_rotate
+from gr00t.rl.robot_control.insertion_math import quat_rotate, quat_conjugate, _yaw_rotate
 
 GAP_PANEL_CLEARANCE_M = .003
 

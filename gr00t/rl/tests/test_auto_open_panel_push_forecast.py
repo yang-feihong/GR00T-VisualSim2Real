@@ -92,6 +92,7 @@ def _pull_bank(batch=1, translate=0.0, far=False, mixed=False, horizontal_shift=
         scalar(0.7),
         tensor([[1.3, 1.4]]),
         scalar(1.0),
+        second_tip_local=torch.zeros(batch, 3, dtype=torch.float64),
         **options,
     )
 
@@ -311,6 +312,7 @@ def test_forecast_batches_uniform_candidates_when_full_arc_is_safe(radius,expand
         hinge_world=torch.zeros(1, 3),
         hinge_idx=0,
         panel_body_idx=0,
+        panel_station_moving_body=0,
         push_comfort_reach_radius=torch.tensor([0.7]),
         push_planned_stop_hinge=torch.zeros(1),
         panel_push_tip_offset_local=torch.zeros(1, 3),
@@ -341,7 +343,11 @@ def test_forecast_batches_uniform_candidates_when_full_arc_is_safe(radius,expand
     rows, actual, _, _ = coordinator._forecast_panel_push(
         fsm,
         {"root_states": root, "door_joint_position": torch.tensor([[theta]]),
-         "arm_joint_control_mask":torch.tensor([True])},
+         "arm_joint_control_mask":torch.tensor([True]),
+         "ee_pos": torch.zeros(1, 3),
+         "ee_orn": torch.tensor([[1., 0., 0., 0.]]),
+         "robot_body_state_w": torch.tensor([[[-.09796878695487976, -.025959869846701622,
+               -.00816120021045208, 1., 0., 0., 0.]]])},
         torch.tensor([0]),
         desired,
         orientation,

@@ -22,25 +22,16 @@ def command(fsm,state,buffers):
     target,orientation=bank.current(rows,advance=False)
     aperture=fsm.grasp_aperture_path[rows,index]
     feedback=fsm.grasp_feedback
-    feedback.observe(fsm,state,rows)
     present,forces,points=fsm._handle_contacts(state,rows)
     dt=float(state['dt'])
     nominal=target.double()
     nominal_orientation=orientation.double()
     local=dict(state,_grasp_route_complete=bank.complete(rows))
-    target,orientation,aperture,changed,accepted=feedback.propose(rows,local,target,orientation,aperture,
+    target,orientation,aperture,accepted=feedback.propose(rows,local,target,orientation,aperture,
         index>=fsm.grasp_closure_start[rows],fsm.q_closed[rows],fsm.q_open[rows],
         present,forces,points,fsm.joint_grasp_model,dt)
     target,orientation,aperture=(value.float().double() for value in (target,orientation,aperture))
-    check=torch.where(changed&accepted)[0]
-    if len(check):
-        # Advanced-indexed tensors are copies: publish the certified shortened
-        # references as well as their admission bits.
-        checked_target,checked_orientation,checked_aperture=target[check],orientation[check],aperture[check]
-        accepted[check] &= feedback.certify(fsm,state,rows[check],checked_target,
-            checked_orientation,checked_aperture,dt,nominal=nominal[check])
-        target[check]=checked_target;orientation[check]=checked_orientation;aperture[check]=checked_aperture
-    feedback.commit(rows,target,orientation,aperture,nominal,accepted,dt)
+    feedback.commit(rows,target,orientation,aperture,nominal,accepted)
     target,orientation,aperture=feedback.position[rows],feedback.orientation[rows],feedback.angle[rows]
     fsm.arm_pose_target(rows,target.float(),orientation.float(),buffers)
     fsm.gripper_target(rows,aperture.float(),buffers)

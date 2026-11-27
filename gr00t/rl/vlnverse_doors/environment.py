@@ -46,8 +46,10 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
             install_task_assets=self._attach_existing_doors if compiled else None,
             explicit_renderables=bool(self._rgb_camera_rigs),
         )
+        from gr00t.rl.vlnverse_doors.physics import VlnverseDoorPhysics
         self.scene_assembly.bind_door_articulations(self.door.assets,
-            stage=sim_utils.get_current_stage() if compiled else None)
+            stage=sim_utils.get_current_stage() if compiled else None,
+            physics_type=VlnverseDoorPhysics)
 
     def _bind_existing_scene_articulations(self):
         self._install_room_scene()

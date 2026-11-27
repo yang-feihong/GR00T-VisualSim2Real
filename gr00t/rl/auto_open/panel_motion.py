@@ -15,6 +15,21 @@ PUSH_STATION_TIP_CLEARANCE_M = 0.08
 
 PUSH_TIP_MAX_ANGULAR_LEAD_RAD = math.radians(4.0)
 
+# Approved opposite front corner of B2Z1 moving_convex_000, in gripperMover
+# body coordinates (the closed-jaw frame coincides with gripper_link).
+PANEL_PUSH_SECOND_POINT_BODY_M = (0.09796878695487976, 0.025959869846701622, 0.00816120021045208)
+
+
+def panel_second_point_local(state, rows, moving_body_index):
+    """Follow the moving jaw material point, expressed in the current TCP."""
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+    from gr00t.rl.robot_control.motion_math import _quat_conjugate
+
+    body = state["robot_body_state_w"][rows, moving_body_index, :7]
+    point = body.new_tensor(PANEL_PUSH_SECOND_POINT_BODY_M).expand(len(rows), -1)
+    relative = body[:, :3] - state["ee_pos"][rows] + _quat_rotate(body[:, 3:7], point)
+    return _quat_rotate(_quat_conjugate(state["ee_orn"][rows]), relative)
+
 
 def panel_fingertip_reference(target, offsets, depth, normal, standoff):
     """Use the door-facing vertex in the distal 5% as the explicit tip marker."""
@@ -43,25 +58,25 @@ def fingertip_arc_position(surface, tip_offset, hinge, delta):
     return hinge + rotated - tip_offset
 
 
+def panel_two_point_arc_position(surface, tip_offset, second_offset, hinge, delta, normal):
+    """Put the nearer of the two front points on the commanded panel face.
+
+    Both offsets follow the held world tool orientation. Only translate along
+    the rotated panel normal; preserve the existing hinge-speed feedback.
+    This helper is shared by PUSH_PANEL_OPEN forecasting and execution only.
+    """
+    from gr00t.rl.robot_control.insertion_math import _yaw_rotate
+
+    position = fingertip_arc_position(surface, tip_offset, hinge, delta)
+    current_normal = _yaw_rotate(delta, normal)
+    correction = ((tip_offset - second_offset) * current_normal).sum(-1).clamp_min(0.)
+    return position + correction[..., None] * current_normal
+
+
 def panel_push_speed_target(hinge, velocity, *, target_speed, kp, max_lead):
     """Use signed proportional lead, retaining retreat above the target speed."""
     lead = (kp * (target_speed - velocity)).clamp(-max_lead, max_lead)
     return hinge + lead
-
-
-def hinge_speed_target(
-    hinge, velocity, integral, *, dt, target_speed, kp, ki, integral_limit, max_lead, start,
-    goal=None,
-):
-    """PI/lead feedback retained for the initial pull pry."""
-    error = target_speed - velocity
-    integral = (integral + error * dt).clamp(-integral_limit, integral_limit)
-    lead = (kp * error + ki * integral).clamp(-max_lead, max_lead)
-    target = hinge + lead
-    if goal is not None:
-        target = torch.minimum(target, goal)
-    target = torch.maximum(target, start - math.radians(2.0))
-    return target, integral
 
 
 def outside_comfort_workspace(local_ee, radius):

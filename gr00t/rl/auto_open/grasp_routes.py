@@ -4,6 +4,7 @@ These are proposals only. The shared grasp planner certifies the published
 control-rate geometry and IK; sparse screens can only reject proposals.
 """
 import torch
+from gr00t.rl.auto_open.outer_intent_planning import fit_capture_surface
 from gr00t.rl.robot_control.planning_geometry import _slerp, _quat_rotate
 from gr00t.rl.robot_control.execution import GRIPPER_COMMAND_MAX_SPEED_RAD_S
 from gr00t.rl.robot_control.precision import published_tensor
@@ -137,7 +138,7 @@ def plan_grasp_detour(state,rows,state_rows,model,scene,start,start_q,end,end_q,
     local_boxes=model.boxes(initial)
     vectors=local_boxes[:,:,[4,2,1]]-local_boxes[:,:,[0]]
     extent=vectors.norm(dim=-1).clamp_min(1e-8)
-    from gr00t.rl.auto_open.joint_grasp import original_hand_scene
+    from gr00t.rl.auto_open.grasp_geometry import original_hand_scene
     geometry=GripperRouteGeometry(original_hand_scene(model,scene),rows,local_boxes.mean(-2),
                                    vectors/extent[...,None],extent/2)
     direction=_quat_rotate(end_q,end.new_tensor([1.,0.,0.]).expand(len(rows),-1))
@@ -164,33 +165,3 @@ def plan_grasp_detour(state,rows,state_rows,model,scene,start,start_q,end,end_q,
     q=torch.where(after[...,None],end_q[:,None],q)
     pp,qq,aa,ll=retime_grasp_knots(p,q,initial,opened,closed,dt=dt,capacity=capacity)
     return pp,qq,aa,ll,found
-
-
-def fit_capture_surface(p,q,a,length,rows,model,lever,opened,closed,*,dt,capacity):
-    """Fit a small knot bank below the real fixed-jaw/handle contact surface.
-
-    This proposes a path around finger ridges and curved handles; it does not
-    admit any contact. Full command-rate geometry and IK remain mandatory.
-    """
-    indices=((length-1)[:,None].clamp_max(p.shape[1]-1)*torch.linspace(
-        0,1,65,device=p.device,dtype=p.dtype)[None]).round().long()
-    points=p.gather(1,indices[...,None].expand(-1,-1,3)).clone()
-    quats=q.gather(1,indices[...,None].expand(-1,-1,4)).clone()
-    angles=a.gather(1,indices).clone()
-    owners=rows[:,None].expand(-1,65).reshape(-1)
-    z=points.new_tensor([0.,0.,1.]).expand(*points.shape)
-    normal=_quat_rotate(quats,z)
-    for _ in range(2):
-        fg,_,fn,_,wall_gap,wall_gradient,aperture_gradient=lever.gaps(owners,model,points.reshape(-1,3),quats.reshape(-1,4),
-            angles.reshape(-1),maximum_distance=.03,return_non_inner=True,return_outer_gradient=True)
-        shift=((.001-fg)/fn[:,2].clamp_min(.25)).clamp(0,.03).reshape(len(rows),65)
-        shift[:,0]=0;shift[:,-1]=0
-        displacement=-shift[...,None]*normal
-        points+=displacement
-        from gr00t.rl.auto_open.grasp_clearance_planning import wall_knot_step,linearized_wall_after_fixed_step
-        wall_gap,wall_gradient=linearized_wall_after_fixed_step(quats.reshape(-1,4),fn,fg,
-            wall_gap,wall_gradient,displacement.reshape(-1,3))
-        points,angles=wall_knot_step(points,angles,wall_gap.reshape(len(rows),65),
-            wall_gradient.reshape(len(rows),65,3),aperture_gradient.reshape(len(rows),65),opened,closed)
-    return retime_grasp_knots(points,quats,a[:,0],opened,closed,dt=dt,capacity=capacity,
-                              aperture_knots=angles)

@@ -26,13 +26,13 @@ def stage_interfaces(stage_enum, *, pull):
         "PRESS_HANDLE",
         "OPEN_DOOR_WITH_HANDLE",
         "RESET_HANDLE",
-        "RELEASE_HANDLE",
         "STOW_ARM_AND_CLOSE_GRIPPER",
         "STOW_ARM_AFTER_PULL",
         "INSERT_INTO_DOOR_GAP",
         "PRY_DOOR_OPEN",
     }
     arm_targets = {
+        "RELEASE_HANDLE",
         "MOVE_TO_PANEL_STANDOFF",
         "PUSH_PANEL_OPEN",
         "STOW_ARM_AFTER_PUSH",

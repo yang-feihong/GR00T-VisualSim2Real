@@ -92,12 +92,14 @@ def _external_resample_proposals(episodes, rows, cache, attempt):
     attempts_by_row = dict(
         zip(rows, [attempt] * len(rows) if isinstance(attempt, int) else attempt, strict=True)
     )
-    config = PickRandomizationConfig()
+    from gr00t.rl.pick.semantic_sampling_config import SemanticSamplingConfig, load_sampling_config
     for row in rows:
         episode = episodes[row]
-        grouped.setdefault(episode["scene_usd_path"], []).append(row)
-    for path, group in grouped.items():
+        grouped.setdefault((episode["scene_usd_path"],json.dumps(episode.get("support_sampling_config"),sort_keys=True),episode.get("support_request","any")), []).append(row)
+    for (path, sampling_json, support_request), group in grouped.items():
         episode = episodes[group[0]]
+        sampling_value=json.loads(sampling_json)
+        config=PickRandomizationConfig(semantic_sampling=(SemanticSamplingConfig.from_dict(sampling_value) if sampling_value else load_sampling_config()),support_request=support_request)
         from gr00t.rl.simulator.isaacsim.scene_sources import original_scene_path
 
         record = discover_vlnverse_scenes(
@@ -114,14 +116,15 @@ def _external_resample_proposals(episodes, rows, cache, attempt):
         ]
         try:
             candidates = sample_candidates_batch(
-                record, [episodes[row]["asset"] for row in group], geometry, seeds, config
+                record, [episodes[row]["asset"] for row in group], geometry, seeds, config,
+                semantic_requests=([episodes[row]["support_semantic"] for row in group] if all("support_semantic" in episodes[row] for row in group) else None)
             )
             selected, counts = select_and_serialize_batch(
                 candidates,
                 record,
                 [episodes[row]["asset"] for row in group],
                 seeds,
-                [episodes[row]["support_type"] for row in group],
+                [episodes[row].get("support_request","any") for row in group],
                 config,
             )
         except NoSafeRobotSpawn as error:
@@ -133,15 +136,16 @@ def _external_resample_proposals(episodes, rows, cache, attempt):
             if placement is None:
                 proposals[row] = NoValidInitialScene(
                     "No valid initial scene in batched resampling",
-                    {"counts": {key: value[offset] for key, value in counts.items()}},
+                    {"support_semantic": candidates[offset].get("sampled_semantic"),
+                     "counts": {key: value[offset] for key, value in counts.items()}},
                 )
                 continue
             replacement = {**episodes[row], **placement}
+            replacement["seed"] = episodes[row]["seed"]
             if episodes[row].get("pick_operation") == "pick_place":
                 from gr00t.rl.pick.transfer_preparation import external_support_descriptor
 
-                replacement["external_support"] = external_support_descriptor(placement)
-            replacement["seed"] = episodes[row]["seed"]
+                replacement["external_support"] = external_support_descriptor(replacement)
             replacement["randomization_attempt_seed"] = seed
             accepted.append((row, placement, replacement))
         if not accepted:

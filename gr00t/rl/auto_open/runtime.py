@@ -112,6 +112,8 @@ def _episode_runtime_diagnostics(
         "success": controller.stage.name == "SUCCESS",
         "failure_reason": controller.failure_reason,
         "failure_stage": controller.failure_stage,
+        "failure_detected_stage": getattr(controller, 'failure_detected_stage', None),
+        "failure_phase": getattr(controller, 'failure_phase', None),
         "acceptance_diagnostics": controller.last_acceptance_diagnostics,
         "stage_exit_diagnostics": controller.stage_exit_diagnostics,
         "target_noise": controller.target_noise.metadata(),
@@ -219,7 +221,9 @@ def _finish_standard_collection(
     episode.outcome = {"execution_status": "finished", "terminal_success": success,
                        "task_success": success if args.terminal_stage == "SUCCESS" else None,
                        "requested_terminal_stage": args.terminal_stage,
-                       "failure_reason": controller.failure_reason, "failure_stage": controller.failure_stage}
+                       "failure_reason": controller.failure_reason, "failure_stage": controller.failure_stage,
+                       "failure_detected_stage": getattr(controller, 'failure_detected_stage', None),
+                       "failure_phase": getattr(controller, 'failure_phase', None)}
     episode.planning = getattr(controller, "planning_records", ())
     episode.diagnostics = {"trace": getattr(controller, "diagnostic_trace", {}),
                            "completion_geometry": getattr(controller, "completion_geometry", {}),
@@ -275,15 +279,19 @@ def _run_tensor_fsm_loop(
     fsm.install_approach_station(*approach_command_targets[:2])
     root = device_state["root_states"]
     initial_control_roots = root.detach().clone()
-    timeline, arm_commands, arm_valid, arm_report = coupled_approach_plan
+    timeline, _, arm_valid, arm_report = coupled_approach_plan
     fsm.approach_trajectory = timeline
     from gr00t.rl.robot_control.motion_targets import PaddedPathBank
     fsm.coupled_approach_ee = PaddedPathBank(num_envs,timeline.capacity,env.device)
-    fsm.coupled_approach_ee.install_tensor(torch.arange(num_envs,device=env.device),
-        env.coupled_approach_ee_positions,env.coupled_approach_ee_orientations,timeline.length)
+    planned_rows = torch.where(arm_valid)[0]
+    fsm.coupled_approach_ee.install_tensor(planned_rows,
+        env.coupled_approach_ee_positions[planned_rows],
+        env.coupled_approach_ee_orientations[planned_rows],timeline.length[planned_rows])
     body_available = arm_report['body_route_available']
-    fsm.fail(torch.where(fsm.mask(Stage.APPROACH_HANDLE) & ~body_available)[0], 56)
-    fsm.fail(torch.where(fsm.mask(Stage.APPROACH_HANDLE) & body_available & ~arm_valid)[0], 57)
+    from gr00t.rl.robot_control.stages import planning_failure_scope
+    with planning_failure_scope(fsm, fsm.stage.new_full(fsm.stage.shape, int(Stage.APPROACH_HANDLE))):
+        fsm.fail(torch.where(fsm.mask(Stage.APPROACH_HANDLE) & ~body_available)[0], 56)
+        fsm.fail(torch.where(fsm.mask(Stage.APPROACH_HANDLE) & body_available & ~arm_valid)[0], 57)
     buffers = TensorCommandBuffers.from_env(env)
     planner = approach_planner
     from gr00t.rl.data_collection.progress import CompletedPlanningWork
@@ -336,7 +344,7 @@ def _run_tensor_fsm_loop(
         if forces is not None:
             force = fixed_norm(forces).amax(dim=-1)
             max_finger_forces = torch.maximum(max_finger_forces, force)
-            fsm.fail(torch.where(active & (force > 600.0))[0], 2)
+            fsm.fail(torch.where(active & ~fsm.mask(Stage.RELEASE_HANDLE) & (force > 600.0))[0], 2)
         if args.debug_trace:
             fsm.begin_acceptance_frame()
 
@@ -407,19 +415,14 @@ def _run_tensor_fsm_loop(
         contacts_by_env = standard_collectors[0].contact_audit.end_tick_by_env()
         post_state = dict(result["state"])
         separating = torch.zeros((num_envs, 2), dtype=torch.bool, device=env.device)
-        interval_blocking = torch.zeros_like(separating)
         release_rows = torch.where(
             fsm.mask(Stage.RELEASE_HANDLE) | fsm.mask(Stage.STOW_ARM_AND_CLOSE_GRIPPER)
         )[0]
         if len(release_rows):
             from gr00t.rl.auto_open.contact_surface import audit_separating_rear_contacts
-            separating, interval_blocking = audit_separating_rear_contacts(
+            separating = audit_separating_rear_contacts(
                 post_state, contacts_by_env, release_rows, fsm.release_contact_body_indices,
-                fsm.release_contact_triangles, fsm.door_normal, return_blocking=True)
-        # The FSM advances after this callback. A last-substep sensor's
-        # representative point must not hide a blocking contact present in
-        # the same physics interval used by canonical acceptance.
-        result["state"]["release_interval_blocking_handle_contacts"] = interval_blocking
+                fsm.release_contact_triangles, fsm.door_normal)
         post_state["release_separating_handle_contacts"] = separating
         post_state["doorway_projection_gap_m"] = fsm._doorway_gap(
             post_state, torch.arange(num_envs, device=env.device)
@@ -535,9 +538,12 @@ def _run_tensor_fsm_loop(
 
     planner.finalize_diagnostics()
     planner.finish_recording()
+    # Only per-environment samples belong in target-noise metadata. Shared
+    # optimizer batches and timings are retained in the planning journal.
     # Output-only materialization; samples never return to CPU for planning.
     approach_noise_host = {
         name: value.detach().cpu().numpy() for name, value in approach_noise_record.items()
+        if torch.is_tensor(value) and value.ndim > 0 and value.shape[0] == num_envs
     }
     latch_extra_host = fsm.press_handle_latch_extra_m.detach().cpu().tolist()
     through_offset_host = fsm.through_lateral_offset.detach().cpu().tolist()
@@ -592,6 +598,16 @@ def _run_tensor_fsm_loop(
     stage_steps = fsm.stage_steps.detach().cpu().numpy()
     failure_codes = fsm.failure_code.detach().cpu().numpy()
     failure_from_stages = fsm.failure_from_stage.detach().cpu().numpy()
+    failure_detected_stages = getattr(fsm, 'failure_detected_stage', fsm.failure_from_stage).detach().cpu().numpy()
+    failure_planning = getattr(fsm, 'failure_is_planning', fsm.failure_code == -1).detach().cpu().numpy()
+    from gr00t.rl.robot_control.stages import failure_stage_name
+
+    def attributed_stage(env_id):
+        origin = int(failure_from_stages[env_id]) or int(stages[env_id])
+        return failure_stage_name(Stage, origin, failure_codes[env_id], initialization_codes=(60,))
+
+    def failure_phase(env_id):
+        return 'initialization' if failure_codes[env_id] == 60 else 'planning' if failure_planning[env_id] else 'execution'
     failure_reason_by_code = {
         2: "finger_contact_force_exceeded_600_n",
         20: "push_door_overspeed_for_3_frames",
@@ -616,7 +632,6 @@ def _run_tensor_fsm_loop(
         56: "approach_no_body_route_in_height_conditioned_ideal_region",
         57: "approach_no_collision_free_arm_retraction_on_fixed_base_route",
         58: "doorway_clear_endpoint_exists_but_no_certified_body_route",
-        59: "follow_wall_clearance_failed",
         60: "initial_robot_not_settled_before_planning",
     }
 
@@ -658,21 +673,18 @@ def _run_tensor_fsm_loop(
             origin = int(failure_from_stages[env_id])
             code = int(failure_codes[env_id])
             controller.failure_reason = failure_reason(code, origin)
-            controller.failure_stage = ("INITIALIZATION" if code == 60
-                                        else Stage(origin).name if origin else Stage.FAILURE.name)
+            controller.failure_stage = attributed_stage(env_id)
+        if controller.stage == Stage.FAILURE:
+            controller.failure_detected_stage = Stage(int(failure_detected_stages[env_id]) or int(stages[env_id])).name
+            controller.failure_phase = failure_phase(env_id)
         root, root_frame, root_source = standard_collectors[env_id].recorded_root_state(
             initial_control_roots_host[env_id])
         if int(fsm.stage_visit[env_id,int(Stage.GRASP_HANDLE)].item()):
             feedback=fsm.grasp_feedback
             controller.last_acceptance_diagnostics['joint_grasp_feedback']={
                 'rejections':dict(zip(feedback.rejection_names,feedback.rejection_counts[env_id].detach().cpu().tolist())),
-                # An inverse rejection count covers evaluated proposals only.
-                'last_segment_inverse_evaluated':bool(feedback.last_inverse_evaluated[env_id].item()),
                 'actuator_lag_recovery_steps':int(feedback.recovery_steps[env_id].item()),
                 'lost_contact_recenter_steps':int(feedback.recenter_steps[env_id].item()),
-                'geometric_clearance_recovery_steps':int(feedback.geometric_recovery_steps[env_id].item()),
-                'last_segment_target_gaps_m':[v if math.isfinite(v) else None
-                    for v in feedback.last_segment_gaps[env_id].detach().cpu().tolist()],
                 'route_index':int(fsm.grasp_path.index[env_id].item()),
                 'route_length':int(fsm.grasp_path.length[env_id].item()),
                 'last_aperture_command_rad':float(feedback.angle[env_id].item()),
@@ -703,11 +715,14 @@ def _run_tensor_fsm_loop(
                     "cycles": fsm.pull_cycle_history[env_id],
                     "needs_base_reposition": bool(fsm.pull_finished_for_reposition[env_id].item()),
                     "comfort_radius_m": float(fsm.push_comfort_reach_radius[env_id].item()),
-                    "max_angular_lead_rad": float(fsm.push_max_angular_lead[env_id].item()),
+                    "pry_command_mode": "fixed_angular_speed",
+                    "pry_command_angular_speed_rad_s": float(fsm.pry_command_angular_speed[env_id].item()),
                     "target_door_speed_rad_s": float(fsm.push_target_angular_speed[env_id].item()),
                 }
         diagnostic_stage = int(failure_from_stages[env_id]) or int(stages[env_id])
-        stage_acceptance = fsm.acceptance_diagnostics(env_id, diagnostic_stage)
+        # A rejected plan has not executed this stage. Its previous visit's
+        # acceptance values must not masquerade as this planning rejection.
+        stage_acceptance = {} if failure_planning[env_id] else fsm.acceptance_diagnostics(env_id, diagnostic_stage)
         failure_acceptance[env_id] = stage_acceptance
         controller.last_acceptance_diagnostics.update(
             {
@@ -809,15 +824,18 @@ def _run_tensor_fsm_loop(
             if code
         },
         "failure_from_stages": {
-            Stage(int(stage)).name: int(np.sum(failure_from_stages == stage))
-            for stage in np.unique(failure_from_stages)
-            if stage
+            stage: sum(attributed_stage(i) == stage for i in range(num_envs)
+                       if int(stages[i]) != int(Stage.SUCCESS))
+            for stage in {attributed_stage(i) for i in range(num_envs)
+                          if int(stages[i]) != int(Stage.SUCCESS)}
         },
         "failures": [
             {
                 "seed": int(episode_seeds[env_id]),
                 "code": int(failure_codes[env_id]),
-                "stage": Stage(int(failure_from_stages[env_id]) or int(stages[env_id])).name,
+                "stage": attributed_stage(env_id),
+                "detected_stage": Stage(int(failure_detected_stages[env_id]) or int(stages[env_id])).name,
+                "failure_phase": failure_phase(env_id),
                 "reason": failure_reason(
                     int(failure_codes[env_id]), int(failure_from_stages[env_id])
                 ),

@@ -172,7 +172,7 @@ def non_inner_surfaces(model):
     """Cache physical surface partition, including wrist/TCP fixed colliders."""
     if hasattr(model, '_non_inner_surfaces'):
         return model._non_inner_surfaces
-    from gr00t.rl.auto_open.joint_grasp import rotate
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate as rotate
     from gr00t.rl.apps.runtime_cache import derived_cache_directory
     cpu = lambda t: t.detach().cpu().numpy()
     from gr00t.rl.auto_open import gripper_cavity_partition as partition
@@ -246,16 +246,11 @@ def assembled_skin_cache(model):
     return derived_cache_directory('gripper_assembled_skin')/(identity.hexdigest()+'.npz')
 
 
-def non_inner_clearance(lever, rows, model, positions, orientations, angles):
-    """Sampled cavity-aware soft route field; never a rejection predicate."""
-    return lever.gaps(rows,model,positions,orientations,angles,
-        maximum_distance=.003,return_non_inner=True)[4]
-
-
 def exact_non_inner_clearance(lever, rows, model, positions, orientations, angles):
     """Exact triangle distances to both non-inner skins, capped just above 1cm."""
     from gr00t.rl.pick.root_clearance import triangle_surface_clearance
-    from gr00t.rl.auto_open.joint_grasp import rotate, _quat_multiply
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate as rotate
+    from gr00t.rl.robot_control.motion_math import _quat_multiply
     fixed, moving = non_inner_surfaces(model)
     target = lever.root_target_geometry(rows)
     # Subtract large world origins before publishing float32 query transforms.

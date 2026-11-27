@@ -5,14 +5,10 @@ import torch
 from isaaclab.assets import RigidObject, RigidObjectCfg
 from isaaclab.sensors import ContactSensor, ContactSensorCfg
 from legged_gym.envs.manip_loco.manip_loco import ManipLocoIsaacLab
-from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
+from pxr import Usd, UsdGeom, UsdPhysics
 
 from gr00t.rl.robot_control.acceptance import BILATERAL_CONTACT_FORCE_N
-from gr00t.rl.pick.pocket import (
-    GRIP_DYNAMIC_FRICTION,
-    GRIP_STATIC_FRICTION,
-    PICK_OBJECT_CONTACT_OFFSET_M,
-)
+from gr00t.rl.pick.pocket import PICK_OBJECT_CONTACT_OFFSET_M
 
 
 def _spawn_object(descriptor, prim_name):
@@ -134,17 +130,6 @@ class PickEnvironment(ManipLocoIsaacLab):
                         UsdPhysics.RigidBodyAPI(prim).CreateKinematicEnabledAttr(True)
                     if prim.HasAPI(UsdPhysics.CollisionAPI):
                         UsdPhysics.CollisionAPI(prim).CreateCollisionEnabledAttr(False)
-        material = UsdShade.Material.Define(stage, "/World/PickGripMaterial")
-        physics = UsdPhysics.MaterialAPI.Apply(material.GetPrim())
-        physics.CreateStaticFrictionAttr(GRIP_STATIC_FRICTION)
-        physics.CreateDynamicFrictionAttr(GRIP_DYNAMIC_FRICTION)
-        physics.CreateRestitutionAttr(0.0)
-        for env_id in range(len(episode)):
-            for suffix in ("Robot/link06", "Robot/gripperMover", "PickObject"):
-                body = stage.GetPrimAtPath(f"/World/envs/env_{env_id}/{suffix}")
-                UsdShade.MaterialBindingAPI.Apply(body).Bind(
-                    material, UsdShade.Tokens.strongerThanDescendants, "physics"
-                )
         self.pick_contact_sensors = []
         for name in ("link06", "gripperMover"):
             sensor = ContactSensor(

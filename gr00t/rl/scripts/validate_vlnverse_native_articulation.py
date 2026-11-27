@@ -21,6 +21,7 @@ def main():
         from isaaclab.assets import Articulation,ArticulationCfg
         from gr00t.rl.vlnverse_doors.native_articulation import build_native_articulation
         from gr00t.rl.scene.door_physics import NativeLatch
+        from gr00t.rl.vlnverse_doors.physics import HingeLatchLimits
         binding=json.loads(Path(args.native_binding).read_text())
         scene=binding['asset_id'].split(':')[0]
         manifest=Path('datasets/auto_open/vlnverse/source_geometry_v1')/scene/'manifest.json'
@@ -51,6 +52,7 @@ def main():
         targets[0,handle_index]=math.radians(-15.)
         indices=torch.tensor([0],device=args.device,dtype=torch.int32)
         latch=NativeLatch()
+        latch_limits=HingeLatchLimits(door,hinge_index) if args.native_probe_mode=='latch' else None
         effort=torch.zeros_like(targets)
         for frame in range(650):
             if args.native_probe_mode=='hinge_handle':
@@ -59,6 +61,7 @@ def main():
             else:
                 if frame==200:targets[0,handle_index]=math.radians(35.)
                 state=latch.step(door.data.joint_pos[:,hinge_index],door.data.joint_vel[:,hinge_index],door.data.joint_pos[:,handle_index])
+                latch_limits.apply(state['locked'])
                 # The same opening torque is applied before and after pressing.
                 # Only the handle-driven bolt relationship releases the door.
                 effort[:,hinge_index]=2.+state['hinge_effort_nm']

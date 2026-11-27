@@ -106,6 +106,19 @@ def episode_in_world(episode, origin):
 
 
 class TensorPickPlanningCoordinator(StagePlanningEvents):
+    planning_target_stages = {
+        "plan_approach": "APPROACH_OBJECT",
+        "plan_move_to_grasp": "MOVE_TO_GRASP",
+        "begin_axial_insert": "AXIAL_INSERT",
+        "plan_axial_insert": "AXIAL_INSERT",
+        "begin_external_close": "GRASP_OBJECT",
+        "plan_lift": "LIFT_OBJECT",
+        "retry_pick": "MOVE_TO_GRASP",
+        "plan_place": "MOVE_TO_PLACE",
+        "plan_placement_withdrawal": "RETRACT_AFTER_PLACE",
+        "plan_reset_clearance": "CLEAR_FOR_RESET",
+    }
+
     planning_events = {
         "move_to_grasp_plan": "plan_move_to_grasp",
         "axial_insert_plan": "begin_axial_insert",
@@ -658,10 +671,10 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
                 object_pose_world=state['object_state'][rows,:7].clone())))
         if len(direct):
             fsm.transition(direct,PickStage.MOVE_TO_GRASP)
-            self.plan_move_to_grasp(fsm,state,direct)
+            self.execute_plan("plan_move_to_grasp",fsm,state,direct)
         if len(walking):
             fsm.transition(walking,PickStage.APPROACH_OBJECT)
-            self.plan_approach(fsm,state,walking)
+            self.execute_plan("plan_approach",fsm,state,walking)
 
     def plan_approach(self, fsm, state, rows):
         if not len(rows):

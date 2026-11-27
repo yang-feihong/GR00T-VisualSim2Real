@@ -87,7 +87,12 @@ def certify(delta:wp.array(dtype=wp.vec3d),aa:wp.array(dtype=wp.mat33d),ab:wp.ar
     safe[i]=False;resolved[i]=False;needs_reference[i]=True
 
 def box_distance_certificate(delta,aa,ab,ha,hb,margin,*,max_iterations=64):
-    """Return the same separating-plane proof and convergence bits on CUDA."""
+    """Return clearance proof and backend-local convergence bits on CUDA.
+
+    ``safe`` requires a separating-plane proof; exhausted queries stay unsafe.
+    ``resolved`` records termination in the selected backend. Valid support
+    tie choices can make it differ from the Torch reference's convergence bit.
+    """
     wp.init()
     args=[v.contiguous() for v in(delta,aa,ab,ha,hb)]
     padding=torch.as_tensor(margin,device=delta.device,dtype=delta.dtype).contiguous()

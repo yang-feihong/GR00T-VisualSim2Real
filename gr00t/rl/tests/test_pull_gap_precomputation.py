@@ -116,8 +116,12 @@ def test_stage_uses_precomputed_targets_and_keeps_route_failure_separate(monkeyp
         positions=torch.ones(1,2,3,3),orientations=torch.tensor([1.,0.,0.,0.]).expand(1,3,4),
         tip_local=torch.zeros(1,3))
     calls=[]
-    monkeypatch.setattr(runtime,'select_yaw_sequence',lambda f:dict(valid=f['valid']))
-    monkeypatch.setattr(runtime,'reconstruct_linear_arc',lambda *a:dict(positions=field['positions'][:,:,0],
+    import gr00t.rl.auto_open.gap_sequence_screen as screen
+    import gr00t.rl.auto_open.task_route_geometry as proxy
+    monkeypatch.setattr(proxy,'reduced_hand_geometry',lambda g:g)
+    monkeypatch.setattr(insertion,'closed_geometry',lambda *a:(None,torch.zeros(1,3)))
+    monkeypatch.setattr(screen,'select_gap_sequence',lambda *a,**kw:dict(valid=a[3]['valid']))
+    monkeypatch.setattr(runtime,'reconstruct_linear_arc',lambda *a,**kw:dict(positions=field['positions'][:,:,0],
         orientations=field['orientations'][:,:2],tip_local=field['tip_local']))
     def precompute(*args,**kwargs):
         calls.append(kwargs)
@@ -135,26 +139,9 @@ def test_stage_uses_precomputed_targets_and_keeps_route_failure_separate(monkeyp
         hinge_axis_sign=torch.ones(1),pull_hardware_z=torch.tensor([[.8,.9]]),
         pull_panel_config=object(),pull_frame_edge=torch.zeros(1),pull_wall_front=torch.zeros(1),dt=.02)
     coordinator=SimpleNamespace(retract_scene=scene,_gap_prediction_model=lambda _:(None,[]),
-        pull_geometry=object(),joint_limits=torch.zeros(6,2),arm_joint_ids=torch.arange(6))
+        pull_geometry=object(),pull_arm_wall=object(),joint_limits=torch.zeros(6,2),arm_joint_ids=torch.arange(6))
     result=TensorPlanningCoordinator._plan_gap_insert(coordinator,fsm,
         {'door_joint_position':torch.tensor([[.1]])},torch.tensor([0]),goal_reference=reference)
     assert len(calls)==1
     assert result['pointwise_precomputation_valid'].tolist()==[True]
     assert result['valid'].tolist()==[False]
-
-
-
-
-def test_default_linear_selector_returns_exact_monotone_yaw_proposals():
-    from gr00t.rl.auto_open.pull_gap_precomputation import select_yaw_sequence
-    field=dict(angles_deg=torch.tensor([[7.,10.,30.]],dtype=torch.float64),
-        yaw_deg=torch.linspace(-180,180,9,dtype=torch.float64),
-        yaw_feasible=torch.ones(1,3,9,dtype=torch.bool),angle_lengths=torch.tensor([3]),
-        yaw_direction=torch.tensor([1.]),yaw_tangent_sign=torch.ones(1),valid=torch.tensor([True]),
-        positions=torch.zeros(1,3,9,3,dtype=torch.float64),
-        orientations=torch.tensor([1.,0.,0.,0.],dtype=torch.float64).expand(1,9,4))
-    result=select_yaw_sequence(field,generator=torch.Generator().manual_seed(2))
-    assert result['valid'].item() and result['requires_pose_recheck']
-    expected=result['yaw_deg'][:,:1]+result['slope_deg_per_door_deg'][:,None]*(field['angles_deg']-7.)
-    torch.testing.assert_close(result['yaw_deg'],expected)
-    assert result['positions'].shape==(1,3,3) and result['orientations'].shape==(1,3,4)

@@ -94,12 +94,19 @@ def _write_stage_progress(output_dir, stage_enum, fsm, episode_step, elapsed_s):
             f"stage_steps={int(steps.min())}-{int(steps.max())}/{budget}"
         )
     if hasattr(fsm,'failure_code') and hasattr(fsm,'failure_from_stage'):
+        from gr00t.rl.robot_control.stages import failure_stage_name
         codes=fsm.failure_code.detach().cpu().tolist()
         origins=fsm.failure_from_stage.detach().cpu().tolist()
+        detected=getattr(fsm,'failure_detected_stage',fsm.failure_from_stage).detach().cpu().tolist()
+        planning=getattr(fsm,'failure_is_planning',fsm.failure_code == -1).detach().cpu().tolist()
         seeds=getattr(fsm,'through_seeds',None)
         seeds=seeds.detach().cpu().tolist() if seeds is not None else [None]*len(stages)
         failures=[dict(env_id=i,seed=seeds[i],failure_code=int(codes[i]),
-                       failure_stage=stage_enum(int(origins[i])).name)
+                       failure_stage=failure_stage_name(stage_enum,origins[i],codes[i],
+                           initialization_codes=getattr(fsm,'initialization_failure_codes',())),
+                       failure_detected_stage=stage_enum(int(detected[i])).name,
+                       failure_phase=('initialization' if codes[i] in getattr(fsm,'initialization_failure_codes',())
+                                      else 'planning' if planning[i] else 'execution'))
                   for i,stage in enumerate(stages)if int(stage)==int(stage_enum.FAILURE)]
         temporary=output_dir/'failures_live.json.tmp'
         temporary.write_text(json.dumps(dict(episode_step=episode_step,failures=failures))+'\n')

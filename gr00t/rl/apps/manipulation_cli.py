@@ -46,6 +46,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--pick_episode_manifest", type=Path)
     parser.add_argument("--pick_scenes_root", type=Path, default=Path("/datasets/vlnverse_scenes"))
     parser.add_argument("--pick_support", default="any")
+    parser.add_argument("--pick_semantic_sampling_config", type=Path,
+                        help="JSON weights for the shared six-class external object/destination sampler")
     parser.add_argument("--pick_scene_id")
     parser.add_argument("--pick_asset")
     parser.add_argument(
@@ -119,8 +121,8 @@ def _parser() -> argparse.ArgumentParser:
             "for STOW_ARM_AND_CLOSE_GRIPPER and STOW_ARM_AFTER_PUSH."
         ),
     )
-    parser.add_argument("--output_dir", type=Path, required=True,
-                        help="Dataset root; trajectories go to shards/, control logs to logs/.")
+    parser.add_argument("--output_dir", type=Path, default=None,
+                        help="Override dataset root. Default: datasets/{auto_open,pick}/<phase>/<batch>/; shards/ and logs/ share one root.")
     parser.add_argument(
         "--replay_source_dataset_dir",
         type=Path,

@@ -452,3 +452,21 @@ def test_partitioned_original_vertices_preserve_parts_owners_and_contact_labels(
     expected=selected._query(rows,carrier[:,[2,0]],.003,_partition_queries=False)
     actual=selected._query(rows,carrier[:,[2,0]],.003,_partition_queries=True)
     assert all(torch.equal(a,b)for a,b in zip(expected,actual))
+
+
+def test_three_independent_pose_margins_are_selected_with_their_mesh_rows(device):
+    """A [3,1] margin bank is not one xyz margin shared by every CAD."""
+    hand = cube([0, 0, 0], [.04, .03, .02], device)
+    meshes = [TriangleCollision(triangles(cube([.1, 0, 0],
+        [.02, .05, .05], device)), device) for _ in range(3)]
+    scene = MeshSceneCollision(meshes, torch.arange(3, device=device),
+        torch.zeros(3, 3, device=device, dtype=torch.float64))
+    query = OriginalMeshScene(scene, ConvexParts([hand]))
+    carriers = hand[None, None].expand(3, -1, -1, -1).clone()
+    margins = hand.new_tensor([[0.], [.03], [.05]])
+    answer = query.clear(torch.arange(3, device=device), carriers, margins)
+    assert answer.flatten().tolist() == [True, True, False]
+    for row in range(3):
+        reference = query.clear(torch.tensor([row], device=device),
+            carriers[row:row+1], margins[row:row+1])
+        assert torch.equal(answer[row:row+1], reference)

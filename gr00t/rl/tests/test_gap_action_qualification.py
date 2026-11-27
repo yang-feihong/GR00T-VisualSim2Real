@@ -9,6 +9,22 @@ from gr00t.rl.auto_open import pull_gap_qualification as gap
 
 
 
+@pytest.fixture(autouse=True)
+def isolate_route_policy(monkeypatch):
+    # These tests exercise dense admission, continuation and goal batching.
+    # Route-template generation and proxy containment have dedicated tests.
+    import gr00t.rl.auto_open.insertion_templates as templates
+    import gr00t.rl.auto_open.task_route_geometry as proxy
+    monkeypatch.setattr(proxy,'insertion_search_geometry',lambda geometry,*args:geometry)
+    monkeypatch.setattr(proxy,'reduced_hand_geometry',lambda geometry:geometry)
+    def empty_templates(local,end,endq,limits,geometry,**kwargs):
+        n=len(end)
+        return (end.new_zeros(n,16,33,3),endq.new_zeros(n,16,33,4),
+            torch.arange(16,device=end.device).expand(n,-1),
+            torch.zeros(n,16,device=end.device,dtype=torch.bool))
+    monkeypatch.setattr(templates,'insertion_templates',empty_templates)
+
+
 def test_station_mirrors_current_start_into_the_same_margin_frame(monkeypatch):
     from gr00t.rl.auto_open import gap_stance_sampling
     from gr00t.rl.auto_open.first_pull_station import station_candidates
@@ -180,8 +196,10 @@ def test_gap_followup_reuses_goal_ik_and_preserves_global_rows(monkeypatch):
         result['dof_pos'][rows]=arm_joints
         return result
     monkeypatch.setattr(gap,'predict_gap_state',predicted)
-    monkeypatch.setattr(precomputation,'select_yaw_sequence',lambda f:dict(valid=f['valid']))
-    monkeypatch.setattr(precomputation,'reconstruct_linear_arc',lambda *a:dict(
+    import gr00t.rl.auto_open.gap_sequence_screen as screen
+    monkeypatch.setattr(screen,'select_gap_sequence',lambda *a,**kw:dict(valid=a[3]['valid']))
+    planner.pull_arm_wall=object()
+    monkeypatch.setattr(precomputation,'reconstruct_linear_arc',lambda *a,**kw:dict(
         positions=torch.zeros(2,721,3),orientations=torch.tensor([1.,0.,0.,0.]).expand(2,721,4),
         tip_local=torch.zeros(2,3)))
     monkeypatch.setattr(insert,'closed_geometry',lambda *a:(None,None))

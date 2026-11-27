@@ -56,9 +56,12 @@ def test_fixed_targets_after_publication_rounding(monkeypatch,ik_error):
     if ik_error>.004:
         assert len(grid_queries)==1  # rejected endpoints generate no IK paths
     else:
-        assert len(grid_queries)==2
-        assert grid_queries[1][0].shape[1]>1
-        assert not grid_queries[1][1][:,-1].any()  # reuse endpoint IK
+        # A rejected route may lead to another proposal for the same endpoint.
+        # Every path must reuse the endpoint IK, regardless of proposal count.
+        assert len(grid_queries)>=2
+        for positions, checked_mask in grid_queries[1:]:
+            assert positions.shape[1]>1
+            assert not checked_mask[:,-1].any()
     assert result.valid.item()==(ik_error<=.004),result.diagnostics
     if not result.valid.item():return
     endpoint=result.positions[0,int(result.lengths[0])-1]

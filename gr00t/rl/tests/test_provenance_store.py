@@ -1,5 +1,7 @@
 """Small, portable records must restore the complete reproducibility inputs."""
 import json
+import os
+import stat
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 
@@ -11,6 +13,28 @@ from gr00t.rl.data_collection.provenance import (
 )
 from gr00t.rl.data_collection.episode import EpisodeReader, EpisodeWriter
 from gr00t.rl.tests.test_unified_episode import episode
+
+
+@pytest.mark.parametrize('mask',[0o022,0o077])
+def test_published_and_copied_assets_are_readable_across_container_users(tmp_path,mask):
+    root=tmp_path/'original/shards/episode-seed0'
+    value={'asset':{'stage_prim_path':'/object','sha256':'test',
+                   'prims':[{'points':list(range(1000))}]}}
+    previous=os.umask(mask)
+    try:
+        packed=ProvenanceStore(root).pack(value)
+        files=provenance_files(root,packed)
+        assert {p.suffix for p in files}=={'.json','.npy'}
+        assert all(stat.S_IMODE(p.stat().st_mode)==0o644 for p in files)
+        # The importer may receive private assets from an older collector.
+        for path in files:path.chmod(0o600)
+        destination=tmp_path/'copy/shards/episode-seed0'
+        copy_provenance_files(root,destination,packed)
+        assert resolve_provenance(destination,packed)==value
+        assert all(stat.S_IMODE(p.stat().st_mode)==0o644
+                   for p in provenance_files(destination,packed))
+    finally:
+        os.umask(previous)
 
 
 @pytest.mark.parametrize('kind', ['door_open', 'object_pick'])

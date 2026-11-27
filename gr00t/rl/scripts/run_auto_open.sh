@@ -51,7 +51,7 @@ if [[ ! -d /workspace/isaaclab ]]; then
         STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE AUTO_OPEN_CONTINUOUS AUTO_OPEN_QUEUE_ROOT AUTO_OPEN_QUEUE_BATCH_SIZE AUTO_OPEN_QUEUE_WORKER \
         AUTO_OPEN_INIT_TIMEOUT_S AUTO_OPEN_PROGRESS_TIMEOUT_S AUTO_OPEN_CLEANUP_TIMEOUT_S \
         DOOR_SCENE DOORWAY_CATALOG DOORWAY_ID DOOR_SCENE_ID VLNVERSE_SCENES_ROOT \
-        RANK_AFFINITY_MANIFEST MAX_ENVS_PER_RANK PICK_EPISODE_MANIFEST PICK_OPERATION REUSE_CANONICAL_ROOT \
+        RANK_AFFINITY_MANIFEST MAX_ENVS_PER_RANK PICK_EPISODE_MANIFEST PICK_OPERATION PICK_SEMANTIC_SAMPLING_CONFIG REUSE_CANONICAL_ROOT \
         OPENBLAS_NUM_THREADS OMP_NUM_THREADS MKL_NUM_THREADS PICK_GEOMETRY_BACKEND USDC_USE_PREAD AUTO_OPEN_DERIVED_CACHE_ROOT BASKET_APPEARANCE_RANDOMIZATION ARM_COLOR_RANDOMIZATION; do
         if [[ -v "${name}" ]]; then
             docker_args+=(-e "${name}=${!name}")
@@ -125,10 +125,14 @@ fi
 if [[ -z "${STOP_AFTER_STAGE:-}" ]]; then
     STOP_AFTER_STAGE="${FULL_TERMINAL_STAGE}"
 fi
-FORMAL_DATA_ROOT="${REPO_ROOT}/datasets/auto_open"
-if [[ "${AUTO_OPEN_TASK}" != door ]]; then FORMAL_DATA_ROOT="${REPO_ROOT}/datasets/pick"; fi
-RELEASE_VERSION="v1"
-RELEASE_STAMP="$(date +%Y%m%dT%H%M%S)"
+FORMAL_DATA_ROOT="$(python -m gr00t.rl.data_collection.output_layout --repository "${REPO_ROOT}" --task "${AUTO_OPEN_TASK}")"
+RELEASE_STAMP="$(python -c 'from gr00t.rl.data_collection.output_layout import output_stamp; print(output_stamp())')"
+# One shared definition owns task roots, phase directories and batch identity.
+output_path() {
+    python -m gr00t.rl.data_collection.output_layout --repository "${REPO_ROOT}" --task "${AUTO_OPEN_TASK}" \
+        --phase "$1" --scene "${DOOR_SCENE:-doorman}" --motion "${DOOR_MOTION}" \
+        --stamp "${RELEASE_STAMP}" --label "${2:-}" --seeds "${ALL_SEEDS[@]}"
+}
 
 source_fingerprint() {
     find \
@@ -399,6 +403,9 @@ run_phase() {
         --pick_geometry_backend "${PICK_GEOMETRY_BACKEND:-native}"
         --pick_operation "${PICK_OPERATION:-pick_only}"
     )
+    if [[ -n "${PICK_SEMANTIC_SAMPLING_CONFIG:-}" ]]; then
+        common_args+=(--pick_semantic_sampling_config "${PICK_SEMANTIC_SAMPLING_CONFIG}")
+    fi
     if [[ "${AUTO_OPEN_MODE}" == dagger ]]; then
         common_args+=(
             --dagger
@@ -499,14 +506,14 @@ PY
 }
 
 if [[ "${AUTO_OPEN_MODE}" == dagger ]]; then
-    dagger_root="${FORMAL_DATA_ROOT}/work/dagger_${TASK_LABEL}_${range_tag}_${RELEASE_STAMP}_$$"
+    dagger_root="$(output_path work dagger)"
     run_phase "${dagger_root}" dual "" ALL_SEEDS
     echo "[workflow] DAgger collection completed: ${dagger_root}"
     exit 0
 fi
 
 if [[ "${AUTO_OPEN_MODE}" == debug ]]; then
-    debug_work_root="${FORMAL_DATA_ROOT}/work/debug_${range_tag}_${RELEASE_STAMP}_$$"
+    debug_work_root="$(output_path work debug)"
     debug_pending_root="${debug_work_root}/six_camera.pending"
     mkdir -p "${debug_work_root}"
     echo "[workflow] debug: six-camera collection (${#ALL_SEEDS[@]} seeds)"
@@ -589,8 +596,7 @@ PY
     else
         debug_result_tag="terminal_${STOP_AFTER_STAGE,,}_success${debug_result_count}"
     fi
-    debug_name="auto_open_debug_${TASK_LABEL}_${RELEASE_VERSION}_${range_tag}_${debug_result_tag}_six_camera_${RELEASE_STAMP}"
-    debug_root="${FORMAL_DATA_ROOT}/debug/${debug_name}"
+    debug_root="$(output_path debug "${debug_result_tag}_six_camera")"
     if [[ -e "${debug_root}" ]]; then
         echo "Refusing to overwrite debug dataset: ${debug_root}" >&2
         exit 2
@@ -615,11 +621,7 @@ PY
     exit 0
 fi
 
-canonical_name="auto_open_${RELEASE_VERSION}_${range_tag}_canonical_no_camera_${RELEASE_STAMP}"
-if [[ "${AUTO_OPEN_TASK}" != door ]]; then
-    canonical_name="auto_open_${TASK_LABEL}_${RELEASE_VERSION}_${range_tag}_canonical_no_camera_${RELEASE_STAMP}"
-fi
-canonical_root="${FORMAL_DATA_ROOT}/canonical/${canonical_name}"
+canonical_root="$(output_path canonical)"
 # Existing queue clients can consume a handoff at their next normal claim;
 # only an exact, explicitly listed allocation may reuse staged physics.
 if [[ "${AUTO_OPEN_QUEUE_WORKER:-}" == 1 && -z "${REUSE_CANONICAL_ROOT:-}" \
@@ -666,7 +668,7 @@ print(f'[workflow] verified existing canonical: {len(accepted)}/{len(requested)}
 PY
     reuse_canonical=1
 fi
-work_root="${FORMAL_DATA_ROOT}/work/${range_tag}_${RELEASE_STAMP}_attempt_$$"
+work_root="$(output_path work workflow)"
 accepted_seed_file="${work_root}/accepted_seeds.txt"
 if [[ -e "${work_root}" ]]; then
     echo "Refusing to overwrite workflow work directory: ${work_root}" >&2
@@ -765,12 +767,9 @@ if [[ "${AUTO_OPEN_MODE}" == canonical ]]; then
 fi
 
 accepted_count="${#ACCEPTED_SEEDS[@]}"
-release_name="auto_open_${RELEASE_VERSION}_${range_tag}_episodes${accepted_count}_dual_camera_${RELEASE_STAMP}"
-if [[ "${AUTO_OPEN_TASK}" != door ]]; then
-    release_name="auto_open_${TASK_LABEL}_${RELEASE_VERSION}_${range_tag}_episodes${accepted_count}_dual_camera_${RELEASE_STAMP}"
-fi
+release_root="$(output_path releases "episodes${accepted_count}_dual_camera")"
+release_name="$(basename "${release_root}")"
 pending_root="${work_root}/${release_name}.pending"
-release_root="${FORMAL_DATA_ROOT}/releases/${release_name}"
 echo "[workflow] phase 2/2: dual-camera replay (${accepted_count} accepted seeds)"
 run_phase "${pending_root}" dual "${canonical_root}" ACCEPTED_SEEDS
 

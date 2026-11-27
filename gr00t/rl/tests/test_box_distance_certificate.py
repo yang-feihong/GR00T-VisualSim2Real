@@ -1,4 +1,8 @@
-"""Fused CUDA proofs agree with the existing double precision certificate."""
+"""CUDA clearance proofs preserve safety, tolerances, and bounded work.
+
+Different valid support points at ties can change GJK convergence history.
+The reference's unresolved bit is not a geometric oracle for the CUDA backend.
+"""
 import math
 import pytest
 import torch
@@ -17,7 +21,7 @@ def reference(delta,aa,ab,ha,hb,margin,iterations):
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(),reason='CUDA required')
-@pytest.mark.parametrize('iterations',[1,2,8,64])
+@pytest.mark.parametrize('iterations',[0,1,2,8,64])
 def test_random_rotated_boxes_preserve_proof_and_budget(iterations):
     from gr00t.rl.robot_control.box_distance_certificate import box_distance_certificate
     g=torch.Generator(device='cuda').manual_seed(2941);n=512
@@ -31,12 +35,13 @@ def test_random_rotated_boxes_preserve_proof_and_budget(iterations):
         old=reference(delta,aa,ab,ha,hb,margin,iterations)
         new=box_distance_certificate(delta,aa,ab,ha,hb,margin,max_iterations=iterations)
         assert torch.equal(old[0],new[0])
-        assert torch.equal(old[1],new[1])
+        # A safe result must be resolved; an exhausted budget cannot admit it.
+        assert not (new[0] & ~new[1]).any()
+        if iterations==0:
+            assert not new[0].any() and not new[1].any()
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(),reason='CUDA required')
-def test_tangent_boxes_and_vertical_boundaries_keep_strict_tolerances():
-    from gr00t.rl.robot_control.box_distance_certificate import box_distance_certificate
+def boundary_cases():
     cases=[(angle,gap,z)for angle in(0.,15.,30.,45.,60.,90.)
            for gap in(0.,.049,.05-1e-10,.05,.05+1e-10,.05+1e-8,.06)
            for z in(0.,.125-1e-10,.125,.125+1e-10,.126)]
@@ -45,9 +50,52 @@ def test_tangent_boxes_and_vertical_boundaries_keep_strict_tolerances():
     for i,(angle,gap,z)in enumerate(cases):
         c,s=math.cos(math.radians(angle)),math.sin(math.radians(angle));aa[i]=aa.new_tensor([[c,-s,0.],[s,c,0.],[0.,0.,1.]])
         delta[i]=delta.new_tensor([-(abs(c)*.1+abs(s)*.1+.02+gap),0.,z])
-    margin=delta.new_tensor([.05,.05,.025]);old=reference(delta,aa,ab,half,wall,margin,64);new=box_distance_certificate(delta,aa,ab,half,wall,margin)
+    return cases,delta,aa,ab,half,wall,delta.new_tensor([.05,.05,.025])
+
+
+def boundary_distance(cases,delta):
+    # The wide wall spans every box's Y extent. Distance from the origin to
+    # the margin-expanded Minkowski set is therefore analytic in X and Z.
+    gaps=delta.new_tensor([gap for _,gap,_ in cases])
+    heights=delta.new_tensor([z for _,_,z in cases])
+    return torch.stack(((gaps-.05).clamp_min(0),
+                        (heights.abs()-.125).clamp_min(0)),-1).norm(dim=-1)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(),reason='CUDA required')
+def test_tangent_boxes_preserve_reference_safety_without_matching_convergence_history():
+    from gr00t.rl.robot_control.box_distance_certificate import box_distance_certificate
+    cases,delta,aa,ab,half,wall,margin=boundary_cases()
+    old=reference(delta,aa,ab,half,wall,margin,64)
+    new=box_distance_certificate(delta,aa,ab,half,wall,margin)
     assert torch.equal(old[0],new[0])
-    assert torch.equal(old[1],new[1])
+    assert not (new[0] & ~new[1]).any()
+    # In particular, extra resolved-but-unsafe answers are legitimate here:
+    # these samples lie inside/on the expanded obstacle or its safety tolerance.
+    extra_resolved=new[1] & ~old[1]
+    assert not new[0][extra_resolved].any()
+    assert (boundary_distance(cases,delta)[extra_resolved]<1e-9).all()
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(),reason='CUDA required')
+def test_boundary_certificates_against_geometry_not_only_each_other():
+    from gr00t.rl.robot_control.box_distance_certificate import box_distance_certificate
+    cases,delta,aa,ab,half,wall,margin=boundary_cases()
+    safe,resolved=box_distance_certificate(delta,aa,ab,half,wall,margin)
+    gaps=delta.new_tensor([gap for _,gap,_ in cases])
+    heights=delta.new_tensor([z for _,_,z in cases])
+    # The requirement is "at least the margin", so exact equality is valid.
+    # Permit either conservative rejection or admission within a 1nm numerical
+    # boundary band; do not turn the solver's proof buffer into extra clearance.
+    tolerance=1e-9
+    inside=torch.maximum(gaps-.05,heights.abs()-.125)<-tolerance
+    outside=boundary_distance(cases,delta)>tolerance
+    assert inside.any() and outside.any()
+    false_clear=torch.where(safe & inside)[0].tolist()
+    assert not false_clear, f'Unsafe boundary queries admitted: {[cases[i] for i in false_clear]}'
+    # A bounded solver may conservatively reject a clear unresolved query.
+    assert safe[resolved & outside].all()
+    assert not (safe & ~resolved).any()
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(),reason='CUDA required')

@@ -559,6 +559,12 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                     raise RuntimeError(f"Expected only selected door {expected}; got {selected}")
         if existing_door_targets is not None:
             self._bind_existing_scene_articulations()
+        from gr00t.rl.robot_control.contact_materials import install_gripper_contact_material
+
+        install_gripper_contact_material(
+            sim_utils.get_current_stage(),
+            (f"/World/envs/env_{i}/Robot" for i in range(self.num_envs)),
+        )
         from gr00t.rl.robot_control.basket_physics import install_basket_body
         basket_installed = [install_basket_body(sim_utils.get_current_stage(),
                             f"/World/envs/env_{i}/Robot") for i in range(self.num_envs)]

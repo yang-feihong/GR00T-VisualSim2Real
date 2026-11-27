@@ -1,5 +1,5 @@
 from gr00t.rl.robot_control.precision import planning_tensor
-"""Release pose height uses scene ground for every wrist and location option."""
+"""Release pose height uses scene ground for every wrist."""
 from types import SimpleNamespace
 import pytest
 import torch
@@ -10,8 +10,7 @@ from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
 
 @pytest.mark.parametrize('top', [False, True])
-@pytest.mark.parametrize('nearby', [False, True])
-def test_all_release_wrists_and_offsets_obey_scene_relative_height_floor(top, nearby):
+def test_release_height_floor_for_each_orientation(top):
     delta, _ = wrist_tilt_bank(torch.zeros(1, 3))
     base = torch.tensor([2**-.5, 0., 2**-.5, 0.]) if top else torch.tensor([1., 0., 0., 0.])
     q = _quat_multiply(base.expand(len(delta), -1), delta).repeat(4, 1)
@@ -26,9 +25,8 @@ def test_all_release_wrists_and_offsets_obey_scene_relative_height_floor(top, ne
     sweep = torch.tensor([[-.01, -.01, -.01], [.01, .01, .01]])
     collision = SimpleNamespace(_release_closing_sweep=sweep)
     destination = torch.stack((surface*0 + 1., surface*0 - 1., surface+.02), -1)
-    offset = torch.stack((torch.linspace(-.03, .03, count), torch.linspace(.03, -.03, count)), -1) if nearby else None
     end, world = release_pose(state, held, mask, destination, surface, q, collision,
-                              offset, ground_z=ground)
+                              ground_z=ground)
     assert (end[:, 2] >= ground.double() + .30).all()
     # Preserve the geometric release clearance when it already demands >30cm.
     height = world[..., 2].amax(-1)-world[..., 2].amin(-1)
@@ -38,4 +36,4 @@ def test_all_release_wrists_and_offsets_obey_scene_relative_height_floor(top, ne
     assert high.any() and (~high).any()
     torch.testing.assert_close(end[high, 2], original[high])
     torch.testing.assert_close(end[~high, 2], (ground.double()+.30)[~high])
-    torch.testing.assert_close(end[:, :2], planning_tensor(destination[:, :2] + (offset if nearby else 0)))
+    torch.testing.assert_close(end[:, :2], planning_tensor(destination[:, :2]))

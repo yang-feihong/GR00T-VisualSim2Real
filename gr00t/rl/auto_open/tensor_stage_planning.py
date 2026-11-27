@@ -23,27 +23,12 @@ from gr00t.rl.robot_control.motion_math import (
     _yaw_quat,
 )
 from gr00t.rl.robot_control.planning_geometry import (
-    _nlerp,
     _normalize,
     _quat_rotate,
     align_vectors,
 )
 from gr00t.rl.robot_control.pose_planning import PLANNING_POSITION_TOLERANCE_M, first_feasible, pose_bank_errors
-from gr00t.rl.auto_open.control import release_handle_target_gpu
 
-
-
-
-@planning_precision
-def path_samples(start, end, start_q, end_q, capacity, *, steps):
-    """Sample the release motion including its initial command, without clipping length."""
-    count = steps.to(torch.int64)
-    length = count + 1
-    sample = torch.arange(capacity, device=start.device)
-    fraction = (sample[None].to(start.dtype) / count[:, None]).clamp_max(1.0)
-    positions = start[:, None] + fraction[..., None] * (end - start)[:, None]
-    orientations = _nlerp(start_q[:, None], end_q[:, None], fraction)
-    return positions, orientations, length
 
 
 
@@ -496,62 +481,28 @@ class GPUStagePlanningMixin:
         tick=torch.arange(delta.shape[1],device=rows.device)[None]
         starts=(delta>1e-6)&(tick<lengths[:,None]-1)
         fsm.grasp_closure_start[rows]=torch.where(starts,tick+1,lengths[:,None]-1).amin(-1)
-        fsm.grasp_feedback_joint_limits=self.joint_limits
-        fsm.grasp_feedback_joint_ids=self.arm_joint_ids
         fsm.arm_stability.clear(rows)
         fsm.grasp_settle_steps[rows]=0
         fsm.transition(rows,fsm.Stage.GRASP_HANDLE)
         fsm.stage_steps[rows]=1
 
     def plan_release_open(self, fsm, device_state, rows):
+        """Hold the inherited EE command and open the jaws; no release path."""
         if not len(rows):
             return
-        from gr00t.rl.auto_open.joint_grasp_endpoint import _world_tips
-
         from gr00t.rl.robot_control.ee_commands import ee_command_start
-        start, start_q = ee_command_start(device_state, rows, fsm.env)
-        self.joint_grasp_lever.update(device_state)
-        handle_z = self.joint_grasp_lever.world_height_bounds(rows)
-        tip_offsets = _world_tips(
-            self.joint_grasp_model, torch.zeros_like(start).double(),
-            start_q.double(), fsm.q_open[rows].double(),
-        )
-        end = release_handle_target_gpu(start, handle_z, tip_offsets)
-        bank = fsm.release_open_path
-        samples = path_samples(start, end,
-            start_q, start_q, bank.capacity,
-            steps=torch.full_like(rows, 35))
-        tick = torch.arange(bank.capacity,device=rows.device).to(end)
-        fraction = (tick/35).clamp_max(1)
-        angle = torch.lerp(device_state['gripper_position'][rows,0,None].to(end),
-            fsm.q_open[rows,None].to(end),fraction[None])
-        if not hasattr(fsm,'release_open_apertures'):
-            fsm.release_open_apertures = end.new_zeros((len(fsm.q_open),bank.capacity))
-        fsm.release_open_apertures[rows] = angle.to(fsm.release_open_apertures)
-        # Release follows the selected EE/aperture motion without a collision
-        # or contact-departure planning gate. Keep numerical/IK installation
-        # checks and downstream physical acceptance independent.
-        positions, orientations, lengths = samples
-        from gr00t.rl.data_collection.planning import record_search
-        record_search(rows=rows, parameters={'ee_goal_world_m':end[:,None]},
-            checks={'release_collision_check_enabled':torch.zeros((len(rows),1),
-                device=rows.device,dtype=torch.bool)},
-            selected_index=torch.zeros_like(rows),
-            policy='selected_release_goal_then_timed_motion_without_collision_gate')
-        planned, valid = self._stage_path(
-            fsm,
-            device_state,
-            rows,
-            "release_open_path",
-            "release_open_path",
-            end,
-            start_q,
-            samples=(positions,orientations,lengths),
-        )
-        fsm.release_open_target_world[planned] = end[valid]
-        fsm.release_stable_steps[planned] = 0
-        fsm.transition(planned, fsm.Stage.RELEASE_HANDLE)
-        fsm.stage_steps[planned] = 1
+        from gr00t.rl.data_collection.planning import record_trajectory
+
+        position, orientation = ee_command_start(device_state, rows, fsm.env)
+        fsm.release_hold_position_world[rows] = position.to(fsm.release_hold_position_world)
+        fsm.release_hold_orientation_world[rows] = orientation.to(fsm.release_hold_orientation_world)
+        record_trajectory(rows=rows, label="release_open_hold", channels={
+            "ee_position_world_m": position[:, None],
+            "ee_orientation_world_wxyz": orientation[:, None],
+            "gripper_position_rad": fsm.q_open[rows, None],
+        }, lengths=torch.ones_like(rows), accepted=torch.ones_like(rows, dtype=torch.bool))
+        fsm.transition(rows, fsm.Stage.RELEASE_HANDLE)
+        fsm.stage_steps[rows] = 1
 
     def _stage_candidate_ik(self, fsm, state, rows, positions, orientations):
         from gr00t.rl.auto_open.planning_ik import solve_candidate_ik
@@ -682,7 +633,7 @@ class GPUStagePlanningMixin:
         self, fsm, state, rows, desired, orientation, normal, tangent, jaw_local, handle_z_bounds,
         *, candidate_reach_radius=None, recover_arc_branches=False
     ):
-        from gr00t.rl.auto_open.panel_motion import fingertip_arc_position
+        from gr00t.rl.auto_open.panel_motion import panel_two_point_arc_position, panel_second_point_local
         from gr00t.rl.auto_open.panel_push_forecast import (
             PANEL_CANDIDATE_REACH_RADIUS_M,
             PANEL_PUSH_JOINT_MARGIN_RAD,
@@ -713,6 +664,7 @@ class GPUStagePlanningMixin:
              if candidate_reach_radius is None else candidate_reach_radius),
             handle_z_bounds,
             sign,
+            second_tip_local=panel_second_point_local(state, rows, fsm.panel_station_moving_body),
             height_upper_offset_m=0.20 if pull_door else 0.30,
         )
         self.joint_grasp_scene.update(state)
@@ -744,11 +696,13 @@ class GPUStagePlanningMixin:
             goal[:, None],
         )
         angle = angle[:, None].expand(-1, count, -1)
-        arc = fingertip_arc_position(
+        arc = panel_two_point_arc_position(
             tip_surface[:, :, None],
             tip_offset[:, :, None],
+            bank["second_tip_offset"][:, :, None],
             fsm.hinge_world[rows].double()[:, None, None],
             sign[:, None, None] * (angle - start[:, None, None]),
+            normal.double()[:, None, None],
         )
         root = state["root_states"][rows].double()
         w, x, y, z = root[:, 3:7].unbind(-1)
@@ -942,7 +896,7 @@ class GPUStagePlanningMixin:
         handle_geometry = self._retract_handle_geometry(state, rows, state['gripper_position'][rows])
         def cost(owners, positions, orientations, active):
             selected = handle_geometry.select(owners)
-            gap = selected.clearance(positions, orientations, .0301, active)
+            gap = selected.positive_clearance(positions, orientations, .0301, active)
             return 8.*((.03-gap.clamp_min(0)).clamp_min(0)/.03).square()
         return plan_ee_path(local, end, end_q, self.joint_limits, geometry, geometry,
                             dt=self.planning_environment.dt, clearance_cost=cost)

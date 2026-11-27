@@ -2,6 +2,23 @@
 
 from dataclasses import dataclass
 from enum import IntEnum
+from contextlib import contextmanager
+
+
+def failure_stage_name(stage_enum, stage, code, *, initialization_codes=()):
+    """Startup admission is distinct from planning a task stage during startup."""
+    return "INITIALIZATION" if int(code) in initialization_codes else stage_enum(int(stage)).name
+
+
+@contextmanager
+def planning_failure_scope(fsm, target_stages):
+    """Attribute a rejected plan to its consumer, without changing the FSM."""
+    previous = getattr(fsm, "_planning_failure_stages", None)
+    fsm._planning_failure_stages = target_stages
+    try:
+        yield
+    finally:
+        fsm._planning_failure_stages = previous
 
 
 @dataclass(frozen=True)
@@ -66,13 +83,29 @@ class TensorStageLifecycle:
     def fail(self, rows, code):
         if not len(rows):
             return
-        self.failure_from_stage[rows] = self.stage[rows].to(self.failure_from_stage.dtype)
+        if not hasattr(self, "failure_detected_stage"):
+            self.failure_detected_stage = self.stage.new_zeros(self.stage.shape)
+            self.failure_is_planning = self.stage.new_zeros(self.stage.shape).bool()
+        self.failure_detected_stage[rows] = self.stage[rows]
+        targets = getattr(self, "_planning_failure_stages", None)
+        self.failure_is_planning[rows] = targets is not None
+        origin = self.stage[rows] if targets is None else targets[rows]
+        self.failure_from_stage[rows] = origin.to(self.failure_from_stage.dtype)
         self.failure_code[rows] = int(code)
         self.stage[rows] = int(self.Stage.FAILURE)
 
 
 class StagePlanningEvents:
     """Dispatch the existing FSM event dictionary to stage-entry GPU planners."""
+
+    planning_target_stages = {}
+
+    def planning_failure_stages(self, fsm, method, label=None):
+        targets = fsm.stage.clone()
+        stage = self.planning_target_stages.get(method)
+        if stage is not None:
+            targets[:] = int(getattr(fsm.Stage, stage))
+        return targets
 
     def plan_events(self, fsm, state, events):
         unknown = set(events) - set(self.planning_events) - {"success", "timeout"}
@@ -121,12 +154,14 @@ class StagePlanningEvents:
                 actuator[name] = value
         if actuator:
             inputs["arm_actuator"] = actuator
-        with reporting_planning_work(getattr(self, 'planning_work_progress', None)), timing_planning_work(
+        targets = self.planning_failure_stages(fsm, method, label)
+        with planning_failure_scope(fsm, targets), reporting_planning_work(getattr(self, 'planning_work_progress', None)), timing_planning_work(
             method, len(rows), int(getattr(fsm, 'recording_frame', 0)),
         ), self.planning_journal.decision(
             rows=rows, stage=fsm.stage[rows], stage_names={int(s): s.name for s in fsm.Stage},
             frame_index=getattr(fsm, "recording_frame", 0), label=label or method, inputs=inputs,
             sim_time_s=state.get("sim_time"),
+            target_stage=targets[rows],
         ):
             result = getattr(self, method)(fsm, state, rows)
             for name, start in logs:

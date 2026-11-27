@@ -100,6 +100,7 @@ def main():
             scalar(0.7),
             values("handle_bounds"),
             values("sign"),
+            second_tip_local=t([[.09796878695487976, .025959869846701622, .00816120021045208]]).expand(len(chunk), -1),
         )
         n, c = bank["targets"].shape[:2]
         joints = values("arm")[:, None].expand(n, c, -1)

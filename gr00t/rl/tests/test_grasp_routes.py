@@ -13,8 +13,6 @@ from gr00t.rl.auto_open.grasp_routes import sample_grasp_route, ROUTE_OFFSETS
 def test_approach_axial_faces_use_penetration_and_scene_limits(monkeypatch, side, gap, scene_clear, expected):
     from gr00t.rl.auto_open import joint_grasp as planner
     monkeypatch.setattr(planner, 'original_hand_scene', lambda model, scene: scene)
-    import gr00t.rl.auto_open.gripper_wall_clearance as wall
-    monkeypatch.setattr(wall, 'non_inner_clearance', lambda lever, rows, model, p, q, a: p.new_full((len(rows),), .02))
     p = torch.zeros(1, 1, 3); q = torch.zeros(1, 1, 4); q[..., 0] = 1
     a = torch.zeros(1, 1)
     monkeypatch.setattr(planner, 'world_boxes', lambda *args: torch.zeros(1, 1, 1, 8, 3))
@@ -179,7 +177,7 @@ def test_merged_grasp_preserves_pairwise_start_grace(monkeypatch,pairs,dt,expect
 
 def test_shared_roadmap_is_used_only_as_bounded_fallback(monkeypatch):
     from gr00t.rl.auto_open.grasp_routes import plan_grasp_detour
-    import gr00t.rl.auto_open.joint_grasp as planner
+    import gr00t.rl.auto_open.grasp_geometry as planner
     monkeypatch.setattr(planner,"original_hand_scene",lambda model,scene:scene)
     import gr00t.rl.robot_control.ee_planning as ee
     seen=[]
@@ -210,9 +208,12 @@ def test_surface_fit_uses_real_gap_and_preserves_endpoints():
         ridge=(points[:,0]>.1)&(points[:,0]<.3)
         fg=torch.where(ridge,1.-points[:,2]-.004,points.new_full((len(points),),.02))
         normal=points.new_tensor([0.,0.,1.]).expand_as(points)
-        return fg,fg,normal,-normal,points.new_full((len(points),),.02),torch.zeros_like(points),torch.zeros_like(fg)
+        contacts=points.new_zeros((len(points),2,3))
+        return fg,fg,normal,-normal,contacts
     lever=SimpleNamespace(gaps=gaps)
-    pp,qq,aa,length=fit_capture_surface(p,q,a,torch.tensor([65]),torch.tensor([0]),None,
+    model=SimpleNamespace(_outer_intent_pad_centers=(p.new_tensor([0.,0.,.03]),p.new_tensor([0.,0.,.03])),
+        pivot=p.new_zeros(3),moving_pose=lambda angles:p.new_tensor([1.,0.,0.,0.]).expand(len(angles),4))
+    pp,qq,aa,length=fit_capture_surface(p,q,a,torch.tensor([65]),torch.tensor([0]),model,
         lever,a.new_full((1,),-1.),a.new_full((1,),-.2),dt=.02,capacity=1024)
     assert pp[0,:,2].min()<.996
     torch.testing.assert_close(pp[0,0],p[0,0])

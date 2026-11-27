@@ -17,7 +17,7 @@ def _rigid_matrix(position, quaternion):
     return np.asarray(matrix).T.copy()
 
 
-def collider_boxes(stage, root, *, relative_to=None, omit_floors=False, predicate=None):
+def collider_boxes(stage, root, *, relative_to=None, omit_floors=False, predicate=None, ground_z=None):
     """Read asset metadata once, retaining each collider's own oriented bound."""
     from pxr import Gf, Usd, UsdGeom, UsdPhysics
 
@@ -74,6 +74,15 @@ def collider_boxes(stage, root, *, relative_to=None, omit_floors=False, predicat
             raise RuntimeError(f"Sheared reset collider: {prim.GetPath()}")
         center = np.asarray(transform.Transform(Gf.Vec3d(bounds.GetMidpoint())))
         half = np.asarray(bounds.GetSize()) * scale / 2
+        if ground_z is not None:
+            # Test the original world geometry, before reference-frame conversion.
+            world_matrix = np.asarray(UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default()))
+            signs = np.array([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)])
+            local_corners = np.asarray(bounds.GetMidpoint()) + signs*np.asarray(bounds.GetSize())/2
+            world_corners = local_corners @ world_matrix[:3,:3] + world_matrix[3,:3]
+            from gr00t.rl.scene.collision_grid import above_ground_surface_mask
+            if not above_ground_surface_mask(world_corners[None], float(ground_z)+.002)[0]:
+                continue
         body = prim
         while body and not body.HasAPI(UsdPhysics.RigidBodyAPI):
             body = body.GetParent()
@@ -245,3 +254,16 @@ class RobotCollisionModel:
             ground = ((center[..., 2] - extent[..., 2] < 0) & self.nonfoot).any(-1)
             valid[start:stop] = ~(blocked | ground)
         return valid
+
+
+def arm_mask(model, env):
+    changes = torch.zeros(1, len(env.dof_names), device=env.device, dtype=torch.bool)
+    changes[:, env.arm_joint_ids] = True
+    affected = model.affected_colliders(changes)[0]
+    # The fixed arm pedestal precedes the first actuated arm joint. It belongs
+    # to the arm envelope too; the dog base itself must remain in body queries.
+    first_arm = int(env.arm_joint_ids[0])
+    parent = next(parent for parent,joint,*_ in model.joints if joint == first_arm)
+    if parent != 0:
+        affected |= model.body_indices == parent
+    return affected

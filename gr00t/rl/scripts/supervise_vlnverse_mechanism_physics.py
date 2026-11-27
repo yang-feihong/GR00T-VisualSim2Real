@@ -23,7 +23,6 @@ def main():
     parser.add_argument('--include-source-scene',action='store_true')
     parser.add_argument('--environment-origin-m',type=float,nargs=3,default=(0.,0.,0.))
     parser.add_argument('--physics-output',type=Path)
-    parser.add_argument('--hard-latch-limit',action='store_true')
     parser.add_argument('--opening-torque-nm',type=float,default=2.)
     parser.add_argument('--worker-timeout-s',type=float,default=300.,help='Maximum time without worker log progress; active long probes may continue')
     parser.add_argument('--device',default='cpu')
@@ -47,7 +46,6 @@ def main():
         command+=['--physics-output',str(output)]
         if args.include_source_scene:command+=['--include-source-scene']
         command+=['--environment-origin-m',*map(str,args.environment_origin_m)]
-        if args.hard_latch_limit:command+=['--hard-latch-limit']
         if args.diagnostic_origin_translation_m is not None:command+=['--diagnostic-origin-translation-m',*map(str,args.diagnostic_origin_translation_m)]
         started=time.time_ns();log=logs/('batch_%05d_%02d.log'%(offset,count))
         with log.open('w') as stream:
@@ -116,7 +114,7 @@ def main():
                 and result.get('solver_position_iterations',0)==0 and result.get('solver_velocity_iterations',0)==0
                 and result.get('probe_frames')==args.probe_frames and result.get('probe_joint_limit_deg')==args.opening_angle_deg
                 and result.get('scene_obstacles_included',False)==bool(args.include_source_scene)
-                and result.get('hard_latch_limit',False)==args.hard_latch_limit
+                and result.get('hard_latch_limit') is True
                 and result.get('opening_torque_before_and_after_press_nm')==args.opening_torque_nm
                 and result.get('probe_device')==args.device
                 and result.get('checks',{}).get('complete_probe') and result.get('checks',{}).get('finite')

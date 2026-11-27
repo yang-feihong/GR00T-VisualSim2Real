@@ -135,6 +135,30 @@ class CollisionGrid:
         return cls(lower, lower + np.array(occ.shape[::-1])*res, res, occ)
 
 
+def above_ground_surface_mask(triangles, ceiling):
+    """Keep obstacle faces that extend above the admitted ground plane.
+
+    A low vertical skirt is part of the same traversable ground as its top;
+    face orientation, asset labels and absolute world Z do not change that.
+    Crossing/raised surfaces remain obstacles. This does not sample footsteps.
+    """
+    return ~(np.asarray(triangles)[..., 2] <= ceiling).all(-1)
+
+
+def above_ground_indexed_faces(points, faces, ceiling):
+    """Shared bounded-memory extraction for every indexed static scene mesh."""
+    keep = np.ones(len(faces), dtype=bool)
+    for start in range(0, len(faces), 32768):
+        keep[start:start+32768] = above_ground_surface_mask(points[faces[start:start+32768]], ceiling)
+    return keep
+
+
+def obstacle_mesh_triangles(prim, cache, ground_z):
+    """World surfaces with exactly the shared admitted-ground convention."""
+    triangles = mesh_triangles(prim, cache)
+    return triangles[above_ground_surface_mask(triangles, ground_z + .002)]
+
+
 def read_collision_surfaces(usd_path, *, excluded_prims=(), ground_z=0., include_support=False):
     """Read enabled source surfaces, with explicit scene-relative exclusions."""
     from pxr import Usd, UsdGeom
@@ -167,9 +191,7 @@ def read_collision_surfaces(usd_path, *, excluded_prims=(), ground_z=0., include
             supports.append(part[supported_slope & near_floor])
         if walkable:
             continue
-        ground = ((part[:, :, 2] >= -.005) &
-                  (part[:, :, 2] <= max(.005, ground_z + .002))).all(-1)
-        obstacles.append(part[~(horizontal & ground)])
+        obstacles.append(part[above_ground_surface_mask(part, ground_z + .002)])
     def combined(parts):
         return np.concatenate(parts).astype(np.float32) if parts else np.empty((0, 3, 3), np.float32)
     if not include_support:
@@ -195,7 +217,7 @@ def collision_triangles(usd_path, *, excluded_prims=(), ground_z=0., cache=True)
     if not cache:
         return read_collision_surfaces(source, excluded_prims=excluded_prims, ground_z=ground_z)
     identity = repr((str(source), source.stat().st_mtime_ns, tuple(sorted(excluded_prims)),
-                     ground_z, 'scene-collision-triangles-v1'))
+                     ground_z, 'scene-collision-triangles-v2-ground-plane'))
     root = derived_cache_directory('scene_collision_triangles')
     path = root / (hashlib.sha256(identity.encode()).hexdigest() + '.npz')
     with path.with_suffix('.lock').open('a') as lock:

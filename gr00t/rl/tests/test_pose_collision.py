@@ -260,14 +260,9 @@ def test_approach_terminal_stops_without_requesting_pregrasp():
     fsm.base_stability_confirmed = torch.ones(2, dtype=torch.bool)
     fsm.base_arrival_settle_steps = fsm.base_stability_steps = torch.ones(2)
     fsm.base_arrival_required_frames = torch.ones(2)
-    fsm._terminal_physical_conditions = lambda state, rows: (torch.ones(2, dtype=torch.bool), {})
     fsm.record_acceptance = lambda *args, **kwargs: None
     state = {"root_states": torch.arange(26).float().reshape(2, 13), "dof_pos": torch.ones(2, 19),
              "door_body_state_w": torch.arange(78).float().reshape(2, 3, 13)}
-    state['ee_pos']=torch.zeros(2,3)
-    state['ee_orn']=torch.tensor([[1.,0.,0.,0.]]*2)
-    fsm.coupled_approach_ee=SimpleNamespace(length=torch.ones(2,dtype=torch.long),
-        positions=state['ee_pos'][:,None],orientations=state['ee_orn'][:,None])
     assert not len(fsm.advance_approach_handle(state))
     assert fsm.stage.tolist() == [int(Stage.SUCCESS), int(Stage.APPROACH_HANDLE)]
     torch.testing.assert_close(fsm.approach_completion_roots[0], state["root_states"][0])

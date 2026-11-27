@@ -53,7 +53,7 @@ def interval_recontact(pairs):
 class CoupledArmSweep:
     """Refine only uncertified intervals; keep margins and contact identities.
 
-    First test one enclosure, then four/eight subintervals only when needed.
+    First test one enclosure, then progressively finer subintervals only when needed.
     This tightens the swept-volume bound, never the requested safety distance.
     Selected trajectories additionally retain separation history within and
     between refined intervals. No simulation state or command is modified.
@@ -89,6 +89,7 @@ class CoupledArmSweep:
     def _certify(self, owners, joint0, joint1, pose0, pose1, first, last, times_s, inherited_pairs, *, retain_history=True):
         count = len(owners)
         accepted = torch.zeros(count, device=owners.device, dtype=torch.bool)
+        rejected_at_pose = torch.zeros_like(accepted)
         pairs_out = strict_out = any_clear = local_recontact = None
         if retain_history:
             pairs_out = self.departure.initial_pairs.new_ones((count, self.departure.initial_pairs.shape[-1]))
@@ -99,12 +100,42 @@ class CoupledArmSweep:
         yaw_delta = torch.atan2((pose1[:,2]-pose0[:,2]).sin(), (pose1[:,2]-pose0[:,2]).cos())
         end = pose1.clone(); end[:,2] = pose0[:,2]+yaw_delta
         self.stats['intervals'] += count
-        for factor in (1, 4, 8):
-            pending = torch.where(~accepted)[0]
+        for factor in (1, 4, 8, 16, 32, 64):
+            pending = torch.where(~accepted & ~rejected_at_pose)[0]
             if not len(pending):
                 break
+            if factor == 4:
+                # A failing exact pose cannot be repaired by tightening an
+                # interval enclosure. Reject it before expensive refinements.
+                # This changes no margin or inherited-contact permission.
+                point_chunk = max(1, min(64, _PAIR_ELEMENT_BUDGET//(3*max(1,self.departure.initial_pairs.shape[-1]))))
+                for begin in range(0, len(pending), point_chunk):
+                    take = pending[begin:begin+point_chunk]
+                    rr = owners[take]
+                    fractions = pose0.new_tensor([0., .5, 1.])
+                    pp = torch.lerp(pose0[take,None], end[take,None], fractions[None,:,None])
+                    qq = torch.lerp(joint0[take,None], joint1[take,None], fractions[None,:,None])
+                    oo = rr[:,None].expand(-1,3).flatten()
+                    world = self.world(oo, qq.flatten(0,1), pp.flatten(0,1))
+                    exact_pairs, exact_strict = self.departure._query(oo, world, self.margin)
+                    exact_pairs = exact_pairs.reshape(len(take),3,-1)
+                    exact_strict = exact_strict.reshape(len(take),3)
+                    sample_times = times_s[take,None]+fractions[None]*self.dt
+                    inherited = inherited_pairs[take,None] & (sample_times[:,:,None] < INITIAL_CONTACT_GRACE_S-1e-9)
+                    unsafe = ~(exact_strict & (exact_pairs|inherited).all(-1)).all(-1)
+                    rejected_at_pose[take] = unsafe
+                    if retain_history:
+                        bad = take[unsafe]
+                        pairs_out[bad] = exact_pairs[unsafe].all(1)
+                        strict_out[bad] = exact_strict[unsafe].all(1)
+                        any_clear[bad] = exact_pairs[unsafe].any(1)
+                        local_recontact[bad] = interval_recontact(exact_pairs[unsafe])
+                pending = torch.where(~accepted & ~rejected_at_pose)[0]
+                if not len(pending):
+                    break
             if factor > 1:
-                self.stats['refined'+str(factor)] += len(pending)
+                key='refined'+str(factor)
+                self.stats[key] = self.stats.get(key,0)+len(pending)
                 self.refinement_queries.index_add_(0,owners[pending],torch.ones_like(pending))
             pair_count = max(1, self.departure.initial_pairs.shape[-1])
             chunk = max(1, min(1024//factor, _PAIR_ELEMENT_BUDGET//(factor*pair_count)))

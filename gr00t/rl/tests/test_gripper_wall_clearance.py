@@ -1,4 +1,4 @@
-"""Cavity includes its axial back wall; all other skin has 10mm clearance."""
+"""Surface partition geometry and the current signed-contact path checks."""
 import numpy as np
 import pytest
 import torch
@@ -37,28 +37,30 @@ def test_cavity_labels_include_back_wall_and_exclude_tips_sides_and_outer_faces(
     assert not mm[np.isclose(mc[:, 2], .03)].any()
 
 
-@pytest.mark.parametrize('gap,expected',[(.0099,False),(.01,True),(.0101,True)])
-def test_path_requires_one_cm_even_when_inner_contact_and_scene_pass(monkeypatch, gap, expected):
+@pytest.mark.parametrize('gap,expected',[(-.00051,False),(-.0005,True),(-.00049,True)])
+@pytest.mark.parametrize('jaw',[0,1])
+def test_path_enforces_signed_penetration_for_each_jaw(monkeypatch, gap, expected, jaw):
     from gr00t.rl.auto_open import joint_grasp as planner
-    import gr00t.rl.auto_open.gripper_wall_clearance as wall
     monkeypatch.setattr(planner, 'original_hand_scene', lambda model, scene: scene)
     monkeypatch.setattr(planner, 'world_boxes', lambda *a: torch.zeros(1,1,1,8,3))
     p=torch.zeros(1,1,3);q=torch.zeros(1,1,4);q[...,0]=1;a=torch.zeros(1,1)
-    lever=SimpleNamespace(gaps=lambda *args,**kw:(torch.zeros(1),torch.zeros(1),torch.zeros(1,3),torch.zeros(1,3),torch.tensor([gap],dtype=torch.float64)))
+    gaps=[torch.zeros(1,dtype=torch.float64),torch.zeros(1,dtype=torch.float64)]
+    gaps[jaw][0]=gap
+    lever=SimpleNamespace(gaps=lambda *args,**kw:(*gaps,torch.zeros(1,3),torch.zeros(1,3)))
     scene=SimpleNamespace(clear=lambda *args:torch.ones(1,1,dtype=torch.bool))
     good,checks=planner._trajectory_geometry_chunk(None,scene,torch.tensor([0]),p,q,a,p[:,0],p[:,0],torch.ones(1),torch.ones(1),lever=lever)
     assert bool(good[0,0])==expected
-    assert abs(float(checks['non_inner_gap'][0,0])-gap)<1.e-8
+    assert float(checks['fixed_gap' if jaw==0 else 'moving_gap'][0,0])==pytest.approx(gap)
 
 
-def test_departure_cannot_waive_non_inner_clearance(monkeypatch):
+def test_departure_cannot_waive_selected_handle_penetration(monkeypatch):
     from gr00t.rl.auto_open import joint_grasp as planner
     monkeypatch.setattr(planner,'original_hand_scene',lambda model,scene:scene)
     p=torch.zeros(1,3,3);p[0,:,0]=torch.arange(3);q=torch.zeros(1,3,4);q[...,0]=1;a=torch.zeros(1,3)
     monkeypatch.setattr(planner,'world_boxes',lambda model,p,q,a:p[...,None,None,:].expand(*p.shape[:-1],1,8,3))
     pair=torch.tensor([False,True,True]);scene=SimpleNamespace(clear=lambda rows,box,margin:pair[box[:,0,0,0].long(),None],clear_pairs=lambda rows,box,margin:(pair[box[:,0,0,0].long(),None,None],torch.ones(len(rows),1,dtype=torch.bool)))
     def geometry(*args,**kw):
-        return torch.tensor([[False,False,True]]),dict(scene_clear=pair[None],fixed_gap=torch.zeros_like(a),moving_gap=torch.zeros_like(a),non_inner_gap=torch.tensor([[.02,.009,.02]]))
+        return torch.tensor([[False,False,True]]),dict(scene_clear=pair[None],fixed_gap=torch.tensor([[0.,-.00051,0.]]),moving_gap=torch.zeros_like(a))
     monkeypatch.setattr(planner,'trajectory_geometry',geometry)
     okay,_=planner.grasp_route_geometry(None,scene,torch.tensor([0]),p,q,a,p[:,0],p[:,0],torch.ones(1),torch.ones(1),torch.tensor([3]),.2,lever=None,query_mask=torch.ones(1,3,dtype=torch.bool))
     assert not okay[0,1]

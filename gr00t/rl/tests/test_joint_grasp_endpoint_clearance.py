@@ -8,8 +8,7 @@ def test_shared_palm_distance_is_six_mm_and_panel_is_independently_required(monk
     dtype=torch.float64
     identity=torch.tensor([1.,0.,0.,0.],dtype=dtype)
     import gr00t.rl.auto_open.joint_grasp_endpoint as endpoint
-    corners=torch.tensor([[x,y,z] for x in (-.001,.001) for y in (-.001,.001) for z in (-.001,.001)],dtype=dtype)
-    model=SimpleNamespace(_endpoint_tip_boxes=(corners,corners),pivot=torch.zeros(3,dtype=dtype),moving_pose=lambda a:identity.expand(len(a),4))
+    model=SimpleNamespace(pivot=torch.zeros(3,dtype=dtype),moving_pose=lambda a:identity.expand(len(a),4))
     target=object()
     lever=SimpleNamespace(pose=torch.tensor([[10000.,-20000.,0.,1.,0.,0.,0.]],dtype=dtype),root_target_geometry=lambda rows:target)
     def palm_query(geometry,p,q,*,maximum_distance_m):
@@ -59,3 +58,71 @@ def test_endpoint_uses_pick_root_query_without_a_reimplementation():
     from gr00t.rl.auto_open import joint_grasp_endpoint as endpoint
     from gr00t.rl.pick.root_clearance import root_surface_clearance
     assert endpoint.root_surface_clearance is root_surface_clearance
+
+
+def test_tip_query_preserves_original_vertices_through_pose_and_jaw_rotation(monkeypatch):
+    from gr00t.rl.auto_open.joint_grasp_endpoint import tip_panel_clear
+    from gr00t.rl.robot_control.convex_mesh_collision import OriginalMeshScene
+    from gr00t.rl.robot_control.motion_math import _axis_angle_quat
+    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+
+    dtype = torch.float64
+    fixed = torch.tensor([[[.02, -.01, -.01], [.025, .01, -.01], [.02, 0., .01]],
+                          [[.03, -.01, -.01], [.03, .01, -.01], [.03, 0., .01]]], dtype=dtype)
+    moving = fixed[:1] + torch.tensor([.01, .02, .03], dtype=dtype)
+    pivot = torch.tensor([.012, -.008, .005], dtype=dtype)
+    model = SimpleNamespace(_original_tip_triangles=(fixed, moving), pivot=pivot,
+        moving_pose=lambda angle: _axis_angle_quat(
+            angle.new_tensor([[0., 1., 0.]]).expand(len(angle), -1), angle))
+    positions = torch.tensor([[0., 0., 0.], [1200., -900., .7], [-17., 23., 1.]], dtype=dtype)
+    orientations = _axis_angle_quat(torch.tensor([[0., 0., 1.], [1., 0., 0.], [0., 1., 0.]], dtype=dtype),
+                                   torch.tensor([.3, -.7, 1.1], dtype=dtype))
+    angles = torch.tensor([-.8, .2, .6], dtype=dtype)
+    rows = torch.tensor([1, 0, 1])
+    observed = []
+
+    def inspect(query, owners, corners, margin, panel_index):
+        assert query.scene is scene and panel_index == 4
+        assert torch.equal(owners, rows)
+        assert float(margin) == ENDPOINT_CLEARANCE_M
+        vertices = query._vertices(owners, corners)
+        for part, original in enumerate(query.spec.parts):
+            points = original[None].expand(len(rows), -1, -1)
+            if part >= len(fixed):
+                points = _quat_rotate(model.moving_pose(angles)[:, None], points) + pivot
+            expected = positions[:, None] + _quat_rotate(orientations[:, None], points)
+            torch.testing.assert_close(vertices[:, part, :len(original)], expected, atol=1e-10, rtol=0)
+        observed.append(True)
+        return torch.ones((len(rows), len(query.spec.parts)), dtype=torch.bool)
+
+    scene = object()
+    monkeypatch.setattr(OriginalMeshScene, 'panel_clear', inspect)
+    # Repeat the query to cover reuse of cached geometry at different poses.
+    for offset in (0., .037):
+        positions += offset
+        assert tip_panel_clear(model, scene, rows, positions, orientations, angles, 4).all()
+    assert len(observed) == 2
+
+
+def test_real_tip_width_passes_nearby_panel_but_still_rejects_inadequate_clearance():
+    from gr00t.rl.auto_open.joint_grasp_endpoint import tip_panel_clear
+    from gr00t.rl.auto_open.joint_grasp_scene import GraspScene
+
+    dtype = torch.float64
+    identity = torch.tensor([1., 0., 0., 0.], dtype=dtype)
+    fixed = torch.tensor([[[.02, -.01, -.01], [.02, .01, -.01], [.02, 0., .01]]], dtype=dtype)
+    moving = fixed + torch.tensor([0., .1, 0.], dtype=dtype)
+    model = SimpleNamespace(_original_tip_triangles=(fixed, moving),
+        pivot=torch.zeros(3, dtype=dtype), moving_pose=lambda a: identity.expand(len(a), 4))
+    scene = GraspScene.__new__(GraspScene)
+    scene.mesh_groups = []
+    scene.room = None
+    scene.body = torch.tensor([[[0., 0., 0., 1., 0., 0., 0.]]], dtype=dtype)
+    scene.box_groups = [(0, torch.tensor([[[.02, -.025, -.005]]], dtype=dtype),
+        torch.eye(3, dtype=dtype)[None, None], torch.tensor([[[.005, .002, .04]]], dtype=dtype))]
+    # True gaps: 13mm, 3mm, then penetration. The former doubled/shifted tip
+    # falsely reached the panel even in the first pose.
+    positions = torch.tensor([[0., 0., 0.], [0., -.01, 0.], [0., -.016, 0.]], dtype=dtype)
+    clear = tip_panel_clear(model, scene, torch.zeros(3, dtype=torch.long), positions,
+                           identity.expand(3, 4), torch.zeros(3, dtype=dtype), 0)
+    assert clear.tolist() == [True, False, False]

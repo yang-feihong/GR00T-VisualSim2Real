@@ -3,7 +3,7 @@ import torch
 
 from gr00t.rl.robot_control.precision import planning_precision, published_tensor, command_tensor, planning_tensor
 import warp as wp
-from gr00t.rl.auto_open.joint_grasp import rotate
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate as rotate
 from gr00t.rl.pick.root_clearance import root_surface_clearance
 
 ENDPOINT_CLEARANCE_M = 0.006
@@ -25,31 +25,6 @@ def _tip_faces(triangles, pads, orientation, pivot):
     return tips
 
 
-def _endpoint_tip_boxes(model):
-    if not hasattr(model, '_endpoint_tip_boxes'):
-        identity = model.pivot.new_tensor([1., 0., 0., 0.])
-        fixed_tip = _tip_faces(
-            model.fixed.vertices.double().reshape(-1, 3, 3),
-            model.fixed_triangles, identity, torch.zeros_like(model.pivot))
-        moving_tip = _tip_faces(
-            model.moving.vertices.double().reshape(-1, 3, 3),
-            model.moving_triangles, model.moving_q, model.pivot)
-        signs = model.pivot.new_tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)])
-        def corners(tri):
-            low, high = tri.reshape(-1,3).amin(0), tri.reshape(-1,3).amax(0)
-            return (low+high)/2 + signs*((high-low)/2).clamp_min(1e-9)
-        model._endpoint_tip_boxes = corners(fixed_tip), corners(moving_tip)
-    return model._endpoint_tip_boxes
-
-
-def _world_tips(model,positions,orientations,angles):
-    fixed_tip,moving_tip=_endpoint_tip_boxes(model)
-    moving_q=model.moving_pose(angles)
-    tips=torch.stack((fixed_tip.expand(len(positions),-1,-1),rotate(moving_q[:,None],moving_tip)+model.pivot),1)
-    return positions[:,None,None]+rotate(orientations[:,None,None],tips)
-
-
-@planning_precision
 def endpoint_clearances(model, scene, rows, positions, orientations, angles,
                         lever, panel_body_index):
     """Reuse Pick's fixed inner-palm query; check distal caps against the panel."""
@@ -65,7 +40,7 @@ def endpoint_clearances(model, scene, rows, positions, orientations, angles,
 
 def _panel_coordinate(scene,rows,normal,reference,panel_body_index):
     """Outward plane of the authored panel bounds in a relative world frame."""
-    from gr00t.rl.auto_open.joint_grasp import _quat_conjugate
+    from gr00t.rl.robot_control.motion_math import _quat_conjugate
     support=reference.new_full((len(rows),),-torch.inf)
     pose=scene.body[rows,panel_body_index,:7]
     local_normal=rotate(_quat_conjugate(pose[:,3:7]),normal)
@@ -108,7 +83,7 @@ def _outward_command(p,normal):
 @planning_precision
 def lateral_endpoint_offsets(model,orientation,free,half,radius):
     """Seven positions in a <=20mm finite-handle interval; other axes are fixed."""
-    from gr00t.rl.auto_open.joint_grasp import _quat_conjugate
+    from gr00t.rl.robot_control.motion_math import _quat_conjugate
     levels=half.new_tensor(LATERAL_ENDPOINT_LEVELS)
     jaw_y=torch.cat((model.fixed_triangles[...,1].reshape(-1),model.moving_triangles[...,1].reshape(-1)+model.pivot[1]))
     lf=rotate(_quat_conjugate(orientation),free.double());sign=torch.where(lf[:,1]>=0,1.,-1.)
@@ -126,7 +101,10 @@ def lateral_endpoint_offsets(model,orientation,free,half,radius):
 def solve_grasp_endpoints(model,scene,lever,rows,center,orientation,free,half,radius,
                           q_open,q_closed,normal,panel_body_index):
     """Finite lateral positions; height, advance and closure follow geometry."""
-    from gr00t.rl.auto_open.joint_grasp import _quat_conjugate,contact_pair_geometry,lever_end_reserves
+    from gr00t.rl.robot_control.motion_math import _quat_conjugate
+    from gr00t.rl.auto_open.grasp_geometry import contact_pair_geometry,lever_end_reserves
+    from gr00t.rl.robot_control.planning_budget import check_planning_budget
+    check_planning_budget()
     if lever is None:raise ValueError('Grasp endpoints require selected-handle surfaces')
     lateral,eligible,jaw_y=lateral_endpoint_offsets(model,orientation,free,half,radius)
     n,k=lateral.shape;device=rows.device
@@ -152,7 +130,6 @@ def solve_grasp_endpoints(model,scene,lever,rows,center,orientation,free,half,ra
     # the constraint solve. Only the final target uses command precision.
     advance=_panel_at_tips(model,scene,env,base,q,angle,norm,center[owner],panel_body_index)
     p=base+norm*advance[:,None]
-    candidate_ok=eligible.reshape(-1).clone()
     target=lever.root_target_geometry(env)
     for _ in range(3):
         p,angle,contact=lever.align_height_and_close(env,model,p,q,q_open.double()[owner],q_closed.double()[owner])
@@ -167,7 +144,7 @@ def solve_grasp_endpoints(model,scene,lever,rows,center,orientation,free,half,ra
         # The palm is a finite triangle surface. Solve its 6mm boundary with
         # the existing Pick query, rather than substituting finger pad bounds.
         def environment_clear(position, selected=None):
-            from gr00t.rl.auto_open.joint_grasp import world_boxes
+            from gr00t.rl.auto_open.grasp_geometry import world_boxes
             query_env,query_norm,query_q,query_angle = (
                 (env,norm,q,angle) if selected is None else
                 (env[selected],norm[selected],q[selected],angle[selected]))
@@ -190,7 +167,6 @@ def solve_grasp_endpoints(model,scene,lever,rows,center,orientation,free,half,ra
             origin=p[active];outward=direction[active]
             lo=torch.zeros(len(active),device=device,dtype=p.dtype)
             hi=lo+2*ENDPOINT_CLEARANCE_M
-            candidate_ok[active] &= environment_clear(origin+outward*hi[:,None],active)
             for _ in range(9):
                 mid=(lo+hi)/2
                 safe=environment_clear(origin+outward*mid[:,None],active)
@@ -203,7 +179,6 @@ def solve_grasp_endpoints(model,scene,lever,rows,center,orientation,free,half,ra
         if blocked.any():
             lo=torch.zeros(len(p),device=device,dtype=p.dtype)
             hi=lo+model.fixed.vertices[:,0].amax().double()+radius[owner]+ENDPOINT_CLEARANCE_M
-            candidate_ok &= ~blocked|(palm_gap(p+direction*hi[:,None])>=ENDPOINT_CLEARANCE_M)
             for _ in range(12):
                 mid=(lo+hi)/2
                 safe=palm_gap(p+direction*mid[:,None])>=ENDPOINT_CLEARANCE_M
@@ -221,9 +196,11 @@ def solve_grasp_endpoints(model,scene,lever,rows,center,orientation,free,half,ra
     from gr00t.rl.auto_open.grasp_capture import closed_handle_capture
     enclosed=closed_handle_capture(model,lever,env,p,q,angle,q_closed.double()[owner],closed_tolerance_rad=1e-6)
     held=(contact&opposed&clamping&(fg.abs()<.0005)&(mg.abs()<.0002))|enclosed
-    candidate_ok &= held&(root>=.020)&(tip>=.010)
+    # Iterations propose a final pose; intermediate failed probes are not goals.
+    # Admit only by rechecking every condition at that final published pose.
+    candidate_ok = eligible.reshape(-1)&held&(root>=.020)&(tip>=.010)
     allowed,tip_clear,palm_gap=endpoint_clearances(model,scene,env,p,q,angle,lever,panel_body_index)
-    from gr00t.rl.auto_open.joint_grasp import world_boxes
+    from gr00t.rl.auto_open.grasp_geometry import world_boxes
     environment=original_scene(model,scene).clear(env,world_boxes(model,p,q,angle),p.new_tensor(.003)).all(-1)
     candidate_ok &= allowed&environment
     return p.reshape(n,k,3),q.reshape(n,k,4),angle.reshape(n,k),candidate_ok.reshape(n,k),tip_clear.reshape(n,k),palm_gap.reshape(n,k)
@@ -240,7 +217,7 @@ def _panel_ray_hits(meshes:wp.array(dtype=wp.uint64),origins:wp.array(dtype=wp.v
 
 def _panel_at_tips(model,scene,rows,p,q,angle,normal,reference,panel_body_index):
     """Panel faces along the actual fingertip rays, including local relief."""
-    from gr00t.rl.auto_open.joint_grasp import _quat_conjugate
+    from gr00t.rl.robot_control.motion_math import _quat_conjugate
     fixed,moving=_endpoint_tip_vertices(model)
     moving=rotate(model.moving_pose(angle)[:,None],moving)+model.pivot
     tips=torch.cat((fixed.expand(len(rows),-1,-1),moving),1)
@@ -306,7 +283,8 @@ def tip_panel_clear(model,scene,rows,p,q,angles,panel_index):
         signs=p.new_tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)])
         def carriers(triangles):
             low=triangles.amin(1);high=triangles.amax(1)
-            return low[:,None]+signs[None]*(high-low)[:,None]
+            # Match the original vertex bounds used by ConvexParts normalization.
+            return (low+high)[:,None]/2+signs[None]*(high-low)[:,None]/2
         model._original_tip_carriers=(carriers(fixed),carriers(moving))
     f,m=model._original_tip_carriers
     turn=model.moving_pose(angles)

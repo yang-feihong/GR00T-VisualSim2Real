@@ -67,7 +67,9 @@ def rank_command(entry, arguments, root, seeds):
 
 def configure_output_paths(args):
     """Always collect both tasks under one dataset root, with separate rank logs."""
-    root = Path(args.output_dir)
+    from gr00t.rl.data_collection.output_layout import resolve_arguments_output
+    root = Path(args.output_dir) if args.output_dir is not None else resolve_arguments_output(args)
+    print(f'[workflow] dataset output: {root}', flush=True)
     args.dataset_dir = root / "shards"
     args.output_dir = root / "logs" / f"rank{int(os.environ.get('AUTO_OPEN_RANK', '0'))}-control"
     args.dataset_dir.mkdir(parents=True, exist_ok=True)
@@ -355,7 +357,8 @@ def run_rank_batches(
 
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--root", type=Path, default=None,
+                        help="Override dataset root; omitted uses shared manipulation output defaults.")
     parser.add_argument("--entry", type=Path, required=True)
     parser.add_argument("--gpu-ids", required=True)
     parser.add_argument("--seeds", type=int, nargs="+", required=True)
@@ -364,13 +367,28 @@ def main():
     parser.add_argument("--affinity-manifest", type=Path)
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    arguments = args.arguments[1:] if args.arguments[:1] == ["--"] else args.arguments
+    if args.root is None:
+        # Read only identity options; do not import Isaac Sim in the supervisor.
+        identity = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+        identity.add_argument('--task_kind', default='door')
+        identity.add_argument('--door_scene', default='doorman')
+        identity.add_argument('--door_motion', default='push')
+        identity.add_argument('--debug_trace', action='store_true')
+        identity.add_argument('--dagger', action='store_true')
+        identity.add_argument('--collection_camera_mode', default='none')
+        identity.add_argument('--replay_source_dataset_dir', type=Path)
+        options, _ = identity.parse_known_args(arguments)
+        from gr00t.rl.data_collection.output_layout import resolve_arguments_output
+        args.root = resolve_arguments_output(options, seeds=args.seeds, replay=args.replay)
+    print(f'[workflow] dataset output: {args.root}', flush=True)
     try:
         run_rank_batches(
             args.root,
             args.seeds,
             [int(x) for x in args.gpu_ids.split(",")],
             entry=args.entry,
-            arguments=args.arguments[1:] if args.arguments[:1] == ["--"] else args.arguments,
+            arguments=arguments,
             affinity=json.loads(args.affinity_manifest.read_text())
             if args.affinity_manifest
             else None,

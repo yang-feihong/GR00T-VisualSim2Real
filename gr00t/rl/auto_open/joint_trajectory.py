@@ -1,0 +1,442 @@
+"""Shared batched base/arm optimization; full geometry alone accepts a plan."""
+from dataclasses import dataclass
+import time
+import torch
+import torch.nn.functional as F
+from gr00t.rl.robot_control.collision_proxy import LayeredProxy, ProxyBatch, synchronize
+from gr00t.rl.robot_control.pose_collision import RobotPoseCollision, wrapped_angle, rotate_z
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
+from gr00t.rl.robot_control.kinematics import _axis_rotation
+from gr00t.rl.robot_control.robot_collision_model import arm_mask
+from gr00t.rl.robot_control.precision import command_tensor
+from gr00t.rl.robot_control.scene_collision import DistanceScene, SelectedScene
+
+
+@dataclass
+class JointRequest:
+    env: object
+    state: dict
+    fullscene: object
+    checker: object
+    goals: torch.Tensor
+    goal_mask: torch.Tensor
+    phase: str
+    ground_z: torch.Tensor
+    q0: torch.Tensor
+    target: torch.Tensor
+    limited: torch.Tensor = None
+    task: dict = None
+    capacity: int = 4096
+
+    @property
+    def model(self):
+        return self.env._shared_robot_collision_model
+
+    @property
+    def start(self):
+        return self.checker.departure_start
+
+
+def compact_goals(goals, mask):
+    """Keep real generated candidates in order, never turn padding into a goal."""
+    order=(~mask).long().argsort(dim=1,stable=True)
+    width=max(1,int(mask.sum(1).max()))
+    order=order[:,:width]
+    return goals.gather(1,order[...,None].expand(-1,-1,3)),mask.gather(1,order)
+
+
+def _goal_indices(bank, mask, clear, cost, start, forward):
+    """Vectorized primary + straight/left/right recovery, shared by all scenes."""
+    e,g=mask.shape;rr=torch.arange(e,device=bank.device)
+    free=clear&mask
+    coarse=~free.any(1)
+    free=torch.where(coarse[:,None],mask&(cost<=cost.masked_fill(~mask,float('inf')).amin(1,keepdim=True)+.04**2),free)
+    delta=bank[...,:2]-start[:,None,:2];yaw=wrapped_angle(bank[...,2]-start[:,None,2])
+    effort=torch.maximum(delta.norm(dim=-1)/.25,yaw.abs()/.4)
+    primary=torch.where(coarse[:,None],cost,effort).masked_fill(~free,float('inf')).argmin(1)
+    heading=torch.atan2(forward[:,1],forward[:,0]);angle=wrapped_angle(bank[...,2]-heading[:,None])
+    candidates=[primary,torch.zeros_like(primary)]
+    valid=[mask[rr,primary],mask[:,0]]
+    for side in (1,-1):
+        members=mask&(angle*side>.1)
+        candidates.append(members.long().argmax(1));valid.append(members.any(1))
+    candidates=torch.stack(candidates,1);valid=torch.stack(valid,1)
+    # Complete a sparse fallback bank in original order, bounded to three entries.
+    # For normal 47-goal banks straight and both turn sides already fill it.
+    for index in range(min(g,3)):
+        fallback_count=valid[:,1:].sum(1)
+        missing=fallback_count<3
+        duplicate=((candidates[:,1:]==index)&valid[:,1:]).any(1)
+        slot=(~valid[:,1:]).long().argmax(1)+1
+        put=missing&~duplicate&mask[:,index]
+        candidates[rr[put],slot[put]]=index;valid[rr[put],slot[put]]=True
+    for k in range(1,4):
+        valid[:,k]&=~((candidates[:,k,None]==candidates[:,:k])&valid[:,:k]).any(1)
+    width=max(1,int(valid.sum(1).max()))
+    order=(~valid).long().argsort(dim=1,stable=True)[:,:width]
+    return candidates.gather(1,order),valid.gather(1,order)
+
+
+def prepare(request):
+    """Build passive maps once; all optimization work then batches environments."""
+    f=request;device=f.start.device;e=len(f.start)
+    f.checker.proxy_ground_z=f.ground_z
+    allowed=f.goal_mask.clone()
+    rr,gg=torch.where(allowed)
+    if f.phase=='approach' and len(rr):
+        allowed[rr,gg]&=f.checker.clear(rr,f.goals[rr,gg].float().double(),sampling_margin=.005)
+    f.admitted_mask=allowed
+    f.bank,f.bank_mask=compact_goals(f.goals,allowed)
+    f.bank=torch.where(f.bank_mask[...,None],f.bank,f.start[:,None].to(f.bank))
+    geometry_checker=RobotPoseCollision.from_env(f.env,f.state,f.fullscene)
+    geometry_checker.proxy_ground_z=f.ground_z
+    endpoint_checker=geometry_checker
+    if f.phase=='traversal':
+        middle_state=dict(f.state);middle_state['dof_pos']=f.state['dof_pos'].clone()
+        middle_state['dof_pos'][:,f.env.arm_joint_ids]=f.target.to(middle_state['dof_pos'])
+        endpoint_checker=RobotPoseCollision.from_env(f.env,middle_state,f.fullscene)
+        endpoint_checker.proxy_ground_z=f.ground_z
+    f.endpoint_maps=[]
+    bands=[(-.05,.05),(.05,.15),(.15,.30),(.30,.50),(.50,.80),(.80,1.25)]
+    # This loop converts heterogeneous CAD assets once. It does not solve or
+    # verify environment trajectories; those operations use packed GPU tensors.
+    for row in range(e):
+        goals=f.bank[row,f.bank_mask[row]]
+        if f.phase=='approach':goals=goals[:3]
+        if not len(goals):goals=f.start[row:row+1]
+        f.endpoint_maps.append(LayeredProxy(endpoint_checker,torch.tensor([row],device=device),f.start[row:row+1],goals,bands=bands))
+    proxy=ProxyBatch(f.endpoint_maps)
+    if f.phase=='traversal':
+        probe=f.bank.float().clone();probe[...,:2]-=proxy.anchor[:,None].float()
+        gaps=proxy.gaps(probe[:,:,None]);mask=proxy.mask[:,:,None,None]
+        clear=gaps.masked_fill(~mask,float('inf')).amin((1,3,4))>=.08
+        cost=((.08-gaps).clamp_min(0).square()*mask).sum((1,3,4))/mask.sum((1,3,4)).clamp_min(1)
+        f.selected,f.selected_mask=_goal_indices(f.bank,f.bank_mask,clear,cost,f.start,f.task['forward'])
+        atlas=f.bank.gather(1,f.selected[...,None].expand(-1,-1,3))
+        f.planning_maps=[]
+        for row in range(e):
+            f.planning_maps.append(LayeredProxy(geometry_checker,torch.tensor([row],device=device),f.start[row:row+1],atlas[row,f.selected_mask[row]] if f.selected_mask[row].any() else f.start[row:row+1],bands=bands))
+    else:
+        width=min(3,f.bank.shape[1]);f.selected=torch.arange(width,device=device)[None].expand(e,-1)
+        f.selected_mask=f.bank_mask[:,:width];f.planning_maps=f.endpoint_maps
+
+
+def fk_boxes(model,joints):
+    """Differentiable FP32 FK; CPU loops are over fixed robot joints, never envs."""
+    t=[torch.eye(4,device=joints.device,dtype=joints.dtype).expand(len(joints),4,4)]
+    for parent,joint,axis,first,second in model.joints:
+        r=torch.eye(4,device=joints.device,dtype=joints.dtype).repeat(len(joints),1,1)
+        if joint>=0:r[:,:3,:3]=_axis_rotation(joints[:,joint],axis,joints.dtype)
+        t.append(t[parent]@first.to(joints)@r@second.to(joints))
+    tf=torch.stack(t,1)[:,model.body_indices]
+    c=(tf[...,:3,:3]@model.local_center.to(joints)[None,...,None]).squeeze(-1)+tf[...,:3,3]
+    a=tf[...,:3,:3]@model.local_axes.to(joints)
+    return c,a
+
+
+def dense_joint_clock(base,joints,dt,*,linear_speed=.25,angular_speed=.4,joint_speed=1.,capacity=4096):
+    """Retime both channels together so neither base nor joints exceed limits."""
+    db=base[:,1:]-base[:,:-1];db[...,2]=wrapped_angle(db[...,2]);dq=joints[:,1:]-joints[:,:-1]
+    duration=torch.maximum(db[...,:2].norm(dim=-1)/linear_speed,db[...,2].abs()/angular_speed)
+    duration=torch.maximum(duration,dq.abs().amax(-1)/joint_speed)
+    steps=(duration/dt).ceil().long().clamp_min(1);ends=steps.cumsum(-1);length=ends[:,-1]+1;T=min(capacity,int(length.max()))
+    times=torch.arange(T,device=base.device)[None].expand(len(base),-1).contiguous();segment=torch.searchsorted(ends.contiguous(),times,right=True).clamp_max(base.shape[1]-2)
+    fraction=((times-(ends-steps).gather(1,segment))/steps.gather(1,segment)).clamp(0,1).to(base)
+    b=base[:,:-1].gather(1,segment[...,None].expand(-1,-1,3))+fraction[...,None]*db.gather(1,segment[...,None].expand(-1,-1,3))
+    q=joints[:,:-1].gather(1,segment[...,None].expand(-1,-1,6))+fraction[...,None]*dq.gather(1,segment[...,None].expand(-1,-1,6))
+    b=torch.where((times>=length[:,None]-1)[...,None],base[:,-1,None],b);q=torch.where((times>=length[:,None]-1)[...,None],joints[:,-1,None],q)
+    return command_tensor(b),command_tensor(q),length
+
+
+
+def _inverse_offsets(f, active, directions, depths):
+    """Solve every environment's withdrawal seeds in one IK tensor batch."""
+    from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
+    from gr00t.rl.robot_control.pose_planning import solve_pose_targets
+    from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
+    roots=f.state['root_states'][active];q0=f.q0[active].double();e,k=directions.shape[:2]
+    p,r,_=b2z1_gripper_pose_and_jacobian(roots[:,:3].double(),roots[:,[4,5,6,3]].double(),q0)
+    inverse=solve_pose_targets((p[:,None]-depths[None,:,None]*directions.double()).flatten(0,1),
+        _matrix_to_quaternion_wxyz(r)[:,None].expand(-1,k,-1).flatten(0,1),
+        base_position_world=roots[:,None,:3].double().expand(-1,k,-1).flatten(0,1),
+        base_orientation_world_xyzw=roots[:,None,[4,5,6,3]].double().expand(-1,k,-1).flatten(0,1),
+        initial_arm_joint_positions=q0[:,None].expand(-1,k,-1).flatten(0,1),
+        joint_limits=f.env.dof_pos_limits[f.env.arm_joint_ids].double())
+    result=inverse.arm_joint_positions.float().reshape(e,k,6)
+    result=torch.where(inverse.exact.reshape(e,k,1),result,q0[:,None].float());result[:,0]=q0.float()
+    return result
+
+
+def optimize_joint(f, active, *, iterations, recovery=False):
+    """One Adam solve over environment × goal × base/arm seed, with no env solve loop."""
+    started=time.perf_counter();device=f.start.device;e=len(active)
+    proxy=ProxyBatch([f.planning_maps[i] for i in active.cpu().tolist()])
+    selected=f.selected[active];selected_mask=f.selected_mask[active].clone()
+    if f.phase=='traversal':
+        if recovery:
+            if iterations>0:selected_mask[:,0]=False
+        else:selected_mask[:,1:]=False
+    goals=f.bank[active[:,None],selected]
+    goals,goal_mask=compact_goals(goals,selected_mask)
+    # Drop excluded primary before initialization, preserving the previous
+    # recovery bank's exact seed ordering rather than optimizing duplicate work.
+    if recovery and iterations>0:
+        nonempty=goal_mask.sum(1);width=max(1,int(nonempty.max()))
+        goals,goal_mask=goals[:,:width],goal_mask[:,:width]
+    gcount=goals.shape[1];rr=torch.arange(e,device=device)
+    start=f.start[active].float().clone();start[:,:2]-=proxy.anchor.float()
+    gg=goals.float().clone();gg[...,:2]-=proxy.anchor[:,None].float();gg[...,2]=start[:,None,2]+wrapped_angle(gg[...,2]-start[:,None,2])
+    broad=iterations>0;portal=broad and f.phase=='traversal';seeds=(8 if portal else 6) if broad else 3
+    shifts=gg.new_tensor([0.,.5,-.5]+([0.,0.,0.] if broad else [])+([0.,0.] if portal else []))
+    fraction=torch.linspace(0,1,13,device=device);K=len(fraction)
+    g=gg[:,:,None].expand(-1,-1,seeds,-1).reshape(e,-1,3);h=g.shape[1]
+    base=torch.lerp(start[:,None,None],g[:,:,None],fraction[None,None,:,None])
+    delta=g[...,:2]-start[:,None,:2];tan=torch.stack((-delta[...,1],delta[...,0]),-1)/delta.norm(dim=-1,keepdim=True).clamp_min(.1)
+    base[...,:2]+=tan[:,:,None]*shifts.repeat(gcount)[None,:,None,None]*torch.sin(torch.pi*fraction)[None,None,:,None]
+    if broad:
+        bumps=gg.new_tensor([0.,0.,0.,1.5,-1.5,1.5]+([0.,0.] if portal else [])).repeat(gcount)
+        base[...,2]+=bumps[None,:,None]*torch.sin(torch.pi*fraction)[None,None]
+    q0=f.q0[active].float();target=f.target[active].float()
+    initialq=torch.lerp(q0[:,None,None],target[:,None,None],fraction[None,None,:,None]).expand(e,h,-1,-1).clone()
+    if portal:
+        shaped=base.reshape(e,gcount,seeds,K,3);alpha=fraction[None,None,:,None]
+        st=start[:,None,None];end=gg[:,:,None]
+        shaped[:,:,3,:,:2]=torch.lerp(st[...,:2],end[...,:2],((alpha-.25)/.75).clamp(0,1))
+        shaped[:,:,3,:,2]=torch.lerp(st[...,2],end[...,2],(fraction*4).clamp(0,1)[None,None])
+        forward=f.task['forward'][active,:2].float();tangent=torch.stack((-forward[:,1],forward[:,0]),-1)
+        aligned=start[:,None,:2]+((gg[...,:2]-start[:,None,:2])*tangent[:,None]).sum(-1,keepdim=True)*tangent[:,None]
+        shaped[:,:,4,:,:2]=torch.where(alpha<=.5,torch.lerp(st[...,:2],aligned[:,:,None],(alpha*2).clamp(0,1)),torch.lerp(aligned[:,:,None],end[...,:2],((alpha-.5)*2).clamp(0,1)))
+        shaped[:,:,4,:,2]=torch.lerp(st[...,2],end[...,2],(fraction*2).clamp(0,1)[None,None])
+        back=start[:,:2]-forward*.35
+        shaped[:,:,5,:,:2]=torch.where(alpha<=.5,torch.lerp(st[...,:2],back[:,None,None],(alpha*4).clamp(0,1)),torch.lerp(back[:,None,None],end[...,:2],((alpha-.5)*2).clamp(0,1)))
+        shaped[:,:,5,:,2]=torch.lerp(st[...,2],end[...,2],((fraction-.25)*4).clamp(0,1)[None,None])
+        gate=(f.task['plane'][active,:2]-proxy.anchor).float()+f.task['offset'][active,None].float()*tangent
+        heading=torch.atan2(forward[:,1],forward[:,0]);heading=start[:,2]+wrapped_angle(heading-start[:,2]);radius=f.checker.radius[active].float().clamp_min(.1)
+        entry=torch.cat((gate-forward*radius[:,None],heading[:,None]),-1)
+        for slot,scale in ((6,.5),(7,.8)):
+            crossing=torch.cat((gate+forward*(radius*scale)[:,None],heading[:,None]),-1)
+            first=torch.lerp(start[:,None],entry[:,None],(fraction*3).clamp(0,1)[None,:,None])
+            second=torch.lerp(entry[:,None],crossing[:,None],((fraction-1/3)*3).clamp(0,1)[None,:,None])
+            last=torch.lerp(crossing[:,None,None],end,((fraction-2/3)*3).clamp(0,1)[None,None,:,None])
+            shaped[:,:,slot]=torch.where((fraction<1/3)[None,None,:,None],first[:,None],torch.where((fraction<2/3)[None,None,:,None],second[:,None],last))
+        initialq.reshape(e,gcount,seeds,K,6)[:,:,6:8]=torch.lerp(q0[:,None],target[:,None],(fraction*3).clamp(0,1)[None,:,None])[:,None,None]
+        heading_vector=torch.stack((start[:,2].cos(),start[:,2].sin(),start[:,2]*0),-1)
+        directions=torch.cat((f.task['forward'][active,None].expand(-1,3,-1),heading_vector[:,None].expand(-1,3,-1)),1)
+        escape=_inverse_offsets(f,active,directions,q0.new_tensor([0.,.10,.25,.10,.25,.15]).double())
+        escape=torch.cat((escape,escape[:,1:3]),1)
+        intermediate=escape.repeat(1,gcount,1)[:,:,None]
+        first=torch.lerp(q0[:,None,None],intermediate,(fraction*4).clamp(0,1)[None,None,:,None])
+        second=torch.lerp(intermediate,target[:,None,None],((fraction-.25)/.75).clamp(0,1)[None,None,:,None])
+        escaped=torch.where((fraction<=.25)[None,None,:,None],first,second)
+        shaped_escape=escaped.reshape(e,gcount,seeds,K,6);retreat=escape[:,None,6:8,None]
+        opening=torch.lerp(q0[:,None,None,None],retreat,(fraction/.15).clamp(0,1)[None,None,None,:,None])
+        stowing=torch.lerp(retreat,target[:,None,None,None],((fraction-.15)/.4).clamp(0,1)[None,None,None,:,None])
+        shaped_escape[:,:,6:8]=torch.where((fraction<=.15)[None,None,None,:,None],opening,stowing)
+        initialq=torch.stack((initialq,escaped),2).reshape(e,h*2,K,6)
+        base=base.repeat_interleave(2,1);g=g.repeat_interleave(2,1);h*=2
+    elif f.phase=='approach':
+        heading=torch.stack((start[:,2].cos(),start[:,2].sin(),start[:,2]*0),-1)
+        seedq=_inverse_offsets(f,active,heading[:,None].expand(-1,3,-1),q0.new_tensor([0.,.05,.15]).double())
+        seedids=torch.arange(seeds,device=device)%3
+        ends=seedq[:,seedids].repeat(1,gcount,1)
+        initialq=torch.lerp(q0[:,None,None],ends[:,:,None],(fraction*3).clamp_max(1)[None,None,:,None])
+    valid_hyp=goal_mask.repeat_interleave(seeds*(2 if portal else 1),1)
+    n=e*h;owner=torch.arange(e,device=device).repeat_interleave(h)
+    st=start[owner];root=f.state['root_states'][active][owner];initial=f.state['dof_pos'][active][owner]
+    qstart=q0[owner];qtarget=target[owner];g=g.flatten(0,1);base=base.flatten(0,1);initialq=initialq.flatten(0,1)
+    continuous=f.phase=='traversal'
+    bvar=torch.nn.Parameter((base[:,1:] if continuous else base[:,1:-1]).clone());qvar=torch.nn.Parameter(initialq[:,1:].clone())
+    optimizer=torch.optim.Adam([{'params':[bvar],'lr':.03},{'params':[qvar],'lr':.025}]) if iterations else None
+    from gr00t.rl.robot_control.rigid_link_proposal import rigid_link_proxy
+    from gr00t.rl.robot_control.volume_proxy_sampling import box_volume_samples
+    model=rigid_link_proxy(f.model);ids=f.env.arm_joint_ids;arm=arm_mask(model,f.env)
+    offsets,point_owner,cover_radius=box_volume_samples(model.half.float(),.04)
+    collider_margin=torch.where(arm,root.new_full(arm.shape,.025 if f.phase=='approach' else .08),root.new_full(arm.shape,.08))
+    pointmargin=collider_margin[point_owner]+cover_radius[point_owner];limits=f.env.dof_pos_limits[ids].float()
+    yaw0=_yaw_from_wxyz(root[:,3:7]);normq=root[:,None,3:7]
+    def paths():
+        b=torch.cat((st[:,None],bvar),1) if continuous else torch.cat((st[:,None],bvar,g[:,None]),1)
+        q=torch.cat((qstart[:,None],qvar),1)
+        if continuous:q=torch.cat((q[:,:-1],qtarget[:,None]),1)
+        return b,q
+    def collision(b,q):
+        T=25;b=F.interpolate(b.transpose(1,2),size=T,mode='linear',align_corners=True).transpose(1,2);q=F.interpolate(q.transpose(1,2),size=T,mode='linear',align_corners=True).transpose(1,2)
+        full=initial[:,None].expand(-1,T,-1).flatten(0,1).float().clone();full[:,ids]=q.reshape(-1,6)
+        c,a=fk_boxes(model,full);points=c[:,point_owner]+torch.einsum('npij,pj->npi',a[:,point_owner],offsets)
+        points=_quat_rotate(normq.repeat_interleave(T,0),points);points=rotate_z(points,(b[...,2]-yaw0[:,None]).reshape(-1,1))
+        points=points.reshape(n,T,-1,3);points[...,:2]+=b[:,:,:2,None].transpose(-1,-2);points[...,2]+=root[:,None,None,2]
+        gaps=proxy.volume_gaps(points.reshape(e,h,T,-1,3)).reshape(n,T,-1)
+        deficit=(pointmargin[None,None]-gaps).clamp_min(0);squared=deficit.new_zeros((n,T-1,len(model.half)))
+        squared.scatter_reduce_(2,point_owner[None,None].expand(n,T-1,-1),deficit[:,1:].square(),reduce='amax',include_self=False)
+        body=squared[:,:,~arm].amax(-1).mean(-1);manipulator=squared[:,:,arm].amax(-1).mean(-1)
+        if continuous:
+            forward=f.task['forward'][active][owner,:2].float();tangent=torch.stack((-forward[:,1],forward[:,0]),-1)
+            plane=(f.task['plane'][active,:2]-proxy.anchor).float()[owner]
+            relative=b[...,:2]-plane[:,None];depth=(relative*forward[:,None]).sum(-1)
+            away=f.task['away'][active][owner].float();side=(relative*tangent[:,None]).sum(-1)*away[:,None]
+            baseline=torch.minimum(f.task['offset'][active][owner].float()*away,away.new_zeros(away.shape))
+            side_cost=((baseline[:,None]-side).clamp_min(0)*torch.sigmoid(depth/.02)).square().mean(-1)
+            body+=torch.where(f.task['pull'][active][owner],torch.zeros_like(side_cost),side_cost)
+            terminal_depth=((points[:,-1,:,:2]-plane[:,None])*forward[:,None]).sum(-1).amin(-1)
+            body+=(.11-terminal_depth).clamp_min(0).square()
+        return body+manipulator
+    with torch.enable_grad():
+        for _ in range(iterations):
+            optimizer.zero_grad(set_to_none=True);b,q=paths();col=collision(b,q)
+            bv=b[:,1:]-b[:,:-1];qv=q[:,1:]-q[:,:-1]
+            loss=col*600+bv[...,:2].square().sum((1,2))*.5+(bv[:,1:]-bv[:,:-1]).square().sum((1,2))*2+qv.square().sum((1,2))*.08+(q[:,-1]-qtarget).square().sum(1)*.08
+            turn=wrapped_angle(bv[...,2]);duration=torch.maximum(bv[...,:2].norm(dim=-1)/.25,turn.abs()/.4)
+            duration=torch.maximum(duration,qv.abs().amax(-1));loss+=turn.square().sum(-1)*.25+duration.sum(-1)*.03
+            if continuous:
+                diff=b[:,-1]-g;diff=torch.cat((diff[:,:2],wrapped_angle(diff[:,2:3])),1);loss+=diff.square().sum(-1)*.2
+            (loss*valid_hyp.flatten()).sum().backward();optimizer.step()
+            with torch.no_grad():qvar.clamp_(limits[:,0],limits[:,1])
+    with torch.no_grad():
+        b,q=paths();cost=collision(b,q);delta=b[:,1:]-b[:,:-1];turn=wrapped_angle(delta[...,2]).abs();dq=(q[:,1:]-q[:,:-1]).abs().amax(-1)
+        duration=torch.maximum(torch.maximum(delta[...,:2].norm(dim=-1)/.25,turn/.4),dq).sum(-1);distance=delta[...,:2].norm(dim=-1).sum(-1)
+        quality=duration+.5*turn.sum(-1)+.5*distance
+        score=torch.where(cost<=1e-4,quality,1000.+cost*1000.+quality).reshape(e,h).masked_fill(~valid_hyp,float('inf'))
+        order=score.argsort(1);flat=(order+rr[:,None]*h).flatten();b=b.double();b[...,:2]+=proxy.anchor[owner,None];b,q=b[flat],q[flat]
+        poses,commands,length=dense_joint_clock(b,q.double(),float(f.env.dt),capacity=f.capacity-(64 if continuous else 0))
+    synchronize(device)
+    return poses.reshape(e,h,-1,3),commands.reshape(e,h,-1,6),length.reshape(e,h),valid_hyp.gather(1,order),cost.reshape(e,h).gather(1,order),dict(optimization_s=time.perf_counter()-started,hypotheses_per_environment=h,iterations=iterations,environments=e)
+
+def make_request(env,state,rows,scene,goals,goal_mask,*,phase,ground_z,target=None,
+                 goal_scene=None,task=None,capacity=4096):
+    """Adapt task inputs once; scene ownership stays explicit through every query."""
+    local={k:state[k][rows] for k in ('root_states','dof_pos')}
+    fullscene=SelectedScene(scene,rows)
+    prediction=fullscene if goal_scene is None else SelectedScene(goal_scene,rows)
+    checker=RobotPoseCollision.from_env(env,local,DistanceScene(prediction))
+    from gr00t.rl.robot_control.pose_collision import approach_pose_collision_margin
+    checker.margin=approach_pose_collision_margin(local['root_states'])
+    mask=~arm_mask(env._shared_robot_collision_model,env)
+    checker.corners=checker.corners[:,mask];checker.nonfoot=checker.nonfoot[mask]
+    checker.radius=checker.corners[...,:2].norm(dim=-1).amax((1,2))
+    q0=local['dof_pos'][:,env.arm_joint_ids] if phase=='approach' else env.arm_joint_safety_targets[rows]
+    limited=None
+    if phase=='traversal':
+        mode=state.get('arm_joint_control_mask',getattr(env,'teleop_arm_joint_control_mask',None))
+        if mode is None:mode=torch.zeros(len(state['root_states']),device=rows.device,dtype=torch.bool)
+        actuator=state.get('arm_actuator')
+        if actuator is None:
+            limited_targets=env.teleop_arm_joint_limited_targets
+            previous=getattr(env,'_arm_pos_targets_for_step',state['dof_pos'][:,env.arm_joint_ids])
+        else:
+            limited_targets=actuator['teleop_arm_joint_limited_targets'];previous=actuator['_arm_pos_targets_for_step']
+        limited=torch.where(mode[rows,None],limited_targets[rows],previous[rows])
+    goal_mask=goal_mask&torch.isfinite(goals).all(-1)
+    return JointRequest(env,local,fullscene,checker,goals,goal_mask,phase,ground_z,
+                        q0,q0 if target is None else target,limited,task,capacity)
+
+
+@dataclass
+class JointPlan:
+    timeline: object
+    commands: torch.Tensor
+    valid: torch.Tensor
+    goal: torch.Tensor
+    report: dict
+
+
+@torch.inference_mode(False)
+def plan_joint_routes(f,*,environment_batch_size=4):
+    """Bounded common policy: optimize jointly, accept with original CAD sweeps.
+
+    Heterogeneous map conversion is preprocessing. Numerical solves and full
+    acceptance span multiple environments, hypotheses and intervals on GPU.
+    Memory tiles contain up to four environments; no per-environment solver.
+    """
+    from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
+    from gr00t.rl.auto_open.joint_trajectory_acceptance import certify
+    device=f.start.device;e=len(f.start);started=time.perf_counter()
+    timeline=BasePoseTrajectory(e,device,capacity=f.capacity)
+    commands=f.q0[:,None].float().expand(-1,f.capacity,-1).clone()
+    valid=torch.zeros(e,device=device,dtype=torch.bool);goal=f.start.float().clone()
+    attempts=torch.zeros(e,device=device,dtype=torch.long);checks=torch.zeros_like(attempts)
+    has_goal=f.goal_mask.any(1)
+    report=dict(body_route_available=torch.zeros_like(has_goal),body_route_candidates=attempts,
+                trajectory_rejections=checks,planning_valid=valid,
+                candidate_budget_exhausted=~valid,endpoint_available=has_goal.clone(),optimizer_batches=[])
+    if not has_goal.any():return JointPlan(timeline,commands,valid,goal,report)
+    with torch.enable_grad():
+        prepare(f)
+        report['endpoint_available']=f.bank_mask.any(1)
+        rounds=((0,False),(60,False),(0,True),(60,True)) if f.phase=='traversal' else ((0,False),(60,False))
+        for iterations,recovery in rounds:
+            pending=torch.where(~valid&f.bank_mask.any(1))[0]
+            if recovery:pending=pending[(f.selected_mask[pending].sum(1)>1)]
+            if not len(pending):break
+            for begin in range(0,len(pending),environment_batch_size):
+                active=pending[begin:begin+environment_batch_size]
+                p,q,length,candidate_mask,cost,detail=optimize_joint(f,active,iterations=iterations,recovery=recovery)
+                report['optimizer_batches'].append(detail)
+                attempts[active]+=1
+                if iterations==0:
+                    threshold=.003 if f.phase=='approach' else 1e-6
+                    candidate_mask&=(cost.masked_fill(~candidate_mask,float('inf')).amin(1)<=threshold)[:,None]
+                limit=min(7,p.shape[1])
+                # Batch doubling gives early candidates priority without checking
+                # every long trajectory while a good short one is already ready.
+                for first,last in ((0,1),(1,3),(3,limit)):
+                    last=min(last,limit)
+                    if first>=last:continue
+                    local,hyp=torch.where(candidate_mask[:,first:last]&~valid[active,None])
+                    hyp+=first
+                    safe_length=length[local,hyp]+(64 if f.phase=='traversal' else 0)<=f.capacity
+                    local,hyp=local[safe_length],hyp[safe_length]
+                    if not len(local):continue
+                    owners=active[local]
+                    accepted,certificate,output=certify(f,p[local,hyp],q[local,hyp],length[local,hyp],owners)
+                    body=next((stage['valid']for stage in certificate['stages'] if stage['stage']=='body'),torch.zeros_like(accepted))
+                    body_found=torch.zeros(e,device=device,dtype=torch.long)
+                    body_found.scatter_reduce_(0,owners,body.long(),reduce='amax')
+                    report['body_route_available']|=body_found.bool()
+                    checks.scatter_add_(0,owners,(~accepted).long())
+                    picked=torch.full((e,),len(owners),device=device,dtype=torch.long)
+                    cert_indices=torch.arange(len(owners),device=device)
+                    picked.scatter_reduce_(0,owners[accepted],cert_indices[accepted],reduce='amin')
+                    selected=torch.where(picked<len(owners))[0];idx=picked[selected]
+                    if not len(selected):continue
+                    L=output['length'][idx];times=torch.arange(f.capacity,device=device)[None]
+                    sample=times.expand(len(selected),-1).minimum(L[:,None]-1)
+                    poses=output['poses'][idx[:,None],sample];raw=output['raw_commands'][idx[:,None],sample]
+                    timeline.poses[selected]=poses;timeline.length[selected]=L
+                    timeline.velocities[selected]=0.
+                    delta=poses[:,1:]-poses[:,:-1];delta[...,2]=wrapped_angle(delta[...,2])
+                    timeline.velocities[selected,:-1]=delta/float(f.env.dt)
+                    timeline.first_segment_end[selected]=0;commands[selected]=raw
+                    goal[selected]=poses[torch.arange(len(selected),device=device),L-1]
+                    valid[selected]=True
+    report['candidate_budget_exhausted']=~valid
+    report['coupled_arm_route_valid']=valid.clone()
+    synchronize(device)
+    report['planning_and_verification_s']=time.perf_counter()-started
+    return JointPlan(timeline,commands,valid,goal,report)
+
+
+def ee_paths(roots, timeline, commands):
+    """Convert certified joint realizations to the existing Cartesian interface."""
+    from gr00t.rl.robot_control.motion_math import _quat_multiply, _yaw_quat
+    from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
+    n = len(roots)
+    rows = torch.arange(n,device=roots.device)
+    length = timeline.length
+    times = torch.arange(timeline.capacity,device=roots.device)
+    yaw = _yaw_from_wxyz(roots[:,3:7])
+    from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
+    positions = roots.new_zeros(n,timeline.capacity,3)
+    orientations = roots.new_zeros(n,timeline.capacity,4); orientations[:,:,0] = 1.
+    owner,time = torch.where(times[None]<length[:,None])
+    for begin in range(0,len(owner),4096):
+        rr,tt = owner[begin:begin+4096],time[begin:begin+4096]
+        base = torch.cat((timeline.poses[rr,tt,:2],roots[rr,2:3]),-1)
+        quat = _quat_multiply(_yaw_quat(timeline.poses[rr,tt,2]-yaw[rr]),roots[rr,3:7])
+        p,r,_ = b2z1_gripper_pose_and_jacobian(base.double(),quat[:,[1,2,3,0]].double(),commands[rr,tt].double())
+        positions[rr,tt] = p.to(roots)
+        orientations[rr,tt] = _matrix_to_quaternion_wxyz(r).to(roots)
+    active = times[None]<length[:,None]
+    positions = torch.where(active[:,:,None],positions,positions[rows,length-1][:,None])
+    orientations = torch.where(active[:,:,None],orientations,orientations[rows,length-1][:,None])
+    return positions, orientations

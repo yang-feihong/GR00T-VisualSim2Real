@@ -61,7 +61,7 @@ def test_chord_tube_contains_two_joint_material_motion_and_wrapped_body_yaw(devi
 @pytest.mark.parametrize('device',['cpu','cuda'])
 def test_refined_departure_cannot_renew_contact_or_extend_its_deadline(device):
     if device=='cuda' and not torch.cuda.is_available():pytest.skip('CUDA unavailable')
-    from gr00t.rl.auto_open.coupled_traversal import ArmDistanceScene
+    from gr00t.rl.robot_control.scene_collision import DistanceScene
     from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
     from gr00t.rl.robot_control.coupled_arm_sweep import CoupledArmSweep
     from types import SimpleNamespace
@@ -71,7 +71,7 @@ def test_refined_departure_cannot_renew_contact_or_extend_its_deadline(device):
     model=SimpleNamespace(half=root.new_full((1,3),.01),joint_motion_radii=root.new_ones(6),
         local_boxes=lambda full:(full.new_zeros(len(full),1,3),torch.eye(3,device=device,dtype=dtype)[None,None].expand(len(full),1,-1,-1)))
     first=box(root[:,:3],root[:,1],.01)
-    scene=ArmDistanceScene(BoxSceneCollision(root.new_tensor([[[0.,0.,.5]]]),
+    scene=DistanceScene(BoxSceneCollision(root.new_tensor([[[0.,0.,.5]]]),
         torch.eye(3,device=device,dtype=dtype)[None,None],root.new_full((1,1,3),.01)))
     margin=root.new_tensor([.05,.05,.025]);rows=torch.zeros(1,device=device,dtype=torch.long)
     departure=SceneContactDeparture(scene,rows,first,margin,100)

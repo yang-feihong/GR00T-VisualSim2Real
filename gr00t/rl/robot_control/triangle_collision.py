@@ -90,6 +90,9 @@ class TriangleCollision:
         self.points = torch.as_tensor(
             triangles.reshape(-1, 3), device=device, dtype=torch.float32
         ).contiguous()
+        if self.points.is_cuda:
+            from gr00t.rl.robot_control.convex_margin_gpu import prepare
+            prepare(self.points.device)
         self.indices = (torch.arange(len(self.points), device=device, dtype=torch.int32)
                         if indices is None else torch.as_tensor(indices, device=device, dtype=torch.int32).reshape(-1).contiguous())
         from gr00t.rl.scene.resources import release_idle_torch_cache
@@ -226,7 +229,11 @@ class TriangleCollision:
                     dh = direction-dv*zz[ids]
                     envelope = padding[0]*dh/dh.norm(dim=-1,keepdim=True).clamp_min(1e-30)+padding[2]*dv.sign()*zz[ids]
                     return robot-obstacle+envelope
-                safe,_ = convex_margin_certificate(support,origin-points.mean(1),0.,max_iterations=64)
+                if corners.is_cuda:
+                    from gr00t.rl.robot_control.convex_margin_gpu import triangle_certificates
+                    safe,_ = triangle_certificates(origin,aa,half,points,zz,padding,max_iterations=64)
+                else:
+                    safe,_ = convex_margin_certificate(support,origin-points.mean(1),0.,max_iterations=64)
                 result[rr[~safe]] = False
                 if return_pairs:pairs[rr[~safe],self.face_groups[ff[~safe]].long()] = False
         return pairs.reshape(*shape, self.group_count) if return_pairs else result.reshape(shape)

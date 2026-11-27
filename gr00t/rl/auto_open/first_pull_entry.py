@@ -14,7 +14,7 @@ import torch
 from gr00t.rl.robot_control.precision import planning_precision
 from legged_gym.utils.batch_invariant_math import fixed_norm
 
-from gr00t.rl.auto_open.pull_entry_gpu import _yaw_rotate, quat_rotate
+from gr00t.rl.robot_control.insertion_math import _yaw_rotate, quat_rotate
 
 
 @lru_cache(maxsize=1)

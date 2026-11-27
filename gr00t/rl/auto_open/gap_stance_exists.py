@@ -6,7 +6,7 @@ import torch
 from gr00t.rl.auto_open.gap_stance_reachability import fixed_height_suffix, fixed_height_depth_width_suffix
 from gr00t.rl.auto_open.pull_insert_planning import unflipped_horizontal_orientation
 from gr00t.rl.auto_open.pull_pry_planning import coupled_tip_pose
-from gr00t.rl.auto_open.pull_entry_gpu import quat_rotate
+from gr00t.rl.robot_control.insertion_math import quat_rotate
 from gr00t.rl.robot_control.motion_math import _quat_conjugate
 from gr00t.rl.robot_control.pose_planning import solve_pose_grid, PLANNING_POSITION_TOLERANCE_M
 from gr00t.rl.robot_control.precision import planning_precision, published_tensor

@@ -62,6 +62,7 @@ EMPTY_CLOSE_TOLERANCE_RAD = .01
 
 
 class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMixin):
+    initialization_failure_codes = (10,)
     Stage = PickStage
 
     def __init__(self, env, controllers):
@@ -219,6 +220,8 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         stages = self.stage.new_tensor([int(c.current_stage) for c in controllers])
         failed = stages == int(self.Stage.FAILURE)
         self.fail(rows[failed], 9)
+        if len(rows[failed]):
+            self.failure_is_planning[rows[failed]] = True
         if not initial:
             for stage in self.Stage:
                 if stage != self.Stage.FAILURE:
@@ -247,7 +250,18 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                 getattr(self.base_path, name)[rows] = torch.cat(
                     [getattr(c.base_path, name) for c in controllers]
                 )
-        self.failure_from_stage[rows[failed]] = old[failed]
+        # Controller-side rejected plans name their consumer explicitly. Do
+        # not replace it with the phase that happened to install the plan.
+        for stage in self.Stage:
+            if stage == self.Stage.FAILURE:
+                continue
+            selected = [i for i,c in enumerate(controllers)
+                        if int(c.current_stage) == int(self.Stage.FAILURE)
+                        and getattr(c, 'failure_stage', None) == stage.name]
+            if selected:
+                owners = rows[selected]
+                self.failure_from_stage[owners] = int(stage)
+                self.failure_is_planning[owners] = True
 
     def height_invariant_rows(self, rows):
         stage = self.stage[rows]

@@ -1,7 +1,7 @@
 """Selected gap action: shared 3mm panel and hardware clearance."""
 import torch
 from gr00t.rl.auto_open.gripper_route_geometry import GripperRouteGeometry
-from gr00t.rl.auto_open.pull_entry_gpu import quat_rotate
+from gr00t.rl.robot_control.insertion_math import quat_rotate
 
 
 class GapContactScene:

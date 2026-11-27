@@ -73,61 +73,46 @@ def test_fixed_target_and_external_sampler_share_start_predicates(room):
     assert not random.sample_fixed_approach_batch(record, geo, [3009999], [target], config)[0]['checks']['valid'].any()
 
 
-def test_reinitialization_preserves_target_and_basket_local_layout(room):
-    geo, _, cache, calls = room
-    original = episode(); snapshot = deepcopy(original)
-    actual = transfer.reinitialize_basket_transfer_batch([original], '.', cache)[original['seed']]
-    assert original == snapshot
-    assert actual['external_support'] == original['external_support']
-    assert actual['base_xy'] != original['base_xy']
-    assert actual['arm_preset'] == list(MIDDLE_PRESET)
-    assert actual['arm_joint_noise_rad'] == .25
-    expected = random.initial_arm_joints([original['seed']], 'cpu', random.PickRandomizationConfig())[0]
-    torch.testing.assert_close(torch.tensor(actual['initial_arm_joints']), expected, atol=0, rtol=0)
-    assert calls == [False]
-    yaw = torch.tensor(actual['base_yaw'])
-    inverse = torch.stack(((yaw/2).cos(), yaw*0, yaw*0, -(yaw/2).sin()))[None]
-    root = torch.tensor([*actual['base_xy'], .55])
-    for item in [actual, *actual['distractors']]:
-        local = _quat_rotate(inverse, (torch.tensor(item['object_position'])-root)[None])[0]
-        torch.testing.assert_close(local, torch.tensor(item['basket_local_position']), atol=1e-6, rtol=0)
-        assert item['object_yaw'] == item['basket_local_yaw']+actual['base_yaw']
-        assert item['support_z'] == .55+item['support_z_local']
-    # No candidate is accepted when the fixed destination is occluded.
-    geo.visible = lambda start, end: torch.zeros(start.shape[:-1], dtype=torch.bool)
-    rejected = transfer.reinitialize_basket_transfer_batch([original], '.', cache)[original['seed']]
-    assert isinstance(rejected, NoValidInitialScene)
-
-
-@pytest.mark.parametrize('operation,replay', [('pick_place', False), ('pick_place', True), ('pick_only', False)])
-@pytest.mark.parametrize('pose_seed', [None, 4009999])
-def test_manifest_import_applies_shared_start_and_preserves_replays(tmp_path, monkeypatch, room, operation, replay, pose_seed):
+@pytest.mark.parametrize('task', ['basket', 'external'])
+@pytest.mark.parametrize('replay,bound', [(False, False), (False, True), (True, False)])
+def test_complete_manifest_requires_own_target_binding_and_replay_is_exact(tmp_path, monkeypatch, task, replay, bound):
     from gr00t.rl.pick import prepare_batch
-    _, _, cache, calls = room
-    monkeypatch.setattr(prepare_batch, 'PreparationSceneCache', lambda: cache)
-    original = episode(); original['pick_operation'] = operation
-    if pose_seed is not None:
-        original['randomization_attempt_seed'] = pose_seed
+    from gr00t.rl.pick.transfer_inputs import support_binding
+    original = episode(7)
+    original['task_type'] = 'pick_'+task
+    if bound:
+        original['external_support']['input_binding'] = support_binding(original)
     source = tmp_path/'source.json'; source.write_text(json.dumps(original))
-    manifest = tmp_path/'manifest.json'; manifest.write_text(json.dumps({str(original['seed']): str(source)}))
+    manifest = tmp_path/'manifest.json'; manifest.write_text(json.dumps({'7':str(source)}))
     output = tmp_path/'prepared.json'
-    argv = ['prepare_batch', '--seeds', str(original['seed']), '--task', 'basket', '--operation', operation,
-            '--output', str(output), '--episodes-manifest', str(manifest), '--arm-color', 'off', '--basket-appearance', 'off']
-    if replay:
-        argv.append('--replay')
-    monkeypatch.setattr('sys.argv', argv)
+    def forbidden(*args, **kwargs):
+        raise AssertionError('Explicit complete inputs must not borrow or regenerate another episode')
+    monkeypatch.setattr(transfer, 'prepare_transfer_batch', forbidden)
+    monkeypatch.setattr(prepare_batch, 'PreparationSceneCache', lambda: None)
+    argv=['prepare_batch','--seeds','7','--task',task,'--operation','pick_place',
+          '--output',str(output),'--episodes-manifest',str(manifest),
+          '--arm-color','off','--basket-appearance','off']
+    if replay:argv.append('--replay')
+    monkeypatch.setattr('sys.argv',argv)
     prepare_batch.main()
-    actual = json.loads(output.read_text())[0]['episode']
-    if operation == 'pick_place' and not replay:
-        assert calls == [False]
-        assert actual['base_xy'] != original['base_xy']
-        assert actual['external_support'] == original['external_support']
-        assert actual['arm_preset'] == list(MIDDLE_PRESET)
-        expected = random.initial_arm_joints([pose_seed or original['seed']], 'cpu', random.PickRandomizationConfig())[0].tolist()
-        assert actual['initial_arm_joints'] == expected
+    actual=json.loads(output.read_text())[0]
+    if replay:
+        assert actual['episode']==original
+    elif bound:
+        for key,value in original.items():assert actual['episode'][key]==value
     else:
-        assert not calls
-        for key, value in original.items():
-            assert actual[key] == value
-    assert json.loads(source.read_text()) == original
-    assert json.loads((tmp_path/f"seed_{original['seed']}/scene.json").read_text()) == actual
+        assert actual['rejection']['reason']=='unbound_transfer_input'
+    assert json.loads(source.read_text())==original
+
+
+def test_pick_only_flag_cannot_bypass_an_imported_transfer_check(tmp_path, monkeypatch):
+    from gr00t.rl.pick import prepare_batch
+    source=tmp_path/'source.json';source.write_text(json.dumps(episode(7)))
+    manifest=tmp_path/'manifest.json';manifest.write_text(json.dumps({'7':str(source)}))
+    output=tmp_path/'prepared.json'
+    monkeypatch.setattr(prepare_batch,'PreparationSceneCache',lambda:None)
+    monkeypatch.setattr('sys.argv',['prepare_batch','--seeds','7','--task','basket',
+        '--operation','pick_only','--episodes-manifest',str(manifest),'--output',str(output)])
+    prepare_batch.main()
+    actual=json.loads(output.read_text())[0]
+    assert actual['rejection']['reason']=='complete_transfer_input_operation_mismatch'

@@ -28,8 +28,8 @@ def test_opening_and_closing_velocity_both_receive_opposing_damping():
     assert not state['locked'].any()
 
 
-def test_locked_bolt_produces_restoring_torque_without_pose_teleport():
+def test_locked_bolt_has_no_retired_spring_torque():
     latch=NativeLatch()
-    state=latch.step(torch.tensor([.01]),torch.tensor([0.]),torch.tensor([0.]))
+    state=latch.step(torch.tensor([.001]),torch.tensor([0.]),torch.tensor([0.]))
     assert state['locked'].item()
-    torch.testing.assert_close(state['hinge_effort_nm'],torch.tensor([-50.]))
+    torch.testing.assert_close(state['hinge_effort_nm'],torch.tensor([0.]))

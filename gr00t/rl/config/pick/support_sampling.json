@@ -1,0 +1,12 @@
+{
+  "category_weights": {
+    "furniture_on": 1.0,
+    "furniture_beside": 1.0,
+    "windowsill": 1.0,
+    "wall_beside": 1.0,
+    "wall_corner": 1.0,
+    "door_beside": 1.0
+  },
+  "assets_root": null,
+  "cache_root": null
+}

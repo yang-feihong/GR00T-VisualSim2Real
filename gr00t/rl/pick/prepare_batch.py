@@ -47,6 +47,7 @@ def main():
     parser.add_argument("--scenes-root", type=Path, default=Path("/datasets/vlnverse_scenes"))
     parser.add_argument("--episodes-manifest", type=Path)
     parser.add_argument("--support", default="any")
+    parser.add_argument("--semantic-sampling-config", type=Path)
     parser.add_argument("--scene-id")
     parser.add_argument("--asset")
     parser.add_argument("--operation", choices=("pick_place", "pick_only"), default="pick_only")
@@ -67,11 +68,12 @@ def main():
     options = {"scene_id": args.scene_id, "asset_name": args.asset}
     if args.task == "external":
         options["support"] = args.support
+        options["sampling_config"] = args.semantic_sampling_config
     if args.operation == "pick_place":
         from gr00t.rl.pick.transfer_preparation import prepare_transfer_batch
 
         prepare = prepare_transfer_batch
-        options.update(task=args.task, support=args.support)
+        options.update(task=args.task, support=args.support, sampling_config=args.semantic_sampling_config)
     prepared = (
         prepare(
             requested,
@@ -96,15 +98,6 @@ def main():
             if int(episode["seed"]) != seed:
                 raise ValueError("Explicit episode seed differs from its rank assignment")
             imported[seed] = {"episode": episode}
-    if not args.replay:
-        from gr00t.rl.pick.transfer_preparation import reinitialize_basket_transfer_batch
-
-        transfers = [row["episode"] for row in imported.values() if "episode" in row
-                     and row["episode"].get("task_type") == "pick_basket"
-                     and row["episode"].get("pick_operation") == "pick_place"]
-        reinitialized = reinitialize_basket_transfer_batch(transfers, args.scenes_root, scene_cache)
-        for seed, episode in reinitialized.items():
-            imported[seed] = {"episode": episode}
     for seed in args.seeds:
         output = args.output.parent / f"seed_{seed}/scene.json"
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -122,6 +115,13 @@ def main():
                 episode = prepared[seed]
                 if isinstance(episode, NoValidInitialScene):
                     raise episode
+            if not args.replay and (args.operation == "pick_place"
+                                    or episode.get("pick_operation") == "pick_place"):
+                from gr00t.rl.pick.transfer_inputs import validate_transfer_input
+
+                if episode.get("pick_operation") != args.operation:
+                    raise NoValidInitialScene("complete_transfer_input_operation_mismatch")
+                validate_transfer_input(episode, task=args.task)
             from gr00t.rl.robot_control.appearance import prepare_arm_appearance
 
             prepare_arm_appearance(episode, enabled=args.arm_color == "on", replay=args.replay)

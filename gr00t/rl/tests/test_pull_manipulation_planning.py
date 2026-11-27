@@ -37,51 +37,50 @@ def test_pry_reference_clock_is_independent_of_geometry_subdivision_count():
         p=torch.zeros(1,n,3,dtype=torch.float64);p[0,:,0]=torch.linspace(0,.02,n)
         q=torch.tensor([1.,0.,0.,0.],dtype=p.dtype).expand(1,n,4)
         delta=torch.linspace(0,.1,n,dtype=p.dtype)[None]
-        clock=arc_reference_clock(p,q,delta,torch.tensor([.2]),.02)
+        clock=arc_reference_clock(delta,torch.tensor([.2]))
         torch.testing.assert_close(clock[0,-1],clock.new_tensor(.5),atol=1e-7,rtol=1e-7)
 
 
-def test_pry_fsm_clamps_pose_and_hinge_to_same_certified_endpoint():
+def test_pry_publishes_fixed_speed_despite_stalled_or_reversing_measured_door():
     from types import SimpleNamespace
     from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
     from gr00t.rl.robot_control.motion_targets import PaddedPathBank
     dtype=torch.float64
-    def scalar(x):return torch.tensor([x],dtype=dtype)
-    for sign in(-1.,1.):
-        start=scalar(.2);goal=scalar(math.pi/6);fraction=torch.linspace(0,1,181,dtype=dtype)[None]
-        hinge=torch.zeros(1,3,dtype=dtype);surface=torch.tensor([[.6,0.,.9]],dtype=dtype)
-        tip=torch.tensor([[.1,.02,0.]],dtype=dtype)
-        q0=horizontal_orientation(scalar(0.),scalar(1.))
-        q=yaw_rotate_quaternion(q0[:,None],.8*fraction)
-        delta=sign*(goal-start)[:,None]*fraction
-        p=coupled_tip_pose(surface[:,None],tip[:,None],hinge[:,None],delta,q)
-        bank=PaddedPathBank(1,256,'cpu');bank.positions[:,:181]=p.float();bank.orientations[:,:181]=q.float();bank.length[:]=181
-        fsm=SimpleNamespace(pull_door=True,Stage=SimpleNamespace(PRY_DOOR_OPEN=1),dt=.02,
-            mask=lambda _:torch.tensor([True]),_base_hold_command=lambda *args:None,
-            arm_pose_target=lambda *args:None,gripper_target=lambda *args:None,
-            hinge_idx=0,push_speed_error_integral=scalar(0.),push_target_angular_speed=scalar(math.radians(20)),
-            push_speed_kp=scalar(.2),push_speed_ki=scalar(.1),push_speed_integral_limit=scalar(.2),
-            push_max_angular_lead=scalar(math.radians(4)),push_start_hinge_angle=start,
-            push_goal_hinge_angle=scalar(math.pi/2),pull_open_end_hinge_angle=goal,push_command_hinge_angle=start.clone(),
-            hinge_axis_sign=scalar(sign),hinge_world=hinge,pull_panel_contact=surface,
-            pull_face_offset_local=tip,pull_open_path=bank,q_closed=scalar(0.),
-            ee_command_world=p[:,0].clone(),ee_orientation_command=q0.clone())
-        state=dict(door_joint_position=goal[:,None],door_joint_velocity=torch.zeros(1,1,dtype=dtype))
-        endpoint=goal
-        final_position=p[:,-1]
-        for _ in range(300):
-            old_p=fsm.ee_command_world.clone();old_q=fsm.ee_orientation_command.clone()
-            old_angle=fsm.push_command_hinge_angle.clone()
-            TensorDoorFSM.command_pry_door_open(fsm,state,{})
-            assert (fsm.ee_command_world-old_p).norm()<=.0030001
-            angle=2*(fsm.ee_orientation_command*old_q).sum(-1).abs().clamp_max(1).acos()
-            assert angle.max()<=.0250001
-            if (endpoint-old_angle).abs().item()>1e-9:
-                progress=(fsm.push_command_hinge_angle-old_angle)/(endpoint-old_angle)
-                torch.testing.assert_close(fsm.ee_command_world,
-                    torch.lerp(old_p,final_position,progress[:,None]),atol=1e-7,rtol=0)
-        torch.testing.assert_close(fsm.push_command_hinge_angle,endpoint,atol=1e-8,rtol=0)
-        torch.testing.assert_close(fsm.ee_command_world,final_position,atol=1e-7,rtol=0)
+    start=torch.tensor([.2,.25,.3],dtype=dtype)
+    goal=torch.tensor([70.,45.,85.],dtype=dtype)*math.pi/180
+    speed=torch.full((3,),10.,dtype=dtype)*math.pi/180
+    bank=PaddedPathBank(3,181,'cpu')
+    bank.length[:]=torch.tensor([181,91,181])
+    fraction=torch.linspace(0,1,181,dtype=dtype)[None]
+    bank.positions[:,:,0]=fraction.float()
+    bank.positions[:,:,1]=torch.arange(3)[:,None]
+    bank.orientations[:,:,0]=1.
+    command=start.clone();published=[]
+    fsm=SimpleNamespace(pull_door=True,Stage=SimpleNamespace(PRY_DOOR_OPEN=1),dt=.02,
+        mask=lambda _:torch.tensor([True,True,True]),_base_hold_command=lambda *a:None,
+        arm_pose_target=lambda rows,p,q,b:published.append(p.clone()),gripper_target=lambda *a:None,
+        hinge_idx=0,pry_command_angular_speed=speed,
+        push_target_angular_speed=torch.full((3,), math.radians(20.), dtype=dtype),
+        push_start_hinge_angle=start,
+        pull_open_end_hinge_angle=goal,push_command_hinge_angle=command,
+        pull_open_path=bank,q_closed=torch.zeros(3,dtype=dtype),
+        ee_command_world=torch.zeros(3,3,dtype=dtype),
+        ee_orientation_command=torch.tensor([[1.,0.,0.,0.]],dtype=dtype).expand(3,-1).clone())
+    endpoint=goal
+    for tick in range(400):
+        # Changing feedback cannot accelerate, stop or reverse publication.
+        state=dict(door_joint_position=torch.full((3,1),100. if tick%2 else -.8),
+                   door_joint_velocity=torch.full((3,1),-50. if tick%2 else 50.))
+        TensorDoorFSM.command_pry_door_open(fsm,state,{})
+        expected=torch.minimum(start+speed*.02*(tick+1),endpoint)
+        torch.testing.assert_close(fsm.push_command_hinge_angle,expected,atol=1e-12,rtol=0)
+        index=(expected-start)/(goal-start)*(bank.length.double()-1)
+        p,q=bank.sample_at(torch.arange(3),index)
+        torch.testing.assert_close(fsm.ee_command_world,p.double(),atol=1e-7,rtol=0)
+    torch.testing.assert_close(fsm.push_command_hinge_angle,endpoint)
+    torch.testing.assert_close(fsm.ee_command_world[:,0],torch.tensor([1.,.5,1.],dtype=dtype))
+    assert len(published)==400
+
 
 
 def test_horizontal_targets_cover_full_circle_and_use_real_tip_offset():
@@ -132,3 +131,28 @@ def test_rotating_hardware_preserves_contact_pair_identity_and_static_frame():
     assert strict.all() and initial.tolist()==[[[False,True]]]
     assert rotated.tolist()==[[[False,False]]]
     assert not scene.clear_at_panel_angle(rows,corners,margin,hinge,torch.tensor([math.pi/2]),1).any()
+
+
+def test_pry_can_retract_at_certified_boundary_before_actual_thirty_degrees():
+    from enum import IntEnum
+    from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
+    from gr00t.rl.robot_control.motion_targets import PaddedPathBank
+    fsm=TensorDoorFSM.__new__(TensorDoorFSM)
+    fsm.Stage=IntEnum('Stage',dict(PRY_DOOR_OPEN=1,STOW_ARM_AFTER_PULL=2,FAILURE=3))
+    fsm.stage=torch.ones(3,dtype=torch.long);fsm.stage_steps=torch.zeros(3,dtype=torch.int32)
+    fsm.pull_door=True;fsm.device=torch.device('cpu');fsm.hinge_idx=0;fsm.terminal_stage=None
+    fsm.push_overspeed_steps=torch.zeros(3,dtype=torch.long);fsm.push_max_angular_speed=torch.ones(3)
+    fsm.push_last_progress_hinge=torch.tensor([.2,.7,.8]);fsm.push_no_progress_steps=torch.zeros(3,dtype=torch.long)
+    fsm.push_command_hinge_angle=torch.tensor([.25,.9,.9]);fsm.push_start_hinge_angle=torch.zeros(3)
+    fsm.pull_open_end_hinge_angle=torch.tensor([.25,1.,1.]);fsm.push_comfort_reach_radius=torch.full((3,),.6)
+    fsm.pull_open_path=PaddedPathBank(3,181,'cpu');fsm.pull_open_path.length[:]=181
+    fsm.ee_command_world=torch.zeros(3,3);fsm.pull_finished_for_reposition=torch.zeros(3,dtype=torch.bool)
+    fsm._doorway_open=lambda state,rows:rows==2
+    fsm._limit_panel_push_attempts=lambda state,rows:rows
+    observations=[];fsm.record_acceptance=lambda stage,rows,conditions,**kw:observations.append(conditions)
+    state=dict(door_joint_position=torch.tensor([[.2],[.7],[.8]]),door_joint_velocity=torch.zeros(3,1),
+               ee_goal_cart_local=torch.zeros(3,3))
+    assert fsm.advance_pry_door_open(state).tolist()==[0,2]
+    assert fsm.stage.tolist()==[2,1,2]
+    assert fsm.pull_finished_for_reposition.tolist()==[True,False,False]
+    assert 'door_angle_at_least_30deg' not in observations[0]

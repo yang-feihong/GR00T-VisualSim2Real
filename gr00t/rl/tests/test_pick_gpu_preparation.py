@@ -112,6 +112,13 @@ def proposal_fixture(monkeypatch, device):
             self.visibility_queries += 1
             return torch.ones(origins.shape[:-1], device=device, dtype=torch.bool)
 
+    from gr00t.rl.pick.semantic_sampling import SemanticRegionCatalog
+    import numpy as np
+    semantic = SemanticRegionCatalog(dict(shape=[81,81],x0=-2.,y0=-2.,step_m=.05),
+        [dict(id='floor',relation='beside_wall_floor',room_id='r',anchor_id='wall')],
+        [np.arange(81*81)],np.zeros((81,81)),device)
+    monkeypatch.setattr(randomization, 'scene_semantic_catalog', lambda *args: semantic)
+
     real_rule_support = randomization.asset_rule_support
     monkeypatch.setattr(
         randomization,
@@ -369,7 +376,7 @@ def test_initial_external_preparation_uses_one_spatial_batch_for_one_hundred_see
     monkeypatch.setattr(
         external_preparation,
         "PickRandomizationConfig",
-        lambda: randomization.PickRandomizationConfig(candidates=128),
+        lambda **kw: randomization.PickRandomizationConfig(candidates=128, **kw),
     )
     cache = SimpleNamespace(get=lambda *args: geometry)
     combined = external_preparation.prepare_external_batch(list(range(100)), None, cache)

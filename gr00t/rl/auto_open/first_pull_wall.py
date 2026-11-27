@@ -6,7 +6,7 @@ from gr00t.rl.robot_control.asset_envelopes import _asset_envelopes
 import torch
 import torch.nn.functional as F
 
-from gr00t.rl.auto_open.pull_entry_gpu import _nlerp
+from gr00t.rl.robot_control.insertion_math import _nlerp
 from gr00t.rl.robot_control.kinematics import (
     _ARM_JOINT_AXES,
     _ARM_JOINT_ORIGINS,

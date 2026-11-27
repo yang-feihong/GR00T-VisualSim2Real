@@ -2,7 +2,7 @@
 
 import torch
 
-from gr00t.rl.auto_open.pull_entry_gpu import _matrix_quat
+from gr00t.rl.robot_control.insertion_math import _matrix_quat
 from gr00t.rl.robot_control.kinematics import (
     b2z1_gripper_pose_and_jacobian, quaternion_xyzw_to_matrix,
 )

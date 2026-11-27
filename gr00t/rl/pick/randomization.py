@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import torch
@@ -12,6 +12,8 @@ from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.grasp_rules import asset_rule_support, mode_rules, placement_profile
 from gr00t.rl.pick.task_config import INITIAL_ARM_NOISE_RAD, MIDDLE_PRESET, initial_middle_joints
 from gr00t.rl.scene.scene_geometry import SURFACE_NAMES
+from gr00t.rl.pick.semantic_sampling_config import SemanticSamplingConfig, load_sampling_config, NON_FLOOR
+from gr00t.rl.pick.semantic_sampling import scene_semantic_catalog
 from gr00t.rl.pick.support_features import (
     MIN_FLAT_SUPPORT_WIDTH_M,
     asset_support_features,
@@ -36,6 +38,8 @@ class PickRandomizationConfig:
     support_min_width_m: float = MIN_FLAT_SUPPORT_WIDTH_M
     arm_joint_noise_rad: float = INITIAL_ARM_NOISE_RAD
     candidates: int = 1000
+    semantic_sampling: SemanticSamplingConfig = field(default_factory=load_sampling_config)
+    support_request: str = "any"
 
 
 def initial_arm_joints(seeds, device, config):
@@ -147,13 +151,15 @@ def _furniture_edges(geometry, config):
     return geometry.pick_furniture_edges[config]
 
 
-def sample_candidates_batch(record, assets, geometry, seeds, config=PickRandomizationConfig()):
+def sample_candidates_batch(record, assets, geometry, seeds, config=None, *, semantic_requests=None):
     """One proposal and geometry batch per scene; no per-environment device dispatch."""
     from gr00t.rl.robot_control.tensor_random import episode_uniform
 
     if len(assets) != len(seeds) or not seeds:
         raise ValueError("A candidate batch requires one asset for each seed")
+    config = config or PickRandomizationConfig()
     occupancy, regions = _proposal_inputs(record, geometry, config)
+    semantic_catalog = scene_semantic_catalog(record, geometry, config)
     seed_tensor = torch.as_tensor(seeds, device=geometry.device, dtype=torch.int64)
     random = episode_uniform(seed_tensor, 0x504C4143, config.candidates, 12)
     sizes = random.new_tensor([asset["size_m"] for asset in assets])[:, None]
@@ -167,32 +173,10 @@ def sample_candidates_batch(record, assets, geometry, seeds, config=PickRandomiz
         identity,
         sizes.new_zeros(len(assets)),
     )
-    # Sample each object independently, then derive the robot approach station.
-    target_xy = occupancy.floor_positions[
-        (random[..., 8] * len(occupancy.floor_positions)).long()
-    ].clone()
-    target_xy += (random[..., 5:7] - 0.5) * occupancy.scale
-    heading = random[..., 0] * (2 * math.pi)
+    target_xy, heading, semantic_region, semantic_category, category_mass = semantic_catalog.sample_targets(
+        seed_tensor, random, regions, contacts, config, fixed=semantic_requests)
     forward = torch.stack((heading.cos(), heading.sin()), -1)
     radius = 0.60 + random[..., 1] * 0.18
-    edges, inward, cumulative = regions
-    if len(edges):
-        number = config.candidates // 2
-        chosen = torch.searchsorted(cumulative, (random[:, :number, 9] * cumulative[-1]).contiguous())
-        edge, direction = edges[chosen], inward[chosen]
-        yaw = random[:, :number, 4] * (2 * math.pi)
-        local_direction = torch.stack((
-            yaw.cos() * direction[..., 0] + yaw.sin() * direction[..., 1],
-            -yaw.sin() * direction[..., 0] + yaw.cos() * direction[..., 1],
-        ), -1)
-        closest = (contacts[:, None, :, :2] * local_direction[:, :, None]).sum(-1).amin(-1)
-        probe_margin = config.support_min_width_m / 2 * direction.abs().sum(-1) + 0.003
-        margin = torch.maximum(-closest + 0.003 + 0.02 * random[:, :number, 6], probe_margin)
-        fraction = random[:, :number, 5:6]
-        target_xy[:, :number] = (edge[..., 0, :2] * (1-fraction) + edge[..., 1, :2] * fraction
-                              + margin[..., None] * direction)
-        heading[:, :number] = torch.atan2(direction[..., 1], direction[..., 0]) + (random[:, :number, 0] - 0.5) * math.radians(120)
-        forward = torch.stack((heading.cos(), heading.sin()), -1)
     station = target_xy - radius[..., None] * forward
     proposals = (
         random[..., :8].flatten(0, 1),
@@ -212,8 +196,18 @@ def sample_candidates_batch(record, assets, geometry, seeds, config=PickRandomiz
             for key, value in shape_profiles.items()
         },
         support_contacts=contacts[:, None].expand(-1, config.candidates, -1, -1).flatten(0, 1),
+        non_floor=((semantic_category==NON_FLOOR[0]) | (semantic_category==NON_FLOOR[1]))[:,None].expand(-1,config.candidates).flatten(),
         support_centers=centers[:, None].expand(-1, config.candidates, -1).flatten(0, 1),
     )
+    semantic_membership = semantic_catalog.contains(semantic_region[:,None],
+        result['object_position'][:,:2].reshape(len(seeds),config.candidates,2),
+        result['support_z'].reshape(len(seeds),config.candidates))
+    result['checks']['semantic_region_membership'] = semantic_membership.flatten()
+    result['checks']['valid'] &= semantic_membership.flatten()
+    result['semantic_region_index'] = semantic_region[:,None].expand(-1,config.candidates).flatten()
+    result['semantic_category_index'] = semantic_category[:,None].expand(-1,config.candidates).flatten()
+    result['semantic_catalog'] = semantic_catalog
+    result['semantic_category_probabilities'] = category_mass
     rows = []
     for index in range(len(seeds)):
         sl = slice(index * config.candidates, (index + 1) * config.candidates)
@@ -223,7 +217,7 @@ def sample_candidates_batch(record, assets, geometry, seeds, config=PickRandomiz
                     {name: mask[sl] for name, mask in value.items()}
                     if key == "checks"
                     else value[sl]
-                    if torch.is_tensor(value)
+                    if torch.is_tensor(value) and key != "semantic_category_probabilities"
                     else value
                 )
                 for key, value in result.items()
@@ -232,7 +226,7 @@ def sample_candidates_batch(record, assets, geometry, seeds, config=PickRandomiz
     return rows
 
 
-def _approach_spawn_candidates(geometry, occupancy, random, station, heading, forward, target, surface, config):
+def _approach_spawn_candidates(geometry, occupancy, random, station, heading, forward, target, surface, config, *, non_floor=None):
     """Shared external-target start, heading, corridor and camera predicates."""
     count, device = len(random), geometry.device
     target_xy = target[:, :2]
@@ -243,7 +237,7 @@ def _approach_spawn_candidates(geometry, occupancy, random, station, heading, fo
     edge_end = edge_probe.clone()
     edge_end[:, 2] = -0.2
     edge_hit, _, _ = support_rays(geometry, edge_probe, edge_end)
-    floor = support_z < 0.12
+    floor = support_z < 0.12 if non_floor is None else ~non_floor
     near_edge = floor | (edge_hit[:, 2] < support_z - 0.15)
     offsets = target.new_tensor(
         [
@@ -339,6 +333,9 @@ def sample_fixed_approach_batch(record, geometry, seeds, targets, config=PickRan
     result = _approach_spawn_candidates(
         geometry, occupancy, random[..., :8].flatten(0, 1), station.flatten(0, 1),
         heading.flatten(), forward.flatten(0, 1), target, surface, config,
+        non_floor=torch.tensor([item.get("support_semantic", {}).get("category") in ("furniture_on", "windowsill")
+            if "support_semantic" in item else item["support_z"] >= .12 for item in targets],
+            device=geometry.device)[:,None].expand(-1,config.candidates).flatten(),
     )
     result["checks"]["valid"] &= (torch.isfinite(target).all(-1)
         & torch.isfinite(surface).all(-1) & occupancy.contains(target[:, :2])
@@ -360,6 +357,7 @@ def _evaluate_candidates(
     support_contacts=None,
     support_centers=None,
     shape_profiles=None,
+    non_floor=None,
 ):
     random, station, heading, forward, target_xy, sizes = proposals
     count, device = len(random), geometry.device
@@ -416,7 +414,7 @@ def _evaluate_candidates(
     in_map = occupancy.contains(support_probes[..., :2]).all(-1)
     support &= in_map
     approach = _approach_spawn_candidates(
-        geometry, occupancy, random, station, heading, forward, target, surface, config
+        geometry, occupancy, random, station, heading, forward, target, surface, config, non_floor=non_floor
     )
     near_edge = approach["checks"]["near_accessible_edge_or_floor"]
     valid = support & approach["checks"]["valid"]
@@ -465,7 +463,6 @@ def _evaluate_candidates(
 def select_and_serialize_batch(candidates, record, assets, seeds, supports, config):
     """GPU support/point selection; transfer only final descriptors and diagnostics."""
     from gr00t.rl.robot_control.tensor_metadata import to_host
-    from gr00t.rl.robot_control.tensor_random import episode_uniform
 
     valid = torch.stack([row["checks"]["valid"] for row in candidates])
     kinds = torch.stack([row["support_type"] for row in candidates])
@@ -478,21 +475,15 @@ def select_and_serialize_batch(candidates, record, assets, seeds, supports, conf
             if support == "furniture"
             else -3
             if support == "floor"
-            else SURFACE_NAMES.index(support)
+            else -1 if support in ("furniture_on","furniture_beside","windowsill","wall_beside","wall_corner","door_beside") else SURFACE_NAMES.index(support)
             for support in supports
         ]
     )
-    present = kinds[..., None] == torch.arange(len(SURFACE_NAMES), device=kinds.device)
-    present = (present & valid[..., None]).any(1)
-    seed_tensor = torch.as_tensor(seeds, device=valid.device, dtype=torch.int64)
-    uniforms = episode_uniform(seed_tensor, 0x53555050, 1, 1)[:, 0, 0]
-    rank = (uniforms * present.sum(-1)).long()
-    sampled_kind = (present.cumsum(-1) > rank[:, None]).long().argmax(-1)
-    requested = torch.where(requested == -1, sampled_kind, requested)
     valid &= torch.where(
-        requested[:, None] == -2,
+        requested[:,None] == -1, torch.ones_like(valid),
+        torch.where(requested[:, None] == -2,
         heights >= 0.12,
-        torch.where(requested[:, None] == -3, heights < 0.12, kinds == requested[:, None]),
+        torch.where(requested[:, None] == -3, heights < 0.12, kinds == requested[:, None])),
     )
     priority = torch.stack([row["selection_priority"] for row in candidates])
     selected = priority.masked_fill(~valid, torch.inf).argmin(-1)
@@ -523,6 +514,9 @@ def select_and_serialize_batch(candidates, record, assets, seeds, supports, conf
         "grasp_footprint_long_m",
         "grasp_footprint_short_m",
     )
+    semantic = all('semantic_region_index' in row for row in candidates)
+    if semantic:
+        fields += ('semantic_region_index','semantic_category_index')
     host = to_host(
         {
             "valid": valid.any(-1),
@@ -533,10 +527,14 @@ def select_and_serialize_batch(candidates, record, assets, seeds, supports, conf
             "checks": {key: value[rows, selected] for key, value in checks.items()},
             "counts": {key: value.sum(-1) for key, value in checks.items()},
             "initial_arm_joints": initial_arm_joints(seeds, valid.device, config),
+            "semantic_category_probabilities": (candidates[0]["semantic_category_probabilities"] if semantic else torch.empty(0,device=valid.device)),
         }
     )
     episodes = []
     for row, (asset, seed) in enumerate(zip(assets, seeds, strict=True)):
+        if semantic:
+            candidates[row]['sampled_semantic'] = candidates[row]['semantic_catalog'].descriptor(
+                host['fields']['semantic_region_index'][row], host['semantic_category_probabilities'])
         if not host["valid"][row]:
             episodes.append(None)
             continue
@@ -577,4 +575,9 @@ def select_and_serialize_batch(candidates, record, assets, seeds, supports, conf
                 "initial_arm_joints": host["initial_arm_joints"][row],
             }
         )
+        if semantic:
+            episodes[-1]['support_kind'] = 'furniture' if values['semantic_category_index'] in NON_FLOOR else 'floor'
+            episodes[-1]['support_semantic'] = candidates[row]['sampled_semantic']
+            episodes[-1]['support_sampling_config'] = config.semantic_sampling.serialize()
+            episodes[-1]['support_request'] = config.support_request
     return episodes, host["counts"]

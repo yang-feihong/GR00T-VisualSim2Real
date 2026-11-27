@@ -92,6 +92,8 @@ def prepare_job(job_path):
         mode = 'top' if host['top'][i] else 'side'
         control = {**c, 'fixture_mode': mode, 'fixture_azimuth_rad': angle, 'fixture_object_xy_m': xy, 'fixture_version': 2, 'native_scale': True, 'no_distractors': True, 'no_room_obstacles': True, 'research_endpoint': 'neutral_middle_with_wrist_roll_and_hold', 'pilot': not job.get('formal_plan_subset', False)}
         e = {'seed': c['seed'], 'scene_id': 'controlled_clean_support', 'scene_usd_path': scene(h, xy, angle), 'geometry_cache_root': str(root.parent / 'geometry_cache'), 'asset': a, 'object_position': pos, 'object_yaw': math.radians(c['yaw_deg']), 'support_z': h, 'support_kind': 'table', 'support_type': 'table', 'base_xy': [0.0, 0.0], 'base_yaw': 0.0, 'station_xy': [0.0, 0.0], 'station_yaw': 0.0, 'arm_preset': arm, 'initial_arm_joints': arm, 'arm_joint_noise_rad': 0.0, 'distractors': [], 'pick_operation': 'pick_place', 'task_type': 'pick_external', 'external_support': {'object_position': pos, 'object_yaw': math.radians(c['yaw_deg']), 'support_z': h, 'support_kind': 'table', 'support_type': 'table'}, 'controlled_stability': control}
+        from gr00t.rl.pick.transfer_preparation import external_support_descriptor
+        e['external_support'] = external_support_descriptor(e)
         path = out / f"seed_{c['seed']}.json"
         path.write_text(json.dumps(e))
         manifest[str(c['seed'])] = str(path)

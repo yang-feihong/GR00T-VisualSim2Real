@@ -34,11 +34,10 @@ def test_default_arm_presets_match_requested_joint_angles():
     assert ast.literal_eval(middle) == (-1.57, 1.75, -0.785, -0.93, 0.0, 0.0)
 
 
-def test_all_auto_open_modules_resolve_their_runtime_imports():
+def test_all_auto_open_modules_resolve_their_runtime_imports(isaacsim_imports):
     module_names = sorted(path.stem for path in AUTO_OPEN.glob("*.py") if path.stem != "__init__")
-    importlib.import_module("gr00t.rl.scripts.doorman_auto_open")
-    for name in module_names:
-        importlib.import_module(f"gr00t.rl.auto_open.{name}")
+    isaacsim_imports(["gr00t.rl.scripts.doorman_auto_open",
+                     *(f"gr00t.rl.auto_open.{name}" for name in module_names)])
 
 
 def test_auto_open_modules_have_no_unbound_global_references():
@@ -481,21 +480,21 @@ def test_debug_workflow_runs_six_camera_collection_then_strict_selection():
     assert 'if [[ "${AUTO_OPEN_MODE}" == debug ]]' in launcher
     assert 'run_phase "${debug_pending_root}" six "" ALL_SEEDS' in launcher
     assert 'if bool(row.get("accepted"))' in launcher
-    assert '"${FORMAL_DATA_ROOT}/debug/${debug_name}"' in launcher
+    assert 'debug_root="$(output_path debug ' in launcher
     assert "latest" not in launcher
 
 
 def test_official_release_name_contains_range_count_camera_and_date():
     launcher = (SCRIPTS / "run_auto_open.sh").read_text(encoding="utf-8")
     assert 'range_tag="seeds${SEED_START}-${SEED_END}"' in launcher
-    assert "episodes${accepted_count}_dual_camera_${RELEASE_STAMP}" in launcher
-    assert "canonical_no_camera_${RELEASE_STAMP}" in launcher
-    assert 'FORMAL_DATA_ROOT="${REPO_ROOT}/datasets/auto_open"' in launcher
+    assert 'output_path releases "episodes${accepted_count}_dual_camera"' in launcher
+    assert 'canonical_root="$(output_path canonical)"' in launcher
+    assert 'python -m gr00t.rl.data_collection.output_layout' in launcher
 
 
 def test_every_official_run_is_an_independent_timestamped_dataset():
     launcher = (SCRIPTS / "run_auto_open.sh").read_text(encoding="utf-8")
-    assert "canonical_no_camera_${RELEASE_STAMP}" in launcher
+    assert 'from gr00t.rl.data_collection.output_layout import output_stamp' in launcher
     assert "reusing complete canonical" not in launcher
     assert "official release already complete" not in launcher
     assert '"source_fingerprint_sha256": sys.argv[7]' in launcher

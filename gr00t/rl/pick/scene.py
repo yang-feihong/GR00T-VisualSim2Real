@@ -53,6 +53,7 @@ def prepare_shared_rank(args):
     ]
     for flag, value in (
         ("--episodes-manifest", args.pick_episode_manifest),
+        ("--semantic-sampling-config", getattr(args,"pick_semantic_sampling_config",None)),
         ("--scene-id", args.pick_scene_id),
         ("--asset", args.pick_asset),
     ):
@@ -478,6 +479,8 @@ def run_shared_rank(args):
                 "workflow_retries": fsm.workflow_retries,
                 "failure_code": fsm.failure_code,
                 "failure_stage": fsm.failure_from_stage,
+                "failure_detected_stage": getattr(fsm, 'failure_detected_stage', fsm.failure_from_stage),
+                "failure_is_planning": getattr(fsm, 'failure_is_planning', fsm.failure_code == -1),
                 "stage": fsm.stage,
                 "steps": loop.step_counts,
                 "command_compensation_peak_m": (
@@ -514,6 +517,10 @@ def run_shared_rank(args):
                 "result": {"requested_terminal_stage": requested_terminal},
                 "failure": reason,
                 "failed_stage": failed_stage,
+                "failure_detected_stage": (fsm.Stage(final_host['failure_detected_stage'][row]).name
+                                           if code else None),
+                "failure_phase": ('initialization' if code == 10 else
+                                  'planning' if final_host['failure_is_planning'][row] else 'execution') if code else None,
                 "initial_accepted": checks[row]["accepted"],
                 "mode": (
                     "dagger" if getattr(args, "dagger", False)
@@ -576,6 +583,8 @@ def run_shared_rank(args):
                     episode_index=0, seed=seed,
                     task={"kind": "object_pick", "variant": args.task_kind.removeprefix("pick_")},
                     outcome={"execution_status": "rejected", "failure_stage": failed_stage,
+                             "failure_detected_stage": summary['failure_detected_stage'],
+                             "failure_phase": summary['failure_phase'],
                              "failure_reason": reason, "task_success": None},
                     acceptance_reasons=(reason or "no_control_frames",),
                     planning=getattr(controller, "planning_records", ()),

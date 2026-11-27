@@ -172,7 +172,7 @@ def test_arrival_accepts_production_float32_inverse_into_double_planning_buffers
         )
 
     def shared_route(planner,state,rows,end,end_q,capacity,**kwargs):
-        from gr00t.rl.auto_open.tensor_stage_planning import path_samples
+        from gr00t.rl.tests.auto_open_pregrasp_reference import path_samples
         p,q,n=path_samples(state['ee_pos'][rows].double(),end,state['ee_orn'][rows].double(),end_q,capacity,steps=torch.full_like(rows,80))
         return p,q,n,torch.ones_like(rows,dtype=torch.bool)
     monkeypatch.setattr('gr00t.rl.auto_open.ee_stage_routes.sample_target_route',shared_route)

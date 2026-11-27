@@ -127,9 +127,12 @@ def test_follow_station_entry_reads_environment_arm_indices(device, monkeypatch)
         assert args[7] == 0.30
         return original_curve(*args, **kwargs)
 
-    import gr00t.rl.auto_open.follow_wall_clearance as clearance
+    import gr00t.rl.auto_open.follow_panel as clearance
+    from gr00t.rl.auto_open import follow_wall_clearance
+    monkeypatch.setattr(follow_wall_clearance, "install_follow_wall_trajectory",
+        lambda f, s, r, start, route: f.pull_base_trajectory.install(r, start, route, f.dt))
     prepared = []
-    monkeypatch.setattr(clearance, "prepare_follow_wall", lambda f, s, r: prepared.append(r.clone()))
+    monkeypatch.setattr(clearance, "initialize_follow_panel", lambda f, s, r: prepared.append(r.clone()))
     monkeypatch.setattr(clearance, "panel_limited_sample", lambda f, s, r: (
         *f.pull_base_trajectory.sample(r)[:2], torch.zeros_like(r, dtype=torch.bool),
         torch.ones_like(r, dtype=torch.bool)))
@@ -152,7 +155,7 @@ def test_follow_station_entry_reads_environment_arm_indices(device, monkeypatch)
 
 def test_follow_update_installs_full_robot_panel_result(device, monkeypatch):
     from gr00t.rl.tests.test_auto_open_doorway_clearance import install_doorway
-    import gr00t.rl.auto_open.follow_wall_clearance as clearance
+    import gr00t.rl.auto_open.follow_panel as clearance
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     install_doorway(fsm, 3, device)
     fsm.pull_station_xy = torch.zeros(3, 2, device=device)

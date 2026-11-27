@@ -2,7 +2,7 @@
 import math
 import torch
 
-from gr00t.rl.auto_open.pull_entry_gpu import quat_rotate, _yaw_rotate
+from gr00t.rl.robot_control.insertion_math import quat_rotate, _yaw_rotate
 from gr00t.rl.robot_control.precision import planning_precision
 from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
 
@@ -30,16 +30,9 @@ class PanelArcDeparture(SceneContactDeparture):
         return self.observe(owners,samples,corners,margin,dt,sample_times_s=times)
 
 
-def arc_reference_clock(p,q,delta,angular_speed,dt):
-    """Planned reference times from the existing door-speed and EE slew limits.
-
-    Geometry subdivisions are not separate control ticks. Feedback may take
-    longer in simulation; this is a planning clock, not measured execution time.
-    """
-    angle=2*(q[:,1:]*q[:,:-1]).sum(-1).abs().clamp_max(1).acos()
-    duration=torch.maximum((p[:,1:]-p[:,:-1]).norm(dim=-1)*dt/.003,angle*dt/.025)
-    duration=torch.maximum(duration,(delta[:,1:]-delta[:,:-1]).abs()/angular_speed[:,None])
-    return torch.cat((duration.new_zeros(len(p),1),duration.cumsum(-1)),-1)
+def arc_reference_clock(delta, angular_speed):
+    """Use the same fixed angular clock as PRY_DOOR_OPEN command publication."""
+    return (delta - delta[:, :1]).abs() / angular_speed[:, None]
 
 
 def coupled_tip_pose(surface, tip_local, hinge, delta, orientation):
@@ -56,7 +49,7 @@ def yaw_rotate_quaternion(q, delta):
 @planning_precision
 def certify_linear_arc(state, rows, arc, geometry, scene, hinge, panel_index,
                        limits, joint_ids, reference, comfort_radius, angular_speed, dt):
-    """Certify only the selected line; no yaw lattice or edge-search retries."""
+    """Certify the selected extended line once and keep its safe prefix."""
     from gr00t.rl.robot_control.pose_planning import solve_pose_grid
     from gr00t.rl.robot_control.motion_math import _quat_conjugate
     from gr00t.rl.robot_control.convex_mesh_collision import OriginalMeshScene
@@ -82,7 +75,7 @@ def certify_linear_arc(state, rows, arc, geometry, scene, hinge, panel_index,
         geometry.axes, signs[None,None]*geometry.halves[:,:,None])
     initial = p[:,:1,None]+quat_rotate(q[:,:1,None],boxes_local)
     departure = PanelArcDeparture(scene, rows, initial, p.new_full((3,),.003), t, hinge, panel_index)
-    clock = arc_reference_clock(p,q,delta,angular_speed.to(p),dt)
+    clock = arc_reference_clock(delta,angular_speed.to(p))
     clear = arc['valid'][:,None].expand(n,t).clone()
     owners, samples = torch.where(clear)
     for begin in range(0,len(owners),1024):
@@ -97,34 +90,45 @@ def certify_linear_arc(state, rows, arc, geometry, scene, hinge, panel_index,
     diagnostics['scene_clear_samples'] = clear.sum(-1)
     origin, ref, offset = reference
     local = quat_rotate(_quat_conjugate(ref)[:,None],p-origin[:,None])-offset[:,None]
-    clear &= local[...,:2].norm(dim=-1)<=comfort_radius[:,None]
+    reach = local[...,:2].norm(dim=-1)
+    comfort_clear = reach <= comfort_radius[:,None]
+    geometry_clear = clear.clone()
+    clear &= comfort_clear
     diagnostics['comfort_clear_samples'] = clear.sum(-1)
     diagnostics['max_horizontal_radius_m'] = local[...,:2].norm(dim=-1).amax(-1)
     inverse = solve_pose_grid(p,q,state['root_states'][rows],state['dof_pos'][rows][:,joint_ids],limits,
                               query_mask=clear)
+    inverse_clear = torch.zeros_like(clear)
     if inverse is None:
         clear[:]=False
     else:
         joints=inverse.arm_joint_positions
         pe=inverse.position_error.norm(dim=-1)
         qe=2*torch.asin(inverse.orientation_error.norm(dim=-1).clamp(0,1))
-        clear &= (pe<=.004)&(qe<=math.radians(1))&torch.isfinite(pe)&torch.isfinite(qe)
-        clear &= ((joints>=limits[:,0])&(joints<=limits[:,1])).all(-1)
+        inverse_clear = (pe<=.004)&(qe<=math.radians(1))&torch.isfinite(pe)&torch.isfinite(qe)
+        inverse_clear &= ((joints>=limits[:,0])&(joints<=limits[:,1])).all(-1)
+        clear &= inverse_clear
     diagnostics['final_clear_samples'] = clear.sum(-1)
-    valid = arc['valid'] & clear.all(-1)
-    return dict(positions=p[:,::4],orientations=q[:,::4],
-        lengths=torch.where(valid,181,1),valid=valid,
+    # A later feasible sample never repairs an earlier infeasible interval.
+    sample = torch.arange(t, device=rows.device)[None]
+    first_unsafe = torch.where(clear, t, sample).amin(-1)
+    last_node = ((first_unsafe - 1).clamp_min(0) // 4).clamp_max(bank_p.shape[1]-1)
+    lengths = last_node + 1
+    valid = arc['valid'] & (lengths >= 2) & clear[:, 0]
+    owner = torch.arange(n, device=rows.device)
+    probe = first_unsafe.clamp_max(t-1)
+    stopped = first_unsafe < t
+    diagnostics.update(
+        first_unsafe_sample=first_unsafe,
+        valid_prefix_nodes=lengths,
+        stop_comfort=stopped & ~comfort_clear[owner, probe],
+        stop_ik=stopped & geometry_clear[owner, probe] & comfort_clear[owner, probe] & ~inverse_clear[owner, probe],
+        stop_geometry=stopped & ~geometry_clear[owner, probe],
+        requested_end_hinge_angle_rad=arc['angles'][:, -1],
+        selected_end_hinge_angle_rad=arc['angles'][owner, last_node*4],
+    )
+    return dict(positions=bank_p,orientations=bank_q,
+        lengths=torch.where(valid,lengths,1),valid=valid,
         contact=p[:,0]+quat_rotate(q[:,0],arc['tip_local']),tip_local=arc['tip_local'],
-        start_hinge_angle=arc['angles'][:,0],end_hinge_angle=arc['angles'][:,-1],
+        start_hinge_angle=arc['angles'][:,0],end_hinge_angle=arc['angles'][owner,last_node*4],
         diagnostics=diagnostics)
-
-
-def selected_pose_step(position, orientation, target_position, target_orientation,
-                       *, max_position_step=.003, max_rotation_step=.025):
-    """Follow the selected EE bank with one shared translation/rotation clock."""
-    from gr00t.rl.robot_control.planning_geometry import _slerp
-    distance=(target_position-position).norm(dim=-1)
-    angle=2*(target_orientation*orientation).sum(-1).abs().clamp_max(1).acos()
-    progress=torch.minimum((max_position_step/distance.clamp_min(1e-12)).clamp_max(1),
-                           (max_rotation_step/angle.clamp_min(1e-12)).clamp_max(1))
-    return torch.lerp(position,target_position,progress[:,None]),_slerp(orientation,target_orientation,progress),progress

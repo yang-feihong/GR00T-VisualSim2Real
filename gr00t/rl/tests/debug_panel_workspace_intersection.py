@@ -47,6 +47,7 @@ def main():
             scalar(0.7),
             t("handle_bounds"),
             t("sign"),
+            second_tip_local=torch.tensor([[.09796878695487976, .025959869846701622, .00816120021045208]], device=args.device).expand(len(chunk), -1),
         )
         yaw = torch.linspace(-30.0, 30.0, args.yaw_samples, device=args.device, dtype=torch.float64)
         pick = (bank["parameters"][:, :, 2, None] == yaw[None, None]).long().argmax(1)

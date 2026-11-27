@@ -3,7 +3,7 @@ import math
 
 import torch
 
-from gr00t.rl.auto_open.joint_grasp import rotate
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate as rotate
 from gr00t.rl.robot_control.path_acceptance import contact_departure
 from gr00t.rl.robot_control.precision import planning_precision
 
@@ -84,6 +84,15 @@ class GripperTransitGeometry:
             result[oi, si] = upper
         return result
 
+    @planning_precision
+    def positive_clearance(self, positions, orientations, maximum_distance, query_mask):
+        """Volume-cover proximity for soft ranking; never a hard certificate."""
+        if positions.is_cuda:
+            from gr00t.rl.auto_open.gripper_soft_clearance import supports_soft_cover, soft_clearance
+            if supports_soft_cover(self.scene.scene):
+                return soft_clearance(self,positions,orientations,maximum_distance,query_mask)
+        return self.clearance(positions,orientations,maximum_distance,query_mask).clamp_min(0)
+
 
 def stow_gripper_target(steps, opened, closed, immediate, delay_steps, held):
     """The shared task target before the command buffer's aperture slew."""
@@ -157,7 +166,7 @@ def stow_path_clear(planner, fsm, state, rows, positions, orientations, lengths,
     if not _handle_cost:
         return valid
     handle = planner._retract_handle_geometry(state,rows,angles)
-    handle_gap = handle.clearance(pp,qq,.0301,active)
+    handle_gap = handle.positive_clearance(pp,qq,.0301,active)
     penalty = 8.*((.03-handle_gap.clamp_min(0)).clamp_min(0)/.03).square()
     intervals = (clock[:,1:]-clock[:,:-1]) * (active[:,1:] & active[:,:-1])
     score = (((penalty[:,1:]+penalty[:,:-1])*.5)*intervals).sum(-1)

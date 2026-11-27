@@ -22,12 +22,14 @@ def test_camera_resume_never_runs_physics_or_rewrites_canonical(tmp_path, wrong_
         'exceptions':[],'episodes':[{'seed':12,'accepted':True}]}))
     (canonical/'workflow_source.json').write_text(json.dumps({'source_fingerprint_sha256':'original'}))
     before = {str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in canonical.rglob('*') if p.is_file()}
-    (tmp_path/'output/releases').mkdir(parents=True)
+    output=tmp_path/'datasets/pick'
+    (output/'releases').mkdir(parents=True)
     launcher = Path(__file__).resolve().parents[1]/'scripts/run_auto_open.sh'
-    tail = 'canonical_name='+launcher.read_text().split('\ncanonical_name=',1)[1]
+    source=launcher.read_text()
+    tail = 'canonical_root='+source.split('\ncanonical_root=',1)[1]
+    resolver = 'output_path() {'+source.split('output_path() {',1)[1].split('\n}',1)[0]+'\n}\n'
     script = tmp_path/'run.sh'
     script.write_text('''set -euo pipefail
-RELEASE_VERSION=v1
 range_tag=seeds12-12
 RELEASE_STAMP=stub
 ALL_SEEDS=(12)
@@ -47,8 +49,8 @@ run_phase() {
   mkdir -p "$1"
   cp "$3/acceptance_report.json" "$1/acceptance_report.json"
 }
-'''+tail)
-    env=dict(os.environ, REUSE_CANONICAL_ROOT=str(canonical), FORMAL_DATA_ROOT=str(tmp_path/'output'),
+'''+resolver+tail)
+    env=dict(os.environ, REUSE_CANONICAL_ROOT=str(canonical), FORMAL_DATA_ROOT=str(output),REPO_ROOT=str(tmp_path),
              CALLS=str(tmp_path/'calls'))
     run=subprocess.run(['bash',str(script)],env=env,capture_output=True,text=True,timeout=20)
     if wrong_seed:
@@ -56,7 +58,7 @@ run_phase() {
     else:
         assert run.returncode == 0,run.stdout+run.stderr
         assert (tmp_path/'calls').read_text().splitlines()==['dual']
-        workflow=json.loads(next((tmp_path/'output/releases').glob('*/workflow.json')).read_text())
+        workflow=json.loads(next((output/'releases').glob('*/workflow.json')).read_text())
         assert workflow['canonical_reused'] is True
         assert workflow['canonical_source_fingerprint_sha256']=='original'
         assert workflow['control_or_physics_rerun_for_images'] is False

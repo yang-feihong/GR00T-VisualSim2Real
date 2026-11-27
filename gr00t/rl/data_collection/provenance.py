@@ -17,6 +17,28 @@ def _array_digest(array):
     return digest.hexdigest()
 
 
+def _publish_asset(path, write):
+    """Atomically publish immutable dataset inputs readable by replay users."""
+    if path.exists():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            write(stream)
+            stream.flush()
+            # NamedTemporaryFile starts at 0600, including in root collectors.
+            # Publish completed dataset assets at 0644 before making the name
+            # visible; readers may run under a different container UID.
+            os.fchmod(stream.fileno(), 0o644)
+            try:
+                os.link(temporary, path)
+            except FileExistsError:
+                pass
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 class ProvenanceStore:
     def __init__(self, root):
         self.root = Path(root)
@@ -27,20 +49,7 @@ class ProvenanceStore:
 
     def _publish(self, name, write):
         path = self.directory / name
-        if not path.exists():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-                temporary = Path(stream.name)
-                try:
-                    write(stream)
-                    stream.flush()
-                    # Concurrent ranks can publish the same content safely.
-                    try:
-                        os.link(temporary, path)
-                    except FileExistsError:
-                        pass
-                finally:
-                    temporary.unlink(missing_ok=True)
+        _publish_asset(path, write)
         return os.path.relpath(path, self.root)
 
     def pack(self, value):
@@ -186,17 +195,7 @@ def copy_provenance_files(source, destination, value):
     destination.mkdir(parents=True, exist_ok=True)
     for path in provenance_files(source, value):
         target = destination / os.path.relpath(path, source)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if not target.exists():
-            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as stream:
-                temporary = Path(stream.name)
-                try:
-                    with path.open('rb') as source_stream:
-                        shutil.copyfileobj(source_stream, stream)
-                    stream.flush()
-                    try:
-                        os.link(temporary, target)
-                    except FileExistsError:
-                        pass
-                finally:
-                    temporary.unlink(missing_ok=True)
+        def copy(stream):
+            with path.open('rb') as source_stream:
+                shutil.copyfileobj(source_stream, stream)
+        _publish_asset(target, copy)

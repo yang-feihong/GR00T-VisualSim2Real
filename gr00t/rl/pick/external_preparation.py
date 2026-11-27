@@ -37,8 +37,10 @@ def prepare_external_batch(
     distractor_assets=None,
     target_placement_profile=None,
     include_distractors=True,
+    sampling_config=None,
 ):
-    config = PickRandomizationConfig()
+    from gr00t.rl.pick.semantic_sampling_config import load_sampling_config
+    config = PickRandomizationConfig(semantic_sampling=load_sampling_config(sampling_config), support_request=support)
     records = discover_vlnverse_scenes(scenes_root, scene_ids=[scene_id] if scene_id else None)
     groups, results = {}, {}
     cache_root = Path(__file__).resolve().parents[3] / "datasets/pick/.cache/geometry"
@@ -106,7 +108,9 @@ def prepare_external_batch(
             if episode is None:
                 results[seed] = NoValidInitialScene(
                     "No valid initial scene in GPU placement batch",
-                    {"scene": record.scene_id, "counts": {k: v[index] for k, v in counts.items()}},
+                    {"scene": record.scene_id, "support_semantic": candidates[index].get("sampled_semantic"),
+                     "support_sampling_config": config.semantic_sampling.serialize(),
+                     "counts": {k: v[index] for k, v in counts.items()}},
                 )
                 continue
             episode.update(
@@ -119,7 +123,7 @@ def prepare_external_batch(
                 scene_rejections=[],
                 geometry_cache_root=str(cache_root),
                 scene_selection=scene_selection_metadata(seed, fixed=scene_id is not None),
-                candidate_selection_policy="gpu_uniform_priority_v1",
+                candidate_selection_policy="semantic_category_region_then_gpu_priority_v2",
             )
             accepted.append((episode, pool if distractor_assets is None else distractor_assets))
         if not accepted:

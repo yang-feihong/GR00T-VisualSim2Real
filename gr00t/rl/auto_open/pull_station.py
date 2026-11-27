@@ -20,12 +20,15 @@ class PullStationConfig:
     clearance_m: float = 0.0
     wall_clearance_m: float = 0.02
     planning_margin_m: float = 0.05
+    follow_wall_offset_speed_m_s: float = 0.05
     first_candidate_count: int = 32
     first_max_station_attempts: int = 4
     # The initial station uses the published joint x/y/yaw support in
     # gap_stance_clearance_distribution.json, never independent marginal ranges.
 
     def __post_init__(self):
+        if not np.isfinite(self.follow_wall_offset_speed_m_s) or self.follow_wall_offset_speed_m_s <= 0:
+            raise ValueError("Wall offset speed must be finite and positive")
         radii = np.asarray(self.shoulder_hinge_radius_m)
         if radii.shape != (2,) or not np.isfinite(radii).all() or (radii <= 0.0).any():
             raise ValueError(

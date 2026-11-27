@@ -118,7 +118,8 @@ def test_external_transfer_keeps_shared_sampling_posture(monkeypatch):
 
     # The transfer wrapper must retain exactly what sampling checked, even on
     # later admission attempts whose pose seed differs from the episode seed.
-    episode = dict(object_position=[1., 0., .4], support_z=.4,
+    episode = dict(seed=101, scene_id="room", asset={"name":"target", "size_m":[.05]*3},
+                   object_position=[1., 0., .4], support_z=.4,
                    arm_preset=list(MIDDLE_PRESET), arm_joint_noise_rad=.25,
                    initial_arm_joints=initial_arm_joints([102], 'cpu', PickRandomizationConfig())[0].tolist())
     monkeypatch.setattr(transfer, 'prepare_external_batch',

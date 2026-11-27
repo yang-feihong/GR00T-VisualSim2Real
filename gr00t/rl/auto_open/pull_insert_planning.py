@@ -7,7 +7,7 @@ import math
 import torch
 
 from gr00t.rl.auto_open.first_pull_entry import insertion_endpoint_radius
-from gr00t.rl.auto_open.pull_entry_gpu import quat_rotate, _yaw_rotate
+from gr00t.rl.robot_control.insertion_math import quat_rotate, _yaw_rotate
 from gr00t.rl.auto_open.gripper_route_geometry import GripperRouteGeometry
 from gr00t.rl.robot_control.precision import planning_precision, published_tensor
 
@@ -21,7 +21,7 @@ def horizontal_orientation(yaw, roll_sign, depth_local=None):
     h = math.sqrt(.5)
     q = torch.stack((c*h, roll_sign*c*h, roll_sign*s*h, s*h), -1)
     if depth_local is not None:
-        from gr00t.rl.auto_open.pull_entry_gpu import _matrix_quat
+        from gr00t.rl.robot_control.insertion_math import _matrix_quat
         from legged_gym.utils.ee_steady_inverse_gpu import _quaternion_multiply_wxyz
         depth = depth_local/depth_local.norm(dim=-1,keepdim=True).clamp_min(1e-12)
         up = depth.new_tensor([0.,1.,0.]).expand_as(depth)
@@ -360,6 +360,7 @@ def plan_insertion(cache,state,rows,samples,scene,joint_ids,limits,*,frame_edge_
                    goal_acceptor=None,wall_checker=None,contact_panel=False,precomputed_targets=None,panel_index=None):
     from gr00t.rl.robot_control.pose_planning import solve_pose_targets
     from gr00t.rl.auto_open.first_pull_wall import FirstPullArmWallGPU
+    cad_scene=scene
     geometry,tip = closed_geometry(cache,state,rows,scene)
     scene=geometry.obstacles
     if panel_index is not None:
@@ -444,19 +445,24 @@ def plan_insertion(cache,state,rows,samples,scene,joint_ids,limits,*,frame_edge_
         local['panel_normal'] = _yaw_rotate(angle,cache.door_normal[rr])
         local['panel_tangent'] = _yaw_rotate(angle,cache.tangent[rr])
         g = geometry.select(active)
-        p,q,l,found = plan_insertion_route(local,targets['endpoint'][active,column],
-            targets['orientation'][active,column],limits,g,dt)
-        diagnostics['route_found'].index_add_(0,active,found.long())
-        ids = torch.where(found)[0]
-        if not len(ids):continue
-        p,q,ll,overflow = cache._sample(p[ids],q[ids],l[ids])
-        end,end_q = targets['endpoint'][active[ids],column[ids]],targets['orientation'][active[ids],column[ids]]
-        selected = active[ids]
-        timed = geometry.select(selected)
-        actual_rows = rows[selected]
-        certificate = certify_insertion_route(p,q,ll,overflow,end,end_q,timed,scene,wall,
-            state,actual_rows,joint_ids,limits,config,dt,cache,
-            frame_edge_m[selected],wall_front_m[selected])
+        end=targets['endpoint'][active,column]
+        end_q=targets['orientation'][active,column]
+        from gr00t.rl.auto_open.insertion_templates import certified_insertion_path
+        certificate,template_attempts,route_kind,route_found=certified_insertion_path(cache,state,rr,
+            local,end,end_q,limits,joint_ids,g,scene,cad_scene,wall,config,dt,
+            frame_edge_m[active],wall_front_m[active],panel_index)
+        diagnostics['route_found'].index_add_(0,active,route_found.long())
+        if 'template_attempts' not in diagnostics:
+            diagnostics['template_attempts']=torch.zeros(len(rows),device=rows.device,dtype=torch.long)
+            diagnostics['selected_route_kind']=torch.full((len(rows),),-1,device=rows.device,dtype=torch.long)
+        diagnostics['template_attempts'].index_add_(0,active,template_attempts)
+        diagnostics['selected_route_kind'][active]=route_kind
+        ids=torch.arange(len(active),device=rows.device)
+        selected=active
+        timed=g
+        actual_rows=rr
+        ll=certificate['pretime_lengths']
+        overflow=certificate['capacity_rejected']
         for key in ('capacity_rejected','residual_rejected','collision_rejected','wall_rejected'):
             diagnostics[key].index_add_(0,selected,certificate[key].long())
         def recertify(local,proposal,orientation):

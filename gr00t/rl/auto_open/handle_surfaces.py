@@ -4,6 +4,7 @@ Task code consumes the same surface paths for contact and obstacle exclusion.
 CAD roles and analytic asset names are decoded only at this boundary.
 """
 import hashlib
+import math
 import numpy as np
 
 
@@ -48,7 +49,6 @@ def read_handle_surfaces(stage, paths, relative_to, *, sample_cache=None):
     from pxr import UsdGeom
     from scipy.spatial import ConvexHull
     from gr00t.rl.scene.collision_grid import mesh_triangles
-    from gr00t.rl.auto_open.joint_grasp_lever import capsule_surface, sample_triangles
 
     cache = UsdGeom.XformCache()
     inverse = cache.GetLocalToWorldTransform(stage.GetPrimAtPath(relative_to)).GetInverse()
@@ -92,3 +92,33 @@ def read_handle_surfaces(stage, paths, relative_to, *, sample_cache=None):
     if not clouds:
         raise ValueError('empty_selected_handle_surfaces')
     return np.concatenate(clouds), np.concatenate(surfaces)
+
+
+def sample_triangles(triangles,spacing=.002):
+    """Cover faces as well as vertices; retain actual surface positions."""
+    points=[]
+    for a,b,c in np.asarray(triangles):
+        subdivisions=max(1,int(math.ceil(max(np.linalg.norm(b-a),np.linalg.norm(c-a),np.linalg.norm(c-b))/spacing)))
+        i,j=np.triu_indices(subdivisions+1)
+        u=i/subdivisions;v=(j-i)/subdivisions
+        points.append(a+u[:,None]*(b-a)+v[:,None]*(c-a))
+    points=np.concatenate(points)
+    _,index=np.unique(np.floor(points/(spacing/2)).astype(np.int64),axis=0,return_index=True)
+    return points[np.sort(index)].astype(np.float32)
+
+
+def capsule_surface(radius, half_length, axis, spacing=.002):
+    """Sample the cylinder and both hemispherical ends in capsule coordinates."""
+    other=[i for i in range(3) if i!=axis]
+    theta=np.linspace(0,2*np.pi,max(16,int(math.ceil(2*np.pi*radius/spacing))),endpoint=False)
+    rings=[(axial,radius) for axial in np.linspace(-half_length,half_length,
+           max(2,int(math.ceil(2*half_length/spacing))+1))]
+    phi=np.linspace(0,np.pi/2,max(2,int(math.ceil(np.pi*radius/(2*spacing)))+1))[1:]
+    rings += [(sign*(half_length+radius*np.sin(angle)),radius*np.cos(angle))
+              for sign in (-1,1) for angle in phi]
+    points=[]
+    for axial,radial in rings:
+        ring=np.zeros((len(theta),3));ring[:,axis]=axial
+        ring[:,other[0]]=radial*np.cos(theta);ring[:,other[1]]=radial*np.sin(theta)
+        points.append(ring)
+    return np.concatenate(points)

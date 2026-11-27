@@ -1,23 +1,5 @@
 """Asset access adapters; opening policy must not branch on scene family."""
 import math
-import torch
-
-
-class InfiniteFloorSupport:
-    """Doorman's authored infinite ground plane has support at every finite XY."""
-    def prepare(self,rows):
-        pass
-
-    def __call__(self,rows,corners):
-        return torch.isfinite(corners).all(dim=(-1,-2,-3))
-
-
-def floor_support_from_env(env):
-    records=getattr(env,'vlnverse_doorways',None)
-    if records is not None:
-        from gr00t.rl.vlnverse_doors.room_geometry import NativeFloorSupport
-        return NativeFloorSupport(records,env.scene.env_origins,env.device)
-    return InfiniteFloorSupport()
 
 
 def opening_goal_from_asset(stage,door_path,desired_rad):

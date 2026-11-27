@@ -25,7 +25,6 @@ def main():
     parser.add_argument('--solver-position-iterations',type=int,default=0)
     parser.add_argument('--solver-velocity-iterations',type=int,default=0)
     parser.add_argument('--asset-ids',nargs='+',help='Diagnostic subset; selection only, no per-asset behavior')
-    parser.add_argument('--hard-latch-limit',action='store_true',help='Represent the engaged virtual bolt by a hinge constraint, in addition to its spring')
     parser.add_argument('--opening-torque-nm',type=float,default=2.)
     parser.add_argument('--sdf-collisions',action='store_true',help='Diagnostic alternative for source-conforming dynamic triangle collisions')
     parser.add_argument('--sdf-resolution',type=int,default=256)
@@ -65,6 +64,7 @@ def main():
         import isaaclab.sim as sim_utils
         from isaaclab.assets import Articulation,ArticulationCfg
         from gr00t.rl.scene.door_physics import NativeLatch,NativeLatchCfg
+        from gr00t.rl.vlnverse_doors.physics import HingeLatchLimits
         source=json.loads((args.root/'summary.json').read_text())
         entries=[r for r in source['results'] if r['status'] in ('source_preserving_mechanism_proposal_generated','articulation_candidate_generated')]
         if args.asset_ids:entries=[r for r in entries if r['asset_id'] in set(args.asset_ids)]
@@ -269,15 +269,14 @@ def main():
         targets=torch.zeros((len(records),len(doors.joint_names)),device=args.device);targets[:,handle]=math.radians(-15.)
         latch_config=records[0].get('latch_candidate',{}).get('config',{})
         if any(r.get('latch_candidate',{}).get('config',{})!=latch_config for r in records):raise ValueError('physics_batch_requires_homogeneous_latch_configuration')
-        effort=torch.zeros_like(targets);latch=NativeLatch(NativeLatchCfg(**latch_config));angles=[];locks=[];retractions=[]
+        effort=torch.zeros_like(targets);latch=NativeLatch(NativeLatchCfg.from_parameters(latch_config));angles=[];locks=[];retractions=[]
         release_frames=torch.full((len(records),),-1,device=args.device,dtype=torch.long)
         stable_completion=False
         first_reach_frames=np.full(len(records),-1,dtype=np.int64)
         first_contact_frames=np.full(len(records),-1,dtype=np.int64)
         initial_contacts=np.asarray([any(any(p['sensor_path'].startswith('/World/Mechanisms/Door_%04d/'%i) for p in row.get('pairs',[])) for row in first_step_records) for i in range(len(records))])
         opening_signs=np.asarray([r['binding']['opening_world_z_sign'] for r in records])
-        if args.hard_latch_limit:
-            latch_limits=doors.root_physx_view.get_dof_limits().clone();open_upper=latch_limits[:,hinge,1].clone();previous_locks=None
+        latch_limits=HingeLatchLimits(doors,hinge)
         initial_probe_state=None
         if args.dynamics_diagnostics:
             initial_probe_state=dict(joint_pos_rad=doors.data.joint_pos.detach().cpu().numpy().tolist(),
@@ -293,10 +292,8 @@ def main():
             if args.handle_release_angle_deg is not None and frame>200:
                 release=(release_frames<0)&~state['locked']&(doors.data.joint_pos[:,hinge]>=math.radians(args.handle_release_angle_deg))
                 release_frames[release]=frame;targets[release,handle]=math.radians(-15.)
-            if args.hard_latch_limit and (previous_locks is None or not torch.equal(previous_locks,state['locked'])):
-                latch_limits[:,hinge,1]=torch.where(state['locked'],latch_limits[:,hinge,0],open_upper)
-                doors.root_physx_view.set_dof_limits(latch_limits,indices)
-                previous_locks=state['locked'].clone()
+            latch_limits.apply(state['locked'] if args.diagnostic_control_mode!='no_latch'
+                               else torch.zeros_like(state['locked']))
             effort[:,hinge]=torch.nan_to_num(args.opening_torque_nm+state['hinge_effort_nm'],nan=0.,posinf=0.,neginf=0.)
             if args.diagnostic_control_mode=='no_latch':effort[:,hinge]=args.opening_torque_nm
             if args.diagnostic_control_mode=='zero_forces':effort[:,:]=0.
@@ -445,7 +442,7 @@ def main():
             result['physx_sdk_local_mesh_cache_enabled']=False
             result['private_worker_user_config']=str(private_config)
             result['tight_convex_cooking']=args.tight_convex_cooking
-            result['hard_latch_limit']=args.hard_latch_limit
+            result['hard_latch_limit']=args.diagnostic_control_mode!='no_latch'
             result['latch_config']=latch_config
             result['sdf_collisions']=args.sdf_collisions
             result['sdf_resolution_override']=args.sdf_resolution if args.sdf_collisions else None

@@ -10,7 +10,7 @@ import torch
 from gr00t.rl.auto_open.gap_stance_reachability import evaluate_angle_field
 from gr00t.rl.auto_open.gap_panel_separation import GapPanelSeparation
 from gr00t.rl.auto_open.pull_insert_planning import closed_geometry, unflipped_horizontal_orientation
-from gr00t.rl.auto_open.pull_entry_gpu import quat_rotate, quat_conjugate
+from gr00t.rl.robot_control.insertion_math import quat_rotate, quat_conjugate
 from gr00t.rl.robot_control.precision import planning_precision
 
 
@@ -53,7 +53,7 @@ def search_fixed_pairs(pairs, count, device, evaluate_pair):
 
 @planning_precision
 def precompute_gap(cache,state,rows,pairs,limits,joint_ids,*,start_angles,hinge_sign,
-                   hardware_bounds,config,reference,scene=None,inverse_solver=None):
+                   hardware_bounds,config,reference,scene=None,inverse_solver=None,geometry=None,tip=None):
     """Current base/width/start only; 1deg door and 5deg EE yaw sampling.
 
     Angle zero in the field is the exact measured starting angle, including
@@ -63,7 +63,8 @@ def precompute_gap(cache,state,rows,pairs,limits,joint_ids,*,start_angles,hinge_
     from gr00t.rl.auto_open.ee_frame_collision import canonical_frame_boxes,hand_mesh_frame_clear
     from gr00t.rl.robot_control.motion_math import _yaw_quat
     n=len(rows)
-    geometry,tip=closed_geometry(cache,state,rows,scene)
+    if geometry is None:
+        geometry,tip=closed_geometry(cache,state,rows,scene)
     hinge=cache.hinge_world[rows].double()
     normal=cache.door_normal[rows].double()
     tangent=cache.tangent[rows].double()
@@ -110,7 +111,7 @@ def precompute_gap(cache,state,rows,pairs,limits,joint_ids,*,start_angles,hinge_
             roll_sign=width[ii]*0+1,hinge_sign=hinge_sign[ii],heights=height.expand(len(ii),1),
             angles_deg=angles[ii],yaw_deg=yaw,reference=tuple(v[ii] for v in reference),
             comfort_radius=width[ii]*0+config.insertion_max_horizontal_radius_m,
-            pose_filter=frame_filter,inverse_solver=inverse_solver,retain_yaw_field=True,yaw_offset_rad=heading[ii],yaw_tangent_sign=tangent_sign[ii],pose_adjuster=separation)
+            pose_filter=frame_filter,inverse_solver=inverse_solver,retain_yaw_field=True,yaw_offset_rad=heading[ii],yaw_tangent_sign=tangent_sign[ii],pose_adjuster=separation,angle_batch_size=31)
         result['yaw_feasible'][eligible]=field['yaw_feasible'][:,0]
         result['positions'][eligible]=field['positions'][:,0]
         result['orientations'][eligible]=field['orientations']
@@ -127,34 +128,8 @@ def precompute_gap(cache,state,rows,pairs,limits,joint_ids,*,start_angles,hinge_
 
 
 
-def select_yaw_sequence(field, *, generator=None):
-    """Sample a straight monotone yaw sequence in the physical door direction.
-
-    Interpolated poses remain proposals for the subsequent geometric and IK
-    trajectory certification.
-    """
-    from gr00t.rl.auto_open.linear_yaw_sequence import sample_linear_yaw_sequence
-    from gr00t.rl.auto_open.pull_pry_planning import yaw_rotate_quaternion
-    linear = sample_linear_yaw_sequence(field['angles_deg'], field['yaw_deg'],
-        field['yaw_feasible'], field['angle_lengths'], direction=field['yaw_direction'],
-        generator=generator)
-    indices = linear['indices']
-    mask = field['yaw_feasible']
-    active = torch.arange(mask.shape[1], device=mask.device)[None] < field['angle_lengths'][:,None]
-    valid = (field['valid'] & linear['valid']
-             & (mask.gather(-1, indices[...,None])[...,0] | ~active).all(-1))
-    low = field['positions'].gather(2, linear['lower_indices'][...,None,None].expand(-1,-1,1,3))[:,:,0]
-    high = field['positions'].gather(2, linear['upper_indices'][...,None,None].expand(-1,-1,1,3))[:,:,0]
-    orientation = yaw_rotate_quaternion(field['orientations'][:,:1],
-        torch.deg2rad(linear['yaw_deg']-field['yaw_deg'][0])*field['yaw_tangent_sign'][:,None])
-    return dict(positions=torch.lerp(low, high, linear['fractions'][...,None]),
-        orientations=orientation, valid=valid, indices=indices, lengths=field['angle_lengths'],
-        yaw_deg=linear['yaw_deg'], slope_deg_per_door_deg=linear['slope_deg_per_door_deg'],
-        tested_lines=linear['tested_lines'], requires_pose_recheck=True)
-
-
 @planning_precision
-def reconstruct_linear_arc(cache, state, rows, field, sequence, scene=None, samples=721):
+def reconstruct_linear_arc(cache, state, rows, field, sequence, scene=None, samples=721, *, geometry=None, tip=None, end_angles=None):
     """Rebuild exact separated poses, never interpolate stored field positions.
 
     Uniform door-angle samples allow the execution bank to retain 181 nodes;
@@ -162,7 +137,8 @@ def reconstruct_linear_arc(cache, state, rows, field, sequence, scene=None, samp
     """
     from gr00t.rl.auto_open.pull_pry_planning import coupled_tip_pose
     from gr00t.rl.robot_control.precision import published_tensor
-    geometry, tip = closed_geometry(cache, state, rows, scene)
+    if geometry is None:
+        geometry, tip = closed_geometry(cache, state, rows, scene)
     hinge = cache.hinge_world[rows].double()
     normal = cache.door_normal[rows].double()
     tangent = cache.tangent[rows].double()
@@ -170,7 +146,10 @@ def reconstruct_linear_arc(cache, state, rows, field, sequence, scene=None, samp
     half = cache.panel_half_thickness[rows].double()
     fraction = torch.linspace(0., 1., samples, device=rows.device, dtype=hinge.dtype)[None]
     start = field['angles_deg'][:, 0]
-    angles = start[:, None] + (30.-start)[:, None]*fraction
+    # Preselection defaults to 30deg; the selected execution rule may extend
+    # once to the task opening goal, without changing height/depth/yaw slope.
+    end = torch.full_like(start, 30.) if end_angles is None else torch.rad2deg(end_angles.to(start))
+    angles = start[:, None] + (end-start)[:, None]*fraction
     yaw = sequence['yaw_deg'][:, :1] + sequence['slope_deg_per_door_deg'][:, None]*(angles-start[:, None])
     heading = torch.atan2(normal[:, 1], normal[:, 0])
     tangent_sign=torch.sign(normal[:,0]*tangent[:,1]-normal[:,1]*tangent[:,0])

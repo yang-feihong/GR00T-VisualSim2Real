@@ -2,7 +2,7 @@
 import hashlib
 import numpy as np
 import torch
-from gr00t.rl.robot_control.scene_collision import MeshSceneCollision, BoxSceneCollision, paired_scene_clear
+from gr00t.rl.robot_control.scene_collision import MeshSceneCollision, BoxSceneCollision, paired_scene_clear, scene_ground_heights
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
 
@@ -11,11 +11,12 @@ class GraspScene:
         from pxr import Usd,UsdGeom,UsdPhysics
         from gr00t.rl.auto_open.geometry import _resolved_door_prim_path
         from gr00t.rl.auto_open.handle_surfaces import selected_handle_surface_paths
-        from gr00t.rl.scene.collision_grid import mesh_triangles
+        from gr00t.rl.scene.collision_grid import obstacle_mesh_triangles
         from gr00t.rl.simulator.isaacsim.collision_mesh import enabled_collision_meshes
         from gr00t.rl.robot_control.robot_collision_model import collider_boxes
         from gr00t.rl.robot_control.triangle_collision import TriangleCollision
         stage=env.sim.stage;xc=UsdGeom.XformCache();self.env=env
+        ground_z=scene_ground_heights(env)
         self.mesh_groups=[];self.box_groups=[];lookup={};device=env.device
         from gr00t.rl.auto_open.approach_planning import _door_body_names
         names_by_row=[_door_body_names(env,row) for row in range(env.num_envs)]
@@ -56,7 +57,8 @@ class GraspScene:
                 allowed=allowed_by_row[row]
                 predicate=lambda p: str(p.GetPath()) not in allowed
                 inverse=np.asarray(xc.GetLocalToWorldTransform(body).GetInverse())
-                mesh=[mesh_triangles(p,xc) for p in enabled_collision_meshes(stage,root=body) if predicate(p)]
+                mesh=[obstacle_mesh_triangles(p,xc,float(ground_z[row])) for p in enabled_collision_meshes(stage,root=body) if predicate(p)]
+                mesh=[part for part in mesh if len(part)]
                 if mesh:
                     tri=np.concatenate(mesh)@inverse[:3,:3]+inverse[3,:3]
                     labels=np.concatenate([np.full(len(part),i,dtype=np.int32)for i,part in enumerate(mesh)])
@@ -66,7 +68,7 @@ class GraspScene:
                     obj=lookup[key]
                     if obj not in geometries:geometries.append(obj)
                     indices[row]=geometries.index(obj)
-                primitives.append(collider_boxes(stage,body,relative_to=body,predicate=lambda p: not p.IsA(UsdGeom.Mesh) and predicate(p)))
+                primitives.append(collider_boxes(stage,body,relative_to=body,ground_z=float(ground_z[row]),predicate=lambda p: not p.IsA(UsdGeom.Mesh) and predicate(p)))
             self.mesh_groups.append((body_index,MeshSceneCollision(geometries,indices,state['door_body_state_w'][:,body_index,:3].double(),state['door_body_state_w'][:,body_index,3:7].double())))
             count=max(map(len,primitives),default=0)
             if count:
@@ -144,7 +146,7 @@ class GraspScene:
 
         Inverse-rotate queries for panel descendants; never edit scene poses.
         """
-        from gr00t.rl.auto_open.pull_entry_gpu import _yaw_rotate
+        from gr00t.rl.robot_control.insertion_math import _yaw_rotate
         strict = torch.ones(corners.shape[:-2],device=corners.device,dtype=torch.bool)
         parts = []
         if self.room is not None:
@@ -185,21 +187,29 @@ class GraspScene:
             result &= query(rows,corners,margin)
         return result
 
+    def _query_components(self):
+        return (([] if self.room is None else [self.room])
+                + [group for _,group in self.mesh_groups if group.geometries]
+                + [self._world_box(i,c,a,h)for i,c,a,h in self.box_groups])
+
     def clear_pairs(self, rows, corners, margin, *, distance_margin=False):
-        """Retain authored analytic and mesh collider identities through motion."""
-        parts = []
+        components=self._query_components()
         strict = torch.ones(corners.shape[:-2], device=corners.device, dtype=torch.bool)
-        if self.room is not None:
-            pairs,required=paired_scene_clear(self.room,rows,corners,margin)
-            parts.append(pairs);strict &= required
-        for _, group in self.mesh_groups:
-            if group.geometries:
-                pairs,required=paired_scene_clear(group,rows,corners,margin)
-                parts.append(pairs);strict &= required
-        for index, center, axes, half in self.box_groups:
-            obstacle = self._world_box(index, center, axes, half)
-            parts.append(obstacle.clear_distance_margin(rows, corners, margin, return_pairs=True)
-                         if distance_margin else obstacle.clear_pairs(rows, corners, margin))
-        pairs = (torch.cat(parts, -1) if parts else
-                 strict.new_ones((*strict.shape, 0)))
+        parts = []
+        for component in components:
+            pairs, required = paired_scene_clear(component, rows, corners, margin,
+                                                  distance_margin=distance_margin)
+            parts.append(pairs)
+            strict &= required
+        pairs = torch.cat(parts, -1) if parts else strict.new_ones((*strict.shape, 0))
         return pairs, strict
+
+    def clear_distance_margin(self, rows, corners, margin, *, return_pairs=False):
+        if not return_pairs:
+            from gr00t.rl.robot_control.scene_collision import distance_scene_clear
+            result=torch.ones(corners.shape[:-2],device=corners.device,dtype=torch.bool)
+            for component in self._query_components():
+                result &= distance_scene_clear(component,rows,corners,margin)
+            return result
+        pairs, strict = self.clear_pairs(rows, corners, margin, distance_margin=True)
+        return (pairs, strict) if return_pairs else strict & pairs.all(-1)

@@ -39,7 +39,7 @@ def test_stage_installs_cached_pry_without_replanning_and_preserves_arc_origin()
     fsm=SimpleNamespace(pull_cycle=torch.ones(4,dtype=torch.long),
         pull_open_path=PaddedPathBank(4,256,'cpu'),
         pull_panel_contact=torch.zeros(4,3),pull_face_offset_local=torch.zeros(4,3),
-        push_start_hinge_angle=torch.full((4,),.7),pull_open_end_hinge_angle=torch.zeros(4),failed=[])
+        push_start_hinge_angle=torch.full((4,),.7),push_command_hinge_angle=torch.full((4,),.9),pull_open_end_hinge_angle=torch.zeros(4),failed=[])
     fsm.fail=lambda rows,code:fsm.failed.extend(rows.tolist())
     rows=torch.tensor([3,1]);end=torch.tensor([[3.,0.,0.],[1.,0.,0.]])
     q=torch.tensor([[1.,0.,0.,0.]]).expand(2,-1)
@@ -50,6 +50,7 @@ def test_stage_installs_cached_pry_without_replanning_and_preserves_arc_origin()
     assert fsm.pull_open_path.length.tolist()==[0,181,0,181]
     assert fsm.pull_open_path.positions[[1,3],0,0].tolist()==[1.,3.]
     torch.testing.assert_close(fsm.push_start_hinge_angle[[1,3]],torch.tensor([.1,.3]))
+    torch.testing.assert_close(fsm.push_command_hinge_angle[[1,3]],torch.tensor([.1,.3]))
     torch.testing.assert_close(fsm.pull_open_end_hinge_angle[[1,3]],torch.full((2,),.5235988))
     assert not planner.pull_open_cache['valid'].any()
     # The witness is consumed, never silently reused for a new cycle.

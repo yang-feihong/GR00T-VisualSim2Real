@@ -93,6 +93,20 @@
       "reason": "offline_asset_materialization_not_control"
     },
     {
+      "file": "pick/grasp_band.py",
+      "scope": "target_edges",
+      "operation": "cpu",
+      "count": 2,
+      "reason": "one_time_immutable_target_convex_hull_topology_before_runtime_gpu_clipping"
+    },
+    {
+      "file": "pick/grasp_band.py",
+      "scope": "target_edges",
+      "operation": "numpy",
+      "count": 2,
+      "reason": "one_time_immutable_target_convex_hull_topology_before_runtime_gpu_clipping"
+    },
+    {
       "file": "pick/grasp_sampling.py",
       "scope": "surface_base_frames",
       "operation": "cpu",
@@ -189,6 +203,13 @@
       "operation": "tolist",
       "count": 1,
       "reason": "bulk_replay_restore_validation_report_after_tensor_comparisons_not_planning"
+    },
+    {
+      "file": "pick/retention.py",
+      "scope": "support_contact_filters",
+      "operation": "tolist",
+      "count": 1,
+      "reason": "one_scene_group_bulk_support_mesh_ids_for_initial_usd_contact_filter_paths"
     },
     {
       "file": "pick/rule_grasp.py",

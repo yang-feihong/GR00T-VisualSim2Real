@@ -30,7 +30,7 @@ class SceneAssembly:
         self.initialization_trace = []
         self._door_physics = None
 
-    def bind_door_articulations(self, assets, *, stage=None):
+    def bind_door_articulations(self, assets, *, stage=None, physics_type=None):
         """Reuse existing SDK views; scene physics must not duplicate task views."""
         if not self.spawned:
             raise RuntimeError('Load scene assets before binding mechanism physics')
@@ -48,7 +48,7 @@ class SceneAssembly:
                     prim = stage.GetPrimAtPath(root + relative)
                     if prim.GetVariantSet(PHYSICS_VARIANT).GetVariantSelection() == 'dynamic':
                         parameters[root + relative] = json.loads(prim.GetCustomDataByKey('scene_passive_physics'))
-        self._door_physics = DoorPhysics(assets, parameters)
+        self._door_physics = (physics_type or DoorPhysics)(assets, parameters)
 
     def apply_physics(self):
         if self._door_physics is not None:

@@ -38,7 +38,7 @@ def release_ee_height(
 
 
 @planning_precision
-def release_pose(state, held, mask, destination, surface, orientation, collision, offsets=None, *, ground_z):
+def release_pose(state, held, mask, destination, surface, orientation, collision, *, ground_z):
     """Convert desired object landing centre into a safe physical EE release pose."""
     world = _quat_rotate(orientation[:, None], held)
     inverse = state["ee_orn"].clone()
@@ -47,8 +47,6 @@ def release_pose(state, held, mask, destination, surface, orientation, collision
     center_offset = _quat_rotate(orientation, center_local)
     bottom = world[..., 2].masked_fill(~mask, torch.inf).amin(-1)
     end = destination - center_offset
-    if offsets is not None:
-        end[:, :2] += offsets
     if not hasattr(collision, "_release_closing_sweep"):
         fixed, moving = collision._gripper_local_surfaces(end)
         # Reuse the physical jaw rotation from gripper_closing_clearance. A
@@ -267,8 +265,8 @@ def plan_preset_batch(state, goal, limits, collision, geometry, dt, *, points, m
 def plan_place_batch(runtime, coordinator, state, rows):
     """Use the grasp orientation and pregrasp roadmap at a release destination.
 
-    Search a bounded height bank before local alternatives, preserving the
-    intended support, carried hull, opening clearance and full reachability.
+    Validate angle candidates in one batch at a fixed position, preserving
+    the intended support, carried hull, opening clearance and full reachability.
     """
     fsm = runtime.fsm
     roots = state["root_states"]
@@ -300,13 +298,13 @@ def plan_place_batch(runtime, coordinator, state, rows):
     from gr00t.rl.pick.place_routes import plan_release_search
 
     local = {key: state[key][rows] for key in ("root_states", "ee_pos", "ee_orn", "object_state")}
-    end, world = release_pose(
+    end, _ = release_pose(
         local, points[rows], runtime.point_mask[rows], destination[rows], surface[rows],
         orientation[rows], coordinator.controllers[0].collision,
         ground_z=fsm.command_compensation.ground_z[rows],
     )
     path, valid, report = plan_release_search(
-        runtime, coordinator, state, rows, orientation, destination, surface, end, world,
+        runtime, coordinator, state, rows, orientation, destination, surface, end, top[rows],
     )
     return path, valid, {
         **report, "placement_top_down": top[rows],

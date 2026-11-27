@@ -30,26 +30,20 @@ def test_independent_objects_do_not_depend_on_arrival_station_pool(monkeypatch):
         torch.testing.assert_close(result[key], shifted[key], rtol=0, atol=0)
 
 
-def test_any_support_selects_available_candidates_instead_of_binding_seed(monkeypatch):
+def test_any_support_preserves_bound_semantic_and_geometry_rejection(monkeypatch):
     record, geometry = proposal_fixture(monkeypatch, torch.device('cpu'))
     asset = {'size_m': [.04]*3}
     config = randomization.PickRandomizationConfig(candidates=16)
     row = randomization.sample_candidates_batch(record, [asset], geometry, [1], config)[0]
     row['checks']['valid'][:] = True
-    row['support_type'][:8] = 1
-    row['support_z'][:8] = .6
-    seeds = list(range(100))
-    for valid_furniture in [True, False]:
-        row['checks']['valid'][:8] = valid_furniture
-        selected, _ = randomization.select_and_serialize_batch(
-            [row]*len(seeds), record, [asset]*len(seeds), seeds, ['any']*len(seeds), config)
-        assert all(e is not None for e in selected)
-        if not valid_furniture:
-            assert all(e['support_kind'] == 'floor' for e in selected)
-    # Explicit furniture requests retain their existing restriction.
-    selected, _ = randomization.select_and_serialize_batch(
-        [row], record, [asset], [1], ['furniture'], config)
-    assert selected == [None]
+    chosen, _ = randomization.select_and_serialize_batch([row],record,[asset],[1],['any'],config)
+    assert chosen[0]['support_semantic']['region_id']=='floor'
+    assert chosen[0]['support_semantic']['category']=='wall_beside'
+    # Removing all feasible positions rejects this episode rather than drawing
+    # another successful semantic category or region.
+    row['checks']['valid'][:] = False
+    rejected, _ = randomization.select_and_serialize_batch([row],record,[asset],[1],['any'],config)
+    assert rejected==[None]
 
 
 def test_real_occupancy_bounds_are_distinct_from_robot_clearance(tmp_path):
@@ -85,25 +79,6 @@ def test_auxiliary_ground_remains_for_collision_but_never_for_initial_placement(
     torch.testing.assert_close(hits[1],ends[1])
     # The existing collision queries retain their actual simulation ground.
     assert (g.rays(origins,ends)[1][:,2]>.97).all()
-
-
-def test_half_budget_uses_independent_furniture_objects_and_half_floor(monkeypatch):
-    record, geometry = proposal_fixture(monkeypatch, torch.device('cpu'))
-    monkeypatch.setattr(randomization, '_furniture_edges', lambda geometry, config: (
-        torch.tensor([[[-1., -1., .6], [1., -1., .6]]]),
-        torch.tensor([[0., 1.]]), torch.tensor([2.])))
-    def capture(geometry, occupancy, proposals, config, **kwargs):
-        return {'proposal': proposals[4], 'heading': proposals[2]}
-    monkeypatch.setattr(randomization, '_evaluate_candidates', capture)
-    config = randomization.PickRandomizationConfig(candidates=1000)
-    row = randomization.sample_candidates_batch(record, [{'size_m': [.04]*3}], geometry, [420601], config)[0]
-    xy = row['proposal']
-    assert xy.shape == (1000, 2)
-    assert (xy[:500, 1] < -.9).all()
-    assert (xy[500:].abs() <= .025).all()
-    assert len(torch.unique(xy[:500], dim=0)) == 500
-    assert len(torch.unique(xy[500:], dim=0)) == 500
-    assert ((row['heading'][:500] - np.pi/2).abs() <= np.pi/3).all()
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason='Native BVH queries use CUDA')

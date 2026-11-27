@@ -96,6 +96,7 @@ def panel_candidate_bank(
     handle_bounds,
     hinge_sign,
     *,
+    second_tip_local,
     height_upper_offset_m=0.20,
 ):
     """Sample the panel/workspace intersection, without seed-dependent point lists."""
@@ -163,6 +164,8 @@ def panel_candidate_bank(
     surface[..., 2] += heights
     rotations = quats[:, :, None, None].expand(*positions.shape[:-1], 4)
     tip_offsets = tip_offset[:, :, None, None].expand_as(positions)
+    second_offsets = _quat_rotate(quats, second_tip_local.double()[:, None])
+    second_offsets = second_offsets[:, :, None, None].expand_as(positions)
     low = positions[..., 2] + offsets[..., 2].amin(-1)[:, :, None, None]
     high = positions[..., 2] + offsets[..., 2].amax(-1)[:, :, None, None]
     valid = (
@@ -186,6 +189,7 @@ def panel_candidate_bank(
         targets=flatten(positions),
         quats=flatten(rotations),
         tip_offset=flatten(tip_offsets),
+        second_tip_offset=flatten(second_offsets),
         tip_surface=flatten(surface),
         geometry_valid=flatten(valid),
         parameters=flatten(parameters),

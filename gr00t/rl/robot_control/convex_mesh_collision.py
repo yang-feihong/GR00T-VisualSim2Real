@@ -511,6 +511,8 @@ def _cached_box_pairs(spec, key, vertices, centers, axes, half, margin, affine, 
 
 def scene_mesh_pairs(scene,rows,vertices,spec,margin,*,panel_index=None,hinge=None,delta=None,panel_only=False,affine_topology=False,box_cache=None):
     """Original convex hand against existing scene CAD/analytic primitives."""
+    from gr00t.rl.robot_control.planning_budget import check_planning_budget
+    check_planning_budget()
     shape=vertices.shape[:2];strict=torch.isfinite(vertices).all((-1,-2));parts=[]
     if hasattr(scene,'clear_convex_pairs'):
         return scene.clear_convex_pairs(rows,vertices,spec,margin)
@@ -561,7 +563,12 @@ def scene_mesh_pairs(scene,rows,vertices,spec,margin,*,panel_index=None,hinge=No
             components=mesh.components if hasattr(mesh,'components') else (mesh,)
             offset=0
             for component in components:
-                value=spec.mesh_pairs(local,component,margin if torch.as_tensor(margin).numel() in (1,3) else margin[selected],floor)
+                # Only scalar or explicit [xyz] padding is shared. A [3,1]
+                # bank contains three independent pose margins and must follow
+                # the selected CAD rows, even though its numel is also three.
+                padding = torch.as_tensor(margin)
+                shared = padding.numel() == 1 or padding.shape == (3,)
+                value=spec.mesh_pairs(local,component,margin if shared else padding[selected],floor)
                 if component.group_count:
                     pairs[selected,:,offset:offset+value.shape[-1]]=value
                     offset+=value.shape[-1]

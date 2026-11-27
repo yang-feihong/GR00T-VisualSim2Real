@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import torch
 from legged_gym.utils.ee_steady_inverse_gpu import _quaternion_multiply_wxyz
 
-from gr00t.rl.auto_open.pull_entry_gpu import _matrix_quat
+from gr00t.rl.robot_control.insertion_math import _matrix_quat
 from gr00t.rl.auto_open.pull_station import robot_motion_envelope
 from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
 from gr00t.rl.robot_control.precision import PLANNING_DTYPE

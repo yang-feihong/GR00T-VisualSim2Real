@@ -1,4 +1,4 @@
-"""EE and aperture corrections share the same obstacle admission check."""
+"""Contact feedback command publication and post-physics grasp acceptance."""
 from types import SimpleNamespace
 import torch
 import pytest
@@ -10,12 +10,10 @@ def abstract_scene_adapter(monkeypatch):
     install_abstract_hand_scene_adapter(monkeypatch)
 
 
-def test_execution_keeps_last_safe_command_when_correction_is_blocked():
+def test_execution_publishes_contact_feedback_directly():
     import gr00t.rl.auto_open.joint_grasp_execution as execution
     from gr00t.rl.tests.test_coupled_grasp_feedback import fixture
     feedback,model,state=fixture()
-    feedback.observe=lambda *args:None
-    feedback.safe_segment=lambda fsm,state,rows,*args:torch.zeros_like(rows,dtype=torch.bool)
     target=torch.tensor([[.002,.001,.003]])
     bank=SimpleNamespace(index=torch.tensor([1]),length=torch.tensor([3]),
         current=lambda rows,advance:(target,state['ee_orn']),complete=lambda rows:torch.zeros(len(rows),dtype=torch.bool))
@@ -29,9 +27,9 @@ def test_execution_keeps_last_safe_command_when_correction_is_blocked():
         gripper_target=lambda rows,a,b:result.update(angle=a.clone()))
     state['dt']=.02
     execution.command(fsm,state,None)
-    torch.testing.assert_close(result['position'],state['ee_pos'].float())
-    torch.testing.assert_close(result['angle'],state['gripper_position'][:,0].float())
-    assert bank.index.item()==1
+    torch.testing.assert_close(result['position'],torch.tensor([[.002,.001,0.]]))
+    torch.testing.assert_close(result['angle'],torch.tensor([-.3964]))
+    assert bank.index.item()==2
 
 
 def test_acceptance_checks_post_physics_pose(monkeypatch):
@@ -78,8 +76,6 @@ def test_admitted_recenter_holds_both_aperture_and_joint_route_clock():
     feedback.initialized[:]=True;feedback.closing[:]=True
     feedback.position[:]=torch.tensor([[0.,0.,.0012]])
     feedback.offset[:]=feedback.position;feedback.orientation[:]=state['ee_orn'];feedback.angle[:]=-.4
-    feedback.observe=lambda *args:None
-    feedback.safe_segment=lambda fsm,state,rows,*args:torch.ones_like(rows,dtype=torch.bool)
     bank=SimpleNamespace(index=torch.tensor([1]),length=torch.tensor([3]),
         current=lambda rows,advance:(torch.zeros(1,3),state['ee_orn']),
         complete=lambda rows:torch.zeros(len(rows),dtype=torch.bool))
@@ -95,31 +91,6 @@ def test_admitted_recenter_holds_both_aperture_and_joint_route_clock():
     assert bank.index.item()==1 and feedback.pause_route.item()
     torch.testing.assert_close(sent['aperture'],torch.tensor([-.4]))
     torch.testing.assert_close(sent['position'],torch.tensor([[0.,0.,.00096]]))
-
-
-def test_execution_sends_shortened_feedback_and_holds_nominal_route_clock():
-    import gr00t.rl.auto_open.joint_grasp_execution as execution
-    from gr00t.rl.tests.test_coupled_grasp_feedback import fixture
-    feedback,model,state=fixture();state['dt']=.02
-    feedback.initialized[:]=True;feedback.closing[:]=True
-    feedback.position[:]=state['ee_pos'];feedback.orientation[:]=state['ee_orn'];feedback.angle[:]=-.4
-    feedback.observe=lambda *args:None
-    feedback.safe_segment=lambda fsm,state,rows,p,q,a,dt:a<=-.399
-    bank=SimpleNamespace(index=torch.tensor([1]),length=torch.tensor([3]),
-        current=lambda rows,advance:(torch.zeros(1,3),state['ee_orn']),
-        complete=lambda rows:torch.zeros(len(rows),dtype=torch.bool))
-    sent={}
-    fsm=SimpleNamespace(Stage=SimpleNamespace(GRASP_HANDLE=5),mask=lambda stage:torch.ones(1,dtype=torch.bool),
-        _base_hold_command=lambda *args:None,grasp_path=bank,
-        grasp_aperture_path=torch.tensor([[-.4,-.396,-.39]]),grasp_feedback=feedback,
-        grasp_closure_start=torch.tensor([1]),q_closed=torch.zeros(1),q_open=torch.tensor([-1.]),
-        _handle_contacts=lambda *args:(torch.tensor([[True,False]]),torch.tensor([[2.,0.]]),torch.zeros(1,2,3)),
-        joint_grasp_model=model,arm_pose_target=lambda rows,p,q,b:sent.update(position=p),
-        gripper_target=lambda rows,a,b:sent.update(aperture=a))
-    execution.command(fsm,state,None)
-    assert bank.index.item()==1 and feedback.pause_route.item()
-    torch.testing.assert_close(sent['aperture'],torch.tensor([-.3991]))
-    assert sent['aperture'].item()>=-.4
 
 
 def test_handle_contact_accepts_real_surface_beyond_18mm_and_keeps_other_gates():

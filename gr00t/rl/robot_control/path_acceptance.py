@@ -76,6 +76,12 @@ class SceneContactDeparture:
 
     def _query(self, owners, corners, margin):
         rows = self.rows[owners]
+        if (getattr(self,'boolean_when_no_contacts',False)
+                and bool(self.initial_pairs[owners].all())):
+            strict=self.scene.clear(rows,corners,margin).reshape(len(owners),-1).all(-1)
+            # With no inherited contacts, any collision must reject the sample;
+            # its authored identity cannot affect acceptance or departure rules.
+            return strict.new_ones((len(owners),self.initial_pairs.shape[-1])),strict
         if hasattr(self.scene, 'clear_pairs'):
             result = self.scene.clear_pairs(rows, corners, margin)
             if isinstance(result, tuple):

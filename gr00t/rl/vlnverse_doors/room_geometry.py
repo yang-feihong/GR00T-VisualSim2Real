@@ -1,7 +1,7 @@
 """Height-aware static triangle / robot rigid-envelope intersections on GPU.
 
 The source door is omitted, but all other enabled scene collision meshes remain.
-Floor contacts are evaluated by the task acceptance rather than this route query.
+Admitted ground surfaces are removed by the common geometry extraction rule.
 """
 import hashlib
 
@@ -9,67 +9,6 @@ import numpy as np
 import torch
 from gr00t.rl.robot_control.triangle_collision import TriangleCollision as RoomGeometry
 from .runtime import scene_door_exclusions
-
-
-class NativeFloorSupport:
-    """Native floor BVHs prepared once per scene/level; queries stay on device."""
-    def __init__(self, records, origins, device):
-        self.origins, self.device = origins, device
-        self.resolved = {}
-        self.keys = [(str(r.get('collision_scene_usd', r['source_usd'])),
-                      float(r['center'][2])) for r in records]
-        self.owners = {}
-        for owner, key in enumerate(self.keys):
-            self.owners.setdefault(key, []).append(owner)
-        self.owners = {key: torch.tensor(values, device=device) for key, values in self.owners.items()}
-        self.geometries = {}
-
-    def prepare(self, rows):
-        from pxr import Usd, UsdGeom
-        from gr00t.rl.simulator.isaacsim.collision_mesh import enabled_collision_meshes, indexed_world_mesh
-        from gr00t.rl.simulator.isaacsim.scene_semantics import is_walkable_ground_path
-        from gr00t.rl.scene.scene_geometry import SceneGeometry
-        from gr00t.rl.simulator.isaacsim.scene_assets import resolved_vlnverse_scene_path
-        for source, floor in {self.keys[i] for i in rows.detach().cpu().tolist()}:
-            key = (source, floor)
-            if key in self.geometries:
-                continue
-            if source not in self.resolved:
-                self.resolved[source] = str(resolved_vlnverse_scene_path(source))
-            stage = Usd.Stage.Open(self.resolved[source])
-            cache = UsdGeom.XformCache()
-            points, faces, offset = [], [], 0
-            for prim in enabled_collision_meshes(stage):
-                if not is_walkable_ground_path(str(prim.GetPath())):
-                    continue
-                vertices, indices = indexed_world_mesh(prim, cache)
-                part = vertices[indices]
-                normal = np.cross(part[:, 1]-part[:, 0], part[:, 2]-part[:, 0])
-                keep = ((np.abs(normal[:, 2]) >= .97*np.linalg.norm(normal, axis=-1))
-                        & (part[:, :, 2].min(-1) >= floor-.10)
-                        & (part[:, :, 2].max(-1) <= floor+.10))
-                indices = indices[keep]
-                if len(indices):
-                    points.append(vertices); faces.append(indices+offset); offset += len(vertices)
-            self.geometries[key] = (SceneGeometry(np.concatenate(points), np.concatenate(faces), self.device)
-                                    if points else None)
-
-    def __call__(self, rows, foot_corners):
-        result = torch.zeros(len(rows), device=foot_corners.device, dtype=torch.bool)
-        for key, geometry in self.geometries.items():
-            if geometry is None:
-                continue
-            ix = torch.where(torch.isin(rows, self.owners[key]))[0]
-            if not len(ix):
-                continue
-            owners, floor = rows[ix], key[1]
-            xy = foot_corners[ix].mean(-2)[..., :2] - self.origins[owners, None, :2]
-            origins = torch.cat((xy, xy.new_full((*xy.shape[:-1], 1), floor+.10)), -1)
-            targets = origins.clone(); targets[..., 2] = floor-.10
-            hit, normal, distance = geometry.rays(origins, targets)
-            result[ix] = ((distance < .199) & (normal[..., 2].abs() > .97)
-                          & ((hit[..., 2]-floor).abs() <= .05)).all(-1)
-        return result
 
 
 def room_grid_request(record):
@@ -157,15 +96,9 @@ class SharedRoomGeometry:
 
 
 def _ground_filtered_faces(points, faces, ceiling):
-    """Same horizontal support-face exclusion as room_triangles, in bounded chunks."""
-    removed = np.zeros(len(faces), dtype=bool)
-    if len(points) and points[:, 2].min() <= ceiling:
-        for start in range(0, len(faces), 32768):
-            part = points[faces[start:start+32768]]
-            normal = np.cross(part[:, 1]-part[:, 0], part[:, 2]-part[:, 0])
-            horizontal = np.abs(normal[:, 2]) >= .99*np.linalg.norm(normal, axis=-1)
-            ground = ((part[:, :, 2] >= -.005) & (part[:, :, 2] <= ceiling)).all(-1)
-            removed[start:start+len(part)] = horizontal & ground
+    """Use the shared scene ground-plane rule, in bounded extraction chunks."""
+    from gr00t.rl.scene.collision_grid import above_ground_indexed_faces
+    removed = ~above_ground_indexed_faces(points, faces, ceiling)
     digest = hashlib.sha256(np.flatnonzero(removed).astype(np.int32).tobytes()).hexdigest()
     return faces[~removed], digest
 
@@ -219,7 +152,7 @@ def grouped_room_geometries(records, device):
                 original.SetActive(False)
             transforms = UsdGeom.XformCache()
             keys = set()
-            ceiling = max(.005, record['center'][2]+.002)
+            ceiling = float(record['center'][2])+.002
             for prim in enabled_collision_meshes(stage, omit_ground_paths=True):
                 identity = mesh_surface_identity(prim, transforms)
                 if identity not in raw:

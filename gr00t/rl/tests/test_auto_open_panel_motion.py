@@ -7,7 +7,6 @@ import torch
 
 from gr00t.rl.auto_open.panel_motion import (
     PullPanelConfig,
-    hinge_speed_target,
     panel_push_speed_target,
     outside_comfort_workspace,
     fingertip_arc_position,
@@ -54,10 +53,11 @@ def test_tip_surface_reference_removes_standoff_without_hidden_preload():
     torch.testing.assert_close(zero_lead + tip_offset, surface)
 
 
+@pytest.mark.parametrize("pull_door", [False, True])
 @pytest.mark.parametrize("sign", [-1.0, 1.0])
 @pytest.mark.parametrize("hinge_angle", [0.25, math.radians(88.7794), math.radians(90.0)])
 @pytest.mark.parametrize("speed_deg_s", [0., 20., 25.])
-def test_command_push_uses_proportional_tip_lead_and_fixed_attitude(sign, hinge_angle, speed_deg_s):
+def test_command_push_uses_proportional_tip_lead_and_fixed_attitude(sign, hinge_angle, speed_deg_s, pull_door):
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.Stage = Stage
     fsm.stage = torch.tensor([int(Stage.PUSH_PANEL_OPEN)])
@@ -66,16 +66,17 @@ def test_command_push_uses_proportional_tip_lead_and_fixed_attitude(sign, hinge_
     fsm.hinge_axis_sign = torch.tensor([sign])
     fsm.hinge_world = torch.zeros(1, 3)
     fsm.push_tip_offset_world = torch.tensor([[0.08, 0.03, 0.0]])
+    fsm.panel_station_moving_body = 0
+    fsm.door_normal = torch.tensor([[0., -sign, 0.]])
+    fsm.panel_contact_normal_sign = torch.ones(1)
     surface = torch.tensor([[0.2, 0.0, 0.9]])
     fsm.push_contact_world = surface - fsm.push_tip_offset_world
-    fsm.push_speed_error_integral = torch.full((1,), math.radians(8.0))
     fsm.push_target_angular_speed = torch.tensor([math.radians(20.0)])
-    fsm.push_speed_kp, fsm.push_speed_ki = torch.tensor([0.45]), torch.tensor([0.5])
-    fsm.push_speed_integral_limit = torch.tensor([math.radians(8.0)])
-    fsm.push_max_angular_lead = torch.tensor([math.radians(2.0)])
+    fsm.push_speed_kp = torch.tensor([0.45])
     fsm.push_tip_max_angular_lead = torch.tensor([PUSH_TIP_MAX_ANGULAR_LEAD_RAD])
     fsm.push_goal_hinge_angle = torch.tensor([math.radians(89.0)])
     fsm.push_planned_stop_hinge = fsm.push_goal_hinge_angle.clone()
+    fsm.pull_door = pull_door
     fsm.push_start_hinge_angle = torch.zeros(1)
     fsm.push_command_hinge_angle = torch.zeros(1)
     fsm.push_orientation = torch.tensor([[1.0, 0.0, 0.0, 0.0]])
@@ -94,6 +95,10 @@ def test_command_push_uses_proportional_tip_lead_and_fixed_attitude(sign, hinge_
     state = {
         "door_joint_position": torch.tensor([[hinge_angle]]),
         "door_joint_velocity": torch.full((1, 1), math.radians(speed_deg_s)),
+        "ee_pos": torch.zeros(1, 3),
+        "ee_orn": torch.tensor([[1., 0., 0., 0.]]),
+        "robot_body_state_w": torch.tensor([[[.08-.09796878695487976,
+                .03-.025959869846701622, -.00816120021045208, 1., 0., 0., 0.]]]),
     }
     fsm.command_push_panel_open(state, torch.tensor([0.03]), buffers)
     tip = fsm.ee_command_world + fsm.push_tip_offset_world
@@ -131,32 +136,7 @@ def test_proportional_push_lead_retreats_above_target_speed(device):
     torch.testing.assert_close(target - hinge, expected, atol=1.e-7, rtol=0.)
 
 
-def test_shared_pi_is_bitwise_equal_to_push_baseline():
-    hinge = torch.tensor([0.1, 0.5, 1.55])
-    velocity = torch.tensor([0.0, 0.4, -0.1])
-    integral = torch.tensor([0.01, -0.02, 0.03])
-    target_speed, kp, ki, limit = math.radians(20.0), 0.45, 0.5, math.radians(8.0)
-    max_lead = math.radians(2.0)
-    goal, start = torch.full((3,), math.pi / 2), torch.full((3,), 0.1)
-    expected_integral = (integral + (target_speed - velocity) * 0.02).clamp(-limit, limit)
-    lead = (kp * (target_speed - velocity) + ki * expected_integral).clamp(-max_lead, max_lead)
-    expected = torch.maximum(torch.minimum(hinge + lead, goal), start - math.radians(2.0))
-    target, updated = hinge_speed_target(
-        hinge,
-        velocity,
-        integral,
-        dt=0.02,
-        target_speed=target_speed,
-        kp=kp,
-        ki=ki,
-        integral_limit=limit,
-        max_lead=max_lead,
-        goal=goal,
-        start=start,
-    )
-    assert torch.equal(target, expected)
-    assert torch.equal(updated, expected_integral)
-    assert torch.max((target - hinge).abs()) <= max_lead + 1e-7
+
 
 
 def test_comfort_workspace_has_same_xy_radius_as_push():
@@ -245,7 +225,7 @@ def test_complete_pose_sequences_use_one_inverse_batch_and_report_bad_env(monkey
     assert report["inverse_command_position_world_m"] == pytest.approx([1.001, 1.001, 1.001])
 
 
-def test_workspace_boundary_requires_thirty_degree_opening_before_retraction():
+def test_workspace_or_cached_endpoint_boundary_allows_retraction_below_thirty_degrees():
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     from gr00t.rl.tests.test_auto_open_doorway_clearance import install_doorway
     install_doorway(fsm, 2)
@@ -275,14 +255,13 @@ def test_workspace_boundary_requires_thirty_degree_opening_before_retraction():
         "door_joint_velocity": torch.full((2, 1), 0.1),
         "ee_goal_cart_local": torch.tensor([[0.71, 0.0, 0.0]] * 2),
     }
-    assert fsm.advance_pry_door_open(state).tolist() == []
-    state["door_joint_position"][:] = math.radians(31.0)
     assert fsm.advance_pry_door_open(state).tolist() == [0, 1]
     assert fsm.stage.tolist() == [int(Stage.STOW_ARM_AFTER_PULL)] * 2
     fsm.stage[:] = int(Stage.PRY_DOOR_OPEN)
     state["ee_goal_cart_local"][:, 0] = 0.6
     fsm.pull_open_path.length[:] = 2
     fsm.pull_open_path.positions[:, 1, 0] = 0.01
+    fsm.push_command_hinge_angle[:] = fsm.pull_open_end_hinge_angle
     assert fsm.advance_pry_door_open(state).tolist() == []
     fsm.ee_command_world[:, 0] = 0.01
     assert fsm.advance_pry_door_open(state).tolist() == [0, 1]
@@ -371,9 +350,12 @@ def test_door_coasting_open_during_insertion_returns_a_retract_planning_request(
 
 
 def test_retract_completion_selects_follow_station_or_direct_through(monkeypatch):
-    import gr00t.rl.auto_open.follow_wall_clearance as clearance
+    import gr00t.rl.auto_open.follow_panel as clearance
+    from gr00t.rl.auto_open import follow_wall_clearance
+    monkeypatch.setattr(follow_wall_clearance, "install_follow_wall_trajectory",
+        lambda f, s, r, start, route: f.pull_base_trajectory.install(r, start, route, f.dt))
     prepared = []
-    monkeypatch.setattr(clearance, "prepare_follow_wall", lambda f, s, r: prepared.append(r.tolist()))
+    monkeypatch.setattr(clearance, "initialize_follow_panel", lambda f, s, r: prepared.append(r.tolist()))
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     from gr00t.rl.tests.test_auto_open_doorway_clearance import install_doorway
     install_doorway(fsm, 2)

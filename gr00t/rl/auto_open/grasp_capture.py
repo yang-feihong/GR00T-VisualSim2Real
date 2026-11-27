@@ -1,6 +1,7 @@
 """Actual handle section contained between fully closed authored jaw pads."""
 import torch
-from gr00t.rl.auto_open.joint_grasp import rotate,_quat_conjugate
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate as rotate
+from gr00t.rl.robot_control.motion_math import _quat_conjugate
 from gr00t.rl.robot_control.precision import planning_precision
 
 

@@ -7,6 +7,8 @@ from scipy.ndimage import distance_transform_edt
 class RoomClearance:
     def __init__(self,records,env_origins,device):
         self.records=records
+        # One scene-level floor reference, shared by room and door geometry.
+        self.ground_z=env_origins[:,2].double()+torch.tensor([r['center'][2] for r in records],device=device,dtype=torch.float64)
         from .room_geometry import take_prepared_rooms
         prepared = take_prepared_rooms(records, device)
         if prepared is not None:

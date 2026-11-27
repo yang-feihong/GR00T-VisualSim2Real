@@ -2,8 +2,6 @@
 
 import torch
 
-from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
-from gr00t.rl.robot_control.motion_planning import RobotPoseCollision, sample_pose_routes
 from gr00t.rl.robot_control.scene_collision import (
     CompositeSceneCollision,
     MeshSceneCollision,
@@ -11,7 +9,6 @@ from gr00t.rl.robot_control.scene_collision import (
 )
 
 APPROACH_SAMPLE_BUDGET = 50
-APPROACH_ROUTE_TARGET_BUDGET = 3
 
 
 def _approach_obstacle(prim):
@@ -30,11 +27,12 @@ def _approach_obstacle(prim):
 def approach_scene_collision(env, *, include_panel=False):
     """Snapshot obstacles; only approach prediction excludes the panel by default."""
     from gr00t.rl.auto_open.geometry import _resolved_door_prim_path
+    from gr00t.rl.robot_control.scene_collision import scene_ground_heights
     parts = [authored_subtree_collision(
         env.sim.stage,
         [env.sim.stage.GetPrimAtPath(_resolved_door_prim_path(env, row))
          for row in range(env.num_envs)],
-        env.scene.env_origins, predicate=None if include_panel else _approach_obstacle)]
+        env.scene.env_origins, ground_z=scene_ground_heights(env), predicate=None if include_panel else _approach_obstacle)]
     room = getattr(env, "vlnverse_clearance", None)
     if room is not None:
         groups = room._room_geometries()
@@ -47,62 +45,67 @@ def approach_scene_collision(env, *, include_panel=False):
     return CompositeSceneCollision(parts)
 
 
+def sample_approach_goals(state, handle_center, normal_xy, hinge_xy, seeds,
+                          distribution, eligible):
+    """Generate complete real task targets; unavailable slots stay masked."""
+    from gr00t.rl.robot_control.tensor_random import episode_uniform
+    roots=state['root_states'];n=len(roots);rows=torch.arange(n,device=roots.device)
+    tangent=torch.stack((-normal_xy[:,1],normal_xy[:,0]),-1)
+    hinge_sign=torch.where(((hinge_xy-handle_center[:,:2])*tangent).sum(-1)>=0,1.,-1.)
+    start=roots[:,:2]-handle_center[:,:2]
+    distribution.prefer_forward_margin(torch.stack(((start*normal_xy).sum(-1),hinge_sign*(start*tangent).sum(-1)),-1))
+    poses=[];coordinates=[];candidates=[];rates=[]
+    for attempt in range(APPROACH_SAMPLE_BUDGET):
+        u=episode_uniform(seeds,0x43504C44+attempt*104729,1,lanes=1)[:,0,0].to(roots)
+        values,index,rate=distribution.sample(rows,u);x,y,alpha=values.unbind(-1)
+        xy=handle_center[:,:2]+x[:,None]*normal_xy+(hinge_sign*y)[:,None]*tangent
+        yaw=torch.atan2(-normal_xy[:,1],-normal_xy[:,0])-hinge_sign*torch.deg2rad(alpha)
+        poses.append(torch.cat((xy,yaw[:,None]),-1));coordinates.append(values);candidates.append(index);rates.append(rate)
+    poses=torch.stack(poses,1)
+    generated=(distribution.valid&eligible)[:,None].expand(-1,APPROACH_SAMPLE_BUDGET)
+    poses=torch.where(generated[...,None],poses,poses.new_full((),float('nan')))
+    return poses,dict(ideal_coordinates=torch.stack(coordinates,1),ideal_region_available=generated,
+        candidate_generated=generated,ideal_joint_candidate_index=torch.stack(candidates,1),
+        ideal_joint_candidate_rate=torch.stack(rates,1),requested_pose=poses)
+
+
 def plan_approach(env, state, nominal_xy, normal_xy, hinge_xy, seeds, *,
                   standoff, handle_center, motion, eligible=None):
-    roots = state["root_states"]
-    nominal_xy,normal_xy,hinge_xy,standoff = (
-        value.to(roots) for value in (nominal_xy,normal_xy,hinge_xy,standoff))
-    start = torch.cat((roots[:, :2], _yaw_from_wxyz(roots[:, 3:7])[:, None]), -1)
-    checker = RobotPoseCollision.from_env(env, state, approach_scene_collision(env))
-    from gr00t.rl.robot_control.pose_collision import approach_pose_collision_margin
-    checker.margin = approach_pose_collision_margin(roots)
-    from gr00t.rl.auto_open.coupled_approach import arm_mask
     from gr00t.rl.auto_open.stance_sampling import JointStanceDistribution
-    from gr00t.rl.robot_control.tensor_random import episode_uniform
-    model = env._shared_robot_collision_model
-    keep = ~arm_mask(model, env)
-    checker.corners = checker.corners[:,keep]
-    checker.nonfoot = checker.nonfoot[keep]
-    checker.radius = checker.corners[...,:2].norm(dim=-1).amax((1,2))
-    distribution = JointStanceDistribution(handle_center[:,2]-env.scene.env_origins[:,2], motion)
-    region_valid = distribution.valid
-    tangent = torch.stack((-normal_xy[:,1],normal_xy[:,0]),-1)
-    hinge_sign = torch.where(((hinge_xy-handle_center[:,:2])*tangent).sum(-1)>=0,1.,-1.)
-    delta = start[:, :2] - handle_center[:, :2]
-    distribution.prefer_forward_margin(torch.stack(
-        ((delta*normal_xy).sum(-1), hinge_sign*(delta*tangent).sum(-1)), -1))
-    rows = torch.arange(len(roots), device=roots.device)
-    def sample(pending, attempt):
-        u = episode_uniform(seeds[pending],0x43504C44+attempt*104729,1,lanes=1)[:,0,0].to(roots)
-        values, candidate, rate = distribution.sample(pending, u)
-        x,y,alpha = values.unbind(-1)
-        xy = handle_center[pending,:2]+x[:,None]*normal_xy[pending]+(hinge_sign[pending]*y)[:,None]*tangent[pending]
-        yaw = torch.atan2(-normal_xy[pending,1],-normal_xy[pending,0])-hinge_sign[pending]*torch.deg2rad(alpha)
-        pose = torch.cat((xy,yaw[:,None]),-1)
-        pose[~region_valid[pending]] = torch.nan
-        return pose, dict(ideal_coordinates=values, ideal_region_available=region_valid[pending],
-                          ideal_joint_candidate_index=candidate, ideal_joint_candidate_rate=rate)
-
-    # A target is accepted only after both planners succeed on the same route.
-    from gr00t.rl.auto_open.coupled_approach import CoupledRouteAcceptance
-    acceptance = CoupledRouteAcceptance(env, state, approach_scene_collision(env, include_panel=True))
-    goal, routes, valid, record = sample_pose_routes(
-        checker, rows, start, sample, max_attempts=APPROACH_SAMPLE_BUDGET,
-        max_route_attempts=APPROACH_ROUTE_TARGET_BUDGET,
-        route_acceptor=acceptance, eligible=eligible)
-    grasp_xy = nominal_xy-standoff[:, None]*normal_xy
-    record.update(
-        actual_base_normal_standoff_m=torch.where(
-            valid, ((goal[:, :2]-grasp_xy)*normal_xy).sum(-1), 0.),
-        planning_valid=valid, ideal_joint_candidate_count=distribution.count,
-        ideal_height_m=handle_center[:,2]-env.scene.env_origins[:,2])
-    env.approach_collision_prediction = checker
-    plan = acceptance.finish()
-    record.update(plan[3])
-    record['sampling_budget_exhausted'] = ~valid & (record['sampling_attempts'] >= APPROACH_SAMPLE_BUDGET)
-    record['target_retry_budget_exhausted'] = ~valid & (
-        record['route_planning_attempts'] >= APPROACH_ROUTE_TARGET_BUDGET)
-    return goal, routes, valid, record, plan
+    from gr00t.rl.auto_open.joint_trajectory import make_request,plan_joint_routes,ee_paths
+    from gr00t.rl.robot_control.scene_collision import scene_ground_heights
+    from gr00t.rl.data_collection.planning import record_search
+    roots=state['root_states'];n=len(roots);rows=torch.arange(n,device=roots.device)
+    nominal_xy,normal_xy,hinge_xy,standoff=(v.to(roots)for v in(nominal_xy,normal_xy,hinge_xy,standoff))
+    eligible=torch.ones(n,device=roots.device,dtype=torch.bool) if eligible is None else eligible.bool()
+    distribution=JointStanceDistribution(handle_center[:,2]-env.scene.env_origins[:,2],motion)
+    goals,metadata=sample_approach_goals(state,handle_center,normal_xy,hinge_xy,seeds,distribution,eligible)
+    request=make_request(env,state,rows,approach_scene_collision(env,include_panel=True),goals,
+        metadata['candidate_generated'],phase='approach',ground_z=scene_ground_heights(env),
+        goal_scene=approach_scene_collision(env))
+    solution=plan_joint_routes(request)
+    valid,goal=solution.valid,solution.goal
+    env.approach_collision_prediction=request.checker
+    positions,orientations=ee_paths(roots,solution.timeline,solution.commands)
+    env.coupled_approach_ee_positions=positions;env.coupled_approach_ee_orientations=orientations
+    difference=goals.float().double()-goal[:,None].double();difference[...,2]=torch.atan2(difference[...,2].sin(),difference[...,2].cos())
+    selected=difference.square().sum(-1).masked_fill(~metadata['candidate_generated'],float('inf')).argmin(-1)
+    admitted=getattr(request,'admitted_mask',torch.zeros_like(metadata['candidate_generated']))
+    selected_valid=torch.zeros_like(admitted);selected_valid[rows[valid],selected[valid]]=True
+    record_search(rows=rows,parameters={'base_pose_world_xy_yaw_rad':goals,**metadata},
+        checks={'endpoint_clear':admitted,'joint_trajectory_valid':selected_valid},
+        evaluated={'endpoint_clear':metadata['candidate_generated'],'joint_trajectory_valid':selected_valid},
+        selected_index=torch.where(valid,selected,-1),policy='bounded_joint_trajectory_optimization')
+    record={name:value[rows,selected] for name,value in metadata.items()}
+    record.update(solution.report)
+    record.update(sampling_attempts=metadata['candidate_generated'].sum(1),
+        route_planning_attempts=solution.report['body_route_candidates'],
+        actual_base_normal_standoff_m=torch.where(valid,((goal[:,:2]-(nominal_xy-standoff[:,None]*normal_xy))*normal_xy).sum(-1),0.),
+        planning_valid=valid,ideal_joint_candidate_count=distribution.count,
+        ideal_height_m=handle_center[:,2]-env.scene.env_origins[:,2],
+        sampling_budget_exhausted=~valid&metadata['candidate_generated'].any(1),
+        target_retry_budget_exhausted=solution.report['candidate_budget_exhausted'])
+    return goal,solution.timeline.poses,valid,record,(solution.timeline,solution.commands,valid,solution.report)
 
 
 

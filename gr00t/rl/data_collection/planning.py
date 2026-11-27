@@ -119,10 +119,14 @@ class PlanningJournal:
         self.entries = []
 
     @contextmanager
-    def decision(self, *, rows, stage, stage_names, frame_index, label, inputs, sim_time_s=None):
+    def decision(self, *, rows, stage, stage_names, frame_index, label, inputs, sim_time_s=None,
+                 target_stage=None):
+        # stage/request_stage retain the actual FSM request phase for replay;
+        # target_stage names the consumer used for task failure attribution.
         entry = {"rows": snapshot(rows), "stage": snapshot(stage),
                  "stage_names": stage_names, "frame_index": int(frame_index),
-                 "label": label, "sim_time_s": snapshot(sim_time_s), "inputs": snapshot(inputs), "records": []}
+                 "label": label, "sim_time_s": snapshot(sim_time_s), "inputs": snapshot(inputs), "records": [],
+                 "target_stage": snapshot(stage if target_stage is None else target_stage)}
         self.entries.append(entry)
         active_token = _ACTIVE.set(entry)
         row_token = _ROWS.set(rows)
@@ -145,6 +149,8 @@ class PlanningJournal:
                           "frame_index": item["frame_index"],
                           "sim_time_ns": None if item["sim_time_s"] is None else round(float(item["sim_time_s"]) * 1e9),
                           "stage": item["stage_names"][int(item["stage"][offset])],
+                          "request_stage": item["stage_names"][int(item["stage"][offset])],
+                          "target_stage": item["stage_names"][int(item["target_stage"][offset])],
                           "label": item["label"], "inputs": row_value(item["inputs"], offset, len(rows)),
                           "searches": [], "trajectories": [], "diagnostics": []}
                 for kind, owners, values in item["records"]:

@@ -1,7 +1,7 @@
 """Original hand convex / canonical frame checks, plus separate body OBB screening."""
 from dataclasses import dataclass
 import torch
-from gr00t.rl.auto_open.pull_entry_gpu import quat_rotate
+from gr00t.rl.robot_control.insertion_math import quat_rotate
 
 
 @dataclass(frozen=True)
@@ -84,7 +84,7 @@ def body_frame_clear(model,roots,joints,arm_ids,joint_names,frame_centers,frame_
     no inverse kinematics, gripper search or arm collision is performed here.
     """
     from types import SimpleNamespace
-    from gr00t.rl.auto_open.coupled_approach import arm_mask
+    from gr00t.rl.robot_control.robot_collision_model import arm_mask
     env=SimpleNamespace(dof_names=joint_names,arm_joint_ids=arm_ids,device=roots.device)
     keep=~arm_mask(model,env)
     center,axes=model.local_boxes(joints)
@@ -136,7 +136,7 @@ def footprint_sector_clear(centers,axes,halves,widths,sign_x,sign_y,margin_xy):
 def body_sweep_clear(model,roots,joints,arm_ids,joint_names,widths,tangent_sign,hinge_sign,config=CanonicalFrame()):
     """Whole non-arm dog outside the full 0..90deg swept region plus 5cm."""
     from types import SimpleNamespace
-    from gr00t.rl.auto_open.coupled_approach import arm_mask
+    from gr00t.rl.robot_control.robot_collision_model import arm_mask
     keep=~arm_mask(model,SimpleNamespace(dof_names=joint_names,arm_joint_ids=arm_ids,device=roots.device))
     center,axes=model.local_boxes(joints);center,axes=center.to(roots),axes.to(roots)
     center=roots[:,None,:3]+quat_rotate(roots[:,None,3:7],center[:,keep])

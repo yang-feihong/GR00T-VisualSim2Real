@@ -17,7 +17,13 @@ import torch
 class PresetCUDA:
     def __init__(self, device):
         import warp as wp
-        from warp._src.build import build_cuda
+        try:
+            from warp._src.build import build_cuda
+        except ModuleNotFoundError as error:
+            if error.name not in ('warp._src', 'warp._src.build'):
+                raise
+            # Isaac Sim bundles Warp 1.8, before build moved under _src.
+            from warp.build import build_cuda
 
         self.device = torch.device(device)
         if self.device.type != 'cuda':
@@ -31,7 +37,7 @@ class PresetCUDA:
             source = source.replace('#include "'+name+'"', (folder / name).read_text())
         major, minor = torch.cuda.get_device_capability(self.device)
         arch = major * 10 + minor
-        identity = hashlib.sha256((source+str(arch)).encode()).hexdigest()[:24]
+        identity = hashlib.sha256((source+str(arch)+wp.__version__).encode()).hexdigest()[:24]
         cache = Path(tempfile.gettempdir()) / 'gr00t_preset_cuda' / identity
         cache.mkdir(parents=True, exist_ok=True)
         binary = cache / 'planner.cubin'

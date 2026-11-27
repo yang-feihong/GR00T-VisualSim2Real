@@ -284,7 +284,15 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
         # axis.  Map those two URDF axes directly instead of inferring a
         # frame from mesh centroids.
         gripper_axis_local = np.array([1.0, 0.0, 0.0], dtype=np.float32)
-        handle_axis_world = _quat_rotate_np(handle_state[3:7], self.handle_axis_local)
+        # Candidate wrist frames follow the asset's nominal lever frame;
+        # physical contact fitting below still uses measured handle surfaces.
+        from pxr import UsdGeom
+        nominal=UsdGeom.XformCache().GetLocalToWorldTransform(
+            self.env.sim.stage.GetPrimAtPath(self._door_prim_path()+'/door_handle'))
+        nq=nominal.ExtractRotationQuat()
+        nominal_handle_q=np.r_[nq.GetReal(),np.asarray(nq.GetImaginary())]
+        nominal_handle_position=np.asarray(nominal.ExtractTranslation())
+        handle_axis_world = _quat_rotate_np(nominal_handle_q, self.handle_axis_local)
         handle_axis_world -= desired_axis_world * float(
             np.dot(handle_axis_world, desired_axis_world)
         )
@@ -327,7 +335,7 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
         door_up = np.array([0.0, 0.0, 1.0], dtype=np.float32)
         viewer_right = np.cross(-self.door_normal, door_up)
         viewer_right /= max(float(np.linalg.norm(viewer_right)), 1.0e-8)
-        lever_free_end_direction = self.hinge_world - handle_state[:3]
+        lever_free_end_direction = self.hinge_world - nominal_handle_position
         lever_free_end_direction -= (
             float(np.dot(lever_free_end_direction, self.door_normal)) * self.door_normal
         )
@@ -430,7 +438,15 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
             else (moving_inner_world, fixed_inner_world)
         )
         handle_center_world = self.grasp_center_pos.copy()
-        handle_axis_world = _quat_rotate_np(handle_state[3:7], self.handle_axis_local)
+        # Candidate wrist frames follow the asset's nominal lever frame;
+        # physical contact fitting below still uses measured handle surfaces.
+        from pxr import UsdGeom
+        nominal=UsdGeom.XformCache().GetLocalToWorldTransform(
+            self.env.sim.stage.GetPrimAtPath(self._door_prim_path()+'/door_handle'))
+        nq=nominal.ExtractRotationQuat()
+        nominal_handle_q=np.r_[nq.GetReal(),np.asarray(nq.GetImaginary())]
+        nominal_handle_position=np.asarray(nominal.ExtractTranslation())
+        handle_axis_world = _quat_rotate_np(nominal_handle_q, self.handle_axis_local)
         handle_axis_world /= max(float(np.linalg.norm(handle_axis_world)), 1.0e-8)
         handle_endpoints = [
             (handle_center_world - self.handle_half_length * handle_axis_world)

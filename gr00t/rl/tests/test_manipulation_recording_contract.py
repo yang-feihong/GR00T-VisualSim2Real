@@ -40,3 +40,15 @@ def test_managed_rank_preserves_dataset_and_log_layout(tmp_path, monkeypatch):
     assert args.dataset_dir == tmp_path / "shards"
     assert args.output_dir == tmp_path / "logs/rank3-control"
     assert args.episode_seeds == [10, 14]
+
+
+@pytest.mark.parametrize('task', ['door', 'pick_external', 'pick_basket'])
+def test_omitted_output_uses_shared_default(tmp_path, monkeypatch, task):
+    import gr00t.rl.data_collection.output_layout as layout
+    monkeypatch.setattr(layout, 'REPOSITORY_ROOT', tmp_path)
+    args = _parser().parse_args(['--task_kind', task, '--episode_seeds', '2', '4'])
+    configure_output_paths(args)
+    root = args.dataset_dir.parent
+    assert root.parent == layout.data_root(task) / 'canonical'
+    assert args.output_dir == root / 'logs/rank0-control'
+    assert args.dataset_dir.is_dir()

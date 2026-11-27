@@ -152,3 +152,16 @@ def select_pregrasp_candidate_from_errors(candidates, position_errors, orientati
         )
         exact = False
     return candidates[selected_index], exact, diagnostics
+
+
+def path_samples(start, end, start_q, end_q, capacity, *, steps):
+    """Construct reference Cartesian samples for synthetic planner tests."""
+    import torch
+    from gr00t.rl.robot_control.planning_geometry import _nlerp
+    count = steps.to(torch.int64)
+    length = count + 1
+    sample = torch.arange(capacity, device=start.device)
+    fraction = (sample[None].to(start.dtype) / count[:, None]).clamp_max(1.0)
+    positions = start[:, None] + fraction[..., None] * (end - start)[:, None]
+    orientations = _nlerp(start_q[:, None], end_q[:, None], fraction)
+    return positions, orientations, length

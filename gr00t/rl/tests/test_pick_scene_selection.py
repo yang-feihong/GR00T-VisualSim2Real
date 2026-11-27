@@ -169,6 +169,12 @@ def test_proposal_inputs_are_cached_per_scene_and_config(monkeypatch):
 
     monkeypatch.setattr(randomization, "Occupancy", Occupancy)
     monkeypatch.setattr(randomization, "_furniture_edges", regions)
+    from gr00t.rl.pick.semantic_sampling import SemanticRegionCatalog
+    import numpy as np
+    semantic = SemanticRegionCatalog(dict(shape=[81,81],x0=-2.,y0=-2.,step_m=.05),
+        [dict(id='floor',relation='beside_wall_floor',room_id='r',anchor_id='wall')],
+        [np.arange(81*81)],np.zeros((81,81)),torch.device('cpu'))
+    monkeypatch.setattr(randomization, 'scene_semantic_catalog', lambda *args: semantic)
     record, geometry = SimpleNamespace(usd_path="room.usd"), Geometry()
     config = randomization.PickRandomizationConfig(candidates=16)
     asset = {"size_m": [0.04, 0.04, 0.04]}

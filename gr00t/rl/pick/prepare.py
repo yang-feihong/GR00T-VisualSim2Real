@@ -35,6 +35,7 @@ def prepare_episode(
     distractor_assets=None,
     fixed_asset=None,
     scene_cache=None,
+    sampling_config=None,
 ):
     """Single-seed tooling delegates to the same rank-batched preparation."""
     from gr00t.rl.pick.external_preparation import prepare_external_batch
@@ -46,6 +47,7 @@ def prepare_episode(
         scene_cache or PreparationSceneCache(),
         scene_id=scene_id,
         support=support,
+        sampling_config=sampling_config,
         asset_name=asset_name,
         fixed_asset=fixed_asset,
         distractor_assets=distractor_assets,
@@ -65,9 +67,10 @@ def main():
     parser.add_argument("--scenes-root", type=Path, default=Path("/datasets/vlnverse_scenes"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--scene-id")
+    parser.add_argument("--semantic-sampling-config", type=Path)
     parser.add_argument(
         "--support",
-        choices=("any", "floor", "furniture", "table", "chair", "sofa", "bed"),
+        choices=("any", "floor", "furniture", "table", "chair", "sofa", "bed", "furniture_on", "furniture_beside", "windowsill", "wall_beside", "wall_corner", "door_beside"),
         default="any",
     )
     parser.add_argument(
@@ -82,6 +85,7 @@ def main():
             scene_id=args.scene_id,
             support=args.support,
             asset_name=args.asset,
+            sampling_config=args.semantic_sampling_config,
         )
     except NoValidInitialScene as error:
         reject_preparation(args.output, error)

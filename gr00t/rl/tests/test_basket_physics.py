@@ -5,6 +5,8 @@ from pxr import Gf, Usd, UsdGeom, UsdPhysics
 from gr00t.rl.robot_control.basket_physics import install_basket_body
 from gr00t.rl.utils.b2z1_asset import ROBOT_USD
 
+pytestmark = pytest.mark.usefixtures('physx_schema')
+
 
 def mass_properties(prim):
     api = UsdPhysics.MassAPI(prim)

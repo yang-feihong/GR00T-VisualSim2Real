@@ -79,7 +79,7 @@ def main():
         from gr00t.rl.simulator.isaacsim.scene_assets import resolved_vlnverse_scene_path
         from gr00t.rl.simulator.isaacsim.scene_physics import disable_embedded_physics_scenes
         from gr00t.rl.simulator.isaacsim.scene_replication import register_static_room_replication
-        from gr00t.rl.scene.door_physics import NativeLatch, NativeLatchCfg
+        from gr00t.rl.vlnverse_doors.physics import VlnverseDoorPhysics
         from gr00t.rl.vlnverse_doors.runtime import configure_scene
         from gr00t.rl.scene.mechanism_assets import freeze_physics_subtree
         from gr00t.rl.scene.mechanism_assets import set_mechanism_physics
@@ -241,17 +241,12 @@ def main():
         if robot is not None:
             robot.set_joint_position_target(robot.data.default_joint_pos)
             robot.write_data_to_sim()
-        latch_groups = [(door, NativeLatch(NativeLatchCfg(unlocked_damping_nm_s_per_rad=0.)),
-                         door.joint_names.index('hinge_joint'), door.joint_names.index('handle_joint'))
-                        for door in doors]
-        efforts = [torch.zeros_like(door.data.joint_pos) for door in doors]
+        door_physics = VlnverseDoorPhysics(doors)
 
         def step(*, controls=True, moving=False):
             if controls:
-                for (door, latch, hinge, handle), effort in zip(latch_groups, efforts):
-                    state = latch.step(door.data.joint_pos[:, hinge], door.data.joint_vel[:, hinge], door.data.joint_pos[:, handle])
-                    effort.zero_()
-                    effort[:, hinge] = state['hinge_effort_nm']
+                door_physics.step()
+                for door, _, hinge, handle, effort in door_physics.groups:
                     if moving:
                         effort[:, hinge] += 10.
                         effort[:, handle] = 3.

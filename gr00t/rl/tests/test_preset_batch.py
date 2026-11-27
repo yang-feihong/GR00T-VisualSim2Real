@@ -143,6 +143,27 @@ def test_cpu_fallback_is_forbidden():
                           aperture=torch.zeros(1), capacity=8)
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(),reason='CUDA simulator required')
+def test_gpu_preset_backend_initializes_after_kit_startup(isaacsim_imports):
+    # Kit can select its bundled Warp instead of the standalone pip package.
+    # Importing the wrapper alone does not exercise its lazy compiler import.
+    isaacsim_imports(['gr00t.rl.robot_control.preset_cuda.runtime'],probe='''
+import os,torch
+from gr00t.rl.robot_control.preset_cuda.runtime import preset_cuda
+gpu=int(os.environ.get("ISAACSIM_TEST_GPU","0"))
+torch.cuda.set_device(gpu)
+preset_cuda(torch.device("cuda:"+str(gpu)))
+from gr00t.rl.tests.test_preset_batch import (
+    test_50_environment_batch_matches_independent_single_plans_at_playback_times,
+    test_gpu_lbfgsb_matches_cpu_oracle_for_collision_goals_and_budget_exhaustion,
+)
+test_50_environment_batch_matches_independent_single_plans_at_playback_times('cuda')
+test_gpu_lbfgsb_matches_cpu_oracle_for_collision_goals_and_budget_exhaustion()
+torch.cuda.synchronize(gpu)
+app.update()
+''')
+
+
 def test_gpu_constants_reproduce_upstream_geometry_and_candidate_bank():
     from gr00t.rl.robot_control.preset_cuda.export_geometry import export
     from gr00t.rl.robot_control.preset_cuda import runtime

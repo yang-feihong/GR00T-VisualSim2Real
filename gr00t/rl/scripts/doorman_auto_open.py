@@ -101,8 +101,8 @@ STAGE_SPECS = {
         (Stage.RELEASE_HANDLE,),
     ),
     Stage.RELEASE_HANDLE: StageSpec(
-        "open the gripper to release the handle",
-        "gripper is open and blocking handle contacts on both jaws are absent",
+        "hold the inherited EE pose and open the gripper to release the handle",
+        "gripper is open; no contact, height or stability acceptance gates",
         100,
         (Stage.STOW_ARM_AND_CLOSE_GRIPPER,),
     ),
@@ -126,10 +126,10 @@ STAGE_SPECS = {
         (Stage.PRY_DOOR_OPEN, Stage.STOW_ARM_AFTER_PULL, Stage.MOVE_TO_GAP_STATION),
     ),
     Stage.PRY_DOOR_OPEN: StageSpec(
-        "hold the base, follow a hinge-centered position arc with speed feedback, "
-        "and hold world orientation",
-        "door is at least 30 degrees open and reaches the opening goal "
-        "or the arm comfort-workspace boundary",
+        "hold the base, publish the planned hinge-centered arc at fixed angular speed, "
+        "and follow its planned EE orientations",
+        "door reaches the opening goal or the certified trajectory ends "
+        "at its comfort, IK or collision boundary",
         900,
         (Stage.STOW_ARM_AFTER_PULL,),
     ),
@@ -163,7 +163,7 @@ STAGE_SPECS = {
     ),
     Stage.PUSH_PANEL_OPEN: StageSpec(
         "advance the EE push target while holding the base",
-        "door opens sufficiently, or arm extension requests repositioning",
+        "projected clearance reaches 10 cm or hinge reaches 85 degrees; arm extension can request repositioning",
         900,
         (Stage.STOW_ARM_AFTER_PUSH, Stage.PASS_THROUGH_DOORWAY, Stage.STOW_ARM_AFTER_PULL),
     ),
@@ -295,11 +295,9 @@ class DoorController:
         self.panel_station_xy = None
         self.push_goal_hinge_angle = math.radians(90.0)
         self.push_target_angular_speed = math.radians(20.0)
+        self.pry_command_angular_speed = math.radians(10.0)
         self.push_max_angular_speed = math.radians(30.0)
         self.push_speed_kp = 0.45
-        self.push_speed_ki = 0.50
-        self.push_speed_integral_limit = math.radians(8.0)
-        self.push_max_angular_lead = math.radians(2.0)  # Initial PRY_DOOR_OPEN arc only.
         from gr00t.rl.auto_open.panel_motion import PUSH_TIP_MAX_ANGULAR_LEAD_RAD
 
         self.push_tip_max_angular_lead = PUSH_TIP_MAX_ANGULAR_LEAD_RAD
