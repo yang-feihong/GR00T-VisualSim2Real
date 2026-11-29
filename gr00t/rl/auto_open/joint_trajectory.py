@@ -11,6 +11,7 @@ from gr00t.rl.robot_control.kinematics import _axis_rotation
 from gr00t.rl.robot_control.robot_collision_model import arm_mask
 from gr00t.rl.robot_control.precision import command_tensor
 from gr00t.rl.robot_control.scene_collision import DistanceScene, SelectedScene
+from gr00t.rl.robot_control.locomotion_geometry import GroundClipScene, locomotion_state
 
 
 @dataclass
@@ -305,9 +306,9 @@ def optimize_joint(f, active, *, iterations, recovery=False):
 def make_request(env,state,rows,scene,goals,goal_mask,*,phase,ground_z,target=None,
                  goal_scene=None,task=None,capacity=4096):
     """Adapt task inputs once; scene ownership stays explicit through every query."""
-    local={k:state[k][rows] for k in ('root_states','dof_pos')}
-    fullscene=SelectedScene(scene,rows)
-    prediction=fullscene if goal_scene is None else SelectedScene(goal_scene,rows)
+    local=locomotion_state(env,state,rows)
+    fullscene=GroundClipScene(SelectedScene(scene,rows),ground_z)
+    prediction=fullscene if goal_scene is None else GroundClipScene(SelectedScene(goal_scene,rows),ground_z)
     checker=RobotPoseCollision.from_env(env,local,DistanceScene(prediction))
     from gr00t.rl.robot_control.pose_collision import approach_pose_collision_margin
     checker.margin=approach_pose_collision_margin(local['root_states'])

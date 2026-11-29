@@ -31,7 +31,7 @@ def test_live_start_no_pregrasp_gate_and_single_selected_bank(monkeypatch,reject
         calls.append(len(p))
         return SimpleNamespace(position_error=error,orientation_error=torch.zeros_like(error),command_position_world=commands,command_orientation_world_wxyz=q[:,0],arm_joint_positions=joints),packed,torch.zeros_like(packed)
     planner=SimpleNamespace(gpu_stage_constants=cache,arm_joint_ids=torch.arange(6),joint_limits=torch.tensor([[-3.,3.]]*6),joint_grasp_scene=SimpleNamespace(update=update),joint_grasp_lever=SimpleNamespace(update=update),joint_grasp_model=None,_inverse_pose_bank=inverse,_record_stats=lambda *a,**k:None)
-    fsm=SimpleNamespace(device='cpu',env=SimpleNamespace(dt=.02),q_open=torch.full((number,),-1.04719755),q_closed=torch.zeros(number),grasp_path=SimpleNamespace(capacity=512),handle_body_idx=0,panel_body_idx=1,handle_joint_idx=0,handle_joint_axis_panel_local=torch.tensor([[1.,0.,0.]]*number),hinge_axis_sign=torch.ones(number),turn_gap_angle=torch.full((number,),.1),turn_gap_margin=torch.zeros(number),hinge_world=torch.zeros(number,3))
+    fsm=SimpleNamespace(device='cpu',env=SimpleNamespace(dt=.02),q_open=torch.full((number,),-1.04719755),q_closed=torch.zeros(number),grasp_path=SimpleNamespace(capacity=512),handle_body_idx=0,panel_body_idx=1,handle_joint_idx=0,handle_joint_axis_panel_local=torch.tensor([[1.,0.,0.]]*number),hinge_axis_sign=torch.ones(number),turn_gap_angle=torch.full((number,),.1),hinge_world=torch.zeros(number,3))
     def joint(hyp,actual,*args,**kwargs):
         assert actual.tolist()==[7]
         assert kwargs.get('state_rows') is None

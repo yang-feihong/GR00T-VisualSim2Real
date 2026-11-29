@@ -118,7 +118,7 @@ def test_recorded_pose_stability_is_batch_independent():
     not os.environ.get("PICK_SETTLE_TRACE"), reason="requires recorded physical probe"
 )
 def test_recorded_first_stable_opportunity():
-    from gr00t.rl.robot_control.acceptance import update_robot_stability
+    from gr00t.rl.robot_control.initial_stability import InitialRobotStability
 
     trace = torch.load(os.environ["PICK_SETTLE_TRACE"], weights_only=True)
     states = {key: value.cuda() for key, value in trace["states"].items()}
@@ -128,21 +128,16 @@ def test_recorded_first_stable_opportunity():
         torch.arange(slots, device="cuda")[None]
         < torch.tensor(trace["payload_counts"], device="cuda")[:, None]
     )
-    window = TensorStabilityWindow(n * slots, "cuda")
-    base_steps = torch.zeros(n, device="cuda", dtype=torch.int32)
+    window = TensorStabilityWindow(
+        n * slots, "cuda", max_position_span_m=0.01,
+        max_orientation_span_rad=0.017453292519943295,
+    )
+    robot_stability = InitialRobotStability(n, "cuda")
     first = torch.full((n,), -1, device="cuda", dtype=torch.long)
     for frame in range(frames):
         state = {key: value[:, frame] for key, value in states.items()}
         stable, _, _ = payload_pose_stability(window, state)
-        base, base_steps, _ = update_robot_stability(
-            state["root_states"],
-            base_steps,
-            required_frames=25,
-            max_linear_speed_m_s=0.10,
-            max_angular_speed_rad_s=0.35,
-            min_base_height_m=0.45,
-            min_upright_cos=0.95,
-        )
+        base, _, _ = robot_stability.update(state)
         ready = base & (stable | ~present).all(-1)
         first[(first < 0) & ready] = frame
     print(

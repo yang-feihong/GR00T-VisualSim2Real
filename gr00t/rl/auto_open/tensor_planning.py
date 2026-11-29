@@ -593,7 +593,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
                     self.retract_scene, field['hinge'][local_rows], fsm.panel_body_idx,
                     self.joint_limits, self.arm_joint_ids,
                     tuple(v[local_rows].double() for v in goal_reference),
-                    fsm.push_comfort_reach_radius[rr], fsm.pry_command_angular_speed[rr], fsm.dt)
+                    fsm.pry_comfort_reach_radius[rr], fsm.pry_command_angular_speed[rr], fsm.dt)
                 for key, value in certified.pop('diagnostics', {}).items():
                     if key not in continuation_diagnostics:
                         continuation_diagnostics[key] = value.new_zeros(len(rows))

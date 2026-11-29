@@ -2,7 +2,7 @@
 import time
 import torch
 
-from gr00t.rl.robot_control.acceptance import TensorStabilityWindow
+from gr00t.rl.robot_control.initial_stability import InitialRobotStability
 
 
 def supported_reset_clearance(env, state):
@@ -70,17 +70,14 @@ def settle_initial_robot(runner, *, max_steps=200, max_reinitializations=3):
     start = time.perf_counter()
     attempts, total_steps = [], 0
     for attempt in range(max_reinitializations + 1):
-        window = TensorStabilityWindow(env.num_envs, env.device)
-        streak = torch.zeros(env.num_envs, device=env.device, dtype=torch.long)
+        robot_stability = InitialRobotStability(env.num_envs, env.device)
         for step in range(max_steps + 1):
             root = state['root_states']
-            linear = root[:, 7:10].norm(dim=-1)
-            angular = root[:, 10:13].norm(dim=-1)
-            arm_stable, position_span, orientation_span = window.update(state, rows)
-            stable = (torch.isfinite(root).all(-1) & (linear < .05)
-                      & (angular < .05) & arm_stable)
-            streak = torch.where(stable, streak + 1, torch.zeros_like(streak))
-            ready = streak >= 10
+            ready, _, metrics = robot_stability.update(state)
+            linear = metrics['linear_speed_m_s']
+            angular = metrics['angular_speed_rad_s']
+            position_span = metrics['position_span_m']
+            orientation_span = metrics['orientation_span_rad']
             if bool(ready.all()) or step == max_steps:
                 break
             runner.step_once(sleep=False)
@@ -115,6 +112,7 @@ def settle_initial_robot(runner, *, max_steps=200, max_reinitializations=3):
         linear_speed_max_m_s=float(linear.max()),
         angular_speed_max_rad_s=float(angular.max()),
         EE_position_span_max_m=float(position_span.max()),
+        EE_position_span_limit_m=float(robot_stability.pose_window.max_position_span_m),
         EE_orientation_span_max_rad=float(orientation_span.max()),
     )
     return state, report

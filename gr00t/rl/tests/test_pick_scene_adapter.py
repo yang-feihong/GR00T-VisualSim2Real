@@ -55,6 +55,8 @@ def test_stability_probe_dispatch_writes_traces_with_shared_reset_and_commands(
     target[:, 2] = 0.7
     state = {
         "root_states": root,
+        "ee_pos": root[:, :3].clone(),
+        "ee_orn": root[:, 3:7].clone(),
         "object_state": target,
         "distractor_states": torch.zeros(2, 0, 13),
         "dof_pos": torch.zeros(2, 7),
@@ -164,13 +166,15 @@ def test_stability_probe_dispatch_writes_traces_with_shared_reset_and_commands(
     monkeypatch.setattr(torch.Tensor, "cpu", cpu_after_steps)
     adapter.main()
     report = json.loads((output / "stability_probe.json").read_text())
-    assert report["pose_stable_first_step"] == [25, 25]
-    assert report["first_poll_all_pose_stable_step"] == 32
+    assert report["pose_stable_first_step"] == [24, 24]
+    assert report["first_poll_all_pose_stable_step"] == 24
     assert report["full_grasp_admission_evaluated"] is False
     assert progress == {"steps": 32, "resets": 1, "observations": 2, "closed": True}
     history = torch.load(output / "stability_history.pt", weights_only=True)
     assert history["root_states"].shape == (32, 2, 13)
     assert history["ready"].shape == (32, 2)
+    assert history["ee_pos"].shape == (32, 2, 3)
+    assert history["ee_orn"].shape == (32, 2, 4)
     summary = json.loads((output / "summary.json").read_text())
     assert summary["command_publish_s"] == 0.25
     assert summary["environment_step_profile"] == ({"_steps": 32} if component_profile else None)

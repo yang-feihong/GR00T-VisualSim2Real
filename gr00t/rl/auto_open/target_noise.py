@@ -20,7 +20,7 @@ class SemanticTargetNoiseConfig:
     grasp_closing_m: float = 0.002
     pregrasp_pitch_increment_rad: float = math.radians(3.0)
     press_handle_latch_extra_m: float = 0.004
-    turn_gap_overtravel_rad: float = math.radians(2.0)
+    turn_gap_extra_clearance_m: float = 0.02  # 0–2cm extra clearance for early stage completion.
     panel_vertical_m: float = 0.03
     panel_roll_rad: float = math.radians(3.0)
     through_forward_m: float = 0.20  # Nonnegative extra distance along traversal.

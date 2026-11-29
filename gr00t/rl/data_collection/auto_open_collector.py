@@ -10,6 +10,7 @@ from pathlib import Path
 import time
 
 import numpy as np
+from gr00t.rl.auto_open.gap_clearance_gpu import BACKEND_VERSION as GAP_BACKEND_VERSION
 import torch
 
 from gr00t.rl.auto_open.control import _through_tail_clearance
@@ -51,17 +52,6 @@ def _numpy(value):
     return np.asarray(value)
 
 
-def _door_edge_gap_m(hinge_angle, hinge_to_free_edge, panel_half_thickness):
-    """Conservative free-edge distance from the closed door plane."""
-    angle = abs(float(hinge_angle))
-    reach = float(hinge_to_free_edge)
-    thickness = 2.0 * float(panel_half_thickness)
-    return max(
-        reach * np.sin(angle) - thickness * (1.0 - np.cos(angle)),
-        0.0,
-    )
-
-
 class AutoOpenStandardEpisodeCollector:
     """Record one environment without participating in AutoOpen decisions."""
 
@@ -84,6 +74,8 @@ class AutoOpenStandardEpisodeCollector:
         self.runner = runner
         self.env = runner.env
         self.controller = controller
+        # Bound from the shared GPU geometry metadata before capture.
+        self.gap_measurement_height_m = None
         self.env_id = int(env_id)
         if not 0 <= self.env_id < int(self.env.num_envs):
             raise ValueError("env_id is outside the vectorized environment batch")
@@ -147,9 +139,11 @@ class AutoOpenStandardEpisodeCollector:
             encoder.close()
 
     def capture_before_step(
-        self, state, high_level_action, *, stage_name=None, begin_contact_tick=True
+        self, state, high_level_action, *, door_gap_m, stage_name=None, begin_contact_tick=True
     ):
         """Latch observation/image at t[k] immediately before executing action[k]."""
+        if not np.isfinite(door_gap_m) or door_gap_m < 0:
+            raise ValueError("Missing or invalid shared GPU door-gap measurement")
         if self._pending is not None:
             raise RuntimeError("previous standard-data frame has not been completed")
         stage_name = stage_name or self.controller.stage.name
@@ -190,7 +184,7 @@ class AutoOpenStandardEpisodeCollector:
         phase_start = time.perf_counter()
         snapshot = self._snapshot_state(state)
         self.states.append(snapshot["packed_state"])
-        self._append_state_audit(snapshot, frame_index, sim_time_ns, stage_name)
+        self._append_state_audit(snapshot, frame_index, sim_time_ns, stage_name, door_gap_m)
         if begin_contact_tick:
             self.contact_audit.begin_tick()
         self.timing["state_snapshot_s"] += time.perf_counter() - phase_start
@@ -480,6 +474,13 @@ class AutoOpenStandardEpisodeCollector:
                 **dict(provenance or {}),
                 **ee_recording_metadata(self.ee_recording_mode),
                 "action_semantics_version": ACTION_SEMANTICS_VERSION,
+                "door_gap_measurement": {
+                    "version": "free_jamb_collider_section_v1",
+                    "audit_field": "door_edge_gap_m",
+                    "measurement_height_world_m": self.gap_measurement_height_m,
+                    "backend": GAP_BACKEND_VERSION,
+                    "definition": "minimum_panel_to_free_jamb_section_distance",
+                },
                 "fisheye_border_augmentation": {
                     name: border.metadata
                     for name, border in self._fisheye_borders.items()
@@ -561,7 +562,7 @@ class AutoOpenStandardEpisodeCollector:
             )[0],
         }
 
-    def _append_state_audit(self, value, frame_index, sim_time_ns, stage_name):
+    def _append_state_audit(self, value, frame_index, sim_time_ns, stage_name, door_gap_m):
         controller = self.controller
         self.audit["episode_index"].append(self.episode_index)
         self.audit["frame_index"].append(frame_index)
@@ -611,14 +612,7 @@ class AutoOpenStandardEpisodeCollector:
         )
         self.audit["door_hinge_position"].append(value["door_q"][controller.hinge_idx])
         self.audit["door_hinge_velocity"].append(value["door_qd"][controller.hinge_idx])
-        hinge_angle = float(value["door_q"][controller.hinge_idx])
-        self.audit["door_edge_gap_m"].append(
-            _door_edge_gap_m(
-                hinge_angle,
-                controller.panel_hinge_to_free_edge,
-                controller.panel_half_thickness,
-            )
-        )
+        self.audit["door_edge_gap_m"].append(float(door_gap_m))
         self.audit["handle_position"].append(value["door_q"][controller.handle_joint_idx])
         self.audit["handle_velocity"].append(value["door_qd"][controller.handle_joint_idx])
         latch = float(value["door_q"][controller.latch_joint_idx])

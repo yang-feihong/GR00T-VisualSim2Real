@@ -31,7 +31,9 @@ def certify(f,poses,commands,length,owners):
         from gr00t.rl.auto_open.traversal_planning import crossing_clearance
         probe=GeometrySweep.__new__(GeometrySweep);probe.model=model;probe.roots=roots.double();probe.joints=allq.double();probe.ids=ids;probe.mask=torch.ones_like(model.nonfoot,dtype=torch.bool);probe.yaw=_yaw_from_wxyz(probe.roots[:,3:7])
         terminal_corners=probe.world(rows,commands[rows,length-1].double(),last)
-        valid&=crossing_clearance(terminal_corners,f.task['plane'][owners],f.task['forward'][owners])>=.10
+        from gr00t.rl.robot_control.locomotion_geometry import clip_boxes
+        terminal_corners,empty,_=clip_boxes(terminal_corners,f.ground_z[owners])
+        valid&=crossing_clearance(terminal_corners,f.task['plane'][owners],f.task['forward'][owners],active=~empty)>=.10
     elif f.phase=='approach':
         difference=last[:,None]-f.goals[owners].float().double()
         difference[...,2]=torch.atan2(difference[...,2].sin(),difference[...,2].cos())

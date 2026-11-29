@@ -273,10 +273,6 @@ class DoorController:
         self.base_arrival_settle_steps = 0
         self.base_arrival_confirmed = False
         self.turn_release_max_hinge_speed = math.radians(2.0)
-        self.turn_release_slow_duration = 2.0
-        self.turn_release_slow_steps_required = int(
-            math.ceil(self.turn_release_slow_duration / float(self.env.dt))
-        )
         # The inverse steady-state model removes the systematic load error,
         # but the measured PhysX equilibrium retains about 5.6 mm for B2Z1.
         self.pregrasp_position_tolerance = 0.010
@@ -326,8 +322,6 @@ class DoorController:
         self.handle_collider_path = None
         self.panel_half_thickness = 0.03
         self.panel_hinge_to_free_edge = None
-        self.turn_gap_clearance = 0.002
-        self.turn_gap_angle = None
         self.grasp_orientation_tolerance = 0.050
         self.default_ee_goal_local = None
         self.initial_arm_joint_target = None

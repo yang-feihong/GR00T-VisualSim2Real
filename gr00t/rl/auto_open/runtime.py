@@ -385,7 +385,13 @@ def _run_tensor_fsm_loop(
     def capture_before(step, active, device_state):
         nonlocal capture_env_ids, capture_root_states
         standard_capture_start = time.perf_counter()
-        capture_env_ids = torch.where(active)[0].detach().cpu().tolist()
+        capture_rows = torch.where(active)[0]
+        capture_env_ids = capture_rows.detach().cpu().tolist()
+        from gr00t.rl.auto_open.gap_clearance_scene import runtime_clearance
+        door_gaps = runtime_clearance(
+            fsm, capture_rows,
+            device_state["door_joint_position"][capture_rows, fsm.hinge_idx],
+        ).detach().cpu().numpy()
         capture_root_states = device_state["root_states"].detach().clone()
         capture_state_host = _control_state_to_host(device_state, num_envs)
         capture_states = _slice_all_control_states(capture_state_host, num_envs)
@@ -400,11 +406,12 @@ def _run_tensor_fsm_loop(
         )
         stages_before_step = fsm.stage.detach().cpu().numpy()
         standard_collectors[0].contact_audit.begin_tick()
-        for env_id in capture_env_ids:
+        for env_id, door_gap in zip(capture_env_ids, door_gaps):
             standard_collectors[env_id].capture_before_step(
                 capture_states[env_id],
                 high_batch[env_id],
                 stage_name=Stage(int(stages_before_step[env_id])).name,
+                door_gap_m=float(door_gap),
                 begin_contact_tick=False,
             )
         timing["standard_capture_s"] += time.perf_counter() - standard_capture_start
@@ -714,7 +721,7 @@ def _run_tensor_fsm_loop(
                 controller.last_acceptance_diagnostics["pull_panel_result"] = {
                     "cycles": fsm.pull_cycle_history[env_id],
                     "needs_base_reposition": bool(fsm.pull_finished_for_reposition[env_id].item()),
-                    "comfort_radius_m": float(fsm.push_comfort_reach_radius[env_id].item()),
+                    "comfort_radius_m": float(fsm.pry_comfort_reach_radius[env_id].item()),
                     "pry_command_mode": "fixed_angular_speed",
                     "pry_command_angular_speed_rad_s": float(fsm.pry_command_angular_speed[env_id].item()),
                     "target_door_speed_rad_s": float(fsm.push_target_angular_speed[env_id].item()),
@@ -1115,6 +1122,8 @@ def _run_batched(args, *, controller_cls, stage_enum):
         stage_enum=Stage, controllers=controllers, env=env,
         terminal_stage=Stage[args.terminal_stage],
         pull_door=args.door_motion == "pull")
+    for row, collector in enumerate(standard_collectors):
+        collector.gap_measurement_height_m = approach_fsm.gap_clearance.sections[row].height_m
     # A rejected initialization is a zero-frame native failure for this seed,
     # not permission to plan from an unsettled pose or abort unrelated rows.
     approach_fsm.fail(startup_rejected, 60)

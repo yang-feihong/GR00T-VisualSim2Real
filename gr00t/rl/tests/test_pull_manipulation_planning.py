@@ -144,7 +144,7 @@ def test_pry_can_retract_at_certified_boundary_before_actual_thirty_degrees():
     fsm.push_overspeed_steps=torch.zeros(3,dtype=torch.long);fsm.push_max_angular_speed=torch.ones(3)
     fsm.push_last_progress_hinge=torch.tensor([.2,.7,.8]);fsm.push_no_progress_steps=torch.zeros(3,dtype=torch.long)
     fsm.push_command_hinge_angle=torch.tensor([.25,.9,.9]);fsm.push_start_hinge_angle=torch.zeros(3)
-    fsm.pull_open_end_hinge_angle=torch.tensor([.25,1.,1.]);fsm.push_comfort_reach_radius=torch.full((3,),.6)
+    fsm.pull_open_end_hinge_angle=torch.tensor([.25,1.,1.]);fsm.pry_comfort_reach_radius=torch.full((3,),.7)
     fsm.pull_open_path=PaddedPathBank(3,181,'cpu');fsm.pull_open_path.length[:]=181
     fsm.ee_command_world=torch.zeros(3,3);fsm.pull_finished_for_reposition=torch.zeros(3,dtype=torch.bool)
     fsm._doorway_open=lambda state,rows:rows==2

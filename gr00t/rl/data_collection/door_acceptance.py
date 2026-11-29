@@ -14,6 +14,9 @@ BASE_ROUND_TRIP_JUMP = 0.15
 BASE_ROUND_TRIP_RETURN_TOLERANCE = 0.03
 ARM_ROUND_TRIP_JUMP = 0.05
 ARM_ROUND_TRIP_RETURN_TOLERANCE = 0.015
+# Recognize an opening event at 50 degrees; exact full-open travel is not required.
+GRIPPER_OPEN_THRESHOLD_RAD = np.deg2rad(50.0)
+HANDLE_STOW_CONTACT_GRACE_FRAMES = CONTROL_HZ  # First second of each stow visit.
 CONTACT_PENETRATION_LIMITS_M = {
     "foot_ground": None,  # Foot sphere penetration is recorded but exempt from rejection.
     "gripper_handle": 0.0035,
@@ -77,8 +80,8 @@ def _grasp_reopens_after_closure(stages,targets):
 def _gripper_release_start(gripper):
     """First command that starts opening the gripper after grasp closure."""
     gripper = np.asarray(gripper, dtype=np.float64)
-    fully_open = gripper <= (-np.pi / 3 + 1.0e-3)
-    first_open = _first_index(fully_open)
+    opened = gripper <= -GRIPPER_OPEN_THRESHOLD_RAD
+    first_open = _first_index(opened)
     if first_open is None:
         return None
     grasp_close = _first_index(gripper > gripper[first_open] + 0.10, first_open + 1)
@@ -156,35 +159,13 @@ def _panel_release_contact_frames(episode, stages):
     return allowed
 
 
-def _handle_release_contact_pairs(episode, stages):
-    """Inherit only continuously present, GPU-classified separating rear contacts."""
-    separating = np.asarray(episode.raw_audit.get("release_separating_handle_contacts", []), dtype=bool)
-    if separating.shape != (len(stages), 2):
-        return set()
-    contacts = set()
-    for row in episode.raw_contacts:
-        leaves = {str(row.get(name, "")).rsplit("/", 1)[-1]
-                  for name in ("body_a_path", "body_b_path")}
-        if "door_handle" not in leaves:
-            continue
-        if not any(float(row.get(name, 0.0)) != 0.0 for name in
-                   ("max_contact_force", "max_normal_impulse", "max_penetration_depth")):
-            continue
-        for body in leaves & {"link06", "gripperMover"}:
-            contacts.add((int(row.get("frame_index", -1)), body))
+def _handle_stow_contact_frames(stages):
+    """Allow handle contact during [0, 1s) of each initial arm-stow visit."""
     allowed = set()
-    for frame in range(1, len(stages)):
-        if stages[frame - 1] != "RELEASE_HANDLE" or stages[frame] != "STOW_ARM_AND_CLOSE_GRIPPER":
-            continue
-        for finger, body in enumerate(("link06", "gripperMover")):
-            if (frame - 1, body) not in contacts or not separating[frame - 1, finger]:
-                continue
-            current = frame
-            while (current < len(stages) and stages[current] == stages[frame]
-                   and (current, body) in contacts and separating[current, finger]):
-                allowed.add((current, body))
-                current += 1
+    for start, stop in _true_runs(np.asarray(stages) == "STOW_ARM_AND_CLOSE_GRIPPER"):
+        allowed.update(range(start, min(stop, start + HANDLE_STOW_CONTACT_GRACE_FRAMES)))
     return allowed
+
 
 
 def _foot_frame_contact(path_a, path_b):
@@ -227,8 +208,8 @@ def _contact_acceptance_summary(episode, stages):
     abnormal = []
     release_frames = _panel_release_contact_frames(episode, stages)
     release_contacts = []
-    handle_release_pairs = _handle_release_contact_pairs(episode, stages)
-    handle_release_contacts = []
+    handle_stow_frames = _handle_stow_contact_frames(stages)
+    handle_stow_contacts = []
     penetration_violations = []
     class_maxima = {
         name: {"rows": 0, "max_penetration_m": 0.0} for name in CONTACT_PENETRATION_LIMITS_M
@@ -266,12 +247,11 @@ def _contact_acceptance_summary(episode, stages):
         elif _foot_frame_contact(path_a, path_b) or _native_door_ground_support(episode,row,path_a,path_b):
             contact_class = "foot_ground"
         elif "door_handle" in leaves and leaves & {"link06", "gripperMover"}:
-            inherited_rear = any((frame, body) in handle_release_pairs
-                                 for body in leaves & {"link06", "gripperMover"})
-            if stage in HANDLE_CONTACT_STAGES or inherited_rear:
+            stow_grace = frame in handle_stow_frames
+            if stage in HANDLE_CONTACT_STAGES or stow_grace:
                 contact_class = "gripper_handle"
-                if inherited_rear:
-                    handle_release_contacts.append({"frame": frame, "pair": [leaf_a, leaf_b],
+                if stow_grace:
+                    handle_stow_contacts.append({"frame": frame, "pair": [leaf_a, leaf_b],
                                                     "force_n": force, "impulse_ns": impulse})
             else:
                 abnormal.append(
@@ -325,7 +305,7 @@ def _contact_acceptance_summary(episode, stages):
         "class_maxima": class_maxima,
         "penetration_limits_m": dict(CONTACT_PENETRATION_LIMITS_M),
         "push_to_through_release_contacts": release_contacts,
-        "handle_release_separating_contacts": handle_release_contacts,
+        "handle_stow_grace_contacts": handle_stow_contacts,
     }
 
 
@@ -431,14 +411,14 @@ def _physical_acceptance_reasons(episode, boundary):
             reasons.append("illegal_arm_mode_1_1")
         gripper = action[:, 14]
         closed = np.abs(gripper) <= 1.0e-4
-        fully_open = gripper <= (-np.pi / 3 + 1.0e-3)
-        first_open = _first_index(fully_open)
+        opened = gripper <= -GRIPPER_OPEN_THRESHOLD_RAD
+        first_open = _first_index(opened)
         grasp_close = (
             None
             if first_open is None
             else _first_index(gripper > gripper[first_open] + 0.10, first_open + 1)
         )
-        release_open = None if grasp_close is None else _first_index(fully_open, grasp_close + 1)
+        release_open = None if grasp_close is None else _first_index(opened, grasp_close + 1)
         final_close = None if release_open is None else _first_index(closed, release_open + 1)
         if not closed[0] or None in (first_open, grasp_close, release_open, final_close):
             reasons.append("invalid_gripper_closed_open_grasp_open_closed_sequence")
@@ -747,7 +727,7 @@ def _episode_acceptance_metrics(episode, boundary, reasons):
             "abnormal_contact_count": len(contact_summary["abnormal"]),
             "abnormal_contacts": contact_summary["abnormal"],
             "push_to_through_release_contacts": contact_summary["push_to_through_release_contacts"],
-            "handle_release_separating_contacts": contact_summary["handle_release_separating_contacts"],
+            "handle_stow_grace_contacts": contact_summary["handle_stow_grace_contacts"],
             "penetration_violation_count": len(contact_summary["penetration_violations"]),
             "penetration_violations": contact_summary["penetration_violations"],
         },

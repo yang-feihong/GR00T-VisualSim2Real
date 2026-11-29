@@ -1,5 +1,7 @@
 """Seed-scoped scene metadata to GPU reset tensors for the shared batch runtime."""
 
+import math
+
 import torch
 
 from gr00t.rl.scene_layout import PICK_ENV_SPACING_M
@@ -212,8 +214,9 @@ def main():
             buffers.arm_joint.copy_(
                 initial["dof_pos"].new_tensor([e["initial_arm_joints"] for e in episodes])
             )
-            base_steps = torch.zeros(env.num_envs, device=env.device, dtype=torch.int32)
-            object_steps, other_steps = torch.zeros_like(base_steps), torch.zeros_like(base_steps)
+            from gr00t.rl.robot_control.initial_stability import InitialRobotStability
+
+            robot_stability = InitialRobotStability(env.num_envs, env.device)
             slots = initial["distractor_states"].shape[1]
             mask = (
                 torch.arange(slots, device=env.device)[None]
@@ -221,14 +224,17 @@ def main():
                     [len(e.get("distractors", [])) for e in episodes], device=env.device
                 )[:, None]
             )
-            window = TensorStabilityWindow(env.num_envs * (slots + 1), env.device)
+            window = TensorStabilityWindow(
+                env.num_envs * (slots + 1), env.device,
+                max_position_span_m=0.01, max_orientation_span_rad=math.radians(1.0),
+            )
             ready_history = torch.zeros(
                 args.max_steps, env.num_envs, device=env.device, dtype=torch.bool
             )
             physical_history = {
                 key: value.new_empty((args.max_steps, *value.shape))
                 for key, value in initial.items()
-                if key in ("root_states", "object_state", "distractor_states", "dof_pos")
+                if key in ("root_states", "object_state", "distractor_states", "dof_pos", "ee_pos", "ee_orn")
             }
         buffers.gripper.copy_(
             initial_gripper_targets(episodes, buffers.gripper).reshape_as(buffers.gripper)
@@ -252,8 +258,8 @@ def main():
                     if key in state and key not in physical_history:
                         value = state[key]
                         physical_history[key] = value.new_empty((args.max_steps, *value.shape))
-                stable, base_steps, object_steps, other_steps, _, _ = update_pick_pose_stability(
-                    state, base_steps, object_steps, other_steps, mask, window,
+                stable, _, object_steps, other_steps, _, _ = update_pick_pose_stability(
+                    state, robot_stability, mask, window,
                     reference_frame=(
                         "base" if episodes[0].get("task_type") == "pick_basket" else "world"
                     ),

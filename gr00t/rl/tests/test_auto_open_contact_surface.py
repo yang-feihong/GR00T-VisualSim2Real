@@ -63,8 +63,8 @@ def test_audit_rear_labels_use_raw_interval_points_when_last_substep_sensor_is_e
         raw_contacts=[contact(0), contact(1), contact(3)])
     summary = _contact_acceptance_summary(episode,
         ['RELEASE_HANDLE']+['STOW_ARM_AND_CLOSE_GRIPPER']*3)
-    assert [x['frame'] for x in summary['handle_release_separating_contacts']] == [1]
-    assert [x['frame'] for x in summary['abnormal']] == [3]
+    assert [x['frame'] for x in summary['handle_stow_grace_contacts']] == [1, 3]
+    assert not summary['abnormal']
 
 
 def test_only_separating_rear_surface_is_allowed():

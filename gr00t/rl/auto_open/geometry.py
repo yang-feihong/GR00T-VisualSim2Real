@@ -61,35 +61,6 @@ def _matrix_to_quat_np(matrix):
     return quat / max(float(np.linalg.norm(quat)), 1.0e-8)
 
 
-def _door_gap_angle(hinge_to_free_edge, panel_thickness, clearance):
-    """Return the opening angle that leaves ``clearance`` at the free jamb.
-
-    In the horizontal section, the free door corner retreats by
-    ``L * (1 - cos(theta))`` while the rotated panel thickness still protrudes
-    by ``t * sin(theta)``.  Solve their difference for the requested gap.
-    """
-    length = float(hinge_to_free_edge)
-    thickness = float(panel_thickness)
-    requested_gap = float(clearance)
-    if length <= 0.0 or thickness <= 0.0 or requested_gap < 0.0:
-        raise ValueError(
-            "door gap geometry requires positive length/thickness and non-negative clearance"
-        )
-
-    lower = 2.0 * math.atan2(thickness, length)
-    upper = 0.5 * math.pi
-    if length * (1.0 - math.cos(upper)) - thickness * math.sin(upper) < requested_gap:
-        raise ValueError("requested door gap is unreachable before 90 degrees")
-    for _ in range(64):
-        angle = 0.5 * (lower + upper)
-        gap = length * (1.0 - math.cos(angle)) - thickness * math.sin(angle)
-        if gap < requested_gap:
-            lower = angle
-        else:
-            upper = angle
-    return 0.5 * (lower + upper)
-
-
 def _stage_robot_root(stage, env_id=0):
     env_prefix = f"/World/envs/env_{int(env_id)}/"
     candidates = []
@@ -467,11 +438,6 @@ def _measure_panel_geometry(self):
         self.panel_hinge_to_free_edge = float(
             np.max((panel_corners - self.hinge_world) @ self.panel_hinge_to_free_direction)
         )
-        self.turn_gap_angle = _door_gap_angle(
-            self.panel_hinge_to_free_edge,
-            2.0 * self.panel_half_thickness,
-            self.turn_gap_clearance,
-        )
         handle_joint_prim = stage.GetPrimAtPath(f"{self._door_prim_path()}/door_panel/handle_joint")
         if not handle_joint_prim or not handle_joint_prim.IsValid():
             raise RuntimeError("door handle joint prim is missing")
@@ -487,8 +453,6 @@ def _measure_panel_geometry(self):
             f"hinge={self.hinge_world.round(4).tolist()} "
             f"panel_z=[{self.panel_bottom_z:.4f},{self.panel_top_z:.4f}] "
             f"hinge_to_free_edge={self.panel_hinge_to_free_edge:.4f} "
-            f"turn_gap={self.turn_gap_clearance:.4f} "
-            f"turn_gap_angle_deg={math.degrees(self.turn_gap_angle):.4f} "
             f"hinge_axis_sign={self.hinge_axis_sign:+.0f} "
             f"handle_axis_panel={self.handle_joint_axis_panel_local.round(4).tolist()}",
             flush=True,

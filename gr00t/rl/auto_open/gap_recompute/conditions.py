@@ -6,8 +6,14 @@ from gr00t.rl.auto_open.gap_clearance import (
 
 def clearance_conditions(widths, frame, *, clearances=DEFAULT_CLEARANCES_M,
                          height_m=DEFAULT_HEIGHT_M):
-    starts = [[canonical_gap_section(width, height_m=height_m, **frame).angle_for_clearance(g)
-               for width in widths] for g in clearances]
+    import torch
+    from gr00t.rl.auto_open.gap_clearance_gpu import GapClearanceGPU
+    sections = [canonical_gap_section(width, height_m=height_m, **frame) for width in widths]
+    backend = GapClearanceGPU(sections)
+    rows = torch.arange(len(sections), device=backend.device).repeat(len(clearances))
+    targets = torch.tensor(clearances, dtype=torch.float32, device=backend.device).repeat_interleave(len(sections))
+    angles = backend.angles_for_clearance(targets, rows, -torch.ones_like(targets))
+    starts = np.rad2deg(angles.cpu().numpy().astype(np.float64)).reshape(len(clearances), len(sections)).tolist()
     return dict(condition_type=CONDITION_TYPE, condition_clearance_m=list(clearances),
                 measurement_height_m=height_m, condition_start_angles_deg=starts,
                 field_start_angles_deg=np.unique(starts).tolist())

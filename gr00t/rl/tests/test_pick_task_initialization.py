@@ -186,7 +186,7 @@ def test_basket_admission_uses_pose_window_and_keeps_raw_twists(monkeypatch, tmp
     runner, episode, _, _ = fixture(monkeypatch, layout_valid=True)
     state = runner.env.get_control_state()
     state["root_states"][:, 7] = 0.04
-    state["root_states"][:, 12] = 0.2
+    state["root_states"][:, 12] = 0.02
     displacement = state["object_state"][:, :3] - state["root_states"][:, :3]
     state["object_state"][:, 7:10] = state["root_states"][:, 7:10] + torch.cross(
         state["root_states"][:, 10:13], displacement, dim=-1
@@ -198,7 +198,7 @@ def test_basket_admission_uses_pose_window_and_keeps_raw_twists(monkeypatch, tmp
     assert checks[0]["accepted"]
     assert checks[0]["checks"]["all_objects_stable_15_frames"]
     values = checks[0]["initial_acceptance_values"]
-    assert values["payload_angular_speeds_world_rad_s"][0] == pytest.approx(0.2)
+    assert values["payload_angular_speeds_world_rad_s"][0] == pytest.approx(0.02)
     assert values["payload_angular_speeds_relative_to_base_rad_s"][0] == pytest.approx(0)
     assert values["payload_linear_speeds_relative_to_base_m_s"][0] == pytest.approx(0)
     assert values["object_stable_frames"] == 15
@@ -359,7 +359,7 @@ def test_external_admission_submits_support_checks_once_and_keeps_failure_metric
         values = check["initial_acceptance_values"]
         assert values["nonfoot_contact_force_n"] == 10
         assert values["target_support_error_m"] == 0
-        assert values["base_stable_frames"] >= 25
+        assert values["robot_stable_frames"] >= 10
         assert values["root_state_world"][0] == -1
         assert values["payload_pose_reference_frame"] == "world"
         assert values["payload_position_spans_world_m"][0] == 0
@@ -374,7 +374,7 @@ def test_ready_row_is_planned_before_last_partner_and_all_rows_keep_their_gate(
     monkeypatch, tmp_path
 ):
     runner, episodes, state, calls, resets = batch_fixture(monkeypatch)
-    stability = initial.update_robot_stability
+    stability = initial.InitialRobotStability.update
 
     def delayed(*args, **kwargs):
         stable, steps, diagnostics = stability(*args, **kwargs)
@@ -382,7 +382,7 @@ def test_ready_row_is_planned_before_last_partner_and_all_rows_keep_their_gate(
             stable[1] = False
         return stable, steps, diagnostics
 
-    monkeypatch.setattr(initial, "update_robot_stability", delayed)
+    monkeypatch.setattr(initial.InitialRobotStability, "update", delayed)
     _, _, _, checks, _ = initial.admit_pick_batch(
         runner, episodes, [object(), object()], tmp_path, attempts=1
     )
@@ -392,14 +392,14 @@ def test_ready_row_is_planned_before_last_partner_and_all_rows_keep_their_gate(
     assert [check["settle_steps"] for check in checks] == [32, 160]
     assert [check["shared_physics_step"] for check in checks] == [32, 160]
     values = [check["initial_acceptance_values"] for check in checks]
-    assert [value["warmup_pose_stable_first_step"] for value in values] == [25, 150]
-    assert [value["warmup_pose_stable_frames_total"] for value in values] == [8, 11]
+    assert [value["warmup_pose_stable_first_step"] for value in values] == [24, 150]
+    assert [value["warmup_pose_stable_frames_total"] for value in values] == [9, 11]
     assert [value["warmup_elapsed_physics_steps"] for value in values] == [32, 160]
 
 
 def test_failed_ready_row_retries_while_partner_is_still_settling(monkeypatch, tmp_path):
     runner, episodes, state, calls, resets = batch_fixture(monkeypatch)
-    stability = initial.update_robot_stability
+    stability = initial.InitialRobotStability.update
 
     def delayed(*args, **kwargs):
         stable, steps, detail = stability(*args, **kwargs)
@@ -407,7 +407,7 @@ def test_failed_ready_row_retries_while_partner_is_still_settling(monkeypatch, t
             stable[1] = False
         return stable, steps, detail
 
-    monkeypatch.setattr(initial, "update_robot_stability", delayed)
+    monkeypatch.setattr(initial.InitialRobotStability, "update", delayed)
     monkeypatch.setattr(
         initial,
         "basket_object_checks_batch",
@@ -442,7 +442,7 @@ def test_unstable_row_exhausts_only_the_original_physical_and_attempt_budgets(
     runner, episode, calls, resets = fixture(monkeypatch, layout_valid=True)
     episodes = [episode]
     state = runner.env.get_control_state()
-    state["root_states"][:, 2] = 0.4
+    state["root_states"][:, 7] = 0.2
     monkeypatch.setattr(
         initial,
         "resample_basket_payloads",
@@ -456,7 +456,7 @@ def test_unstable_row_exhausts_only_the_original_physical_and_attempt_budgets(
     assert len(calls) == 600 and resets == [[0], [0]]
     assert not checks[0]["accepted"] and checks[0]["attempt"] == 1
     assert checks[0]["settle_steps"] == 300 and checks[0]["shared_physics_step"] == 600
-    assert not checks[0]["checks"]["robot_stable_25_frames"]
+    assert not checks[0]["checks"]["robot_initialization_stable"]
     history = runner.env.pick_initialization_history[0]
     assert [item["attempt"] for item in history] == [0, 1]
 
@@ -613,7 +613,7 @@ def test_partner_retry_does_not_change_accepted_rows_warmup_commands(monkeypatch
 
 def test_final_recheck_retries_an_unstable_partner_within_its_own_budget(monkeypatch, tmp_path):
     runner, episodes, state, calls, resets = batch_fixture(monkeypatch)
-    stability = initial.update_robot_stability
+    stability = initial.InitialRobotStability.update
 
     def changed(*args, **kwargs):
         stable, steps, diagnostics = stability(*args, **kwargs)
@@ -621,7 +621,7 @@ def test_final_recheck_retries_an_unstable_partner_within_its_own_budget(monkeyp
             stable[0] = False
         return stable, steps, diagnostics
 
-    monkeypatch.setattr(initial, "update_robot_stability", changed)
+    monkeypatch.setattr(initial.InitialRobotStability, "update", changed)
     monkeypatch.setattr(
         initial,
         "basket_object_checks_batch",
@@ -641,7 +641,8 @@ def test_final_recheck_retries_an_unstable_partner_within_its_own_budget(monkeyp
     clear = initial.TensorStabilityWindow.clear
 
     def cleared(window, rows):
-        clears.append(rows.clone())
+        if window.max_position_span_m == 0.01:
+            clears.append(rows.clone())
         clear(window, rows)
 
     monkeypatch.setattr(initial.TensorStabilityWindow, "clear", cleared)
@@ -651,7 +652,7 @@ def test_final_recheck_retries_an_unstable_partner_within_its_own_budget(monkeyp
     assert len(calls) == 364 and resets == [[0, 1], [1], [0]]
     assert [rows.tolist() for rows in clears] == [[0, 1], [1], [0]]
     assert not checks[0]["accepted"]
-    assert not checks[0]["checks"]["robot_stable_25_frames"]
+    assert not checks[0]["checks"]["robot_initialization_stable"]
     assert checks[1]["accepted"]
     assert checks[0]["attempt"] == 1 and checks[0]["settle_steps"] == 300
 

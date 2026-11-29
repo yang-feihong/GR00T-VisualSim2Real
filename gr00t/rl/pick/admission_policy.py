@@ -27,7 +27,7 @@ def same_support_instance(actual_ids, expected_ids, actual_labels, expected_labe
 
 def physical_checks(robot_stable, object_frames, distractor_frames, contact_force):
     return {
-        "robot_stable_25_frames": robot_stable,
+        "robot_initialization_stable": robot_stable,
         "all_objects_stable_15_frames": (object_frames >= 15) & (distractor_frames >= 15),
         "no_unexpected_nonfoot_contact": contact_force < CONTACT_LIMIT_N,
     }

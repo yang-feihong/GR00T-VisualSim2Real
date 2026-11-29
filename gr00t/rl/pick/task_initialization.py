@@ -9,10 +9,8 @@ from types import SimpleNamespace
 import numpy as np
 import torch
 
-from gr00t.rl.robot_control.acceptance import (
-    TensorStabilityWindow,
-    update_robot_stability,
-)
+from gr00t.rl.robot_control.acceptance import TensorStabilityWindow
+from gr00t.rl.robot_control.initial_stability import InitialRobotStability
 from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
 from gr00t.rl.robot_control.execution import TensorCommandBuffers
 from gr00t.rl.robot_control.motion_math import _quat_multiply
@@ -63,25 +61,17 @@ def payload_pose_stability(window, state, *, reference_frame="base"):
 
 
 def update_pick_pose_stability(
-    state, base_steps, object_steps, other_steps, mask, payload_window, *, reference_frame="base"
+    state, robot_stability, mask, payload_window, *, reference_frame="base"
 ):
     """Shared physical settle predicates for admission and its diagnostic probe."""
-    stable, base_steps, _ = update_robot_stability(
-        state["root_states"],
-        base_steps,
-        required_frames=25,
-        max_linear_speed_m_s=0.10,
-        max_angular_speed_rad_s=0.35,
-        min_base_height_m=0.45,
-        min_upright_cos=0.95,
-    )
+    stable, robot_steps, _ = robot_stability.update(state)
     payload_stable, position_spans, orientation_spans = payload_pose_stability(
         payload_window, state, reference_frame=reference_frame
     )
-    counts = payload_window.count.reshape(len(base_steps), mask.shape[1] + 1)
+    counts = payload_window.count.reshape(len(robot_steps), mask.shape[1] + 1)
     object_steps = torch.where(payload_stable[:, 0], counts[:, 0], 0)
     other_steps = torch.where((payload_stable[:, 1:] | ~mask).all(-1), counts[:, 0], 0)
-    return stable, base_steps, object_steps, other_steps, position_spans, orientation_spans
+    return stable, robot_steps, object_steps, other_steps, position_spans, orientation_spans
 
 
 def _external_resample_proposals(episodes, rows, cache, attempt):
@@ -240,8 +230,9 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
     selected_classes = SelectedSettledClasses(episodes, env.device)
     origins_host = to_host(env.scene.env_origins)
     row_ids = torch.arange(count, device=env.device)
-    base_steps = torch.zeros(count, device=env.device, dtype=torch.int32)
-    object_steps, other_steps = torch.zeros_like(base_steps), torch.zeros_like(base_steps)
+    robot_stability = InitialRobotStability(count, env.device)
+    robot_steps = robot_stability.streak
+    object_steps, other_steps = torch.zeros_like(robot_steps), torch.zeros_like(robot_steps)
     maximum = state["distractor_states"].shape[1]
     mask = (
         torch.arange(maximum, device=env.device)[None]
@@ -333,12 +324,12 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
         full_reset_rows = reset_rows
         if len(reset_rows) and cohort and basket is not None and hasattr(env, "reset_payload_rows"):
             body_force = state["contact_forces_w"][:, nonfoot].norm(dim=-1).amax(-1)
-            preserve_robot = (base_steps >= 25) & (body_force < 20)
+            preserve_robot = (robot_steps >= robot_stability.required_frames) & (body_force < 20)
             full_reset_rows = reset_rows[~preserve_robot[reset_rows]]
             reset_task_rows(runner, reset_rows, preserve_robot=preserve_robot)
         else:
             reset_task_rows(runner, reset_rows)
-        base_steps[full_reset_rows] = 0
+        robot_stability.clear(full_reset_rows)
         object_steps[reset_rows], other_steps[reset_rows] = 0, 0
         first_pose_stable[reset_rows], pose_stable_frames[reset_rows] = -1, 0
         if payload_window is not None and len(reset_rows):
@@ -380,12 +371,10 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
             if observer is not None:
                 observer(cohort, step)
             schedule.advance()
-            (stable, base_steps, object_steps, other_steps, position_spans, orientation_spans) = (
+            (stable, robot_steps, object_steps, other_steps, position_spans, orientation_spans) = (
                 update_pick_pose_stability(
                     state,
-                    base_steps,
-                    object_steps,
-                    other_steps,
+                    robot_stability,
                     mask,
                     payload_window,
                     reference_frame=payload_reference_frame,
@@ -447,7 +436,7 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
             "initialization_check_limit": torch.full_like(schedule.check_count, schedule.max_checks),
             "warmup_elapsed_physics_steps": schedule.age,
             "nonfoot_contact_force_n": force,
-            "base_stable_frames": base_steps,
+            "robot_stable_frames": robot_steps,
             "object_stable_frames": object_steps,
             "distractors_stable_frames": other_steps,
             "root_state_world": root,
@@ -579,7 +568,7 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
                 for name, value in {
                     "nonfoot_contact_force_n": force,
                     "target_support_error_m": error,
-                    "base_stable_frames": base_steps,
+                    "robot_stable_frames": robot_steps,
                     "object_stable_frames": object_steps,
                     "distractors_stable_frames": other_steps,
                     "root_state_world": state["root_states"],

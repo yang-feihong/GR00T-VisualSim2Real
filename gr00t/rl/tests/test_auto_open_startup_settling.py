@@ -5,10 +5,11 @@ from gr00t.rl.auto_open.startup_settling import settle_initial_robot
 
 
 class Runner:
-    def __init__(self, falling_until=(2, 30), wobble=False):
+    def __init__(self, falling_until=(2, 30), wobble=False, wobble_m=0.01):
         self.steps = 0
         self.falling_until = falling_until
         self.wobble = wobble
+        self.wobble_m = wobble_m
         self.mode_calls = []
         self.joint = False
         self.env = SimpleNamespace(num_envs=2, device='cpu',
@@ -26,7 +27,7 @@ class Runner:
             root[row, 9] = -.18 if self.steps < until else 0.
         position = root[:, :3].clone()
         if self.wobble:
-            position[:, 0] = .01 * (self.steps % 2)
+            position[:, 0] = self.wobble_m * (self.steps % 2)
         return dict(root_states=root, ee_pos=position,
                     ee_orn=root[:, 3:7].clone(),
                     ee_goal_cart_world=torch.full((2, 3), 9.),
@@ -63,7 +64,15 @@ def test_quiet_base_cannot_hide_unsettled_arm():
     _, report = settle_initial_robot(runner, max_steps=40)
     assert not report['ready']
     assert report['linear_speed_max_m_s'] == 0.
-    assert report['EE_position_span_max_m'] > .001
+    assert report['EE_position_span_max_m'] > .005
+
+
+def test_initialization_accepts_position_window_between_one_and_five_mm():
+    runner = Runner(falling_until=(0, 0), wobble=True, wobble_m=0.008)
+    _, report = settle_initial_robot(runner, max_steps=40)
+    assert report['ready']
+    assert .001 < report['EE_position_span_max_m'] < .005
+    assert report['EE_position_span_limit_m'] == .005
 
 
 def test_supported_reset_uses_actual_tilt_and_environment_origin():

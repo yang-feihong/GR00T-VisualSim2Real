@@ -279,7 +279,8 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.hinge_axis_sign = stack("hinge_axis_sign")
         from gr00t.rl.auto_open.gap_clearance_scene import initialize_runtime_clearance
         initialize_runtime_clearance(self, controllers)
-        self.turn_gap_angle = stack("turn_gap_angle")
+        from gr00t.rl.auto_open.gap_clearance_scene import initialize_turn_gap_targets
+        initialize_turn_gap_targets(self, controllers)
         from gr00t.rl.robot_control.tensor_random import episode_uniform
 
         episode_seeds = torch.tensor(
@@ -297,17 +298,6 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.press_handle_latch_threshold_m = (
             PRESS_HANDLE_LATCH_RELEASE_M + self.press_handle_latch_extra_m
         )
-        self.turn_gap_margin = torch.as_tensor(
-            [
-                controller.target_noise.positive_margin(
-                    "turn_gap_overtravel_rad",
-                    controller.target_noise.config.turn_gap_overtravel_rad,
-                )
-                for controller in controllers
-            ],
-            dtype=torch.float32,
-            device=device,
-        )
         scalar_shape = (self.num_envs,)
         vector_shape = (self.num_envs, 3)
         quat_shape = (self.num_envs, 4)
@@ -320,12 +310,6 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.turn_grasp_offset_world = torch.zeros(vector_shape, device=device)
         self.turn_grasp_orientation = torch.zeros(quat_shape, device=device)
         self.turn_gap_gripper_angle = torch.zeros(scalar_shape, device=device)
-        self.turn_release_slow_steps = torch.zeros_like(self.stage_steps)
-        self.turn_release_slow_steps_required = torch.as_tensor(
-            [controller.turn_release_slow_steps_required for controller in controllers],
-            dtype=torch.int32,
-            device=device,
-        )
         self.turn_release_max_hinge_speed = stack("turn_release_max_hinge_speed")
         self.release_return_steps = torch.as_tensor(
             [controller.release_return_steps for controller in controllers],
@@ -476,6 +460,9 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.push_command_hinge_angle = torch.zeros(scalar_shape, device=device)
         self.push_overspeed_steps = torch.zeros_like(self.stage_steps)
         self.push_max_observed_angular_speed = torch.zeros(scalar_shape, device=device)
+        self.pry_comfort_reach_radius = torch.full(
+            scalar_shape, 0.7, dtype=torch.float32, device=device
+        )
         self.push_comfort_reach_radius = torch.full(
             scalar_shape, 0.6, dtype=torch.float32, device=device
         )
@@ -747,9 +734,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.turn_start_handle_angle[rows] = joints[rows, self.handle_joint_idx]
         self.turn_start_hinge_angle[rows] = joints[rows, self.hinge_idx]
         self.turn_target_handle_angle[rows] = self.turn_start_handle_angle[rows].clamp_min(PRESS_HANDLE_TARGET_ANGLE_RAD)
-        self.turn_target_hinge_angle[rows] = self.hinge_axis_sign[rows] * (
-            self.turn_gap_angle[rows] + math.radians(2.0) + self.turn_gap_margin[rows]
-        )
+        self.turn_target_hinge_angle[rows] = self.hinge_axis_sign[rows] * self.turn_gap_angle[rows]
         handle_pose = state["door_body_state_w"][rows, self.handle_body_idx, :7]
         panel_pose = state["door_body_state_w"][rows, self.panel_body_idx, :7]
         axis = _quat_rotate(panel_pose[:, 3:7], self.handle_joint_axis_panel_local[rows])
@@ -761,7 +746,6 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.turn_grasp_offset_world[rows] = start - handle_pose[:, :3]
         self.turn_grasp_orientation[rows] = start_q
         self.turn_gap_gripper_angle[rows] = 0.0
-        self.turn_release_slow_steps[rows] = 0
         self.transition(rows, self.Stage.PRESS_HANDLE)
         self.stage_steps[rows] = 1
         self._build_handle_rotation_path(rows)
@@ -888,7 +872,6 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self, state: dict[str, torch.Tensor], rows: torch.Tensor
     ) -> None:
         self._build_turn_gap_path(state, rows)
-        self.turn_release_slow_steps[rows] = 0
         self.transition(rows, self.Stage.OPEN_DOOR_WITH_HANDLE)
         self.stage_steps[rows] = 1
 
@@ -908,42 +891,18 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             return torch.empty(0, dtype=torch.int64, device=self.device)
         joint = state["door_joint_position"]
         hinge = joint[rows, self.hinge_idx]
-        gap_open = hinge.abs() >= self.turn_gap_angle[rows]
-        hinge_speed = state["door_joint_velocity"][rows, self.hinge_idx].abs()
-        slow = hinge_speed < self.turn_release_max_hinge_speed[rows]
-        qualifying = gap_open & slow
-        settled = consecutive_steps(qualifying, self.turn_release_slow_steps[rows])
-        self.turn_release_slow_steps[rows] = settled
-        present, _, _ = self._handle_contacts(state, rows)
-        from gr00t.rl.auto_open.grasp_capture import closed_handle_capture
-        self.joint_grasp_lever.update(state)
-        enclosed=closed_handle_capture(self.joint_grasp_model,self.joint_grasp_lever,rows,
-            state['ee_pos'][rows].double(),state['ee_orn'][rows].double(),
-            state['gripper_position'][rows,0].double(),self.q_closed[rows].double())
-        retained = self.grasp_capture_seen[rows] & (torch.any(present, dim=-1)|enclosed)
+        gap_open = hinge.abs() >= self.turn_gap_acceptance_angle[rows]
+        # The geometric inverse maps the episode's sampled clearance to its
+        # first outward angle crossing. Switch immediately on that crossing.
         self.record_acceptance(
             self.Stage.OPEN_DOOR_WITH_HANDLE,
             rows,
-            {
-                "door_gap_angle_rad": (gap_open, hinge.abs(), ">=", self.turn_gap_angle[rows]),
-                "door_hinge_speed_rad_s": (
-                    slow,
-                    hinge_speed,
-                    "<",
-                    self.turn_release_max_hinge_speed[rows],
-                ),
-                "release_slow_window": (
-                    settled >= self.turn_release_slow_steps_required[rows],
-                    settled,
-                    ">=frames",
-                    self.turn_release_slow_steps_required[rows],
-                ),
-                "handle_contact_retained": (retained, retained.to(torch.float32), "==", 1.0),
-            },
+            {"door_gap_angle_rad": (
+                gap_open, hinge.abs(), ">=", self.turn_gap_acceptance_angle[rows]
+            )},
         )
-        complete = qualifying & (settled >= self.turn_release_slow_steps_required[rows]) & retained
         self.stage_steps[rows] += 1
-        return rows[complete]
+        return rows[gap_open]
 
     def begin_reset_handle(self, state: dict[str, torch.Tensor], rows: torch.Tensor) -> None:
         handle_pose = state["door_body_state_w"][rows, self.handle_body_idx, :7]
@@ -1703,7 +1662,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         ]
         endpoint_commanded = fixed_norm(self.ee_command_world[rows] - endpoint) <= 1e-4
         needs_reposition = outside_comfort_workspace(
-            state["ee_goal_cart_local"][rows], self.push_comfort_reach_radius[rows]
+            state["ee_goal_cart_local"][rows], self.pry_comfort_reach_radius[rows]
         ) | (at_path_end & endpoint_commanded)
         opened = self._doorway_open(state, rows)
         complete = opened | needs_reposition

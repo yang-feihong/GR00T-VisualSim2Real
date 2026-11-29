@@ -243,7 +243,7 @@ def test_workspace_or_cached_endpoint_boundary_allows_retraction_below_thirty_de
     fsm.push_last_progress_hinge = torch.full((2,), 0.1)
     fsm.push_start_hinge_angle = torch.full((2,), 0.1)
     fsm.push_command_hinge_angle = torch.full((2,), 0.2)
-    fsm.push_comfort_reach_radius = torch.full((2,), 0.7)
+    fsm.pry_comfort_reach_radius = torch.full((2,), 0.7)
     fsm.push_goal_hinge_angle = torch.full((2,), math.pi / 2)
     fsm.pull_open_end_hinge_angle = torch.full((2,), math.pi / 6)
     fsm.pull_open_path = PaddedPathBank(2, 256, "cpu")
@@ -258,6 +258,8 @@ def test_workspace_or_cached_endpoint_boundary_allows_retraction_below_thirty_de
     assert fsm.advance_pry_door_open(state).tolist() == [0, 1]
     assert fsm.stage.tolist() == [int(Stage.STOW_ARM_AFTER_PULL)] * 2
     fsm.stage[:] = int(Stage.PRY_DOOR_OPEN)
+    state["ee_goal_cart_local"][:, 0] = 0.65
+    assert fsm.advance_pry_door_open(state).tolist() == []
     state["ee_goal_cart_local"][:, 0] = 0.6
     fsm.pull_open_path.length[:] = 2
     fsm.pull_open_path.positions[:, 1, 0] = 0.01

@@ -135,6 +135,15 @@ def insertion_targets(cache, state, rows, samples, tip_local, geometry, *,
     radius = insertion_endpoint_radius(end,state['root_states'][rows],goal_reference)
     valid = hardware & wedge_safe & (angle.abs()[:,None]>1e-6) & torch.isfinite(end).all(-1)
     valid &= radius <= config.insertion_max_horizontal_radius_m
+    geometry_check_counts = {
+        'total_candidates': torch.full_like(rows, valid.shape[-1]),
+        'hardware_height_clear': hardware.sum(-1),
+        'tip_inside_wedge': wedge_safe.sum(-1),
+        'nonzero_door_angle': (angle.abs()[:,None]>1e-6).expand_as(valid).sum(-1),
+        'finite_endpoint': torch.isfinite(end).all(-1).sum(-1),
+        'horizontal_radius_clear': (radius <= config.insertion_max_horizontal_radius_m).sum(-1),
+        'obstacle_query_candidates': valid.sum(-1),
+    }
     owner, column = torch.where(valid)
     signs = end.new_tensor([[x,y,z]for x in(-1,1)for y in(-1,1)for z in(-1,1)])
     for begin in range(0,len(owner),512):
@@ -144,7 +153,8 @@ def insertion_targets(cache, state, rows, samples, tip_local, geometry, *,
         valid[oi,ci] &= geometry.obstacles.clear(geometry.rows[oi],corners,end.new_full((3,),.003)).all(-1)
     return dict(endpoint=end,orientation=q,contact_point=anchor,tip_local=tip_local,
                 feasible=valid,height_bounds=torch.stack((zlow,zhi),-1),
-                endpoint_horizontal_radius_m=radius)
+                endpoint_horizontal_radius_m=radius,
+                geometry_check_counts=geometry_check_counts)
 
 
 def insertion_nodes(state,end,end_q,limits, *, expanded=False):
@@ -395,6 +405,8 @@ def plan_insertion(cache,state,rows,samples,scene,joint_ids,limits,*,frame_edge_
     targets['orientation'] = published_tensor(targets['orientation'])
     feasible = targets['feasible'].clone()
     diagnostics = {'geometric_goals':feasible.sum(-1)}
+    diagnostics.update({'geometry_'+key: value
+                        for key,value in targets.get('geometry_check_counts',{}).items()})
     # Screen target IK before spending any roadmap queries.
     if contact_panel:
         owner,column = torch.where(feasible)

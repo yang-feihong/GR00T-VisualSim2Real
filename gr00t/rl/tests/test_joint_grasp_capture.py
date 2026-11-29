@@ -78,7 +78,7 @@ def test_monotone_rule_matches_unchanged_dataset_acceptance():
 
 
 @pytest.mark.parametrize('inside',[True,False])
-def test_turn_door_retains_closed_enclosure_without_contact(inside):
+def test_turn_door_gap_completion_does_not_wait_for_enclosure(inside):
     from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
     model,lever,p,q=fixture();p[:,0]=0. if inside else .2
     lever.update=lambda state:None
@@ -87,13 +87,11 @@ def test_turn_door_retains_closed_enclosure_without_contact(inside):
     fsm.mask=lambda stage:torch.ones(1,dtype=torch.bool)
     fsm.device=torch.device('cpu');fsm.hinge_idx=0
     fsm.stage_steps=torch.zeros(1,dtype=torch.long)
-    fsm.turn_gap_angle=torch.tensor([.12]);fsm.turn_release_max_hinge_speed=torch.tensor([.03])
-    fsm.turn_release_slow_steps=torch.zeros(1,dtype=torch.long)
-    fsm.turn_release_slow_steps_required=torch.ones(1,dtype=torch.long)
+    fsm.turn_gap_acceptance_angle=torch.tensor([.12])
     fsm.grasp_capture_seen=torch.ones(1,dtype=torch.bool)
     fsm.joint_grasp_model=model;fsm.joint_grasp_lever=lever;fsm.q_closed=torch.zeros(1)
     fsm._handle_contacts=lambda state,rows:(torch.zeros(1,2,dtype=torch.bool),None,None)
     fsm.record_acceptance=lambda *args,**kwargs:None
     state=dict(ee_pos=p,ee_orn=q,gripper_position=torch.zeros(1,1),
         door_joint_position=torch.tensor([[.15]]),door_joint_velocity=torch.zeros(1,1))
-    assert fsm.advance_open_door_with_handle(state).tolist()==([0] if inside else [])
+    assert fsm.advance_open_door_with_handle(state).tolist()==[0]

@@ -89,8 +89,8 @@ def test_base_semantic_axes_have_independent_bounds():
 
 def test_positive_gap_margin_is_cached_and_never_reduces_nominal_motion():
     noise = EpisodeTargetNoise(seed=1703)
-    first = noise.positive_margin("turn_gap_overtravel_rad", 0.1)
-    second = noise.positive_margin("turn_gap_overtravel_rad", 0.1)
+    first = noise.positive_margin("turn_gap_extra_clearance_m", 0.1)
+    second = noise.positive_margin("turn_gap_extra_clearance_m", 0.1)
     assert 0.0 <= first <= 0.1
     assert math.isclose(first, second, abs_tol=0.0)
 

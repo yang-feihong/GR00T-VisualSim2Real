@@ -7,15 +7,17 @@ from gr00t.rl.robot_control.precision import planning_precision
 EXIT_GOAL_CLEARANCE_M=.10
 COMMAND_GOAL_RESERVE_M=.001
 
-def crossing_clearance(corners_world, plane_origin, forward):
+def crossing_clearance(corners_world, plane_origin, forward, *, active=None):
     """Signed clearance of the last point of the entire collision envelope."""
-    return ((corners_world[..., :2] - plane_origin[:, None, None, :2])
-            * forward[:, None, None, :2]).sum(-1).amin((-1, -2))
+    depth=((corners_world[..., :2] - plane_origin[:, None, None, :2])
+           * forward[:, None, None, :2]).sum(-1)
+    if active is not None:depth=depth.masked_fill(~active[...,None],float('inf'))
+    return depth.amin((-1,-2))
 
 
 @planning_precision
 def traversal_candidates(local_corners, plane_origin, forward, away_sign,
-                         *, lateral_offset=None):
+                         *, lateral_offset=None, collider_mask=None):
     """Straight goals first; paired left/right turns have identical search budgets.
 
     Every goal clears the doorway plane by 10cm with the precise middle preset,
@@ -31,7 +33,9 @@ def traversal_candidates(local_corners, plane_origin, forward, away_sign,
     parameters = local_corners.new_tensor(specs)
     yaw = torch.atan2(forward[:, 1], forward[:, 0])[:, None] + parameters[None, :, 2]
     rotated = rotate_z(local_corners[:, None].expand(-1, yaw.shape[1], -1, -1, -1), yaw[:, :, None, None])
-    rear = (rotated[..., :2] * forward[:, None, None, None, :2]).sum(-1).amin((-1, -2))
+    depth = (rotated[..., :2] * forward[:, None, None, None, :2]).sum(-1)
+    if collider_mask is not None:depth=depth.masked_fill(~collider_mask[:,None,:,None],float('inf'))
+    rear = depth.amin((-1,-2))
     # Reserve 1mm for publication to command precision at translated env origins.
     depth = EXIT_GOAL_CLEARANCE_M + COMMAND_GOAL_RESERVE_M - rear + parameters[None, :, 0]
     tangent = torch.stack((-forward[:, 1], forward[:, 0]), -1)
@@ -55,13 +59,17 @@ def passage_side_allowed(poses,owners,task):
 def plan_traversal(env,state,rows,scene,plane,forward,away,pull,*,target,lateral_offset,ground_z,capacity=4096):
     from gr00t.rl.auto_open.joint_trajectory import make_request,plan_joint_routes
     from gr00t.rl.robot_control.scene_collision import SelectedScene
-    local={k:state[k][rows]for k in('root_states','dof_pos')}
+    from gr00t.rl.robot_control.locomotion_geometry import GroundClipScene,locomotion_state,clip_boxes
+    local=locomotion_state(env,state,rows)
     local['dof_pos']=local['dof_pos'].clone();local['dof_pos'][:,env.arm_joint_ids]=target.to(local['dof_pos'])
-    middle=RobotPoseCollision.from_env(env,local,SelectedScene(scene,rows))
+    middle=RobotPoseCollision.from_env(env,local,GroundClipScene(SelectedScene(scene,rows),ground_z))
+    corners=middle.corners.clone();corners[...,2]+=local['root_states'][:,None,None,2]
+    corners,empty,_=clip_boxes(corners,ground_z)
+    corners[...,2]-=local['root_states'][:,None,None,2]
     # Keep the sampled goal inside the permitted side after FP32 publication.
     # The task boundary used by full acceptance remains the original offset.
     candidate_offset=lateral_offset+away*COMMAND_GOAL_RESERVE_M
-    goals,sides=traversal_candidates(middle.corners,plane,forward,away,lateral_offset=candidate_offset)
+    goals,sides=traversal_candidates(corners,plane,forward,away,lateral_offset=candidate_offset,collider_mask=~empty)
     allowed=pull[:,None]|(sides==0)[None]|(sides[None]==away[:,None])
     if forward.shape[-1]==2:forward=torch.cat((forward,forward.new_zeros(len(rows),1)),-1)
     task=dict(plane=plane,forward=forward,away=away,pull=pull,offset=lateral_offset)

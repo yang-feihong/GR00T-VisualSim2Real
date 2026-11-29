@@ -99,18 +99,62 @@ def initialize_runtime_clearance(fsm, controllers):
     import omni.usd
     stage = omni.usd.get_context().get_stage()
     height = float(data['measurement_height_m'])
-    fsm._gap_clearance_sections = {}
-    for row, c in enumerate(controllers):
+    sections = []
+    for c in controllers:
         ground_z = float(c.env.scene.env_origins[c.env_id, 2])
-        fsm._gap_clearance_sections[row] = gap_section_from_stage(stage, c._door_prim_path(),
+        sections.append(gap_section_from_stage(stage, c._door_prim_path(),
             hinge_xy=c.hinge_world[:2], free_direction_xy=c.panel_hinge_to_free_direction[:2],
-            width_m=c.panel_hinge_to_free_edge, height_world_m=ground_z+height)
+            width_m=c.panel_hinge_to_free_edge, height_world_m=ground_z+height))
+
+    from .gap_clearance_gpu import GapClearanceGPU
+    fsm.gap_clearance = GapClearanceGPU(sections, device=fsm.device)
 
 
 def runtime_clearance(fsm, rows, signed_joint_angles):
-    """Live articulation angle applied to the same immutable original sections."""
+    """Shared batched GPU query using live joint rotations and hinge-axis signs."""
+    return fsm.gap_clearance.measure(
+        fsm.hinge_axis_sign[rows] * signed_joint_angles, rows,
+    )
+
+
+def initialize_turn_gap_targets(fsm, controllers):
+    """Invert command and acceptance gaps together through the shared GPU backend."""
+    import math
     import torch
-    values = [fsm._gap_clearance_sections[row].measure(float(fsm.hinge_axis_sign[row])*angle)
-              for row, angle in zip(rows.detach().cpu().tolist(),
-                                    signed_joint_angles.detach().cpu().tolist())]
-    return torch.tensor(values, device=rows.device, dtype=signed_joint_angles.dtype)
+    clearances = []
+    acceptance_clearances = []
+    base = .10 if fsm.pull_door else .02
+    for controller in controllers:
+        noise = controller.target_noise
+        extra = noise.positive_margin("turn_gap_extra_clearance_m",
+                                      noise.config.turn_gap_extra_clearance_m)
+        if not math.isfinite(extra) or not 0 <= extra <= .04:
+            raise ValueError("Handle opening completion margin exceeds fixed command margin")
+        acceptance_clearances.append(base + extra)
+        clearances.append(base + .04)
+    fsm.turn_gap_acceptance_clearance = torch.tensor(
+        acceptance_clearances, dtype=torch.float32, device=fsm.device)
+    fsm.turn_gap_clearance = torch.tensor(
+        clearances, dtype=torch.float32, device=fsm.device)
+    rows = torch.arange(len(controllers), device=fsm.device)
+    directions = fsm.hinge_axis_sign
+    try:
+        angles = fsm.gap_clearance.angles_for_clearance(
+            torch.cat((fsm.turn_gap_acceptance_clearance, fsm.turn_gap_clearance)),
+            rows.repeat(2), directions.repeat(2), max_angle_deg=90.)
+    except ValueError as exc:
+        seeds = [c.target_noise._seed for c in controllers]
+        raise ValueError(f"Handle opening gap inversion failed for seeds {seeds}: {exc}") from exc
+    fsm.turn_gap_acceptance_angle, fsm.turn_gap_angle = angles.chunk(2)
+    diagnostics = torch.stack((fsm.turn_gap_clearance, fsm.turn_gap_angle,
+                               fsm.turn_gap_acceptance_clearance,
+                               fsm.turn_gap_acceptance_angle, directions), dim=1).cpu().tolist()
+    for row, (controller, values) in enumerate(zip(controllers, diagnostics)):
+        clearance, angle, acceptance_clearance, acceptance_angle, direction = values
+        print(f"[auto_open][handle_gap_target] seed={controller.target_noise._seed} "
+              f"pull={fsm.pull_door} height_m={fsm.gap_clearance.sections[row].height_m:.6f} "
+              f"clearance_m={clearance:.6f} extra_clearance_m={acceptance_clearance-base:.6f} "
+              f"angle_deg={math.degrees(angle):.6f} "
+              f"acceptance_clearance_m={acceptance_clearance:.6f} "
+              f"acceptance_angle_deg={math.degrees(acceptance_angle):.6f} "
+              f"direction={direction:+.0f}", flush=True)

@@ -238,6 +238,11 @@ def test_capture_before_rotation_and_finish_persists_actual_parameters(mode):
     collector.camera_streams = camera_streams_for_mode(mode)
     collector.camera_mode, collector.capture_images = mode, True
     collector._pending, collector.video_staging_root = None, None
+    collector.gap_measurement_height_m = 1.
+    collector.runner.rgb_camera_manager.last_capture_timing = {
+        7: {name: {"readback_start_monotonic_ns": 1, "readback_end_monotonic_ns": 2}
+            for name in collector.camera_streams}
+    }
     collector.states, collector.actions, collector.contacts = [], [], []
     collector.video_encoders, collector.events = {}, {}
     collector.images, collector.audit, collector.timing = (
@@ -249,7 +254,7 @@ def test_capture_before_rotation_and_finish_persists_actual_parameters(mode):
     collector._append_state_audit = lambda *args: None
     frames = {name: image for name in collector.camera_streams}
     collector._read_current_images = lambda: frames
-    collector.capture_before_step(None, np.zeros(25), stage_name="TEST", begin_contact_tick=False)
+    collector.capture_before_step(None, np.zeros(25), door_gap_m=.03, stage_name="TEST", begin_contact_tick=False)
     expected = transform_collection_images(
         {name: FisheyeBorderAugmenter(19, name, spec).apply(image) for name in frames}, mode
     )

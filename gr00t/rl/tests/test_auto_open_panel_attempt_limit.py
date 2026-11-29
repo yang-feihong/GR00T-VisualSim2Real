@@ -76,7 +76,7 @@ def test_pry_completion_obeys_shared_budget_without_overwriting_failure(device):
     fsm.push_start_hinge_angle = torch.full((5,), .1)
     fsm.push_last_progress_hinge = torch.full((5,), .1)
     fsm.push_command_hinge_angle = torch.full((5,), .1)
-    fsm.push_comfort_reach_radius = torch.full((5,), .6)
+    fsm.pry_comfort_reach_radius = torch.full((5,), .7)
     fsm.push_goal_hinge_angle = torch.full((5,), math.pi / 2)
     fsm.pull_open_end_hinge_angle = torch.full((5,), math.pi / 6)
     fsm.pull_open_path = PaddedPathBank(5, 256, device)
@@ -86,7 +86,7 @@ def test_pry_completion_obeys_shared_budget_without_overwriting_failure(device):
     fsm.record_acceptance = lambda *args, **kwargs: None
     state = {'door_joint_position': torch.full((5, 1), math.radians(31)),
              'door_joint_velocity': torch.zeros(5, 1),
-             'ee_goal_cart_local': torch.tensor([[.61, 0., 0.]] * 4 + [[.3, 0., 0.]])}
+             'ee_goal_cart_local': torch.tensor([[.71, 0., 0.]] * 4 + [[.3, 0., 0.]])}
     assert fsm.advance_pry_door_open(state).tolist() == [0, 1, 3]
     assert fsm.failure_code.tolist() == [0, 0, 23, 0, 0]
     assert fsm.stage[2] == int(Stage.FAILURE)

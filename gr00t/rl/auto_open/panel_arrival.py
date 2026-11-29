@@ -162,7 +162,8 @@ def validate_panel_arrivals(
         orientation = bank["quats"][candidate_owner, candidate_id]
         normal = bank["normal"][candidate_owner]
         p, q, count, route_found = sample_target_route(
-            coordinator, state, env_rows, target, orientation, capacity)
+            coordinator, state, env_rows, target, orientation, capacity,
+            eligible=eligible.flatten())
         feasible = eligible.flatten() & route_found & (count <= capacity - 24)
         rejection["duration"].scatter_add_(
             0, candidate_owner, (eligible.flatten() & ~feasible).long()

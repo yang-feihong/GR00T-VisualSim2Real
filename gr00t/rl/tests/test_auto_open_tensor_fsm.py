@@ -87,7 +87,7 @@ def test_press_handle_waits_for_random_latch_threshold(device):
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
-def test_initial_gap_settles_with_retracted_latch_requirement_removed(device, monkeypatch):
+def test_initial_gap_switches_immediately_at_sampled_threshold(device):
     if device == "cuda" and not torch.cuda.is_available():
         pytest.skip("CUDA unavailable")
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
@@ -95,40 +95,20 @@ def test_initial_gap_settles_with_retracted_latch_requirement_removed(device, mo
     fsm.Stage = SimpleNamespace(OPEN_DOOR_WITH_HANDLE=1)
     fsm.mask = lambda stage: torch.ones(4, dtype=torch.bool, device=device)
     fsm.hinge_idx = 0
-    fsm.latch_joint_idx = 1
     fsm.stage_steps = torch.zeros(4, dtype=torch.int64, device=device)
-    fsm.turn_gap_angle = torch.full((4,), .12, device=device)
-    fsm.turn_release_max_hinge_speed = torch.full((4,), math.radians(2), device=device)
-    fsm.turn_release_slow_steps = torch.zeros(4, dtype=torch.int64, device=device)
-    fsm.turn_release_slow_steps_required = torch.full((4,), 100, device=device)
-    fsm.grasp_bilateral_contact_seen = torch.ones(4, dtype=torch.bool, device=device)
-    fsm.grasp_capture_seen = torch.ones(4,dtype=torch.bool,device=device)
-    fsm.joint_grasp_lever=SimpleNamespace(update=lambda state:None)
-    fsm.joint_grasp_model=None
-    fsm.q_closed=torch.zeros(4,device=device)
-    monkeypatch.setattr('gr00t.rl.auto_open.grasp_capture.closed_handle_capture',
-        lambda model,lever,rows,*args,**kwargs:torch.zeros(len(rows),dtype=torch.bool,device=device))
-    present = torch.tensor([[True], [True], [True], [False]], device=device)
-    fsm._handle_contacts = lambda state, rows: (present[rows], None, None)
+    # Different episode thresholds, both hinge directions, equality included.
+    fsm.turn_gap_acceptance_angle = torch.tensor([.12, .16, .15, .12], device=device)
     recorded = {}
     fsm.record_acceptance = lambda stage, rows, conditions: recorded.update(conditions)
-    # All latches have returned to zero. Rows 1/2/3 fail angle/speed/contact respectively.
     state = {
-        "ee_pos":torch.zeros(4,3,device=device),
-        "ee_orn":torch.tensor([[1.,0.,0.,0.]],device=device).expand(4,-1),
-        "gripper_position":torch.zeros(4,1,device=device),
-        "door_joint_position": torch.tensor([[.15, 0.], [.10, 0.], [.15, 0.], [.15, 0.]], device=device),
-        "door_joint_velocity": torch.tensor([[0., 0.], [0., 0.], [.04, 0.], [0., 0.]], device=device),
+        "door_joint_position": torch.tensor([[.15], [.15], [-.15], [.12]], device=device),
+        # Fast motion must not delay completion. No capture/contact state needed.
+        "door_joint_velocity": torch.full((4,1), 1., device=device),
     }
-    for _ in range(99):
-        assert fsm.advance_open_door_with_handle(state).numel() == 0
-    assert fsm.advance_open_door_with_handle(state).tolist() == [0]
-    assert "latch_released" not in recorded
-    assert fsm.turn_release_slow_steps.tolist() == [100, 0, 0, 100]
-    # Losing the opening angle resets the stable window even with latch checks removed.
-    state["door_joint_position"][0, 0] = .10
-    assert fsm.advance_open_door_with_handle(state).numel() == 0
-    assert fsm.turn_release_slow_steps[0].item() == 0
+    assert fsm.advance_open_door_with_handle(state).tolist() == [0, 2, 3]
+    assert set(recorded) == {"door_gap_angle_rad"}
+    assert torch.equal(recorded["door_gap_angle_rad"][3], fsm.turn_gap_acceptance_angle)
+    assert fsm.stage_steps.tolist() == [1, 1, 1, 1]
 
 
 def test_shared_station_tracking_preserves_approach_commands():

@@ -12,7 +12,7 @@ from gr00t.rl.data_collection.dataset import DatasetWriter
 from gr00t.rl.data_collection.door_acceptance import _contact_acceptance_summary, _episode_acceptance_metrics, _grasp_hold_targets_valid, _physical_acceptance_reasons, _short_round_trips
 from gr00t.rl.data_collection.dataset_review import aggregate_standard_shards, write_six_camera_mosaics
 from gr00t.rl.data_collection.recording import StreamingVideoEncoder, _verify_video
-from gr00t.rl.data_collection.auto_open_collector import _door_edge_gap_m, AutoOpenStandardEpisodeCollector
+from gr00t.rl.data_collection.auto_open_collector import AutoOpenStandardEpisodeCollector
 from gr00t.rl.data_collection.robot_targets import batched_target_height_invariant_poses
 from gr00t.rl.data_collection.contact_audit import (
     ContactPairMaximum,
@@ -347,10 +347,41 @@ def test_terminal_boundary_requires_actual_stability_not_only_zero_command():
     assert result.physical_phase[-50:] == ("terminal_hold",) * 50
 
 
-def test_door_edge_gap_is_free_edge_distance_from_closed_plane():
-    assert _door_edge_gap_m(0.0, 1.0, 0.02) == 0.0
-    assert _door_edge_gap_m(0.03, 1.0, 0.02) > 0.02
-    assert _door_edge_gap_m(0.20, 1.0, 0.02) > _door_edge_gap_m(0.10, 1.0, 0.02)
+def test_collector_records_shared_gpu_gap_without_recomputing_geometry():
+    from types import SimpleNamespace
+    from collections import defaultdict
+    import torch
+    if not torch.cuda.is_available():
+        pytest.skip("Door-gap geometry requires CUDA")
+    from gr00t.rl.auto_open.gap_clearance import GapSection, polygon_segments
+    from gr00t.rl.auto_open.gap_clearance_gpu import GapClearanceGPU
+    from gr00t.rl.auto_open.gap_clearance_scene import runtime_clearance
+    panel = polygon_segments([[0, 0], [.04, 0], [.04, .9], [0, .9]])
+    frame = polygon_segments([[0, .93], [.04, .93], [.04, 1.1], [0, 1.1]])
+    backend = GapClearanceGPU([GapSection((panel,), (frame,))])
+    fsm = SimpleNamespace(gap_clearance=backend,
+                          hinge_axis_sign=torch.tensor([-1.], device=backend.device))
+    rows = torch.zeros(1, dtype=torch.long, device=backend.device)
+    collector = object.__new__(AutoOpenStandardEpisodeCollector)
+    collector._pending, collector.capture_images = None, False
+    collector.states, collector.timing = [], defaultdict(float)
+    collector._snapshot_state = lambda state: {"packed_state": np.zeros(58)}
+    recorded = []
+    collector._append_state_audit = lambda *args: recorded.append(args[-1])
+    for angle in (0., .03, .1, .2):
+        measured = runtime_clearance(fsm, rows, torch.tensor([angle], device=backend.device)).item()
+        collector.capture_before_step(None, np.zeros(25), door_gap_m=measured,
+                                      stage_name="OPEN_DOOR_WITH_HANDLE", begin_contact_tick=False)
+        assert recorded[-1] == measured
+        collector._pending = None
+    assert recorded[0] == pytest.approx(.03, abs=1e-6)
+
+
+@pytest.mark.parametrize("gap", [float("nan"), float("inf"), -.01])
+def test_collector_rejects_invalid_shared_gpu_measurement(gap):
+    collector = object.__new__(AutoOpenStandardEpisodeCollector)
+    with pytest.raises(ValueError, match="Missing or invalid"):
+        collector.capture_before_step(None, np.zeros(25), door_gap_m=gap)
 
 
 def test_boundary_validator_quarantines_missing_approach_stop():
@@ -512,54 +543,26 @@ def test_through_contact_diagnostics_require_push_continuity_and_stowing(prior_c
     assert not summary["abnormal"]
 
 
-@pytest.mark.parametrize("body,finger", [("link06", 0), ("gripperMover", 1)])
-@pytest.mark.parametrize("next_stage", ["STOW_ARM_AND_CLOSE_GRIPPER"])
-def test_handle_retreat_only_inherits_separating_rear_contact(body, finger, next_stage):
+@pytest.mark.parametrize("body", ["link06", "gripperMover"])
+def test_handle_stow_grace_is_one_second_and_keeps_penetration_limit(body):
     from types import SimpleNamespace
 
-    def contact(frame, penetration=.001):
-        return {"frame_index": frame, "body_a_path": f"/World/Robot/{body}",
+    def contact(frame, penetration=.001, robot_body=body):
+        return {"frame_index": frame, "body_a_path": f"/World/Robot/{robot_body}",
                 "body_b_path": "/World/door/door_handle", "max_contact_force": 4.,
                 "max_normal_impulse": .02, "max_penetration_depth": penetration}
 
-    flags = np.zeros((5, 2), dtype=bool)
-    flags[:, finger] = True
-    episode = SimpleNamespace(
-        raw_audit={"release_separating_handle_contacts": flags},
-        raw_contacts=[contact(0), contact(1), contact(2, .004), contact(4)],
-    )
-    stages = np.array(["RELEASE_HANDLE"] + [next_stage] * 4)
+    stages = np.array(["RELEASE_HANDLE"] + ["STOW_ARM_AND_CLOSE_GRIPPER"] * 52
+                      + ["STOW_ARM_AFTER_PULL", "STOW_ARM_AND_CLOSE_GRIPPER"])
+    episode = SimpleNamespace(raw_audit={}, raw_contacts=[
+        contact(1), contact(20, .004), contact(50), contact(51), contact(52),
+        contact(53), contact(54), contact(2, robot_body="link04")])
     summary = _contact_acceptance_summary(episode, stages)
-    assert [r["frame"] for r in summary["handle_release_separating_contacts"]] == [1, 2]
-    assert [r["frame"] for r in summary["abnormal"]] == [4]
-    assert [r["frame"] for r in summary["penetration_violations"]] == [2]
-    flags[1, finger] = False
-    summary = _contact_acceptance_summary(episode, stages)
-    assert not summary["handle_release_separating_contacts"]
-    assert [r["frame"] for r in summary["abnormal"]] == [1, 2, 4]
+    # A gap in contact does not reset the timer; a new stage visit does.
+    assert [r["frame"] for r in summary["handle_stow_grace_contacts"]] == [1, 20, 50, 54]
+    assert [r["frame"] for r in summary["abnormal"]] == [51, 52, 53, 2]
+    assert [r["frame"] for r in summary["penetration_violations"]] == [20]
 
-
-@pytest.mark.parametrize("flags,previous_stage,previous_contact", [
-    (None, "RELEASE_HANDLE", True),
-    ([[False, False], [True, False]], "RELEASE_HANDLE", True),
-    ([[True, False], [True, False]], "RELEASE_HANDLE", False),
-    ([[True, False], [True, False]], "STOW_ARM_AFTER_PULL", True),
-])
-@pytest.mark.parametrize("next_stage", ["STOW_ARM_AND_CLOSE_GRIPPER"])
-def test_handle_retreat_requires_prior_rear_classification_and_contact(flags, previous_stage, previous_contact, next_stage):
-    from types import SimpleNamespace
-
-    def contact(frame):
-        return {"frame_index": frame, "body_a_path": "/World/Robot/link06",
-                "body_b_path": "/World/door/door_handle", "max_contact_force": 4.}
-
-    episode = SimpleNamespace(
-        raw_audit={} if flags is None else {"release_separating_handle_contacts": flags},
-        raw_contacts=([contact(0)] if previous_contact else []) + [contact(1)],
-    )
-    summary = _contact_acceptance_summary(episode, np.array([previous_stage, next_stage]))
-    assert not summary["handle_release_separating_contacts"]
-    assert any(r["frame"] == 1 for r in summary["abnormal"])
 
 
 def test_contact_aggregation_drops_zero_rows_and_merges_mirrors():

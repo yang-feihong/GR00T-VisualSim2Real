@@ -78,7 +78,7 @@ def grasp_followup_inverse(planner, fsm, state, rows, grasp, grasp_q, seeds):
     panel_q=bodies[rows,fsm.panel_body_idx,3:7]
     press_axis=_quat_rotate(panel_q,fsm.handle_joint_axis_panel_local[rows])
     handle_start=state['door_joint_position'][rows,fsm.handle_joint_idx]
-    hinge_angle=fsm.hinge_axis_sign[rows]*(fsm.turn_gap_angle[rows]+math.radians(2)+fsm.turn_gap_margin[rows])
+    hinge_angle=fsm.hinge_axis_sign[rows]*fsm.turn_gap_angle[rows]
     pp,qq,follow_owner=grasp_followup_pose_family(grasp,grasp_q,
         bodies[rows,fsm.handle_body_idx,:3],press_axis,fsm.hinge_world[rows],hinge_angle,
         handle_start,torch.full_like(handle_start,PRESS_HANDLE_TARGET_ANGLE_RAD))

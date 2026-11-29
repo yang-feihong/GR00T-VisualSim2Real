@@ -894,12 +894,16 @@ class GPUStagePlanningMixin:
             return plan_ee_path(local, end, end_q, self.joint_limits, geometry, geometry,
                                 dt=self.planning_environment.dt)
         handle_geometry = self._retract_handle_geometry(state, rows, state['gripper_position'][rows])
+        from gr00t.rl.auto_open.retract_guidance import RetractGuidance
+        guidance = RetractGuidance(local, state['gripper_position'][rows, 0])
         def cost(owners, positions, orientations, active):
             selected = handle_geometry.select(owners)
             gap = selected.positive_clearance(positions, orientations, .0301, active)
-            return 8.*((.03-gap.clamp_min(0)).clamp_min(0)/.03).square()
+            proximity = 8.*((.03-gap.clamp_min(0)).clamp_min(0)/.03).square()
+            return proximity + guidance.penalty(owners, positions, orientations, gap)
         return plan_ee_path(local, end, end_q, self.joint_limits, geometry, geometry,
-                            dt=self.planning_environment.dt, clearance_cost=cost)
+                            dt=self.planning_environment.dt, clearance_cost=cost,
+                            node_sampler=guidance.sample_nodes, max_pose_nodes=160)
 
     def _retract_route_clear(self, state, rows, positions, orientations, lengths):
         from gr00t.rl.robot_control.ee_planning import sampled_ee_contact_clear

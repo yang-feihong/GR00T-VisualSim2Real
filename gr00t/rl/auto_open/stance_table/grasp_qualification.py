@@ -31,8 +31,8 @@ def _qualify_target(case, roots, joints, context, limits, *, dt=.02, capacity=10
     planner=PosePlanningMixin();planner.arm_joint_ids=torch.arange(6,device=device);planner.joint_limits=limits
     fsm=SimpleNamespace(device=device,handle_body_idx=0,panel_body_idx=1,handle_joint_idx=0,
         handle_joint_axis_panel_local=repeat(case['press_axis']),hinge_world=repeat(case['hinge']),
-        hinge_axis_sign=roots.new_ones(n),turn_gap_margin=roots.new_zeros(n),
-        turn_gap_angle=roots.new_full((n,),case['hinge_angle']-math.radians(2)))
+        hinge_axis_sign=roots.new_ones(n),
+        turn_gap_angle=roots.new_full((n,),case['hinge_angle']))
     count=context['quat'].shape[1]
     valid=torch.zeros(n,count,device=device,dtype=torch.bool)
     checked=torch.zeros_like(valid)

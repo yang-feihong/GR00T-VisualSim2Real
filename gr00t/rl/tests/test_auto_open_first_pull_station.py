@@ -137,7 +137,7 @@ def test_coordinator_uses_offline_stances_without_manipulation_prechecks(
             get_goal_center_offset_local=lambda: torch.zeros(1, 3),
         ),
         pull_first_station_attempts=torch.zeros(1, dtype=torch.int64),
-        _gap_clearance_sections={0: SimpleNamespace(measure=lambda angle: .12)},
+        gap_clearance=SimpleNamespace(measure=lambda angles, rows: torch.full_like(angles, .12)),
         hinge_world=torch.zeros(1, 3),
         door_normal=torch.tensor([[1.0, 0.0, 0.0]]),
         pull_free_direction=torch.tensor([[0.0, 1.0]]),

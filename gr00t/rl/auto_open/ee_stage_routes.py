@@ -5,7 +5,7 @@ from gr00t.rl.robot_control.planning_geometry import _slerp
 
 
 @planning_precision
-def sample_target_route(planner,state,rows,end,end_q,capacity,*,minimum_steps=None,geometry=None):
+def sample_target_route(planner,state,rows,end,end_q,capacity,*,minimum_steps=None,geometry=None,eligible=None):
     """Keep the goal fixed; reject over-capacity paths instead of truncating.
 
     An existing minimum duration stretches the route clock without imposing
@@ -18,7 +18,10 @@ def sample_target_route(planner,state,rows,end,end_q,capacity,*,minimum_steps=No
     positions=p0[:,None].expand(-1,capacity,-1).clone()
     orientations=q0[:,None].expand(-1,capacity,-1).clone()
     lengths=torch.ones_like(rows);found=torch.zeros_like(rows,dtype=torch.bool)
-    active=torch.where(torch.isfinite(end).all(-1)&torch.isfinite(end_q).all(-1))[0]
+    valid_goal=torch.isfinite(end).all(-1)&torch.isfinite(end_q).all(-1)
+    if eligible is not None:
+        valid_goal &= eligible
+    active=torch.where(valid_goal)[0]
     if not len(active):return positions,orientations,lengths,found
     rr=rows[active];dt=planner.planning_environment.dt
     if geometry is None:
