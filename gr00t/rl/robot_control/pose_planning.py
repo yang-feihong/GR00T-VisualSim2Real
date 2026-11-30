@@ -18,8 +18,6 @@ PLANNING_POSITION_TOLERANCE_M = 0.004
 
 @planning_precision
 def solve_pose_targets(*args, deduplicate_requests=False, **kwargs):
-    from gr00t.rl.robot_control.planning_budget import check_planning_budget
-    check_planning_budget()
     from legged_gym.utils.ee_steady_inverse_gpu import batched_steady_ee_inverse_no_gravity
 
     if not deduplicate_requests or len(args[0]) < 128:

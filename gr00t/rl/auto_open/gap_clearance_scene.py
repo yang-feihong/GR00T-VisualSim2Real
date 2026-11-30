@@ -141,16 +141,25 @@ def initialize_turn_gap_targets(fsm, controllers):
     try:
         angles = fsm.gap_clearance.angles_for_clearance(
             torch.cat((fsm.turn_gap_acceptance_clearance, fsm.turn_gap_clearance)),
-            rows.repeat(2), directions.repeat(2), max_angle_deg=90.)
+            rows.repeat(2), directions.repeat(2), max_angle_deg=90.,
+            allow_unreachable=True)
     except ValueError as exc:
         seeds = [c.target_noise._seed for c in controllers]
         raise ValueError(f"Handle opening gap inversion failed for seeds {seeds}: {exc}") from exc
-    fsm.turn_gap_acceptance_angle, fsm.turn_gap_angle = angles.chunk(2)
+    acceptance_angle, command_angle = angles.chunk(2)
+    fsm.turn_gap_valid = torch.isfinite(acceptance_angle) & torch.isfinite(command_angle)
+    # Invalid rows are rejected before planning; placeholders never execute.
+    fsm.turn_gap_acceptance_angle = acceptance_angle.nan_to_num(nan=0.)
+    fsm.turn_gap_angle = command_angle.nan_to_num(nan=0.)
     diagnostics = torch.stack((fsm.turn_gap_clearance, fsm.turn_gap_angle,
                                fsm.turn_gap_acceptance_clearance,
                                fsm.turn_gap_acceptance_angle, directions), dim=1).cpu().tolist()
     for row, (controller, values) in enumerate(zip(controllers, diagnostics)):
         clearance, angle, acceptance_clearance, acceptance_angle, direction = values
+        if not bool(fsm.turn_gap_valid[row]):
+            print(f"[auto_open][handle_gap_rejected] seed={controller.target_noise._seed} "
+                  "reason=opening_gap_geometry_or_target_unavailable", flush=True)
+            continue
         print(f"[auto_open][handle_gap_target] seed={controller.target_noise._seed} "
               f"pull={fsm.pull_door} height_m={fsm.gap_clearance.sections[row].height_m:.6f} "
               f"clearance_m={clearance:.6f} extra_clearance_m={acceptance_clearance-base:.6f} "

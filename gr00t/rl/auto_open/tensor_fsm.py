@@ -118,7 +118,7 @@ def _pull_cycle_uniform(seeds, cycles, candidate_count):
 class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMixin):
     """Batched AutoOpen controller whose mutable per-env state is on device."""
 
-    initialization_failure_codes = (60,)
+    initialization_failure_codes = (60, 61)
 
     def __init__(
         self,

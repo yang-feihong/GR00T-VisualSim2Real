@@ -1,6 +1,7 @@
 """Each heterogeneous environment resolves its own rigid-body names."""
 from types import SimpleNamespace
 import torch
+import pytest
 
 
 def test_scene_uses_environment_specific_body_names(monkeypatch):
@@ -19,12 +20,14 @@ def test_scene_uses_environment_specific_body_names(monkeypatch):
     monkeypatch.setattr(native, 'native_handle_measurements', lambda *args: None)
     monkeypatch.setattr(geometry, 'collider_boxes', parts)
     env = SimpleNamespace(num_envs=2, device='cpu', sim=SimpleNamespace(stage=stage),
+        scene=SimpleNamespace(env_origins=torch.zeros(2, 3)),
         door=SimpleNamespace(body_names_for_env=lambda row: [('panel_A', 'panel_B')[row]]))
     controllers = [SimpleNamespace(robot_side=1, handle_collider_path='', panel_body_idx=0)
                    for _ in range(2)]
     pose = torch.tensor([[[0., 0., 0., 1., 0., 0., 0.]]]).expand(2, 1, 7).clone()
     scene = GraspScene(env, controllers, {'door_body_state_w': pose})
-    assert observed == ['/World/envs/env_0/door/panel_A', '/World/envs/env_1/door/panel_B']
+    assert observed == ['/World/envs/env_0/door/panel_A', '/World/envs/env_1/door/panel_B',
+                        '/World/envs/env_0/door', '/World/envs/env_1/door']
     assert scene.clear(torch.arange(2), torch.zeros(2, 1, 8, 3), .003).all()
 
 
@@ -96,3 +99,68 @@ def test_world_box_cache_does_not_reuse_unversioned_inference_tensors():
         assert scene._world_box(0,center,axes,half).centers[...,0] == 0.
         scene.body[...,0] = .7
         assert scene._world_box(0,center,axes,half).centers[...,0] == .7
+
+
+@pytest.mark.parametrize("mesh", [False, True])
+def test_static_task_colliders_are_checked_without_rigid_body_and_stay_fixed(mesh):
+    """Generic names, two owners, nested rigid bodies and disabled geometry."""
+    from pxr import Usd, UsdGeom, UsdPhysics, Gf
+    from copy import copy
+    from gr00t.rl.auto_open.joint_grasp_scene import GraspScene
+    stage = Usd.Stage.CreateInMemory()
+    for row in range(2):
+        root = UsdGeom.Xform.Define(stage, f'/World/envs/env_{row}/door')
+        root.AddTranslateOp().Set(Gf.Vec3d(row*10., 0., 0.))
+        for name in ('panel', 'panel/child'):
+            body = UsdGeom.Xform.Define(stage, str(root.GetPath())+'/'+name)
+            UsdPhysics.RigidBodyAPI.Apply(body.GetPrim())
+        # No semantic names: any enabled static task collider is included.
+        for name, x, enabled in [('fixture', 2., True), ('disabled', 4., False),
+                                 ('panel/solid', 6., True), ('panel/child/solid', 8., True)]:
+            if mesh:
+                cube = UsdGeom.Mesh.Define(stage, str(root.GetPath())+'/'+name)
+                cube.CreatePointsAttr([(0.,-.2,-.2),(0.,.2,-.2),(0.,.2,.2),(0.,-.2,.2)])
+                cube.CreateFaceVertexCountsAttr([4])
+                cube.CreateFaceVertexIndicesAttr([0,1,2,3])
+            else:
+                cube = UsdGeom.Cube.Define(stage, str(root.GetPath())+'/'+name)
+                cube.CreateSizeAttr(.4)
+            cube.AddTranslateOp().Set(Gf.Vec3d(x, 0., 1.))
+            UsdPhysics.CollisionAPI.Apply(cube.GetPrim()).CreateCollisionEnabledAttr(enabled)
+    env = SimpleNamespace(num_envs=2, device='cpu', sim=SimpleNamespace(stage=stage),
+        scene=SimpleNamespace(env_origins=torch.tensor([[0.,0.,0.],[10.,0.,0.]])),
+        door=SimpleNamespace(body_names_for_env=lambda row: ['panel','child']))
+    controllers = [SimpleNamespace(robot_side=1, handle_collider_path='', panel_body_idx=0)
+                   for _ in range(2)]
+    pose = torch.zeros(2,2,7); pose[...,3]=1.; pose[1,:,0]=10.
+    scene = GraspScene(env, controllers, {'door_body_state_w':pose}, include_handle=True)
+    if mesh:
+        assert not scene.box_groups
+        assert [g.geometries[0].group_count for i,g in scene.mesh_groups] == [1,1,1]
+        # Identical surfaces at different environment origins share the BVH.
+        assert all(len(g.geometries)==1 for i,g in scene.mesh_groups)
+    else:
+        assert [(i, (h>0).all(-1).sum(-1).tolist()) for i,c,a,h in scene.box_groups] == [
+            (0,[1,1]), (1,[1,1]), (2,[1,1])]
+    signs = torch.tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)],dtype=torch.float64)
+    centers = torch.tensor([[[2.,0.,1.],[4.,0.,1.],[6.,0.,1.],[8.,0.,1.]],
+                            [[12.,0.,1.],[14.,0.,1.],[16.,0.,1.],[18.,0.,1.]]])
+    corners = centers[:,:,None]+signs*.05
+    rows=torch.arange(2)
+    margin=torch.zeros(3,dtype=torch.float64)
+    expected=torch.tensor([[False,True,False,False]]).expand(2,-1)
+    assert torch.equal(scene.clear(rows,corners,margin),expected)
+    assert torch.equal(scene.clear_distance_margin(rows,corners,margin),expected)
+    pairs, strict=scene.clear_pairs(rows,corners,margin)
+    assert torch.equal(strict & pairs.all(-1),expected)
+    # Task-only endpoint scenes must retain statics when the room is omitted.
+    task=copy(scene);task.room=None
+    assert not task.clear(rows,corners[:,:1],margin).any()
+    # Moving both measured bodies must not move static geometry.
+    pose=pose.clone();pose[...,1]=3.
+    scene.update({'door_body_state_w':pose})
+    assert not scene.clear(rows,corners[:,:1],margin).any()
+    assert scene.clear(rows,corners[:,2:],margin).all()
+    pairs, strict=scene.clear_pairs_at_panel_angle(rows,corners[:,:1],margin,
+        torch.zeros(2,3),torch.full((2,),1.),0)
+    assert not (strict & pairs.all(-1)).any()

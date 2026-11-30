@@ -15,7 +15,18 @@ def selected_handle_surface_paths(stage, door_path, robot_side, primary_path):
 
     native = native_handle_measurements(stage, door_path, robot_side)
     if native is not None:
-        return tuple(native['source_mesh_paths'])
+        from gr00t.rl.simulator.isaacsim.collision_mesh import enabled_collision_meshes
+        # Semantic roles remain on the visible source CAD. Its physical
+        # collision surface may instead be an enabled descendant (e.g. an
+        # offline simplified replacement). Contact queries and obstacle
+        # exclusion must use the same currently enabled surfaces.
+        selected = []
+        for path in native['source_mesh_paths']:
+            surfaces = tuple(enabled_collision_meshes(stage, root=stage.GetPrimAtPath(path)))
+            if not surfaces:
+                raise ValueError('selected_handle_has_no_enabled_surface:' + path)
+            selected.extend(str(prim.GetPath()) for prim in surfaces)
+        return tuple(dict.fromkeys(selected))
     if not primary_path:
         return ()
     primary = stage.GetPrimAtPath(primary_path)

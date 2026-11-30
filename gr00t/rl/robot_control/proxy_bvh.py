@@ -49,6 +49,29 @@ def local_triangles(mesh,lower,upper):
     total=int(count[0]);ids=mesh.indices.reshape(-1,3)[faces[:total].long()].long()
     return mesh.points[ids]
 
+
+def local_triangle_chunks(mesh, lower, upper, chunk_faces=32768):
+    """Stream the same complete AABB-selected faces with bounded vertex storage."""
+    if chunk_faces < 1:
+        raise ValueError('Triangle chunk size must be positive')
+    capacity = mesh.indices.numel() // 3
+    if not capacity:
+        return
+    device = mesh.points.device
+    stream = wp.stream_from_torch(torch.cuda.current_stream(device))
+    count = torch.zeros(1, device=device, dtype=torch.int32)
+    faces = torch.empty(capacity, device=device, dtype=torch.int32)
+    wp.launch(_parallel_local_faces, dim=capacity,
+              inputs=[wp.from_torch(mesh.points, dtype=wp.vec3),
+                      wp.from_torch(mesh.indices, dtype=wp.int32),
+                      wp.vec3(*lower.tolist()), wp.vec3(*upper.tolist()),
+                      wp.from_torch(faces), wp.from_torch(count)],
+              device=str(device), stream=stream)
+    total = int(count[0])
+    for start in range(0, total, chunk_faces):
+        ids = mesh.indices.reshape(-1, 3)[faces[start:min(total,start+chunk_faces)].long()].long()
+        yield mesh.points[ids]
+
 from gr00t.rl.robot_control.triangle_collision import triangle_box
 
 @wp.kernel

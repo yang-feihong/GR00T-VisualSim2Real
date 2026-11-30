@@ -14,6 +14,126 @@ import pytest
 from gr00t.rl.batch_workflow import BatchRankError, bind_rank_parent_lifetime, run_rank_batches
 
 
+@pytest.mark.parametrize('configured,expected', [(None, 8), (50, 8), (4, 4)])
+def test_replay_limits_scene_allocation_to_camera_pool(configured, expected):
+    from gr00t.rl.batch_workflow import replay_environment_limit
+
+    arguments = ['--replay_source_dataset_dir', '/source',
+                 '--replay_render_batch_size', '8', '--collection_camera_mode', 'dual']
+    assert replay_environment_limit(arguments, configured) == expected
+
+
+def test_camera_pool_limit_preserves_fifty_environment_physics():
+    from gr00t.rl.batch_workflow import replay_environment_limit
+
+    assert replay_environment_limit(['--collection_camera_mode', 'none'], 50) == 50
+
+
+@pytest.mark.parametrize('oom', [False, True])
+def test_replay_waves_keep_rooms_separate_and_backoff_only_the_affected_room(
+        tmp_path, monkeypatch, oom):
+    source = tmp_path / 'canonical'
+    scenes = {seed: ('heavy' if seed < 5 else 'other') for seed in range(12)}
+    for seed, scene in scenes.items():
+        metadata = source / f'shards/episode-seed{seed}/meta/simulation_provenance.json'
+        metadata.parent.mkdir(parents=True)
+        metadata.write_text(json.dumps({'episodes': {'0': {'vlnverse_doorway': {'scene_id': scene}}}}))
+    calls = []
+    output_root = tmp_path / 'render'
+    monkeypatch.setattr('gr00t.rl.batch_workflow.os.killpg', lambda *args: None)
+    monkeypatch.setattr('gr00t.rl.batch_workflow.time.sleep', lambda *args: None)
+
+    def popen(command, **kwargs):
+        assigned = list(map(int, command[command.index('--episode_seeds') + 1:
+                                        command.index('--batched_envs')]))
+        assert len({scenes[seed] for seed in assigned}) == 1
+        calls.append(assigned)
+        failed = oom and len(calls) == 1
+        if failed:
+            kwargs['stdout'].write('CUDA out of memory\n')
+            kwargs['stdout'].flush()
+        else:
+            for seed in assigned:
+                report = output_root / f'shards/episode-seed{seed}/meta/acceptance_report.json'
+                report.parent.mkdir(parents=True)
+                report.write_text('{}')
+        return SimpleNamespace(pid=1000000000 + len(calls), poll=lambda: 1 if failed else 0,
+                               wait=lambda **kw: 1 if failed else 0)
+
+    # Deliberately interleave rooms: no input ordering or seed may be dropped.
+    seeds = [0, 5, 1, 6, 2, 7, 3, 8, 4, 9, 10, 11]
+    run_rank_batches(output_root, seeds, [0], entry='task.py', require_summary=False,
+                     arguments=['--replay_source_dataset_dir', str(source)],
+                     max_envs_per_rank=50, popen=popen)
+    expected = [[0, 1, 2, 3, 4], list(range(5, 12))]
+    if oom:
+        expected[1:1] = [[0, 1], [2, 3], [4]]
+    assert calls == expected
+    manifest = json.loads((output_root / 'rank_assignment.json').read_text())
+    assert sorted(seed for wave in manifest['ranks'][0]['waves'] for seed in wave) == list(range(12))
+    assert manifest['requested_seeds'] == seeds
+
+
+def test_replay_oom_halves_remaining_waves_preserving_completed_shards(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr('gr00t.rl.batch_workflow.os.killpg', lambda *args: None)
+    monkeypatch.setattr('gr00t.rl.batch_workflow.time.sleep', lambda *args: None)
+
+    def popen(command, **kwargs):
+        assigned = list(map(int, command[command.index('--episode_seeds') + 1:
+                                        command.index('--batched_envs')]))
+        calls.append(assigned)
+        failed = len(calls) == 2
+        for seed in assigned:
+            report = tmp_path / 'shards' / f'episode-seed{seed}/meta/acceptance_report.json'
+            report.parent.mkdir(parents=True)
+            report.write_text(json.dumps({'attempt': len(calls)}))
+        if failed:
+            kwargs['stdout'].write('Warp CUDA error 2: out of memory\n')
+            kwargs['stdout'].flush()
+        return SimpleNamespace(pid=1000000000 + len(calls), poll=lambda: 1 if failed else 0,
+                               wait=lambda **kw: 1 if failed else 0)
+
+    run_rank_batches(tmp_path, range(20), [0], entry='task.py', require_summary=False,
+                     arguments=['--replay_source_dataset_dir', '/immutable-source'],
+                     max_envs_per_rank=50, popen=popen)
+    assert calls == [list(range(8)), list(range(8, 16)), list(range(8, 12)),
+                     list(range(12, 16)), list(range(16, 20))]
+    manifest = json.loads((tmp_path / 'rank_assignment.json').read_text())
+    assert manifest['ranks'][0]['waves'] == [calls[0], *calls[2:]]
+    assert manifest['ranks'][0]['simultaneous_environments'] == 4
+    assert manifest['replay_memory_backoffs'][0]['canonical_recomputed'] is False
+    for seed in range(20):
+        report = tmp_path / 'shards' / f'episode-seed{seed}/meta/acceptance_report.json'
+        assert json.loads(report.read_text())['attempt'] != 2
+    archived = tmp_path / 'logs/replay-oom/attempt-1'
+    assert 'out of memory' in (archived / 'rank0.console.log').read_text()
+    assert (archived / 'episode-seed8/meta/acceptance_report.json').is_file()
+
+
+@pytest.mark.parametrize('replay,seeds,marker', [
+    (False, range(50), 'CUDA out of memory'),
+    (True, [0], 'CUDA out of memory'),
+    (True, range(8), 'CUDA error: an illegal memory access'),
+])
+def test_replay_backoff_never_masks_physics_single_env_or_illegal_access(
+        tmp_path, monkeypatch, replay, seeds, marker):
+    calls = []
+    monkeypatch.setattr('gr00t.rl.batch_workflow.os.killpg', lambda *args: None)
+
+    def popen(command, **kwargs):
+        calls.append(command)
+        kwargs['stdout'].write(marker + '\n')
+        kwargs['stdout'].flush()
+        return SimpleNamespace(pid=1000000000, poll=lambda: 1, wait=lambda **kw: 1)
+
+    with pytest.raises(BatchRankError, match='fatal GPU error'):
+        run_rank_batches(tmp_path, seeds, [0], entry='task.py', require_summary=False,
+                         arguments=['--replay_source_dataset_dir', '/source'] if replay else [],
+                         max_envs_per_rank=50, popen=popen)
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize('age,expires', [(30, False), (120, False), (121, True)])
 def test_launch_lease_allows_load_delays_but_expires(tmp_path, monkeypatch, age, expires):
     from gr00t.rl.batch_workflow import check_launch_lease

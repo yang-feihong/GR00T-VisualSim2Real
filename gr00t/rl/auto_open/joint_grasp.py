@@ -16,7 +16,7 @@ from gr00t.rl.robot_control.motion_math import (
 
 from gr00t.rl.auto_open.grasp_geometry import (
     HANDLE_CONTACT_TOLERANCE_M, contact_pair_geometry, world_boxes,
-    lever_end_reserves, original_hand_scene,
+    original_hand_scene,
 )
 
 
@@ -439,26 +439,13 @@ def grasp_route_geometry(model,scene,rows,p,q,a,center,axis,half,radius,lengths,
     return clear,checks
 
 
-def late_moving_contact_only(clear, checks, query_mask, positions, apertures, opened):
-    """Identify a closing-finger obstruction, never a scene/fixed-jaw failure."""
-    bad = query_mask & ~clear
-    fg, mg = checks['fixed_gap'], checks['moving_gap']
-    fixed = fg >= -HANDLE_CONTACT_TOLERANCE_M
-    step = (positions[:, 1:] - positions[:, :-1]).norm(dim=-1)
-    remaining = torch.cat((step.flip(1).cumsum(1).flip(1), step[:, :1] * 0), 1)
-    closing = (remaining <= .03 + 1.e-6) & (apertures > opened[:, None] + 1.e-6)
-    timing_only = (checks['scene_clear'] & fixed & closing
-                   & (mg < -HANDLE_CONTACT_TOLERANCE_M))
-    return bad.any(-1) & (~bad | timing_only).all(-1)
-
-
 @planning_precision
 def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_closed,
-                     end_orientation,joint_ids,joint_limits,capacity=1024,free_axis=None,lever=None,state_rows=None,control_dt=.02,*,door_normal,panel_body_index,endpoint_filter=None,roadmap_only=False):
+                     end_orientation,joint_ids,joint_limits,capacity=1024,free_axis=None,lever=None,state_rows=None,control_dt=.02,*,door_normal,panel_body_index,endpoint_filter=None):
     """Plan fixed EE/aperture references and check their IK reachability.
 
-    Search direct, lateral and diagonal corridors lazily from the current
-    command. Opening and closure are retimed with motion in a single plan.
+    Select one grasp endpoint and optimize one contact-directed initial curve.
+    Opening and closure retain the existing synchronized publication schedule.
     """
     if control_dt<=0:
         raise ValueError('Joint grasp control timestep must be positive')
@@ -473,8 +460,12 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     q0=state['gripper_command'][state_rows,0].double()
     from gr00t.rl.auto_open.joint_grasp_endpoint import solve_grasp_endpoints
     free=axis if free_axis is None else free_axis
+    # Solve contact against task hardware. External objects still participate
+    # in every route screen and the final full-model certificate below.
+    from copy import copy
+    endpoint_scene=copy(scene);endpoint_scene.room=None
     chosen,chosen_q,chosen_angle,eligible,tip_clearance,palm_clearance=solve_grasp_endpoints(
-        model,scene,lever,rows,center,end_orientation.double(),free,half,radius,
+        model,endpoint_scene,lever,rows,center,end_orientation.double(),free,half,radius,
         q_open,q_closed,door_normal,panel_body_index)
     n,k=eligible.shape
     endpoint_clear=eligible.clone()
@@ -503,7 +494,8 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     chosen_q=chosen_q.gather(1,ids[...,None].expand(n,k,4))
     chosen_angle=chosen_angle.gather(1,ids)
     eligible=eligible.gather(1,ids)
-    from gr00t.rl.auto_open.grasp_routes import ROUTE_OFFSETS, sample_grasp_route, plan_grasp_detour, fit_capture_surface
+    from gr00t.rl.auto_open.ee_initial_route import initial_grasp_route
+    from gr00t.rl.auto_open.ee_gradient_route import optimize_route, ITERATIONS, QUERIES
     from gr00t.rl.robot_control.pose_planning import validate_pose_path
     out_p=published_tensor(start[:,None].expand(n,capacity,3).clone())
     out_q=published_tensor(start_q[:,None].expand(n,capacity,4).clone())
@@ -515,41 +507,30 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     geometry_queries=torch.zeros_like(attempted);inverse_queries=torch.zeros_like(attempted)
     inverse_probe_queries=torch.zeros_like(attempted)
     inverse_probe_rejections=torch.zeros_like(attempted)
-    fit_queries=torch.zeros_like(attempted)
-    closure_retiming_attempts=torch.zeros_like(attempted)
-    selected_endpoint=torch.zeros_like(attempted);selected_route=torch.full_like(attempted,-1)
+    optimization_queries=torch.zeros_like(attempted)
+    selected_route=torch.full_like(attempted,-1)
     final_gap=start.new_zeros((n,2))
-    # Lazy waves: one route per unresolved environment. Screens use original
-    # command samples and only reject; every survivor gets full geometry + IK.
-    # The preferred endpoint gets straight and tangent capture first. Try
-    # those two simple routes at other endpoints before complex corridors;
-    # keep every proposal and the endpoint insertion preference within a family.
-    route_count=2 if roadmap_only else len(ROUTE_OFFSETS)
-    candidates=[(0,0),(0,1)]
-    candidates += [(e,r) for e in range(1,k) for r in (0,1)]
-    candidates += [(e,r) for r in range(2,route_count) for e in range(k)]
-    candidates += [(e,route_count) for e in range(k)]
-    for endpoint,route in candidates:
-        own=torch.where(~valid & eligible[:,endpoint])[0]
+    # The ranked target is fixed before trajectory optimization. Never start
+    # another route after a rejected optimized path.
+    for endpoint in (0,):
+        own=torch.where(eligible[:,endpoint])[0]
         if not len(own):continue
-        if route<route_count and not (roadmap_only and route==1):
-            p,q,a,length=sample_grasp_route(start[own],start_q[own],chosen[own,endpoint],
-                chosen_q[own,endpoint],q0[own],q_open[own],chosen_angle[own,endpoint],
-                route,dt=control_dt,capacity=capacity)
-        else:
-            p,q,a,length,found=plan_grasp_detour(state,rows[own],state_rows[own],
-                model,scene,start[own],start_q[own],chosen[own,endpoint],chosen_q[own,endpoint],
-                q0[own],q_open[own],chosen_angle[own,endpoint],joint_ids,joint_limits,
-                dt=control_dt,capacity=capacity)
-            length=torch.where(found,length,torch.full_like(length,capacity+1))
+        p,q,a,length=initial_grasp_route(start[own],start_q[own],chosen[own,endpoint],
+            chosen_q[own,endpoint],q0[own],q_open[own],chosen_angle[own,endpoint],
+            dt=control_dt,capacity=capacity)
         raw_length=length.clone()
-        if route>0 and lever is not None:
+        if lever is not None:
             fit=torch.where(raw_length<=capacity)[0]
             if len(fit):
-                p[fit],q[fit],a[fit],length[fit]=fit_capture_surface(
-                    p[fit],q[fit],a[fit],length[fit],rows[own[fit]],model,lever,q_open[own[fit]],
-                    chosen_angle[own[fit],endpoint],dt=control_dt,capacity=capacity)
-                fit_queries[own[fit]]+=66
+                p[fit],q[fit],a[fit],length[fit]=optimize_route(
+                    p[fit],q[fit],a[fit],length[fit],rows[own[fit]],model,
+                    getattr(lever,'outer_scene',scene),q_open[own[fit]],
+                    chosen_angle[own[fit],endpoint],dt=control_dt,capacity=capacity,
+                    panel_index=panel_body_index,lever=lever,
+                    roots=state['root_states'][state_rows[own[fit]]].double(),
+                    joints=state['dof_pos'][state_rows[own[fit]]][:,joint_ids].double(),
+                    joint_limits=joint_limits.double())
+                optimization_queries[own[fit]]+=(ITERATIONS+1)*QUERIES
         length=torch.where(raw_length<=capacity,length,raw_length)
         attempted[own]+=1
         fits=length<=capacity
@@ -580,31 +561,8 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         if not keep.any():continue
         own=own[keep];p,q,a,length,active,probe=p[keep],q[keep],a[keep],length[keep],active[keep],probe[keep]
         geometry_queries[own]+=(active & ~probe).sum(-1)
-        clear,checks=grasp_route_geometry(model,scene,rows[own],p,q,a,center[own],axis[own],half[own],radius[own],length,control_dt,lever=lever,query_mask=active & ~probe)
+        clear,_=grasp_route_geometry(model,scene,rows[own],p,q,a,center[own],axis[own],half[own],radius[own],length,control_dt,lever=lever,query_mask=active & ~probe)
         keep=clear.all(-1)
-        if lever is not None and (~keep).any():
-            retry = (~keep & (closure_retiming_attempts[own] == 0)
-                     & late_moving_contact_only(clear, checks, active & ~probe,
-                                                p, a, q_open[own]))
-            # One extra timing proposal per environment/pitch. Preserve the
-            # spatial curve and endpoint, but close over its final 1cm. The
-            # complete new references still need original-mesh geometry + IK.
-            from gr00t.rl.auto_open.grasp_routes import retime_grasp_knots
-            local=torch.where(retry)[0]
-            if len(local):
-                target=own[local]
-                closure_retiming_attempts[target]+=1
-                pp,qq,aa,ll=retime_grasp_knots(p[local],q[local],a[local,0],
-                    q_open[target],a[local,-1],dt=control_dt,capacity=capacity,close_distance=.01)
-                mask=torch.arange(capacity,device=rows.device)[None]<ll[:,None]
-                geometry_queries[target]+=mask.sum(-1)
-                certified,_=grasp_route_geometry(model,scene,rows[target],pp,qq,aa,
-                    center[target],axis[target],half[target],radius[target],ll,
-                    control_dt,lever=lever,query_mask=mask)
-                passed=certified.all(-1)&(ll<=capacity)
-                dest=local[passed]
-                p[dest],q[dest],a[dest],length[dest]=pp[passed],qq[passed],aa[passed],ll[passed]
-                keep[dest]=True
         geometric_routes[own]+=keep.long()
         if not keep.any():continue
         own=own[keep];p,q,a,length=p[keep],q[keep],a[keep],length[keep]
@@ -618,9 +576,9 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         good=own[reachable]
         out_p[good],out_q[good],out_a[good]=p[reachable],q[reachable],a[reachable]
         lengths[good]=length[reachable];valid[good]=True
-        selected_endpoint[good]=endpoint;selected_route[good]=route
+        selected_route[good]=0
         if valid.all():break
-    endpoint_index=ids.gather(1,selected_endpoint[:,None])[:,0]
+    endpoint_index=ids[:,0]
     final_stop_gap=palm_clearance.gather(1,endpoint_index[:,None])[:,0]
     final_tip_clear=tip_clearance.gather(1,endpoint_index[:,None])[:,0]
     final_contact_margin=start.new_zeros(n)
@@ -645,7 +603,7 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         inverse_routes=inverse_routes,published_route_checked=valid.clone(),
         attempted_routes=attempted,selected_route=selected_route,
         route_geometry_queries=geometry_queries,route_inverse_queries=inverse_queries,
-        surface_fit_queries=fit_queries,closure_retiming_attempts=closure_retiming_attempts,
+        optimization_evaluations=optimization_queries//QUERIES,
         route_inverse_probe_queries=inverse_probe_queries,route_inverse_probe_rejections=inverse_probe_rejections,
         final_contact_gap_m=final_gap,final_contact_depth_margin_m=final_contact_margin,
         final_backstop_gap_m=final_stop_gap,final_tip_panel_6mm_clear=final_tip_clear))

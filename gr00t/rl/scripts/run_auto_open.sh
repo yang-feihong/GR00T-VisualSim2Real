@@ -118,7 +118,7 @@ if [[ "${AUTO_OPEN_TASK}" != door ]]; then
         MAX_STEPS="${MAX_STEPS:-10000}"
     fi
 elif [[ "${DOOR_MOTION}" == pull ]]; then
-    MAX_STEPS="${MAX_STEPS:-16000}"
+    MAX_STEPS="${MAX_STEPS:-6000}"
 else
     MAX_STEPS="${MAX_STEPS:-4000}"
 fi

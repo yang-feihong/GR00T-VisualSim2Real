@@ -61,7 +61,8 @@ def scene_ground_heights(env):
     return reference()[:,2] if reference is not None else env.scene.env_origins[:,2]
 
 
-def authored_subtree_collision(stage, roots, origins, *, predicate=None, ground_z=None):
+def authored_subtree_collision(stage, roots, origins, *, predicate=None, ground_z=None,
+                               mesh_cache=None):
     """Snapshot authored initial obstacles, preserving holes in mesh colliders.
 
     Intended for pre-motion planning. Meshes use their indexed CAD surfaces;
@@ -76,6 +77,7 @@ def authored_subtree_collision(stage, roots, origins, *, predicate=None, ground_
 
     transforms = UsdGeom.XformCache()
     geometries, indices, lookup, primitives = [], [], {}, []
+    shared = {} if mesh_cache is None else mesh_cache
     offsets = origins.detach().cpu().numpy()
     for row, root in enumerate(roots):
         points, faces, labels, offset = [], [], [], 0
@@ -95,11 +97,17 @@ def authored_subtree_collision(stage, roots, origins, *, predicate=None, ground_
         if points:
             vertices, triangles = np.concatenate(points), np.concatenate(faces)
             face_groups=np.concatenate(labels)
-            key = hashlib.sha256(vertices.tobytes() + triangles.tobytes()+face_groups.tobytes()).digest()
+            # Coordinate-frame cancellation may differ in the last bits for
+            # translated instances. A shared cell spans at most 0.1um/axis;
+            # stored vertices are the first original float32 coordinates.
+            key = hashlib.sha256(np.round(vertices.astype(np.float64),7).tobytes()
+                                 + triangles.tobytes()+face_groups.tobytes()).digest()
             if key not in lookup:
                 lookup[key] = len(geometries)
-                geometries.append(TriangleCollision(vertices, origins.device, indices=triangles,
-                    face_groups=face_groups,group_count=len(labels)))
+                if key not in shared:
+                    shared[key] = TriangleCollision(vertices, origins.device, indices=triangles,
+                        face_groups=face_groups,group_count=len(labels))
+                geometries.append(shared[key])
             indices.append(lookup[key])
         else:
             indices.append(-1)

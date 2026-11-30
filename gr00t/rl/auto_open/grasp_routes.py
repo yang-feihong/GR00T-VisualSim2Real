@@ -4,7 +4,6 @@ These are proposals only. The shared grasp planner certifies the published
 control-rate geometry and IK; sparse screens can only reject proposals.
 """
 import torch
-from gr00t.rl.auto_open.outer_intent_planning import fit_capture_surface
 from gr00t.rl.robot_control.planning_geometry import _slerp, _quat_rotate
 from gr00t.rl.robot_control.execution import GRIPPER_COMMAND_MAX_SPEED_RAD_S
 from gr00t.rl.robot_control.precision import published_tensor
@@ -62,7 +61,7 @@ def sample_grasp_route(start, start_q, end, end_q, initial, opened, closed,
     return retime_grasp_knots(p,q,initial,opened,closed,dt=dt,capacity=capacity)
 
 
-def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,close_distance=.03,aperture_knots=None):
+def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,aperture_knots=None):
     """Retime an existing EE route and couple opening to its remaining arc."""
     start=points[:,0];n,width=points.shape[:2]
     ds=(points[:,1:]-points[:,:-1]).norm(dim=-1)
@@ -72,9 +71,7 @@ def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,c
     # Short routes scale the same window to their available remaining arc.
     onset=arc[:,-1:].clamp_max(.24)
     full=torch.minimum(onset*.75,onset.new_full(onset.shape,.18))
-    if not 0 < close_distance <= .03:
-        raise ValueError('Closing distance must be positive and at most 3cm')
-    close=torch.minimum(full*.55,full.new_full(full.shape,close_distance))
+    close=torch.minimum(full*.55,full.new_full(full.shape,.03))
     targets=arc[:,-1:]-torch.cat((onset,full,close),-1)
     seg=torch.searchsorted(arc.contiguous(),targets.contiguous(),right=True).sub(1).clamp(0,width-2)
     cut=seg+(targets-arc.gather(1,seg))/ds.gather(1,seg).clamp_min(1e-12)
@@ -124,44 +121,3 @@ def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,c
     aa = a.gather(1, segment)*(1-f)+a.gather(1, segment+1)*f
     # Do not smooth or resample after admission: these are exact float32 commands.
     return published_tensor(pp), published_tensor(qq), published_tensor(aa), lengths
-
-
-def plan_grasp_detour(state,rows,state_rows,model,scene,start,start_q,end,end_q,
-                      initial,opened,closed,joint_ids,limits,*,dt,capacity):
-    """Bounded shared EE roadmap fallback, then retime the entire grasp once.
-
-    The distant approach uses the actual initial aperture. A capture entry is
-    only a fallback route node, never an execution stage or stationary opening.
-    """
-    from gr00t.rl.auto_open.gripper_route_geometry import GripperRouteGeometry
-    from gr00t.rl.robot_control.ee_planning import plan_ee_path
-    local_boxes=model.boxes(initial)
-    vectors=local_boxes[:,:,[4,2,1]]-local_boxes[:,:,[0]]
-    extent=vectors.norm(dim=-1).clamp_min(1e-8)
-    from gr00t.rl.auto_open.grasp_geometry import original_hand_scene
-    geometry=GripperRouteGeometry(original_hand_scene(model,scene),rows,local_boxes.mean(-2),
-                                   vectors/extent[...,None],extent/2)
-    direction=_quat_rotate(end_q,end.new_tensor([1.,0.,0.]).expand(len(rows),-1))
-    entry=end-.16*direction
-    local=dict(ee_pos=start,ee_orn=start_q,root_states=state['root_states'][state_rows],
-               arm_joint_positions=state['dof_pos'][state_rows][:,joint_ids])
-    def nodes(local,target,target_q,limits):
-        n=len(target)
-        offsets=target.new_tensor([(y,z) for scale in (.08,.16)
-                     for y,z in ((scale,0),(-scale,0),(0,scale),(0,-scale),
-                                 (scale,scale),(-scale,scale),(scale,-scale),(-scale,-scale))])
-        v=torch.cat((offsets[:,:1]*0,offsets),-1)[None].expand(n,-1,-1)
-        center=(local['ee_pos']+target)/2
-        points=center[:,None]+_quat_rotate(target_q[:,None],v)
-        qs=target_q[:,None].expand(-1,len(offsets),-1)
-        return points,qs
-    p,q,length,found=plan_ee_path(local,entry,end_q,limits,geometry,geometry,
-        clearance_m=.003,node_sampler=nodes,node_refiner=None,dt=dt)
-    # Padded roadmap references already repeat the entry. Put the goal directly
-    # after the last real route node; later slots repeat the exact grasp goal.
-    p=torch.cat((p,end[:,None]),1);q=torch.cat((q,end_q[:,None]),1)
-    after=torch.arange(p.shape[1],device=p.device)[None]>=length[:,None]
-    p=torch.where(after[...,None],end[:,None],p)
-    q=torch.where(after[...,None],end_q[:,None],q)
-    pp,qq,aa,ll=retime_grasp_knots(p,q,initial,opened,closed,dt=dt,capacity=capacity)
-    return pp,qq,aa,ll,found

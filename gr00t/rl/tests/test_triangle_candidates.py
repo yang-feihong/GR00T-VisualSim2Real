@@ -27,3 +27,21 @@ def test_candidate_budget_preserves_all_original_faces(device,monkeypatch):
     assert len(observed)==len(set(observed))
     assert set(observed)==expected
     assert list(module.triangle_candidates(mesh.mesh,lower[:0],upper[:0]))==[]
+
+
+def test_indexed_storage_preserves_faces_labels_and_collision_results():
+    import numpy as np
+    from gr00t.rl.robot_control.triangle_collision import TriangleCollision
+    # Repeated vertices, opposite faces and per-face labels must all survive.
+    triangles = np.array([[[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]],
+                          [[0.,1.,0.],[1.,0.,0.],[0.,0.,0.]]], dtype=np.float32)
+    labels = np.array([0,1], dtype=np.int32)
+    indexed = TriangleCollision(triangles, 'cpu', face_groups=labels)
+    expanded = TriangleCollision(triangles.reshape(-1,3), 'cpu',
+                                 indices=np.arange(6,dtype=np.int32), face_groups=labels)
+    assert len(indexed.points) == 3
+    assert torch.equal(indexed.points[indexed.indices.long()].reshape(-1,3,3), torch.from_numpy(triangles))
+    assert torch.equal(indexed.face_groups, expanded.face_groups)
+    signs = torch.tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)])
+    corners = signs[None].float()*.1 + torch.tensor([[.2,.2,0.],[2.,2.,2.]])[:,None]
+    assert torch.equal(indexed.clear(corners,0.),expanded.clear(corners,0.))

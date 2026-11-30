@@ -137,8 +137,6 @@ class LeverSurfaces:
 
     def gaps(self,rows,model,positions,orientations,angles,*,return_points=False,maximum_distance=2.0):
         """Signed physical contact distances and original surface normals."""
-        from gr00t.rl.robot_control.planning_budget import check_planning_budget
-        check_planning_budget()
         if not hasattr(self,'_query_points'):
             self._query_points=self.points.float().reshape(-1,3).contiguous()
             self._query_lengths=self.length.int().contiguous()

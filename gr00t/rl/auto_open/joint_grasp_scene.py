@@ -1,9 +1,19 @@
-"""Door CAD obstacle queries at measured rigid-body poses for joint grasping."""
+"""Task CAD queries with measured rigid bodies and immutable static colliders."""
 import hashlib
 import numpy as np
 import torch
 from gr00t.rl.robot_control.scene_collision import MeshSceneCollision, BoxSceneCollision, paired_scene_clear, scene_ground_heights
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+
+
+def _rigid_owner(prim, root):
+    """Nearest physical owner inside the task subtree; None means static."""
+    from pxr import UsdPhysics
+    while prim and prim.GetPath().HasPrefix(root.GetPath()):
+        if prim.HasAPI(UsdPhysics.RigidBodyAPI):
+            return prim
+        prim = prim.GetParent()
+    return None
 
 
 class GraspScene:
@@ -17,7 +27,12 @@ class GraspScene:
         from gr00t.rl.robot_control.triangle_collision import TriangleCollision
         stage=env.sim.stage;xc=UsdGeom.XformCache();self.env=env
         ground_z=scene_ground_heights(env)
-        self.mesh_groups=[];self.box_groups=[];lookup={};device=env.device
+        self.mesh_groups=[];self.box_groups=[];device=env.device
+        # Geometry is immutable for the environment lifetime. Grasp and retract
+        # retain separate pose wrappers, but identical surfaces share one BVH.
+        if not hasattr(env, '_joint_grasp_mesh_cache'):
+            env._joint_grasp_mesh_cache = {}
+        lookup = env._joint_grasp_mesh_cache
         from gr00t.rl.auto_open.approach_planning import _door_body_names
         names_by_row=[_door_body_names(env,row) for row in range(env.num_envs)]
         body_count=state['door_body_state_w'].shape[1]
@@ -41,7 +56,13 @@ class GraspScene:
             for _ in names:
                 found |= {child for parent in tuple(found) for child in children.get(parent, ())}
             moving.append([name in found for name in names])
-        self.moving_with_panel = torch.tensor(moving, device=device, dtype=torch.bool)
+        # A final fixed-pose slot owns static task geometry in environment space.
+        # Keep it in the existing groups so every shared scene consumer sees it,
+        # including task-only endpoint scenes that deliberately omit the room.
+        self.static_body_index = body_count
+        self.static_origins = env.scene.env_origins.double().clone()
+        self.moving_with_panel = torch.tensor(
+            [row + [False] for row in moving], device=device, dtype=torch.bool)
         allowed_by_row=[]
         for root,c in zip(roots,controllers):
             paths = (() if include_handle else selected_handle_surface_paths(
@@ -49,27 +70,52 @@ class GraspScene:
             allowed_by_row.append(set(paths))
         # Static extraction is scene metadata work; all pose/collision queries
         # below remain batched. BVHs are shared for identical body-local meshes.
-        for body_index in range(body_count):
+        for body_index in range(body_count + 1):
             geometries=[];indices=torch.full((env.num_envs,),-1,device=device,dtype=torch.long);primitives=[]
-            for row,c in enumerate(controllers):
-                body_name=names_by_row[row][body_index]
-                body=bodies[row][body_name]
+            for row in range(env.num_envs):
+                static = body_index == self.static_body_index
+                body = roots[row] if static else bodies[row][names_by_row[row][body_index]]
                 allowed=allowed_by_row[row]
-                predicate=lambda p: str(p.GetPath()) not in allowed
-                inverse=np.asarray(xc.GetLocalToWorldTransform(body).GetInverse())
+                def predicate(prim):
+                    owner = _rigid_owner(prim, roots[row])
+                    belongs = owner is None if static else owner == body
+                    return belongs and str(prim.GetPath()) not in allowed
+                inverse = (np.eye(4) if static else
+                           np.asarray(xc.GetLocalToWorldTransform(body).GetInverse()))
+                if static:
+                    static_origin = self.static_origins[row].cpu().numpy()
+                    inverse[3,:3] = -static_origin
                 mesh=[obstacle_mesh_triangles(p,xc,float(ground_z[row])) for p in enabled_collision_meshes(stage,root=body) if predicate(p)]
                 mesh=[part for part in mesh if len(part)]
                 if mesh:
                     tri=np.concatenate(mesh)@inverse[:3,:3]+inverse[3,:3]
                     labels=np.concatenate([np.full(len(part),i,dtype=np.int32)for i,part in enumerate(mesh)])
-                    tri=tri.astype(np.float32);key=hashlib.sha256(tri.tobytes()+labels.tobytes()).digest()
+                    tri=tri.astype(np.float32)
+                    # World/body transform cancellation leaves sub-micron tail
+                    # noise. Pool within 0.1um; retain the first original mesh.
+                    key=hashlib.sha256(np.round(tri.astype(np.float64),7).tobytes()+labels.tobytes()).digest()
                     if key not in lookup:lookup[key]=TriangleCollision(tri,device,
                         face_groups=labels,group_count=len(mesh))
                     obj=lookup[key]
                     if obj not in geometries:geometries.append(obj)
                     indices[row]=geometries.index(obj)
-                primitives.append(collider_boxes(stage,body,relative_to=body,ground_z=float(ground_z[row]),predicate=lambda p: not p.IsA(UsdGeom.Mesh) and predicate(p)))
-            self.mesh_groups.append((body_index,MeshSceneCollision(geometries,indices,state['door_body_state_w'][:,body_index,:3].double(),state['door_body_state_w'][:,body_index,3:7].double())))
+                parts = collider_boxes(stage,body,relative_to=body,ground_z=float(ground_z[row]),predicate=lambda p: not p.IsA(UsdGeom.Mesh) and predicate(p))
+                if static and parts:
+                    matrix = np.asarray(xc.GetLocalToWorldTransform(body))
+                    world_parts = []
+                    for name, center, axes, half in parts:
+                        world_axes = matrix[:3,:3].T @ axes
+                        scale = np.linalg.norm(world_axes, axis=0)
+                        world_axes = world_axes / scale
+                        if not np.allclose(world_axes.T @ world_axes, np.eye(3), atol=1e-5):
+                            raise ValueError('Sheared static task collider')
+                        world_parts.append((name, center @ matrix[:3,:3] + matrix[3,:3] - static_origin,
+                                            world_axes, half * scale))
+                    parts = world_parts
+                primitives.append(parts)
+            # Origins are filled by update() before any query.
+            self.mesh_groups.append((body_index,MeshSceneCollision(geometries,indices,
+                torch.zeros((env.num_envs,3),device=device,dtype=torch.float64))))
             count=max(map(len,primitives),default=0)
             if count:
                 center=torch.zeros((env.num_envs,count,3),device=device,dtype=torch.float64);axes=torch.eye(3,device=device,dtype=torch.float64).expand(env.num_envs,count,3,3).clone();half=torch.zeros_like(center)
@@ -89,6 +135,11 @@ class GraspScene:
 
     def update(self,state):
         self.body=state['door_body_state_w'].double()
+        if hasattr(self, 'static_body_index'):
+            static = self.body.new_zeros((len(self.body), 1, self.body.shape[-1]))
+            static[...,3] = 1.
+            static[...,:3] = self.static_origins[:,None]
+            self.body = torch.cat((self.body, static), dim=1)
         self._world_box_cache = {}
         for index,group in self.mesh_groups:
             group.origins=self.body[:,index,:3]

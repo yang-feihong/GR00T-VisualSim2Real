@@ -76,6 +76,39 @@ def configure_output_paths(args):
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
 
+def replay_environment_limit(arguments, configured_limit):
+    """Bound replay scene allocation as well as the camera sidecar pool."""
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--replay_source_dataset_dir")
+    parser.add_argument("--replay_render_batch_size", type=int, default=8)
+    options, _ = parser.parse_known_args(arguments)
+    if options.replay_source_dataset_dir is None:
+        return configured_limit
+    if options.replay_render_batch_size < 1:
+        raise ValueError("replay_render_batch_size must be positive")
+    if configured_limit is not None and configured_limit < 1:
+        raise ValueError("max_envs_per_rank must be positive")
+    return min(configured_limit or options.replay_render_batch_size,
+               options.replay_render_batch_size)
+
+
+def replay_scene_groups(arguments, seeds):
+    """Keep independent large VLNVerse room BVHs out of the same render wave."""
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument('--replay_source_dataset_dir', type=Path)
+    options, _ = parser.parse_known_args(arguments)
+    groups = {}
+    if options.replay_source_dataset_dir is not None:
+        for seed in seeds:
+            path = options.replay_source_dataset_dir / 'shards' / f'episode-seed{seed}' / 'meta/simulation_provenance.json'
+            if path.is_file():
+                metadata = json.loads(path.read_text())
+                record = metadata.get('episodes', {}).get('0', {}).get('vlnverse_doorway')
+                if record is not None:
+                    groups[seed] = record['scene_id']
+    return groups
+
+
 def run_rank_batches(
     root,
     seeds,
@@ -96,14 +129,20 @@ def run_rank_batches(
     root = Path(root)
     seeds = tuple(seeds)
     timeouts = RankTimeouts.from_environment() if timeouts is None else timeouts
+    is_replay = replay_environment_limit(arguments, None) is not None
+    max_envs_per_rank = replay_environment_limit(arguments, max_envs_per_rank)
     assignments = BatchIdentity.partition(seeds, gpu_ids, affinity=affinity)
     if max_envs_per_rank is not None and max_envs_per_rank < 1:
         raise ValueError("max_envs_per_rank must be positive")
-    waves = [
-        [rank_seeds[start : start + (max_envs_per_rank or len(rank_seeds))]
-         for start in range(0, len(rank_seeds), max_envs_per_rank or len(rank_seeds))]
-        for _, rank_seeds in assignments
-    ]
+    scene_groups = replay_scene_groups(arguments, seeds) if is_replay else {}
+    waves = []
+    for _, rank_seeds in assignments:
+        groups = {}
+        for seed in rank_seeds:
+            groups.setdefault(scene_groups.get(seed), []).append(seed)
+        width = max_envs_per_rank or len(rank_seeds)
+        waves.append([group[start:start + width] for group in groups.values()
+                      for start in range(0, len(group), width)])
     (root / "logs").mkdir(parents=True, exist_ok=True)
     (root / "shards").mkdir(parents=True, exist_ok=True)
     (root / "rank_assignment.json").write_text(
@@ -139,6 +178,62 @@ def run_rank_batches(
     console_tails = [""] * len(assignments)
     health = [None] * len(assignments)
     last_health_write = float("-inf")
+    replay_backoffs = []
+
+    def retry_replay_oom(rank, marker):
+        current = wave_indices[rank]
+        failed_seeds = waves[rank][current]
+        if not is_replay or len(failed_seeds) <= 1:
+            return False
+        process = processes[rank]
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+        finally:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+        # Keep the failed attempt, including any partial shards, outside the
+        # publication inputs. Canonical source tables are never touched.
+        archive = root / "logs" / "replay-oom" / f"attempt-{len(replay_backoffs) + 1}"
+        archive.mkdir(parents=True)
+        for path in [root / "logs" / f"rank{rank}.console.log",
+                     root / "logs" / f"rank{rank}-control",
+                     *(root / "shards" / f"episode-seed{seed}" for seed in failed_seeds)]:
+            if path.exists():
+                path.rename(archive / path.name)
+        width = max(1, len(failed_seeds) // 2)
+        affected_scene = scene_groups.get(failed_seeds[0])
+        remaining = []
+        for wave in waves[rank][current:]:
+            if scene_groups.get(wave[0]) == affected_scene:
+                remaining.extend(wave[start:start + width] for start in range(0, len(wave), width))
+            else:
+                remaining.append(wave)
+        waves[rank][current:] = remaining
+        event = dict(rank=rank, gpu=assignments[rank][0], marker=marker,
+                     failed_seeds=failed_seeds, next_environment_limit=width,
+                     scene_id=affected_scene, archive=str(archive), canonical_recomputed=False)
+        replay_backoffs.append(event)
+        manifest_path = root / "rank_assignment.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["ranks"][rank].update(waves=waves[rank],
+                                     simultaneous_environments=max(map(len, remaining)))
+        manifest["replay_memory_backoffs"] = replay_backoffs
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+        console_offsets[rank] = 0
+        previous.pop(rank, None)
+        print(f"[workflow] replay OOM: rank={rank} retrying the affected scene "
+              f"with at most {width} environments; archived {archive}", flush=True)
+        processes[rank] = launch(rank)
+        return True
 
     def record_fault(rank, details):
         if details.get('reason') == 'rank_stalled':
@@ -216,10 +311,14 @@ def run_rank_batches(
                 fatal = next((marker for marker in (
                     "alloc_device_async: out of memory", "CUDA_ERROR_OUT_OF_MEMORY",
                     "CUDA out of memory", "CUDA error: out of memory",
+                    "Warp CUDA error 2: out of memory",
                     "CUDA error: an illegal memory access", "CUDA error: illegal memory access",
                     "CUDA_ERROR_ILLEGAL_ADDRESS",
                 ) if marker in chunk), None)
                 if fatal is not None:
+                    oom = "out of memory" in fatal.lower() or fatal == "CUDA_ERROR_OUT_OF_MEMORY"
+                    if oom and retry_replay_oom(rank, fatal):
+                        continue
                     record_fault(rank, {"reason": "fatal_gpu_error", "marker": fatal})
                     failures.append((f"rank={rank} gpu={assignments[rank][0]}: "
                                      f"fatal GPU error ({fatal}); see {console}", 1))

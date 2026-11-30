@@ -179,6 +179,7 @@ class GapClearanceGPU:
 
     def angles_for_clearance(
         self, targets_m, rows, directions, *, max_angle_deg=30., angle_step_deg=.25,
+        allow_unreachable=False,
     ):
         """First sampled crossing, then batched full-geometry bisection (radians).
 
@@ -204,11 +205,12 @@ class GapClearanceGPU:
         values = self.measure(
             queries.flatten(), rows[:, None].expand(-1, count).reshape(-1),
         ).reshape(-1, count)
-        if not bool(torch.isfinite(values).all()):
+        finite = torch.isfinite(values).all(-1)
+        if not allow_unreachable and not bool(finite.all()):
             raise ValueError("Missing panel/free-jamb section at measurement height")
         crossed = values >= targets[:, None]
         found = crossed.any(-1)
-        if not bool(found.all()):
+        if not allow_unreachable and not bool(found.all()):
             missing = torch.where(~found)[0].cpu().tolist()
             raise ValueError(f"Clearance not reached before {max_angle_deg:g}deg; query rows {missing}")
         first = crossed.int().argmax(-1)
@@ -219,4 +221,4 @@ class GapClearanceGPU:
             reached = self.measure(directions * mid, rows) >= targets
             upper = torch.where(reached, mid, upper)
             lower = torch.where(reached, lower, mid)
-        return upper
+        return torch.where(finite & found, upper, torch.nan)

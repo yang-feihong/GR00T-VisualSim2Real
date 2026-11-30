@@ -103,8 +103,6 @@ def solve_grasp_endpoints(model,scene,lever,rows,center,orientation,free,half,ra
     """Finite lateral positions; height, advance and closure follow geometry."""
     from gr00t.rl.robot_control.motion_math import _quat_conjugate
     from gr00t.rl.auto_open.grasp_geometry import contact_pair_geometry,lever_end_reserves
-    from gr00t.rl.robot_control.planning_budget import check_planning_budget
-    check_planning_budget()
     if lever is None:raise ValueError('Grasp endpoints require selected-handle surfaces')
     lateral,eligible,jaw_y=lateral_endpoint_offsets(model,orientation,free,half,radius)
     n,k=lateral.shape;device=rows.device

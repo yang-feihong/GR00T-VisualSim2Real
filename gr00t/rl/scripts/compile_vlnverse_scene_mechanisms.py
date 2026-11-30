@@ -63,11 +63,15 @@ def main():
                     room = folder / 'scene.usda'
                     if not room.exists():
                         assemble_compiled_room(args.clearance_bank / (scene_id + '.usda'),
-                                               folder / 'definitions.json', room)
+                                               folder / 'definitions.json', room, records=rows)
                     else:
                         saved = json.loads(room.with_suffix('.json').read_text())
                         if hashlib.sha256(room.read_bytes()).hexdigest() != saved['staged_sha256']:
                             raise ValueError('Previously assembled room changed')
+                        from pxr import Usd
+                        from gr00t.rl.vlnverse_doors.initial_clearance import clear_compiled_frames
+                        if clear_compiled_frames(Usd.Stage.Open(str(room)), rows, verify_only=True):
+                            raise ValueError('Previously assembled room has neighbouring frame overlap; stage a new bank')
                     results.append(dict(scene_id=scene_id, status='verified', doors=len(definitions['doors']),
                         output=str(room), elapsed_s=time.monotonic() - stamp))
                 except Exception as error:

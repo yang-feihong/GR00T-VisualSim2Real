@@ -640,6 +640,8 @@ def _run_tensor_fsm_loop(
         57: "approach_no_collision_free_arm_retraction_on_fixed_base_route",
         58: "doorway_clear_endpoint_exists_but_no_certified_body_route",
         60: "initial_robot_not_settled_before_planning",
+        61: "opening_gap_geometry_or_target_unavailable",
+        62: "joint_grasp_search_count_exhausted",
     }
 
     def failure_reason(code, origin):
@@ -689,12 +691,10 @@ def _run_tensor_fsm_loop(
         if int(fsm.stage_visit[env_id,int(Stage.GRASP_HANDLE)].item()):
             feedback=fsm.grasp_feedback
             controller.last_acceptance_diagnostics['joint_grasp_feedback']={
-                'rejections':dict(zip(feedback.rejection_names,feedback.rejection_counts[env_id].detach().cpu().tolist())),
-                'actuator_lag_recovery_steps':int(feedback.recovery_steps[env_id].item()),
-                'lost_contact_recenter_steps':int(feedback.recenter_steps[env_id].item()),
+                'height_control_side':('none','fixed','moving')[int(feedback.side[env_id].item())],
+                'height_reference_m':float(feedback.height[env_id].item()) if feedback.side[env_id].item() else None,
                 'route_index':int(fsm.grasp_path.index[env_id].item()),
                 'route_length':int(fsm.grasp_path.length[env_id].item()),
-                'last_aperture_command_rad':float(feedback.angle[env_id].item()),
             }
         if fsm.pull_door and int(fsm.stage_visit[env_id, int(Stage.MOVE_TO_GAP_STATION)].item()):
             from gr00t.rl.auto_open.gap_stance_sampling import distribution_metadata
@@ -1127,6 +1127,9 @@ def _run_batched(args, *, controller_cls, stage_enum):
     # A rejected initialization is a zero-frame native failure for this seed,
     # not permission to plan from an unsettled pose or abort unrelated rows.
     approach_fsm.fail(startup_rejected, 60)
+    gap_rejected = (~approach_fsm.turn_gap_valid).nonzero().flatten()
+    approach_fsm.fail(gap_rejected, 61)
+    startup_ready = startup_ready & approach_fsm.turn_gap_valid
     approach_planner = TensorPlanningCoordinator(controllers, Stage)
     rows = torch.arange(env.num_envs, device=env.device)
     with env.planning_journal.decision(

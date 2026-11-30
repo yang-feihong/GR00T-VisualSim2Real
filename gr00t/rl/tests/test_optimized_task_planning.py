@@ -1,4 +1,4 @@
-"""Proxy containment, sparse batching and full-admission recovery contracts."""
+"""Proxy containment, sparse batching and single-attempt full-admission contracts."""
 from types import SimpleNamespace as NS
 import numpy as np
 import pytest
@@ -48,24 +48,14 @@ def test_templates_batch_matches_sparse_independent_owners(monkeypatch):
         torch.testing.assert_close(batched[0][i,:,-1],end[owner].expand(16,-1))
 
 
-def test_deadline_is_context_local_and_restored(monkeypatch):
-    import gr00t.rl.robot_control.planning_budget as budget
-    now=[0.];monkeypatch.setattr(budget.time,'perf_counter',lambda:now[0])
-    with budget.planning_budget(8):
-        now[0]=1
-        with budget.planning_budget(100):
-            now[0]=9
-            with pytest.raises(budget.PlanningBudgetExceeded):budget.check_planning_budget()
-    budget.check_planning_budget()
-
-
-def test_grasp_full_veto_recovers_only_rejected_sparse_rows(monkeypatch):
+@pytest.mark.parametrize('elapsed_per_search',[0.,3600.])
+def test_grasp_full_veto_keeps_rejected_sparse_rows_failed_without_restart(monkeypatch,elapsed_per_search):
     import gr00t.rl.auto_open.joint_grasp_precheck as module
     import gr00t.rl.auto_open.grasp_certification as certificate
     from gr00t.rl.auto_open.joint_grasp import JointGraspPlan
-    rows=torch.tensor([4,1,3]);seen=[]
-    def search(planner,fsm,state,rr,model,scene,*,roadmap_only):
-        seen.append((rr.tolist(),roadmap_only,scene.room))
+    rows=torch.tensor([4,1,3]);seen=[];now=[0.]
+    def search(planner,fsm,state,rr,model,scene):
+        seen.append((rr.tolist(),scene.room));now[0]+=elapsed_per_search
         n=len(rr);p=torch.zeros(n,4,3);q=torch.zeros(n,4,4);q[...,0]=1
         valid=torch.ones(n,1,dtype=torch.bool)
         return dict(plan=JointGraspPlan(p,q,torch.zeros(n,4),torch.full((n,),2),valid[:,0].clone(),{}),
@@ -82,10 +72,12 @@ def test_grasp_full_veto_recovers_only_rejected_sparse_rows(monkeypatch):
     scene=NS(update=lambda _:None,room='full_room')
     planner=NS(joint_grasp_scene=scene,joint_grasp_lever=NS(update=lambda _:None),
         joint_grasp_model='original',grasp_search_model='reduced',gpu_stage_constants={'quat':torch.zeros(5,1,4)})
-    result=module.qualify_grasp(planner,NS(),{},rows)
-    assert seen==[([4,1,3],False,None),([1],True,'full_room')]
-    assert calls==[[4,1,3],[1]] and result['plan'].valid.all()
-    assert result['diagnostics']['recovery_mode'].tolist()==[0,1,0]
+    import time
+    with monkeypatch.context() as clock:
+        clock.setattr(time,'perf_counter',lambda:now[0])
+        result=module.qualify_grasp(planner,NS(),{},rows)
+    assert seen==[([4,1,3],'full_room')]
+    assert calls==[[4,1,3]] and result['plan'].valid.tolist()==[True,False,True]
     assert scene.room=='full_room' and planner.joint_grasp_model=='original'
 
 
@@ -112,28 +104,9 @@ def test_directed_shortlist_keeps_owner_support_holes_and_zero_span():
     assert torch.equal(owner.bincount(minlength=3),eligible.sum(-1))
 
 
-def test_expired_grasp_budget_returns_only_rejected_stationary_commands(monkeypatch):
-    import gr00t.rl.auto_open.joint_grasp_precheck as module
-    from gr00t.rl.robot_control.planning_budget import PlanningBudgetExceeded
-    def expire(*args,**kwargs):raise PlanningBudgetExceeded()
-    monkeypatch.setattr(module,'_search_grasp',expire)
-    planner=NS(joint_grasp_scene=NS(update=lambda _:None,room=None),
-        joint_grasp_lever=NS(update=lambda _:None),grasp_search_model='reduced',
-        gpu_stage_constants={'quat':torch.zeros(3,2,4)})
-    p=torch.tensor([[0.,0.,1.],[1.,2.,3.],[2.,4.,6.]])
-    q=torch.tensor([[1.,0.,0.,0.]]).expand(3,-1)
-    state=dict(ee_pos=p,ee_orn=q,ee_goal_cart_world=p,ee_goal_orn_quat_world=q,
-        gripper_command=torch.zeros(3,1))
-    rows=torch.tensor([2,0]);result=module.qualify_grasp(planner,NS(grasp_path=NS(capacity=4)),state,rows)
-    assert not result['valid'].any() and not result['plan'].valid.any()
-    assert result['diagnostics']['budget_exhausted'].all()
-    torch.testing.assert_close(result['plan'].positions[:,0],p[rows].double())
-
-
-def test_search_deadline_retains_other_owners_completed_proposals(monkeypatch):
+def test_search_continues_pitches_only_until_a_qualified_target_is_found(monkeypatch):
     import gr00t.rl.auto_open.joint_grasp_precheck as module
     from gr00t.rl.auto_open.joint_grasp import JointGraspPlan
-    from gr00t.rl.robot_control.planning_budget import PlanningBudgetExceeded
     n=3;p=torch.zeros(n,3);q=torch.tensor([[1.,0.,0.,0.]]).expand(n,-1)
     geometry=dict(handle_center_local=p,handle_axis_local=p,handle_free_axis_local=p,
         handle_radius=torch.ones(n)*.01,handle_half_length=torch.ones(n)*.1,door_normal=p)
@@ -147,11 +120,12 @@ def test_search_deadline_retains_other_owners_completed_proposals(monkeypatch):
     seen=[]
     def propose(state,rr,*args,**kwargs):
         seen.append(rr.tolist())
-        if len(seen)>1:raise PlanningBudgetExceeded()
-        return JointGraspPlan(p[:2,None].expand(-1,4,-1),q[:2,None].expand(-1,4,-1),
-            torch.zeros(2,4),torch.full((2,),2),torch.tensor([True,False]),{})
+        n=len(rr)
+        valid=torch.tensor([True,False]) if len(seen)==1 else torch.ones(n,dtype=torch.bool)
+        return JointGraspPlan(p[:n,None].expand(-1,4,-1),q[:n,None].expand(-1,4,-1),
+            torch.zeros(n,4),torch.full((n,),2),valid,{'attempted_routes':valid.long()})
     monkeypatch.setattr(module,'plan_joint_grasp',propose)
     result=module._search_grasp(planner,fsm,state,torch.tensor([2,0]),None,None)
     assert seen==[[2,0],[0]]
-    assert result['plan'].valid.tolist()==[True,False]
-    assert result['valid'].tolist()==[[True,False],[False,False]]
+    assert result['plan'].valid.tolist()==[True,True]
+    assert result['valid'].tolist()==[[True,False],[False,True]]

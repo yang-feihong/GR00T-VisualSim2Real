@@ -186,6 +186,55 @@ def clear_colliders(stage, basis, low, high, *, excluded=None, only_below=None, 
     return edits, inspected
 
 
+def clear_compiled_frames(stage, records, *, scene_root='/Root', verify_only=False):
+    """Retain closed-panel clearance after all neighbouring frames are installed.
+
+    Run offline on the unshifted compiled room. Individual candidate clearance
+    cannot see colliders introduced by another candidate's measured frame.
+    Only frame collision surfaces are cut; panels and visible CAD are retained.
+    """
+    import json
+    from pathlib import Path
+    from .final_selection import INITIAL_CLEARANCE_RULE
+
+    root = stage.GetPrimAtPath(scene_root)
+    paths = root.GetCustomDataByKey('scene_mechanism_paths') or ()
+    owners = {stage.GetPrimAtPath(scene_root + path).GetCustomDataByKey(
+        'scene_mechanism_asset_id'): scene_root + path for path in paths}
+    if len(owners) != len(paths) or set(owners) != {r['asset_id'] for r in records}:
+        raise ValueError('Compiled frame clearance requires every registered door')
+    envelopes = []
+    for record in records:
+        candidate = json.loads(Path(record['native_candidate_result']).read_text())
+        clearance = candidate['initial_clearance']
+        if (candidate['asset_id'] != record['asset_id']
+                or clearance['rule'] != INITIAL_CLEARANCE_RULE
+                or not clearance['geometric_verification_passed']):
+            raise ValueError('Compiled frame clearance has unverified candidate inputs')
+        envelopes.append((record['asset_id'], np.asarray(clearance['basis']),
+                          np.asarray(clearance['cut_low']), np.asarray(clearance['cut_high'])))
+    reports = []
+    for target, basis, low, high in envelopes:
+        for neighbour, path in owners.items():
+            if neighbour == target:
+                continue
+            edits, _ = clear_colliders(stage, basis, low, high,
+                only_below=path + '/source_frame', verify_only=verify_only)
+            if edits:
+                reports.append(dict(target=target, frame=neighbour, edits=edits))
+    if not verify_only:
+        # Recheck the composed result, including all generated collision proxies.
+        for target, basis, low, high in envelopes:
+            for neighbour, path in owners.items():
+                if neighbour == target:
+                    continue
+                remaining, _ = clear_colliders(stage, basis, low + 1e-6, high - 1e-6,
+                    only_below=path + '/source_frame', verify_only=True)
+                if remaining:
+                    raise ValueError('Compiled neighbouring frame still intrudes: ' + path)
+    return reports
+
+
 def clear_one(task):
     """Write and independently reopen one asset's cleared frame/scene layers."""
     import hashlib

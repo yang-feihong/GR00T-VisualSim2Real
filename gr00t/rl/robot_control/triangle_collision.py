@@ -2,6 +2,7 @@
 
 import torch
 import warp as wp
+import numpy as np
 
 from gr00t.rl.robot_control.precision import planning_tensor, collision_tensor
 
@@ -87,6 +88,12 @@ class TriangleCollision:
                  face_groups=None, group_count=None):
         wp.init()
         self.device = torch.device(device)
+        if indices is None and not torch.is_tensor(triangles):
+            # Index equal float32 vertices without changing triangle order or
+            # any coordinate. BVH surface and winding queries retain all faces.
+            vertices = np.asarray(triangles, dtype=np.float32).reshape(-1, 3)
+            triangles, indices = np.unique(vertices, axis=0, return_inverse=True)
+            indices = indices.astype(np.int32)
         self.points = torch.as_tensor(
             triangles.reshape(-1, 3), device=device, dtype=torch.float32
         ).contiguous()

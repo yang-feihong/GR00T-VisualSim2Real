@@ -75,7 +75,8 @@ def main():
         shutil.copy2(clearance_source, clearance)
         receipt.update(staged=str(clearance), staged_sha256=digest(clearance))
         write_json(clearance.with_suffix('.json'), receipt)
-        assembled = assemble_compiled_room(clearance, directory / 'definitions.json', directory / 'scene.usda')
+        assembled = assemble_compiled_room(clearance, directory / 'definitions.json', directory / 'scene.usda',
+            records=[records[row['asset_id']] for row in manifest['doors']])
         stage = Usd.Stage.Open(str(directory / 'scene.usda'))
         paths = assembled['scene_mechanism_paths']
         for path, row in zip(paths, manifest['doors'], strict=True):

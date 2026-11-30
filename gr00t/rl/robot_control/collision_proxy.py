@@ -33,18 +33,20 @@ def geometry_chunks(scene, owner=0, bounds=None, to_numpy=True):
         mesh=scene.geometries[idx]
         for component in (mesh.components if hasattr(mesh,'components') else (mesh,)):
             if bounds is None:
-                tri=component.points[component.indices.long().reshape(-1,3)].double()
+                chunks=(component.points[ids.long()] for ids in component.indices.reshape(-1,3).split(32768))
             else:
-                from gr00t.rl.robot_control.proxy_bvh import local_triangles
+                from gr00t.rl.robot_control.proxy_bvh import local_triangle_chunks
                 world=component.points.new_tensor([[x,y,z] for x in (bounds[0][0],bounds[1][0]) for y in (bounds[0][1],bounds[1][1]) for z in (bounds[0][2],bounds[1][2])])
                 local=world-scene.origins[owner]
                 if scene.orientations is not None:
                     inv=scene.orientations[owner].clone();inv[1:]*=-1
                     local=_quat_rotate(inv,local)
-                tri=local_triangles(component,local.amin(0),local.amax(0)).double()
-            if scene.orientations is not None:tri=_quat_rotate(scene.orientations[owner],tri)
-            tri=tri+scene.origins[owner]
-            yield 'triangles',tri.detach().cpu().numpy() if to_numpy else tri
+                chunks=local_triangle_chunks(component,local.amin(0),local.amax(0))
+            for chunk in chunks:
+                tri=chunk.double()
+                if scene.orientations is not None:tri=_quat_rotate(scene.orientations[owner],tri)
+                tri=tri+scene.origins[owner]
+                yield 'triangles',tri.detach().cpu().numpy() if to_numpy else tri
         return
     if hasattr(scene,'centers'):
         signs=scene.centers.new_tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)])
@@ -71,7 +73,7 @@ class LayeredProxy:
         # Relative to actual robot ground, not a global z=0 assumption.
         ground=float(checker.proxy_ground_z[row]);self.bands=([(ground+a,ground+b) for a,b in bands] if bands is not None else [(ground+.05,ground+.25),(ground+.25,ground+.50),(ground+.50,ground+.80),(ground+.80,ground+1.25)])
         images=np.zeros((len(self.bands),size[1],size[0]),dtype=np.uint8);anchor=self.anchor.cpu().numpy()
-        raw=list(geometry_chunks(checker.obstacles,row,(np.r_[low+anchor,self.bands[0][0]],np.r_[high+anchor,self.bands[-1][1]]),False))
+        raw=geometry_chunks(checker.obstacles,row,(np.r_[low+anchor,self.bands[0][0]],np.r_[high+anchor,self.bands[-1][1]]),False)
         from gr00t.rl.robot_control.proxy_bvh import raster_triangles
         device_images=torch.zeros(images.shape,device=device,dtype=torch.int32)
         for kind,values in raw:
@@ -139,7 +141,26 @@ class ProxyBatch:
 
 
     def volume_gaps(self, points):
-        """[environment,hypothesis,time,point,xyz], one GPU query for all scenes."""
+        """Query every point with bounded temporary and autograd workspaces."""
+        from torch.utils.checkpoint import checkpoint
+
+        e,h,t,p,_=points.shape
+        flat=points.reshape(e,1,1,-1,3)
+        # Point queries are independent. Retain their order and height-layer
+        # reduction, but recompute each small workspace during backward rather
+        # than retaining all layer grids for every trajectory hypothesis.
+        width=max(1,262144//(e*self.layers))
+        chunks=[]
+        for part in flat.split(width,dim=3):
+            if torch.is_grad_enabled() and part.requires_grad:
+                value=checkpoint(self._volume_gaps,part,use_reentrant=False)
+            else:
+                value=self._volume_gaps(part)
+            chunks.append(value)
+        return torch.cat(chunks,dim=3).reshape(e,h,t,p)
+
+    def _volume_gaps(self, points):
+        """One bounded [environment,hypothesis,time,point,xyz] query."""
         e,h,t,p,_=points.shape
         location=points[...,:2]-self.low[:,None,None,None]
         grid=2*location/self.padded_scale[:,None,None,None]-1

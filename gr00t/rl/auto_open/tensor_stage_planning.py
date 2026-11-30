@@ -440,7 +440,10 @@ class GPUStagePlanningMixin:
                 },
             )
         )
-        fsm.fail(rows[~accepted], 47)
+        count_exhausted=qualification['diagnostics'].get('search_count_exhausted',torch.zeros_like(accepted))
+        fsm.fail(rows[~accepted & ~count_exhausted], 47)
+        if count_exhausted.any():
+            fsm.fail(rows[~accepted & count_exhausted], 62)
         rows, selected = rows[accepted], selected[accepted]
         if not len(rows):
             return
@@ -477,10 +480,6 @@ class GPUStagePlanningMixin:
         fsm.joint_grasp_lever=self.joint_grasp_lever
         fsm.grasp_capture_seen[rows]=False
         fsm.grasp_feedback.begin(rows)
-        delta=apertures[:,1:]-apertures[:,:-1]
-        tick=torch.arange(delta.shape[1],device=rows.device)[None]
-        starts=(delta>1e-6)&(tick<lengths[:,None]-1)
-        fsm.grasp_closure_start[rows]=torch.where(starts,tick+1,lengths[:,None]-1).amin(-1)
         fsm.arm_stability.clear(rows)
         fsm.grasp_settle_steps[rows]=0
         fsm.transition(rows,fsm.Stage.GRASP_HANDLE)

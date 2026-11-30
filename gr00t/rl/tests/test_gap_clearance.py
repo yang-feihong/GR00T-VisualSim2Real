@@ -306,3 +306,16 @@ def test_gpu_backend_does_not_fallback_to_cpu():
     from gr00t.rl.auto_open.gap_clearance_gpu import GapClearanceGPU
     with pytest.raises(ValueError, match='CUDA device'):
         GapClearanceGPU([canonical_gap_section(.9)], device='cpu')
+
+
+def test_mixed_inverse_reports_only_unmeasurable_and_unreachable_rows():
+    section = canonical_gap_section(.9)
+    backend = _backend([section, GapSection(section.panel, ()), section])
+    device = backend.device
+    angles = backend.angles_for_clearance(
+        torch.tensor([.08, .08, 2.], device=device),
+        torch.arange(3, device=device),
+        -torch.ones(3, device=device), max_angle_deg=30., allow_unreachable=True)
+    assert torch.isfinite(angles[0])
+    assert torch.isnan(angles[1:]).all()
+    assert backend.measure(angles[:1].neg(), torch.zeros(1, device=device, dtype=torch.long)).item() == pytest.approx(.08, abs=1e-6)

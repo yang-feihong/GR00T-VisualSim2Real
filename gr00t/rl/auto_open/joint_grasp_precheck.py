@@ -91,7 +91,7 @@ def grasp_followup_inverse(planner, fsm, state, rows, grasp, grasp_q, seeds):
     return total,pe,qe,pp[packed],qq[packed],follow_owner[packed]
 
 
-def _search_grasp(planner,fsm,state,rows,model,scene,*,roadmap_only=False):
+def _search_grasp(planner,fsm,state,rows,model,scene):
     """Qualify complete grasp trajectories and their followup motion.
 
     Pitch is an endpoint orientation, never a mandatory pregrasp position.
@@ -106,7 +106,7 @@ def _search_grasp(planner,fsm,state,rows,model,scene,*,roadmap_only=False):
     candidate_positions=torch.zeros((len(rows),count,3),device=device,dtype=torch.float64)
     candidate_orientations=torch.zeros((len(rows),count,4),device=device,dtype=torch.float64)
     diagnostics={};found=torch.zeros(len(rows),device=device,dtype=torch.bool)
-    search_exhausted=torch.zeros_like(found)
+    started=found.clone()
     capacity=fsm.grasp_path.capacity
     selected=JointGraspPlan(
         torch.zeros((len(rows),capacity,3),device=device,dtype=torch.float64),
@@ -119,7 +119,7 @@ def _search_grasp(planner,fsm,state,rows,model,scene,*,roadmap_only=False):
         position_error=torch.empty(0,device=device),orientation_error=torch.empty(0,device=device),
         positions=torch.empty((0,3),device=device),orientations=torch.empty((0,4),device=device))
     for pitch in range(count):
-        ix=torch.where(~found)[0]
+        ix=torch.where(~found & ~started)[0]
         if not len(ix):break
         env=rows[ix]
         handle=state['door_body_state_w'][env,fsm.handle_body_idx].double()
@@ -142,19 +142,13 @@ def _search_grasp(planner,fsm,state,rows,model,scene,*,roadmap_only=False):
                     position_error=pe,orientation_error=qe,positions=pp,orientations=qq).items():
                 errors[key]=torch.cat((errors[key],value.to(errors[key])))
             return accepted
-        from gr00t.rl.robot_control.planning_budget import PlanningBudgetExceeded
-        try:
-            plan=plan_joint_grasp(state,env,model,scene,
-                center,axis,g['handle_radius'][env].double(),g['handle_half_length'][env].double(),
-                fsm.q_open[env].double(),fsm.q_closed[env].double(),cache['quat'][env,pitch],
-                planner.arm_joint_ids,planner.joint_limits,capacity=capacity,free_axis=free,
-                lever=planner.joint_grasp_lever,control_dt=float(fsm.env.dt),
-                door_normal=g['door_normal'][env],panel_body_index=fsm.panel_body_idx,endpoint_filter=endpoint_filter,roadmap_only=roadmap_only)
-        except PlanningBudgetExceeded:
-            # Keep proposals already found for other owners/pitches. The caller
-            # still completes their mandatory full-model output certificate.
-            search_exhausted[ix]=True
-            break
+        plan=plan_joint_grasp(state,env,model,scene,
+            center,axis,g['handle_radius'][env].double(),g['handle_half_length'][env].double(),
+            fsm.q_open[env].double(),fsm.q_closed[env].double(),cache['quat'][env,pitch],
+            planner.arm_joint_ids,planner.joint_limits,capacity=capacity,free_axis=free,
+            lever=planner.joint_grasp_lever,control_dt=float(fsm.env.dt),
+            door_normal=g['door_normal'][env],panel_body_index=fsm.panel_body_idx,endpoint_filter=endpoint_filter)
+        started[ix] |= plan.diagnostics['attempted_routes']>0
         checked[ix,pitch]=True;joint_ok[ix,pitch]=plan.valid
         candidate_positions[ix,pitch]=plan.positions[:,-1].to(candidate_positions)
         candidate_orientations[ix,pitch]=plan.orientations[:,-1].to(candidate_orientations)
@@ -174,85 +168,36 @@ def _search_grasp(planner,fsm,state,rows,model,scene,*,roadmap_only=False):
     valid=joint_ok&followup_ok
     return dict(valid=valid,pose_ok=checked.clone(),joint_checked=checked,
                 joint_ok=joint_ok,followup_ok=followup_ok,failed_samples=bad_samples,
-                errors=errors,diagnostics=diagnostics,plan=selected,search_budget_exhausted=search_exhausted,
+                errors=errors,diagnostics=diagnostics,plan=selected,
                 candidate_positions=candidate_positions,candidate_orientations=candidate_orientations)
 
 
 
 def qualify_grasp(planner,fsm,state,rows):
-    """Local reduced search, full admission, then batched recovery under one budget."""
-    from copy import copy
-    from gr00t.rl.auto_open.grasp_geometry import reduced_grasp_model
-    from gr00t.rl.robot_control.planning_budget import planning_budget, PlanningBudgetExceeded, mandatory_certification, check_planning_budget
+    """Choose one target, optimize one initial path, run unchanged admission."""
     from gr00t.rl.auto_open.grasp_certification import certify_grasp
     from gr00t.rl.auto_open.joint_grasp import JointGraspPlan
+    from gr00t.rl.auto_open.ee_gradient_route import MAX_EVALUATIONS
     scene=planner.joint_grasp_scene
     scene.update(state);planner.joint_grasp_lever.update(state)
     planner.joint_grasp_lever.outer_scene=scene
     scene._outer_scene_mesh_bank=None
+    from gr00t.rl.auto_open.grasp_geometry import reduced_grasp_model
     if not hasattr(planner,'grasp_search_model'):
         planner.grasp_search_model=reduced_grasp_model(planner.joint_grasp_model)
-    local_scene=copy(scene);local_scene.room=None
-    # Cold kernel compilation belongs in initialization, not this request budget.
-    if rows.is_cuda:torch.cuda.synchronize(rows.device)
-    result=None
-    exhausted=torch.zeros(len(rows),device=rows.device,dtype=torch.bool)
-    recovery=torch.zeros(len(rows),device=rows.device,dtype=torch.long)
-    count=planner.gpu_stage_constants['quat'].shape[1]
-    def attempt(rr,model,obstacles,roadmap):
-        check_planning_budget()
-        trial=_search_grasp(planner,fsm,state,rr,model,obstacles,roadmap_only=roadmap)
-        proposed=trial['plan'].valid.clone()
-        ix=torch.where(proposed)[0]
-        if len(ix):
-            bank=JointGraspPlan(*(getattr(trial['plan'],key)[ix] for key in
-                ('positions','orientations','apertures','lengths','valid')),diagnostics={})
-            with mandatory_certification():
-                admitted=certify_grasp(planner,fsm,state,rr[ix],bank)
-            trial['plan'].valid[ix]=admitted
-            trial['valid'][ix]&=admitted[:,None]
-        return trial,proposed
-    with planning_budget(8.):
-        try:
-            result,proposed=attempt(rows,planner.grasp_search_model,local_scene,False)
-            exhausted |= result['search_budget_exhausted']
-            for use_original in (False,True):
-                ix=torch.where(~result['plan'].valid & (proposed!=use_original))[0]
-                if not len(ix):continue
-                trial,_=attempt(rows[ix],planner.joint_grasp_model if use_original else planner.grasp_search_model,scene,True)
-                recovery[ix]=2 if use_original else 1
-                exhausted[ix] |= trial['search_budget_exhausted']
-                for key in ('valid','pose_ok','joint_checked','joint_ok','followup_ok','failed_samples','candidate_positions','candidate_orientations'):
-                    result[key][ix]=trial[key]
-                for key,value in trial['diagnostics'].items():
-                    if key not in result['diagnostics']:
-                        result['diagnostics'][key]=value.new_zeros((len(rows),*value.shape[1:]))
-                    result['diagnostics'][key][ix]=value
-                for key in ('positions','orientations','apertures','lengths','valid'):
-                    getattr(result['plan'],key)[ix]=getattr(trial['plan'],key)
-                for key,value in trial['errors'].items():
-                    if key=='candidate':value=ix[value//count]*count+value%count
-                    result['errors'][key]=torch.cat((result['errors'][key],value))
-        except PlanningBudgetExceeded:
-            if result is not None:
-                exhausted=~result['plan'].valid
-            else:
-                # No complete certificate was obtained. Return a stationary,
-                # rejected bank in the same public qualification schema.
-                from gr00t.rl.robot_control.ee_commands import ee_command_start
-                p,q=ee_command_start(state,rows);capacity=fsm.grasp_path.capacity
-                valid=torch.zeros((len(rows),count),device=rows.device,dtype=torch.bool)
-                plan=JointGraspPlan(p[:,None].expand(-1,capacity,-1).double().clone(),
-                    q[:,None].expand(-1,capacity,-1).double().clone(),
-                    state['gripper_command'][rows,:1].expand(-1,capacity).double().clone(),
-                    torch.ones(len(rows),device=rows.device,dtype=torch.long),valid.any(-1),{})
-                result=dict(plan=plan,valid=valid,pose_ok=valid.clone(),joint_checked=valid.clone(),
-                    joint_ok=valid.clone(),followup_ok=valid.clone(),failed_samples=valid.long(),
-                    candidate_positions=p[:,None].expand(-1,count,-1).double().clone(),
-                    candidate_orientations=q[:,None].expand(-1,count,-1).double().clone(),diagnostics={},
-                    errors=dict(candidate=rows.new_empty(0),position_error=p.new_empty(0),
-                        orientation_error=p.new_empty(0),positions=p.new_empty((0,3)),orientations=q.new_empty((0,4))))
-                exhausted[:]=True
-    exhausted &= ~result['plan'].valid
-    result['diagnostics'].update(recovery_mode=recovery,budget_exhausted=exhausted)
+    result=_search_grasp(planner,fsm,state,rows,planner.grasp_search_model,scene)
+    ix=torch.where(result['plan'].valid)[0]
+    if len(ix):
+        bank=JointGraspPlan(*(getattr(result['plan'],key)[ix] for key in
+            ('positions','orientations','apertures','lengths','valid')),diagnostics={})
+        admitted=certify_grasp(planner,fsm,state,rows[ix],bank)
+        result['plan'].valid[ix]=admitted
+        result['valid'][ix]&=admitted[:,None]
+    detail=result['diagnostics']
+    zero=torch.zeros(len(rows),device=rows.device,dtype=torch.long)
+    attempts=detail.get('attempted_routes',zero[:,None]).sum(-1)
+    evaluations=detail.get('optimization_evaluations',zero[:,None]).sum(-1)
+    detail.update(route_attempts_total=attempts,
+        search_count_exhausted=(evaluations>=MAX_EVALUATIONS)&~result['plan'].valid,
+        optimization_evaluations=evaluations,optimization_evaluation_limit=torch.full_like(zero,MAX_EVALUATIONS))
     return result

@@ -511,8 +511,6 @@ def _cached_box_pairs(spec, key, vertices, centers, axes, half, margin, affine, 
 
 def scene_mesh_pairs(scene,rows,vertices,spec,margin,*,panel_index=None,hinge=None,delta=None,panel_only=False,affine_topology=False,box_cache=None):
     """Original convex hand against existing scene CAD/analytic primitives."""
-    from gr00t.rl.robot_control.planning_budget import check_planning_budget
-    check_planning_budget()
     shape=vertices.shape[:2];strict=torch.isfinite(vertices).all((-1,-2));parts=[]
     if hasattr(scene,'clear_convex_pairs'):
         return scene.clear_convex_pairs(rows,vertices,spec,margin)

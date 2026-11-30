@@ -28,11 +28,14 @@ def approach_scene_collision(env, *, include_panel=False):
     """Snapshot obstacles; only approach prediction excludes the panel by default."""
     from gr00t.rl.auto_open.geometry import _resolved_door_prim_path
     from gr00t.rl.robot_control.scene_collision import scene_ground_heights
+    if not hasattr(env, '_authored_collision_mesh_cache'):
+        env._authored_collision_mesh_cache = {}
     parts = [authored_subtree_collision(
         env.sim.stage,
         [env.sim.stage.GetPrimAtPath(_resolved_door_prim_path(env, row))
          for row in range(env.num_envs)],
-        env.scene.env_origins, ground_z=scene_ground_heights(env), predicate=None if include_panel else _approach_obstacle)]
+        env.scene.env_origins, ground_z=scene_ground_heights(env), predicate=None if include_panel else _approach_obstacle,
+        mesh_cache=env._authored_collision_mesh_cache)]
     room = getattr(env, "vlnverse_clearance", None)
     if room is not None:
         groups = room._room_geometries()

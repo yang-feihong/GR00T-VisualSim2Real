@@ -11,6 +11,32 @@ import numpy as np
 from .schema import CONTROL_HZ
 
 
+def tables_equal_including_nan(left, right):
+    """Compare recorded values exactly, treating matching NaNs as missing data."""
+    import pyarrow as pa
+
+    if left.num_rows != right.num_rows or not left.schema.equals(right.schema, check_metadata=True):
+        return False
+    for name in left.column_names:
+        if left[name].equals(right[name]):
+            continue
+        a, b = left[name].combine_chunks(), right[name].combine_chunks()
+        if not a.is_null().equals(b.is_null()):
+            return False
+        if pa.types.is_fixed_size_list(a.type):
+            if not pa.types.is_floating(a.type.value_type):
+                return False
+            a, b = a.values, b.values
+        elif not pa.types.is_floating(a.type):
+            return False
+        if not a.is_null().equals(b.is_null()):
+            return False
+        if not np.array_equal(a.to_numpy(zero_copy_only=False),
+                              b.to_numpy(zero_copy_only=False), equal_nan=True):
+            return False
+    return True
+
+
 def prepare_recording_runtime(*, video=False):
     """Load native data libraries before Kit installs its native plugins."""
     import pyarrow

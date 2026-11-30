@@ -81,6 +81,10 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         self.joint_grasp_lever = LeverSurfaces.from_env(env, controllers, initial_state, self.gpu_stage_constants["geometry"])
         self.joint_grasp_model = GripperContactModel.from_state(
             initial_state, controllers[0].center_geometry, self.gpu_stage_constants["geometry"])
+        # Validate the deployed model before approach planning/execution, rather
+        # than discovering an incompatible atlas at the first grasp request.
+        from gr00t.rl.auto_open.ee_red_box_cover import build_box_cover
+        build_box_cover(self.joint_grasp_model)
         from gr00t.rl.auto_open.grasp_geometry import reduced_grasp_model
         self.grasp_search_model=reduced_grasp_model(self.joint_grasp_model)
         self.pull_geometry = PullEntryGPU.from_controllers(

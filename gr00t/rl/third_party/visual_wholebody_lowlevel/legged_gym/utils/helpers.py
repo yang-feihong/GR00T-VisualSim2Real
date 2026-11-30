@@ -282,6 +282,17 @@ def _apply_cli_scene_args(cfg, args):
         # Keep GPU contact-island ordering independent of the vector batch.
         cfg.sim.physx.enable_enhanced_determinism = True
         cfg.sim.physx.gpu_max_num_partitions = 1
+        # Contact storage is a capacity, not a solver/contact threshold. The
+        # training default reserves millions of contacts even for small batches.
+        # Keep at least 1M slots and 4096 per environment; overflow is an error.
+        cfg.sim.physx.gpu_max_rigid_contact_count = min(
+            cfg.sim.physx.gpu_max_rigid_contact_count,
+            max(2**20, 4096 * int(args.num_envs)),
+        )
+        cfg.sim.physx.gpu_found_lost_aggregate_pairs_capacity = min(
+            cfg.sim.physx.gpu_found_lost_aggregate_pairs_capacity,
+            max(2**22, 4096 * int(args.num_envs)),
+        )
         cfg.doorman_randomize_robot_init = bool(args.doorman_randomize_robot_init)
         cfg.doorman_robot_side = str(getattr(args, "robot_side", "positive_x"))
         if args.doorman_robot_init_height is not None:

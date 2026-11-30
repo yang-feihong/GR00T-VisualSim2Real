@@ -46,7 +46,7 @@ def test_live_start_no_pregrasp_gate_and_single_selected_bank(monkeypatch,reject
         feasible=kwargs['endpoint_filter'](endpoint[:,None],hyp['ee_orn'][actual,None],torch.ones(1,1,dtype=torch.bool),seeds)
         return SimpleNamespace(valid=torch.tensor([not reject_early or label!=1])&feasible[:,0],positions=positions,
             orientations=hyp['ee_orn'][actual,None].expand(-1,512,-1),
-            apertures=torch.full((1,512),-.2),lengths=torch.tensor([2]),diagnostics=dict(candidate_label=torch.tensor([label])))
+            apertures=torch.full((1,512),-.2),lengths=torch.tensor([2]),diagnostics=dict(candidate_label=torch.tensor([label]),attempted_routes=torch.tensor([int((not reject_early or label!=1) and feasible[0,0])],dtype=torch.long)))
     monkeypatch.setattr(precheck,'plan_joint_grasp',joint)
     result=precheck._search_grasp(planner,fsm,state,rows,planner.joint_grasp_model,planner.joint_grasp_scene)
     assert joint_calls == ([1,2,3] if reject_early else [1])

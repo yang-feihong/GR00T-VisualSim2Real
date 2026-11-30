@@ -3,14 +3,14 @@ import torch
 from gr00t.rl.auto_open.joint_grasp import world_boxes,rotate,_quat_conjugate,contact_pair_geometry,original_hand_scene
 from gr00t.rl.robot_control.acceptance import consecutive_steps
 
+
 def initialize(fsm):
     from gr00t.rl.robot_control.motion_targets import PaddedPathBank
     fsm.grasp_path=PaddedPathBank(fsm.num_envs,1024,fsm.device)
     fsm.grasp_aperture_path=torch.zeros((fsm.num_envs,1024),device=fsm.device)
     fsm.grasp_scene_clear=torch.ones(fsm.num_envs,device=fsm.device,dtype=torch.bool)
-    from gr00t.rl.auto_open.grasp_feedback import CoupledGraspFeedback
-    fsm.grasp_feedback=CoupledGraspFeedback(fsm.num_envs,fsm.device)
-    fsm.grasp_closure_start=torch.zeros(fsm.num_envs,device=fsm.device,dtype=torch.long)
+    from gr00t.rl.auto_open.grasp_feedback import GraspHeightFeedback
+    fsm.grasp_feedback=GraspHeightFeedback(fsm.num_envs,fsm.device)
 
 
 def command(fsm,state,buffers):
@@ -19,28 +19,13 @@ def command(fsm,state,buffers):
     if not len(rows):return
     fsm._base_hold_command(state,rows,buffers)
     bank=fsm.grasp_path;index=torch.minimum(bank.index[rows],bank.length[rows]-1).long()
-    target,orientation=bank.current(rows,advance=False)
+    target,orientation=bank.current(rows,advance=True)
     aperture=fsm.grasp_aperture_path[rows,index]
-    feedback=fsm.grasp_feedback
-    present,forces,points=fsm._handle_contacts(state,rows)
-    dt=float(state['dt'])
-    nominal=target.double()
-    nominal_orientation=orientation.double()
-    local=dict(state,_grasp_route_complete=bank.complete(rows))
-    target,orientation,aperture,accepted=feedback.propose(rows,local,target,orientation,aperture,
-        index>=fsm.grasp_closure_start[rows],fsm.q_closed[rows],fsm.q_open[rows],
-        present,forces,points,fsm.joint_grasp_model,dt)
-    target,orientation,aperture=(value.float().double() for value in (target,orientation,aperture))
-    feedback.commit(rows,target,orientation,aperture,nominal,accepted)
-    target,orientation,aperture=feedback.position[rows],feedback.orientation[rows],feedback.angle[rows]
+    present,_,points=fsm._handle_contacts(state,rows)
+    target=fsm.grasp_feedback.apply(rows,state,target,orientation,
+        present,points,fsm.joint_grasp_model)
     fsm.arm_pose_target(rows,target.float(),orientation.float(),buffers)
     fsm.gripper_target(rows,aperture.float(),buffers)
-    tracking=(state['ee_pos'][rows]-target).norm(dim=-1)<.010
-    tracking &= (state['ee_orn'][rows]*orientation).sum(-1).abs()>0.9992
-    tracking &= (state['gripper_position'][rows,0]-aperture).abs()<.04
-    rotation_dot=(orientation*nominal_orientation).sum(-1).abs()/(orientation.norm(dim=-1)*nominal_orientation.norm(dim=-1)).clamp_min(1e-12)
-    rotation_complete=rotation_dot>1.-1e-8
-    bank.index[rows]=torch.minimum(index+(tracking&accepted&rotation_complete&~feedback.pause_route[rows]).long(),bank.length[rows]-1).to(bank.index.dtype)
 
 
 def advance(fsm,state):

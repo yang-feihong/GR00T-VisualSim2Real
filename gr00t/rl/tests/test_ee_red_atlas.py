@@ -1,0 +1,71 @@
+from types import SimpleNamespace as NS
+import hashlib
+import json
+import numpy as np
+import pytest
+import torch
+from scipy.spatial.transform import Rotation
+from gr00t.rl.auto_open.ee_red_box_cover import ASSETS, build_box_cover
+
+
+def model_in_frame(rotation=np.eye(3), translation=np.zeros(3)):
+    with np.load(ASSETS/'ee_red_reference.npz') as z:
+        moving=z['moving'].copy()
+        fixed=z['fixed']@rotation.T+translation
+        pivot=z['pivot']@rotation.T+translation
+        q=Rotation.from_matrix(rotation@z['closed']).as_quat()[[3,0,1,2]]
+    return NS(fixed_parts=[torch.tensor(fixed)],moving_parts=[torch.tensor(moving)],
+              pivot=torch.tensor(pivot),moving_q=torch.tensor(q),reference_angle=0.)
+
+
+def test_packaged_atlas_checksums_and_rigid_registration():
+    manifest=json.loads((ASSETS/'ee_red_manifest.json').read_text())
+    assert manifest['thickness_m']==.02 and manifest['tip_inset_degrees']==90
+    for name,digest in manifest['files'].items():
+        assert hashlib.sha256((ASSETS/name).read_bytes()).hexdigest()==digest
+    rotation=Rotation.from_rotvec([.2,-.3,.5]).as_matrix()
+    shift=np.array([.3,-.1,.2])
+    original=build_box_cover(model_in_frame())
+    registered=build_box_cover(model_in_frame(rotation,shift))
+    assert torch.equal(original.weights,registered.weights)
+    assert torch.allclose(registered.points,original.points@torch.tensor(rotation.T,dtype=torch.float32)+torch.tensor(shift,dtype=torch.float32),atol=1e-6)
+    assert torch.allclose(original.halves,registered.halves,atol=1e-6)
+
+
+def test_wrong_cad_is_rejected_instead_of_using_an_incorrect_soft_region():
+    model=model_in_frame();model.moving_parts[0][0,0]+=.001
+    with pytest.raises(ValueError,match='collision CAD'):
+        build_box_cover(model)
+
+
+def split_tcp_model():
+    model=model_in_frame()
+    fixed=model.fixed_parts[0]
+    # The deployed atlas ends with the eight vertices of the TCP collider.
+    model.fixed_parts=[fixed[:-8].clone(),fixed[-8:].clone()]
+    return model
+
+
+def test_independently_quantized_tcp_and_pivot_are_conservatively_covered():
+    reference=build_box_cover(split_tcp_model())
+    model=split_tcp_model()
+    model.fixed_parts[-1][:,2]+=.00008
+    model.pivot[2]+=.00008
+    result=build_box_cover(model)
+    assert result.stats['cad_shape_error_m']<2e-5
+    assert .00007<result.stats['alignment_error_m']<.0001
+    # Registration uncertainty expands every active cuboid rather than merely
+    # relaxing the match guard and reusing an insufficient cover.
+    live=result.weights>0
+    assert (result.halves[live]>reference.halves[live]).all()
+
+
+@pytest.mark.parametrize('deformation', [True,False])
+def test_frame_allowance_does_not_admit_changed_shape_or_large_displacement(deformation):
+    model=split_tcp_model()
+    if deformation:
+        model.fixed_parts[-1][0,0]+=.0001
+    else:
+        model.fixed_parts[-1][:,0]+=.00015
+    with pytest.raises(ValueError,match='collision CAD'):
+        build_box_cover(model)

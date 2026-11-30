@@ -68,8 +68,6 @@ class TaskRouteGeometry:
         return geometry.clearance(positions,orientations,maximum_distance_m,query_mask)
 
     def clearance(self,p,q,maximum_distance,query_mask=None):
-        from gr00t.rl.robot_control.planning_budget import check_planning_budget
-        check_planning_budget()
         result=p.new_full(p.shape[:-1],maximum_distance)
         mask=torch.ones_like(result,dtype=torch.bool) if query_mask is None else query_mask
         owner,sample=torch.where(mask)

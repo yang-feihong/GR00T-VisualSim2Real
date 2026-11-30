@@ -26,6 +26,55 @@ def test_fully_enclosed_collider_has_no_remaining_triangles():
     assert np.isclose(removed, .005)
 
 
+def test_compiled_neighbour_frame_clearance_preserves_panels_and_visible_cad(tmp_path):
+    import json
+    import pytest
+    pytest.importorskip('pxr')
+    from pxr import Usd, UsdGeom, UsdPhysics, Vt
+    from gr00t.rl.vlnverse_doors.initial_clearance import clear_compiled_frames
+    from gr00t.rl.vlnverse_doors.final_selection import INITIAL_CLEARANCE_RULE
+    from gr00t.rl.vlnverse_doors.source_geometry import mesh_digest
+
+    stage = Usd.Stage.CreateInMemory()
+    root = UsdGeom.Xform.Define(stage, '/Root').GetPrim()
+    root.SetCustomDataByKey('scene_mechanism_paths', Vt.StringArray(['/A', '/B']))
+    records = []
+    for name, offset in [('A', 0.), ('B', 10.)]:
+        owner = UsdGeom.Xform.Define(stage, '/Root/' + name).GetPrim()
+        owner.SetCustomDataByKey('scene_mechanism_asset_id', name)
+        shape = UsdGeom.Cube.Define(stage, '/Root/' + name + '/source_frame/shape')
+        shape.CreateSizeAttr(.5)
+        UsdPhysics.CollisionAPI.Apply(shape.GetPrim()).CreateCollisionEnabledAttr(True)
+        panel = UsdGeom.Cube.Define(stage, '/Root/' + name + '/door_panel/shape')
+        UsdPhysics.RigidBodyAPI.Apply(panel.GetPrim())
+        UsdPhysics.CollisionAPI.Apply(panel.GetPrim()).CreateCollisionEnabledAttr(True)
+        candidate = tmp_path / (name + '.json')
+        candidate.write_text(json.dumps(dict(asset_id=name, initial_clearance=dict(
+            rule=INITIAL_CLEARANCE_RULE, geometric_verification_passed=True,
+            basis=np.eye(3).tolist(), cut_low=[offset - 1., -1., -1.],
+            cut_high=[offset + 1., 1., 1.]))))
+        records.append(dict(asset_id=name, native_candidate_result=str(candidate)))
+    frame = stage.GetPrimAtPath('/Root/B/source_frame/shape')
+    before = mesh_digest(frame)
+    original = stage.GetRootLayer().ExportToString()
+    audit = clear_compiled_frames(stage, records, verify_only=True)
+    assert [(r['target'], r['frame']) for r in audit] == [('A', 'B')]
+    assert stage.GetRootLayer().ExportToString() == original
+    edits = clear_compiled_frames(stage, records)
+    assert [(r['target'], r['frame']) for r in edits] == [('A', 'B')]
+    assert mesh_digest(frame) == before
+    assert UsdPhysics.CollisionAPI(frame).GetCollisionEnabledAttr().Get() is False
+    assert UsdGeom.Imageable(frame).ComputeVisibility() == 'inherited'
+    assert UsdPhysics.CollisionAPI(stage.GetPrimAtPath('/Root/A/source_frame/shape')).GetCollisionEnabledAttr().Get()
+    for name in ('A', 'B'):
+        panel = stage.GetPrimAtPath('/Root/' + name + '/door_panel/shape')
+        assert panel.HasAPI(UsdPhysics.RigidBodyAPI)
+        assert UsdPhysics.CollisionAPI(panel).GetCollisionEnabledAttr().Get()
+    assert clear_compiled_frames(stage, records, verify_only=True) == []
+    with pytest.raises(ValueError, match='every registered door'):
+        clear_compiled_frames(stage, records[:1])
+
+
 def test_disjoint_surface_is_not_rewritten():
     triangle = np.array([[[2., 0., 0.], [3., 0., 0.], [2., 1., 0.]]])
     assert subtract_box(triangle, np.full(3, -1.), np.full(3, 1.)) is None

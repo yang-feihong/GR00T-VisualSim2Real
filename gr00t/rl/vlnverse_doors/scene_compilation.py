@@ -274,7 +274,7 @@ def store_runtime_metadata(definition, config):
     return metadata
 
 
-def assemble_compiled_room(clearance, definitions, output, *, mode='static'):
+def assemble_compiled_room(clearance, definitions, output, *, records, mode='static'):
     """Stage one self-describing room; publication is a separate validation gate."""
     from pxr import Usd, Vt
     from gr00t.rl.scene.mechanism_assets import author_mechanism_reference
@@ -304,6 +304,8 @@ def assemble_compiled_room(clearance, definitions, output, *, mode='static'):
     root = scene.GetPrimAtPath('/Root')
     root.SetCustomDataByKey('compiled_scene_mechanisms', 'v1')
     root.SetCustomDataByKey('scene_mechanism_paths', Vt.StringArray(paths))
+    from .initial_clearance import clear_compiled_frames
+    frame_clearance = clear_compiled_frames(scene, records)
     from gr00t.rl.simulator.isaacsim.scene_physics import normalize_nested_kinematic_bodies
     normalize_nested_kinematic_bodies(scene, [('/Root', str(clearance))])
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -316,6 +318,6 @@ def assemble_compiled_room(clearance, definitions, output, *, mode='static'):
         verified_doors=len(paths), staged=str(output),
         staged_sha256=hashlib.sha256(output.read_bytes()).hexdigest(),
         definition_manifest=str(definitions.resolve()), default_physics=mode,
-        scene_mechanism_paths=paths)
+        scene_mechanism_paths=paths, neighbouring_frame_clearance=frame_clearance)
     output.with_suffix('.json').write_text(json.dumps(result, indent=2) + '\n')
     return result

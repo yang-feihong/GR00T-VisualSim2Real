@@ -1,0 +1,11 @@
+{
+  "thickness_m": 0.02,
+  "tip_inset_degrees": 90,
+  "cell_m": 0.003,
+  "root_back_excluded": true,
+  "aperture_exemption": "joint_euclidean",
+  "files": {
+    "ee_red_cuboids.npz": "8c7a2c30744ac4b5355bed8352de90a6358e7030f76f953fbea7cbc9454a0d72",
+    "ee_red_reference.npz": "d33fc8ec4e6e0f2418c1cc880d8e85dc4a72afb090870ddc22955fb4c1ef905f"
+  }
+}

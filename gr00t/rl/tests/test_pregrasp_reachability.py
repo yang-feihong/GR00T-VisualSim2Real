@@ -153,16 +153,22 @@ def _gpu_pregrasp_case(fail_all=False,monkeypatch=None):
         mask &= ~torch.isin(rows,blocked)
         return SimpleNamespace(valid=mask,positions=points,
             orientations=q[:,None].expand(-1,512,-1),apertures=torch.zeros(len(rows),512),
-            lengths=torch.full((len(rows),),2,dtype=torch.long),diagnostics={})
+            lengths=torch.full((len(rows),),2,dtype=torch.long),diagnostics={'attempted_routes':mask.long()})
     assert monkeypatch is not None
     monkeypatch.setattr('gr00t.rl.auto_open.joint_grasp_precheck.plan_joint_grasp',joint)
+    # Abstract endpoint fixtures exercise stage selection and followup errors.
+    # Original-model certification/recovery has separate real-model contracts.
+    from gr00t.rl.auto_open import joint_grasp_precheck as precheck
+    monkeypatch.setattr(precheck,'qualify_grasp',lambda planner,fsm,state,rows:
+        precheck._search_grasp(planner,fsm,state,rows,planner.joint_grasp_model,
+                              planner.joint_grasp_scene))
     failures, calls = [], []
     fsm = SimpleNamespace(
         device="cpu",
         env=SimpleNamespace(dt=.02),
         q_open=torch.full((2,),-1.04719755),q_closed=torch.zeros(2),
         grasp_path=PaddedPathBank(2,512,"cpu"),
-        grasp_feedback=SimpleNamespace(begin=lambda rows:None),grasp_closure_start=torch.zeros(2,dtype=torch.long),grasp_capture_seen=torch.zeros(2,dtype=torch.bool),grasp_aperture_path=torch.zeros(2,512),
+        grasp_feedback=SimpleNamespace(begin=lambda rows:None),grasp_capture_seen=torch.zeros(2,dtype=torch.bool),grasp_aperture_path=torch.zeros(2,512),
 grasp_settle_steps=torch.zeros(2,dtype=torch.long),
         Stage=SimpleNamespace(GRASP_HANDLE=5),
         panel_body_idx=0,

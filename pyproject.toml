@@ -74,7 +74,7 @@ exclude = [
 include-package-data = true
 
 [tool.setuptools.package-data]
-gr00t = ["py.typed", "**/*.json", "**/*.yaml"]
+gr00t = ["py.typed", "**/*.json", "**/*.yaml", "rl/auto_open/assets/*.npz"]
 
 [tool.setuptools.dynamic]
 version = {attr = "gr00t.version.VERSION"}

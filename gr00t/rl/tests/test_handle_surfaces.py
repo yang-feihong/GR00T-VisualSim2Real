@@ -33,6 +33,7 @@ def analytic_stage():
 
 def fixture(stage,side='positive_x',primary='handle_outside'):
     env=SimpleNamespace(num_envs=1,device='cpu',sim=SimpleNamespace(stage=stage),
+        scene=SimpleNamespace(env_origins=torch.zeros(1,3)),
         door=SimpleNamespace(body_names_for_env=lambda row:['door_handle']))
     controller=SimpleNamespace(robot_side=side,handle_collider_path=BODY+'/'+primary,panel_body_idx=0)
     state={'door_body_state_w':torch.tensor([[[0.,0.,0.,1.,0.,0.,0.]]])}
@@ -77,7 +78,8 @@ def test_contact_and_environment_share_surface_paths_and_keep_axle_obstacle():
     assert not full.clear(torch.tensor([0]),small_box((.07,.14,.8)),torch.zeros(3)).item()
 
 
-def test_cad_adapter_selects_all_handle_meshes_on_side_without_shape_classification():
+@pytest.mark.parametrize('replacement',[False,True])
+def test_cad_adapter_selects_all_handle_meshes_on_side_without_shape_classification(replacement):
     from gr00t.rl.auto_open.joint_grasp_lever import LeverSurfaces
     from gr00t.rl.auto_open.joint_grasp_scene import GraspScene
     analytic=analytic_stage()
@@ -96,12 +98,26 @@ def test_cad_adapter_selects_all_handle_meshes_on_side_without_shape_classificat
         mesh.GetFaceVertexIndicesAttr().Set(list(range(tri.size//3)))
         mesh.GetPrim().SetCustomDataByKey('native_cad_role',role)
         UsdPhysics.CollisionAPI.Apply(mesh.GetPrim())
-        if role=='handle' and name!='other_face':targets.append(str(mesh.GetPath()))
+        if replacement and role=='handle':
+            # Preserve semantic/visible CAD and replace only physical collision.
+            # Arbitrary child name ensures no dependency on one release suffix.
+            mesh.GetPrim().GetAttribute('physics:collisionEnabled').Set(False)
+            child=UsdGeom.Mesh.Define(stage,str(mesh.GetPath())+'/physical_surface')
+            child.GetPointsAttr().Set((tri.reshape(-1,3)+[.0001,0,0]).tolist())
+            child.GetFaceVertexCountsAttr().Set([3]*len(tri))
+            child.GetFaceVertexIndicesAttr().Set(list(range(tri.size//3)))
+            UsdPhysics.CollisionAPI.Apply(child.GetPrim())
+            target_path=str(child.GetPath())
+        else:
+            target_path=str(mesh.GetPath())
+        if role=='handle' and name!='other_face':targets.append(target_path)
     env,controllers,state=fixture(stage,primary='curved_A')
     paths=selected_handle_surface_paths(stage,ROOT,'positive_x',BODY+'/curved_A')
     assert set(paths)==set(targets)
     cloud,tri=read_handle_surfaces(stage,paths,BODY)
     assert cloud[:,0].min()<.04
+    if replacement:
+        assert all(path.endswith('/physical_surface') for path in paths)
     g=dict(handle_body_idx=0,handle_center_local=torch.tensor([[.1,.1,.8]]),
         handle_axis_local=torch.tensor([[0.,1.,0.]]),handle_half_length=torch.tensor([.04]),
         handle_radius=torch.tensor([.01]))
@@ -110,6 +126,11 @@ def test_cad_adapter_selects_all_handle_meshes_on_side_without_shape_classificat
     scene=GraspScene(env,controllers,state)
     assert scene.clear(torch.tensor([0]),small_box((.07,.14,.8)),torch.zeros(3)).item()
     assert not scene.clear(torch.tensor([0]),small_box((.02,.02,.8095)),torch.zeros(3)).item()
+    # Only the selected side is exempt. Its active replacement remains an
+    # obstacle for full-hand retraction scenes, as does the opposite handle.
+    full=GraspScene(env,controllers,state,include_handle=True)
+    assert not full.clear(torch.tensor([0]),small_box((.07,.14,.8095)),torch.zeros(3)).item()
+    assert not scene.clear(torch.tensor([0]),small_box((-.1,.1,.8095)),torch.zeros(3)).item()
 
 
 def test_extension_remains_subject_to_signed_contact_and_penetration_query():

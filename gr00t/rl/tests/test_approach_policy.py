@@ -75,3 +75,26 @@ def test_sampler_has_only_real_generated_goals_and_preserves_ineligible_rows():
     assert goals[0].isfinite().all() and goals[1].isnan().all()
     torch.testing.assert_close(goals,metadata['requested_pose'],equal_nan=True)
     assert (metadata['ideal_joint_candidate_rate'][0]>=.95-1e-7).all()
+
+
+def test_authored_mesh_pool_reuses_only_roundoff_equivalent_snapshots():
+    from pxr import Usd, UsdGeom, UsdPhysics
+    from gr00t.rl.robot_control.scene_collision import authored_subtree_collision
+    stage = Usd.Stage.CreateInMemory()
+    root = UsdGeom.Xform.Define(stage, '/Door').GetPrim()
+    mesh = UsdGeom.Mesh.Define(stage, '/Door/frame')
+    points = [(0.,0.,0.),(1.,0.,0.),(0.,1.,0.)]
+    mesh.CreatePointsAttr(points);mesh.CreateFaceVertexCountsAttr([3]);mesh.CreateFaceVertexIndicesAttr([0,1,2])
+    UsdPhysics.CollisionAPI.Apply(mesh.GetPrim())
+    cache = {}
+    first = authored_subtree_collision(stage,[root],torch.zeros(1,3),mesh_cache=cache)
+    mesh.GetPointsAttr().Set([(x+1.e-9,y,z) for x,y,z in points])
+    second = authored_subtree_collision(stage,[root],torch.zeros(1,3),mesh_cache=cache)
+    assert len(cache) == 1
+    corners = torch.tensor([[x,y,z] for x in (-.05,.05) for y in (-.05,.05) for z in (-.05,.05)])
+    corners = torch.stack([corners+torch.tensor([x,.2,0.]) for x in (.2,2.)])[None]
+    assert torch.equal(first.clear(torch.tensor([0]),corners,0.),second.clear(torch.tensor([0]),corners,0.))
+    # A real geometric change must allocate a different immutable mesh.
+    mesh.GetPointsAttr().Set([(x+2.e-6,y,z) for x,y,z in points])
+    authored_subtree_collision(stage,[root],torch.zeros(1,3),mesh_cache=cache)
+    assert len(cache) == 2

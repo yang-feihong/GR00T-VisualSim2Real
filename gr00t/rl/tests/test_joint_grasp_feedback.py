@@ -12,23 +12,26 @@ def abstract_scene_adapter(monkeypatch):
 
 def test_execution_publishes_contact_feedback_directly():
     import gr00t.rl.auto_open.joint_grasp_execution as execution
-    from gr00t.rl.tests.test_coupled_grasp_feedback import fixture
+    from gr00t.rl.tests.test_grasp_height_feedback import fixture
     feedback,model,state=fixture()
     target=torch.tensor([[.002,.001,.003]])
-    bank=SimpleNamespace(index=torch.tensor([1]),length=torch.tensor([3]),
-        current=lambda rows,advance:(target,state['ee_orn']),complete=lambda rows:torch.zeros(len(rows),dtype=torch.bool))
+    from gr00t.rl.robot_control.motion_targets import PaddedPathBank
+    bank=PaddedPathBank(1,3,'cpu')
+    bank.install_tensor(torch.tensor([0]),target[:,None].expand(-1,3,-1),
+        state['ee_orn'][:,None].expand(-1,3,-1),torch.tensor([3]))
+    bank.index[:]=1
     result={}
     contacts=torch.zeros(1,2,3);contacts[:,1]=torch.tensor([.1,0.,.06])
     fsm=SimpleNamespace(Stage=SimpleNamespace(GRASP_HANDLE=5),mask=lambda stage:torch.ones(1,dtype=torch.bool),
         _base_hold_command=lambda *args:None,grasp_path=bank,grasp_aperture_path=torch.tensor([[-.4,-.396,-.39]]),
-        grasp_feedback=feedback,grasp_closure_start=torch.tensor([1]),q_closed=torch.zeros(1),q_open=torch.tensor([-1.]),
+        grasp_feedback=feedback,q_closed=torch.zeros(1),q_open=torch.tensor([-1.]),
         _handle_contacts=lambda *args:(torch.tensor([[True,False]]),torch.tensor([[2.,0.]]),contacts),
         joint_grasp_model=model,arm_pose_target=lambda rows,p,q,b:result.update(position=p.clone()),
         gripper_target=lambda rows,a,b:result.update(angle=a.clone()))
     state['dt']=.02
     execution.command(fsm,state,None)
-    torch.testing.assert_close(result['position'],torch.tensor([[.002,.001,0.]]))
-    torch.testing.assert_close(result['angle'],torch.tensor([-.3964]))
+    torch.testing.assert_close(result['position'],torch.tensor([[.002,.001,.8]]))
+    torch.testing.assert_close(result['angle'],torch.tensor([-.396]))
     assert bank.index.item()==2
 
 
@@ -68,29 +71,6 @@ def test_acceptance_checks_post_physics_pose(monkeypatch):
         assert not len(execution.advance(fsm,state))
     assert execution.advance(fsm,state).tolist()==[0]
 
-
-def test_admitted_recenter_holds_both_aperture_and_joint_route_clock():
-    import gr00t.rl.auto_open.joint_grasp_execution as execution
-    from gr00t.rl.tests.test_coupled_grasp_feedback import fixture
-    feedback,model,state=fixture();state['dt']=.02
-    feedback.initialized[:]=True;feedback.closing[:]=True
-    feedback.position[:]=torch.tensor([[0.,0.,.0012]])
-    feedback.offset[:]=feedback.position;feedback.orientation[:]=state['ee_orn'];feedback.angle[:]=-.4
-    bank=SimpleNamespace(index=torch.tensor([1]),length=torch.tensor([3]),
-        current=lambda rows,advance:(torch.zeros(1,3),state['ee_orn']),
-        complete=lambda rows:torch.zeros(len(rows),dtype=torch.bool))
-    sent={}
-    fsm=SimpleNamespace(Stage=SimpleNamespace(GRASP_HANDLE=5),mask=lambda stage:torch.ones(1,dtype=torch.bool),
-        _base_hold_command=lambda *args:None,grasp_path=bank,
-        grasp_aperture_path=torch.tensor([[-.4,-.396,-.39]]),grasp_feedback=feedback,
-        grasp_closure_start=torch.tensor([1]),q_closed=torch.zeros(1),q_open=torch.tensor([-1.]),
-        _handle_contacts=lambda *args:(torch.zeros(1,2,dtype=torch.bool),torch.zeros(1,2),torch.full((1,2,3),torch.nan)),
-        joint_grasp_model=model,arm_pose_target=lambda rows,p,q,b:sent.update(position=p),
-        gripper_target=lambda rows,a,b:sent.update(aperture=a))
-    execution.command(fsm,state,None)
-    assert bank.index.item()==1 and feedback.pause_route.item()
-    torch.testing.assert_close(sent['aperture'],torch.tensor([-.4]))
-    torch.testing.assert_close(sent['position'],torch.tensor([[0.,0.,.00096]]))
 
 
 def test_handle_contact_accepts_real_surface_beyond_18mm_and_keeps_other_gates():

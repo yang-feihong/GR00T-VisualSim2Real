@@ -24,7 +24,7 @@ from gr00t.rl.auto_open.io import (
 )
 from gr00t.rl.data_collection.schema import B2_JOINT_NAMES, camera_streams_for_mode, transform_collection_images
 from gr00t.rl.data_collection.dataset import DatasetWriter
-from gr00t.rl.data_collection.recording import StreamingVideoEncoder
+from gr00t.rl.data_collection.recording import StreamingVideoEncoder, tables_equal_including_nan
 
 
 def _column_numpy(column) -> np.ndarray:
@@ -289,7 +289,7 @@ def _write_replayed_episode(
     }
     for name, output_path in output_paths.items():
         output = pq.read_table(output_path)
-        if not source_tables[name].equals(output):
+        if not tables_equal_including_nan(source_tables[name], output):
             raise RuntimeError(
                 f"seed {seed} replay changed non-image table {name}: "
                 f"{source_paths[name]} != {output_path}"

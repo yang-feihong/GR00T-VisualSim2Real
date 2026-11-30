@@ -1,0 +1,1153 @@
+{
+  "area_definition": "Sum of absolute rooms.json XY polygon shoelace areas; no polygon union or cadastral-area claim.",
+  "available_scenes": 176,
+  "missing_scenes": [
+    "kujiale_0003",
+    "kujiale_0004",
+    "kujiale_0007",
+    "kujiale_0008",
+    "kujiale_0010",
+    "kujiale_0011",
+    "kujiale_0020",
+    "kujiale_0023",
+    "kujiale_0027",
+    "kujiale_0029",
+    "kujiale_0030",
+    "kujiale_0031",
+    "kujiale_0032",
+    "kujiale_0033",
+    "kujiale_0036",
+    "kujiale_0039",
+    "kujiale_0041",
+    "kujiale_0043",
+    "kujiale_0047",
+    "kujiale_0048",
+    "kujiale_0063",
+    "kujiale_0065",
+    "kujiale_0066",
+    "kujiale_0069",
+    "kujiale_0073",
+    "kujiale_0076",
+    "kujiale_0078",
+    "kujiale_0090",
+    "kujiale_0091",
+    "kujiale_0093",
+    "kujiale_0096",
+    "kujiale_0102",
+    "kujiale_0103",
+    "kujiale_0105",
+    "kujiale_0113",
+    "kujiale_0114",
+    "kujiale_0116",
+    "kujiale_0121",
+    "kujiale_0123_fix",
+    "kujiale_0128_fix",
+    "kujiale_0131",
+    "kujiale_0134",
+    "kujiale_0143",
+    "kujiale_0145",
+    "kujiale_0147",
+    "kujiale_0150",
+    "kujiale_0157",
+    "kujiale_0159",
+    "kujiale_0160",
+    "kujiale_0163",
+    "kujiale_0165",
+    "kujiale_0166",
+    "kujiale_0167",
+    "kujiale_0168",
+    "kujiale_0173",
+    "kujiale_0185",
+    "kujiale_0186",
+    "kujiale_0190",
+    "kujiale_0201",
+    "kujiale_0207",
+    "kujiale_0208",
+    "kujiale_0219",
+    "kujiale_0221",
+    "kujiale_0226",
+    "kujiale_0232",
+    "kujiale_0233",
+    "kujiale_0234",
+    "kujiale_0235",
+    "kujiale_0238",
+    "kujiale_0240",
+    "kujiale_0243",
+    "kujiale_0245",
+    "kujiale_0256",
+    "kujiale_0257",
+    "kujiale_0258",
+    "kujiale_0259",
+    "kujiale_0260",
+    "kujiale_0266",
+    "kujiale_0270",
+    "kujiale_0272",
+    "kujiale_0273",
+    "kujiale_0281",
+    "kujiale_0285",
+    "kujiale_0290",
+    "kujiale_0291",
+    "kujiale_0294"
+  ],
+  "pearson": 0.4807341622829854,
+  "spearman": 0.4955978954424564,
+  "univariate_linear_r_squared": 0.2311053347859237,
+  "rows": [
+    {
+      "scene": "kujiale_0005",
+      "room_polygon_area_m2": 149.45124719726556,
+      "collision_triangles": 1156497,
+      "triangles_per_m2": 7738.289386595095
+    },
+    {
+      "scene": "kujiale_0006",
+      "room_polygon_area_m2": 126.62808004931325,
+      "collision_triangles": 982479,
+      "triangles_per_m2": 7758.77672327804
+    },
+    {
+      "scene": "kujiale_0009",
+      "room_polygon_area_m2": 111.34425977990722,
+      "collision_triangles": 9206765,
+      "triangles_per_m2": 82687.378929088
+    },
+    {
+      "scene": "kujiale_0012",
+      "room_polygon_area_m2": 130.9569214362661,
+      "collision_triangles": 4004892,
+      "triangles_per_m2": 30581.751281844958
+    },
+    {
+      "scene": "kujiale_0013",
+      "room_polygon_area_m2": 135.8122466697504,
+      "collision_triangles": 2066143,
+      "triangles_per_m2": 15213.230401998748
+    },
+    {
+      "scene": "kujiale_0014",
+      "room_polygon_area_m2": 127.4605126456482,
+      "collision_triangles": 3832982,
+      "triangles_per_m2": 30071.917336909184
+    },
+    {
+      "scene": "kujiale_0015",
+      "room_polygon_area_m2": 36.48168554855347,
+      "collision_triangles": 610924,
+      "triangles_per_m2": 16746.046428883372
+    },
+    {
+      "scene": "kujiale_0016",
+      "room_polygon_area_m2": 76.61878008407493,
+      "collision_triangles": 1336432,
+      "triangles_per_m2": 17442.616529961888
+    },
+    {
+      "scene": "kujiale_0017",
+      "room_polygon_area_m2": 63.5548327360576,
+      "collision_triangles": 2878832,
+      "triangles_per_m2": 45296.822854616774
+    },
+    {
+      "scene": "kujiale_0018",
+      "room_polygon_area_m2": 73.43391793774751,
+      "collision_triangles": 2647114,
+      "triangles_per_m2": 36047.565952344405
+    },
+    {
+      "scene": "kujiale_0019",
+      "room_polygon_area_m2": 67.55990579707981,
+      "collision_triangles": 1111885,
+      "triangles_per_m2": 16457.76421505993
+    },
+    {
+      "scene": "kujiale_0021",
+      "room_polygon_area_m2": 92.31198312681418,
+      "collision_triangles": 2508240,
+      "triangles_per_m2": 27171.33697100071
+    },
+    {
+      "scene": "kujiale_0022",
+      "room_polygon_area_m2": 61.13482697598643,
+      "collision_triangles": 658900,
+      "triangles_per_m2": 10777.817368466813
+    },
+    {
+      "scene": "kujiale_0024",
+      "room_polygon_area_m2": 59.36014194091797,
+      "collision_triangles": 1070967,
+      "triangles_per_m2": 18041.853758805857
+    },
+    {
+      "scene": "kujiale_0025",
+      "room_polygon_area_m2": 91.83435224579522,
+      "collision_triangles": 1720211,
+      "triangles_per_m2": 18731.67238546905
+    },
+    {
+      "scene": "kujiale_0026",
+      "room_polygon_area_m2": 72.47773933593749,
+      "collision_triangles": 1441258,
+      "triangles_per_m2": 19885.526414113254
+    },
+    {
+      "scene": "kujiale_0034",
+      "room_polygon_area_m2": 70.52531242294313,
+      "collision_triangles": 992139,
+      "triangles_per_m2": 14067.84267824441
+    },
+    {
+      "scene": "kujiale_0035",
+      "room_polygon_area_m2": 68.51905546016575,
+      "collision_triangles": 529391,
+      "triangles_per_m2": 7726.186481186491
+    },
+    {
+      "scene": "kujiale_0037",
+      "room_polygon_area_m2": 82.2599488585921,
+      "collision_triangles": 1295264,
+      "triangles_per_m2": 15745.985962459165
+    },
+    {
+      "scene": "kujiale_0038",
+      "room_polygon_area_m2": 63.279814858055126,
+      "collision_triangles": 1298592,
+      "triangles_per_m2": 20521.425401021024
+    },
+    {
+      "scene": "kujiale_0040",
+      "room_polygon_area_m2": 91.53974427953858,
+      "collision_triangles": 4598354,
+      "triangles_per_m2": 50233.4153999581
+    },
+    {
+      "scene": "kujiale_0042",
+      "room_polygon_area_m2": 93.5349961384226,
+      "collision_triangles": 1415641,
+      "triangles_per_m2": 15134.88061628816
+    },
+    {
+      "scene": "kujiale_0044",
+      "room_polygon_area_m2": 104.44078295737486,
+      "collision_triangles": 1590957,
+      "triangles_per_m2": 15233.101044917606
+    },
+    {
+      "scene": "kujiale_0045",
+      "room_polygon_area_m2": 55.67161923310325,
+      "collision_triangles": 1162016,
+      "triangles_per_m2": 20872.68191597787
+    },
+    {
+      "scene": "kujiale_0046",
+      "room_polygon_area_m2": 127.84530209617996,
+      "collision_triangles": 3542607,
+      "triangles_per_m2": 27710.106995835034
+    },
+    {
+      "scene": "kujiale_0049",
+      "room_polygon_area_m2": 75.20599656074194,
+      "collision_triangles": 765250,
+      "triangles_per_m2": 10175.385408022981
+    },
+    {
+      "scene": "kujiale_0050",
+      "room_polygon_area_m2": 63.78632700151278,
+      "collision_triangles": 1401408,
+      "triangles_per_m2": 21970.351106229453
+    },
+    {
+      "scene": "kujiale_0051",
+      "room_polygon_area_m2": 91.54692488674071,
+      "collision_triangles": 1483081,
+      "triangles_per_m2": 16200.227389776623
+    },
+    {
+      "scene": "kujiale_0052",
+      "room_polygon_area_m2": 66.86750221215898,
+      "collision_triangles": 766595,
+      "triangles_per_m2": 11464.388150281538
+    },
+    {
+      "scene": "kujiale_0053",
+      "room_polygon_area_m2": 76.55136361031032,
+      "collision_triangles": 1091372,
+      "triangles_per_m2": 14256.728404678719
+    },
+    {
+      "scene": "kujiale_0054",
+      "room_polygon_area_m2": 62.00086777972264,
+      "collision_triangles": 907682,
+      "triangles_per_m2": 14639.827352494847
+    },
+    {
+      "scene": "kujiale_0055",
+      "room_polygon_area_m2": 153.35540206805214,
+      "collision_triangles": 1331996,
+      "triangles_per_m2": 8685.68033494458
+    },
+    {
+      "scene": "kujiale_0056",
+      "room_polygon_area_m2": 98.8578714771156,
+      "collision_triangles": 979521,
+      "triangles_per_m2": 9908.376392938495
+    },
+    {
+      "scene": "kujiale_0057",
+      "room_polygon_area_m2": 69.1462744637987,
+      "collision_triangles": 575366,
+      "triangles_per_m2": 8320.99783338625
+    },
+    {
+      "scene": "kujiale_0058",
+      "room_polygon_area_m2": 151.24117868832974,
+      "collision_triangles": 1046675,
+      "triangles_per_m2": 6920.5689156716735
+    },
+    {
+      "scene": "kujiale_0059",
+      "room_polygon_area_m2": 75.0632429802352,
+      "collision_triangles": 937540,
+      "triangles_per_m2": 12490.00126795564
+    },
+    {
+      "scene": "kujiale_0060",
+      "room_polygon_area_m2": 125.00000981115247,
+      "collision_triangles": 734067,
+      "triangles_per_m2": 5872.5355390692675
+    },
+    {
+      "scene": "kujiale_0061",
+      "room_polygon_area_m2": 74.84227732360841,
+      "collision_triangles": 1174104,
+      "triangles_per_m2": 15687.710769720767
+    },
+    {
+      "scene": "kujiale_0062",
+      "room_polygon_area_m2": 74.06215783260348,
+      "collision_triangles": 568560,
+      "triangles_per_m2": 7676.794960323311
+    },
+    {
+      "scene": "kujiale_0064",
+      "room_polygon_area_m2": 70.72893396562449,
+      "collision_triangles": 872206,
+      "triangles_per_m2": 12331.671793949383
+    },
+    {
+      "scene": "kujiale_0067",
+      "room_polygon_area_m2": 70.16803581578401,
+      "collision_triangles": 902917,
+      "triangles_per_m2": 12867.924682550292
+    },
+    {
+      "scene": "kujiale_0068",
+      "room_polygon_area_m2": 90.09008334165695,
+      "collision_triangles": 892343,
+      "triangles_per_m2": 9905.008041960458
+    },
+    {
+      "scene": "kujiale_0070",
+      "room_polygon_area_m2": 59.77331543649167,
+      "collision_triangles": 696362,
+      "triangles_per_m2": 11650.048101144315
+    },
+    {
+      "scene": "kujiale_0071",
+      "room_polygon_area_m2": 75.0632429802352,
+      "collision_triangles": 832160,
+      "triangles_per_m2": 11086.118411099224
+    },
+    {
+      "scene": "kujiale_0072",
+      "room_polygon_area_m2": 87.2564704296875,
+      "collision_triangles": 1101179,
+      "triangles_per_m2": 12620.026853909312
+    },
+    {
+      "scene": "kujiale_0074",
+      "room_polygon_area_m2": 73.02643498052414,
+      "collision_triangles": 913391,
+      "triangles_per_m2": 12507.676161976107
+    },
+    {
+      "scene": "kujiale_0075",
+      "room_polygon_area_m2": 87.6322642772067,
+      "collision_triangles": 1737863,
+      "triangles_per_m2": 19831.314577272893
+    },
+    {
+      "scene": "kujiale_0077",
+      "room_polygon_area_m2": 74.16457171923638,
+      "collision_triangles": 2029507,
+      "triangles_per_m2": 27364.912288350723
+    },
+    {
+      "scene": "kujiale_0079",
+      "room_polygon_area_m2": 132.5854730666611,
+      "collision_triangles": 1058758,
+      "triangles_per_m2": 7985.475146795904
+    },
+    {
+      "scene": "kujiale_0080",
+      "room_polygon_area_m2": 71.62924667527662,
+      "collision_triangles": 3164615,
+      "triangles_per_m2": 44180.48697826514
+    },
+    {
+      "scene": "kujiale_0081",
+      "room_polygon_area_m2": 70.21875861816406,
+      "collision_triangles": 2106812,
+      "triangles_per_m2": 30003.549499592176
+    },
+    {
+      "scene": "kujiale_0082",
+      "room_polygon_area_m2": 150.6085609594952,
+      "collision_triangles": 1586048,
+      "triangles_per_m2": 10530.928586632954
+    },
+    {
+      "scene": "kujiale_0083",
+      "room_polygon_area_m2": 63.78892896220266,
+      "collision_triangles": 1584726,
+      "triangles_per_m2": 24843.27650240075
+    },
+    {
+      "scene": "kujiale_0084",
+      "room_polygon_area_m2": 80.94011581954958,
+      "collision_triangles": 1356919,
+      "triangles_per_m2": 16764.480582473563
+    },
+    {
+      "scene": "kujiale_0085",
+      "room_polygon_area_m2": 81.1669086290922,
+      "collision_triangles": 720431,
+      "triangles_per_m2": 8875.9201522895
+    },
+    {
+      "scene": "kujiale_0086",
+      "room_polygon_area_m2": 85.89871859690103,
+      "collision_triangles": 921896,
+      "triangles_per_m2": 10732.360331545844
+    },
+    {
+      "scene": "kujiale_0087",
+      "room_polygon_area_m2": 81.09610384597778,
+      "collision_triangles": 887095,
+      "triangles_per_m2": 10938.811581932716
+    },
+    {
+      "scene": "kujiale_0088",
+      "room_polygon_area_m2": 61.90807485805093,
+      "collision_triangles": 734172,
+      "triangles_per_m2": 11859.066877517731
+    },
+    {
+      "scene": "kujiale_0089",
+      "room_polygon_area_m2": 69.80930188476563,
+      "collision_triangles": 2349389,
+      "triangles_per_m2": 33654.38324935754
+    },
+    {
+      "scene": "kujiale_0092",
+      "room_polygon_area_m2": 128.37213150583557,
+      "collision_triangles": 1657182,
+      "triangles_per_m2": 12909.203738855636
+    },
+    {
+      "scene": "kujiale_0094",
+      "room_polygon_area_m2": 122.78385288763047,
+      "collision_triangles": 1041393,
+      "triangles_per_m2": 8481.514266807246
+    },
+    {
+      "scene": "kujiale_0095",
+      "room_polygon_area_m2": 141.52714849302325,
+      "collision_triangles": 1353239,
+      "triangles_per_m2": 9561.691975068017
+    },
+    {
+      "scene": "kujiale_0097",
+      "room_polygon_area_m2": 108.40843751612188,
+      "collision_triangles": 1098867,
+      "triangles_per_m2": 10136.360463977564
+    },
+    {
+      "scene": "kujiale_0098",
+      "room_polygon_area_m2": 153.3800229296875,
+      "collision_triangles": 1649109,
+      "triangles_per_m2": 10751.784805482686
+    },
+    {
+      "scene": "kujiale_0100",
+      "room_polygon_area_m2": 159.58771345548118,
+      "collision_triangles": 1935652,
+      "triangles_per_m2": 12129.079100691371
+    },
+    {
+      "scene": "kujiale_0101",
+      "room_polygon_area_m2": 128.7646689872824,
+      "collision_triangles": 1000980,
+      "triangles_per_m2": 7773.716252078923
+    },
+    {
+      "scene": "kujiale_0104",
+      "room_polygon_area_m2": 127.1126699957082,
+      "collision_triangles": 1228226,
+      "triangles_per_m2": 9662.498632445291
+    },
+    {
+      "scene": "kujiale_0106",
+      "room_polygon_area_m2": 126.31726775576546,
+      "collision_triangles": 2048371,
+      "triangles_per_m2": 16216.080638796962
+    },
+    {
+      "scene": "kujiale_0107",
+      "room_polygon_area_m2": 65.96993339145224,
+      "collision_triangles": 1313569,
+      "triangles_per_m2": 19911.631442850598
+    },
+    {
+      "scene": "kujiale_0109",
+      "room_polygon_area_m2": 172.04287817687987,
+      "collision_triangles": 19319735,
+      "triangles_per_m2": 112296.0462224835
+    },
+    {
+      "scene": "kujiale_0110",
+      "room_polygon_area_m2": 109.98117249520033,
+      "collision_triangles": 12267790,
+      "triangles_per_m2": 111544.45548882811
+    },
+    {
+      "scene": "kujiale_0111",
+      "room_polygon_area_m2": 75.71148087592377,
+      "collision_triangles": 11329351,
+      "triangles_per_m2": 149638.48109861408
+    },
+    {
+      "scene": "kujiale_0112",
+      "room_polygon_area_m2": 61.54473268024171,
+      "collision_triangles": 16399064,
+      "triangles_per_m2": 266457.6363537403
+    },
+    {
+      "scene": "kujiale_0115",
+      "room_polygon_area_m2": 134.40894162526055,
+      "collision_triangles": 10402966,
+      "triangles_per_m2": 77397.87155681975
+    },
+    {
+      "scene": "kujiale_0117",
+      "room_polygon_area_m2": 154.03485058382955,
+      "collision_triangles": 7724514,
+      "triangles_per_m2": 50147.83323853149
+    },
+    {
+      "scene": "kujiale_0118",
+      "room_polygon_area_m2": 144.26159279551,
+      "collision_triangles": 13076192,
+      "triangles_per_m2": 90642.22671196642
+    },
+    {
+      "scene": "kujiale_0119",
+      "room_polygon_area_m2": 132.43120229845235,
+      "collision_triangles": 4132773,
+      "triangles_per_m2": 31206.94313932312
+    },
+    {
+      "scene": "kujiale_0120",
+      "room_polygon_area_m2": 214.78050032983788,
+      "collision_triangles": 31527883,
+      "triangles_per_m2": 146791.17960700672
+    },
+    {
+      "scene": "kujiale_0122",
+      "room_polygon_area_m2": 162.78118476953128,
+      "collision_triangles": 20234387,
+      "triangles_per_m2": 124304.2126069314
+    },
+    {
+      "scene": "kujiale_0124_fix",
+      "room_polygon_area_m2": 152.78337787937616,
+      "collision_triangles": 15130807,
+      "triangles_per_m2": 99034.37932852819
+    },
+    {
+      "scene": "kujiale_0125_fix",
+      "room_polygon_area_m2": 118.14817729316941,
+      "collision_triangles": 12933542,
+      "triangles_per_m2": 109468.82377971087
+    },
+    {
+      "scene": "kujiale_0126_fix",
+      "room_polygon_area_m2": 85.65337290503389,
+      "collision_triangles": 9856746,
+      "triangles_per_m2": 115077.1495120038
+    },
+    {
+      "scene": "kujiale_0127_fix",
+      "room_polygon_area_m2": 225.01808463134765,
+      "collision_triangles": 20888737,
+      "triangles_per_m2": 92831.36968400786
+    },
+    {
+      "scene": "kujiale_0129_fix",
+      "room_polygon_area_m2": 135.2236278820433,
+      "collision_triangles": 22713792,
+      "triangles_per_m2": 167972.0649102347
+    },
+    {
+      "scene": "kujiale_0130",
+      "room_polygon_area_m2": 98.62932533513735,
+      "collision_triangles": 17431362,
+      "triangles_per_m2": 176736.09690392925
+    },
+    {
+      "scene": "kujiale_0132",
+      "room_polygon_area_m2": 61.06863891700124,
+      "collision_triangles": 7075184,
+      "triangles_per_m2": 115856.25822799042
+    },
+    {
+      "scene": "kujiale_0133",
+      "room_polygon_area_m2": 81.58152447585286,
+      "collision_triangles": 6403784,
+      "triangles_per_m2": 78495.5177185423
+    },
+    {
+      "scene": "kujiale_0144",
+      "room_polygon_area_m2": 135.0615880149699,
+      "collision_triangles": 19737670,
+      "triangles_per_m2": 146138.29357472327
+    },
+    {
+      "scene": "kujiale_0146",
+      "room_polygon_area_m2": 133.64248367391627,
+      "collision_triangles": 29868594,
+      "triangles_per_m2": 223496.25043544156
+    },
+    {
+      "scene": "kujiale_0148",
+      "room_polygon_area_m2": 144.33610756652007,
+      "collision_triangles": 18362957,
+      "triangles_per_m2": 127223.58465664649
+    },
+    {
+      "scene": "kujiale_0149",
+      "room_polygon_area_m2": 143.6886419947432,
+      "collision_triangles": 23867082,
+      "triangles_per_m2": 166102.77380778064
+    },
+    {
+      "scene": "kujiale_0151",
+      "room_polygon_area_m2": 122.98227438101198,
+      "collision_triangles": 3970728,
+      "triangles_per_m2": 32286.994365531642
+    },
+    {
+      "scene": "kujiale_0152",
+      "room_polygon_area_m2": 196.91506694235443,
+      "collision_triangles": 8938342,
+      "triangles_per_m2": 45391.86431384979
+    },
+    {
+      "scene": "kujiale_0153",
+      "room_polygon_area_m2": 124.62930784023888,
+      "collision_triangles": 16904356,
+      "triangles_per_m2": 135637.08483135872
+    },
+    {
+      "scene": "kujiale_0154",
+      "room_polygon_area_m2": 124.03115272642675,
+      "collision_triangles": 4917911,
+      "triangles_per_m2": 39650.61109161298
+    },
+    {
+      "scene": "kujiale_0155",
+      "room_polygon_area_m2": 130.22578408569342,
+      "collision_triangles": 17582464,
+      "triangles_per_m2": 135015.22853899718
+    },
+    {
+      "scene": "kujiale_0156",
+      "room_polygon_area_m2": 100.77968830616607,
+      "collision_triangles": 9421538,
+      "triangles_per_m2": 93486.47687198251
+    },
+    {
+      "scene": "kujiale_0158",
+      "room_polygon_area_m2": 59.6676107336998,
+      "collision_triangles": 4327607,
+      "triangles_per_m2": 72528.5786842442
+    },
+    {
+      "scene": "kujiale_0162",
+      "room_polygon_area_m2": 105.36612859998161,
+      "collision_triangles": 8598825,
+      "triangles_per_m2": 81609.00579962564
+    },
+    {
+      "scene": "kujiale_0164",
+      "room_polygon_area_m2": 95.13385584260949,
+      "collision_triangles": 10477432,
+      "triangles_per_m2": 110133.5787055029
+    },
+    {
+      "scene": "kujiale_0169",
+      "room_polygon_area_m2": 138.01511525333194,
+      "collision_triangles": 17654813,
+      "triangles_per_m2": 127919.41641749837
+    },
+    {
+      "scene": "kujiale_0170",
+      "room_polygon_area_m2": 170.07582476559554,
+      "collision_triangles": 19326168,
+      "triangles_per_m2": 113632.65782562572
+    },
+    {
+      "scene": "kujiale_0171",
+      "room_polygon_area_m2": 193.16340612709644,
+      "collision_triangles": 15539288,
+      "triangles_per_m2": 80446.33459080524
+    },
+    {
+      "scene": "kujiale_0172",
+      "room_polygon_area_m2": 141.39971242529583,
+      "collision_triangles": 5742443,
+      "triangles_per_m2": 40611.41922784208
+    },
+    {
+      "scene": "kujiale_0175",
+      "room_polygon_area_m2": 125.74247613660748,
+      "collision_triangles": 9780171,
+      "triangles_per_m2": 77779.3733708151
+    },
+    {
+      "scene": "kujiale_0176",
+      "room_polygon_area_m2": 125.09211691513603,
+      "collision_triangles": 17969081,
+      "triangles_per_m2": 143646.7896069777
+    },
+    {
+      "scene": "kujiale_0177",
+      "room_polygon_area_m2": 141.26895970882146,
+      "collision_triangles": 16046566,
+      "triangles_per_m2": 113588.76028445746
+    },
+    {
+      "scene": "kujiale_0178",
+      "room_polygon_area_m2": 133.00391942294917,
+      "collision_triangles": 17621204,
+      "triangles_per_m2": 132486.35135303802
+    },
+    {
+      "scene": "kujiale_0179",
+      "room_polygon_area_m2": 125.47723668275712,
+      "collision_triangles": 11668244,
+      "triangles_per_m2": 92990.92256470954
+    },
+    {
+      "scene": "kujiale_0180",
+      "room_polygon_area_m2": 135.540012756573,
+      "collision_triangles": 13282071,
+      "triangles_per_m2": 97993.7269436024
+    },
+    {
+      "scene": "kujiale_0182",
+      "room_polygon_area_m2": 128.89285382003786,
+      "collision_triangles": 14642791,
+      "triangles_per_m2": 113604.366464292
+    },
+    {
+      "scene": "kujiale_0183",
+      "room_polygon_area_m2": 141.68595059850546,
+      "collision_triangles": 20095137,
+      "triangles_per_m2": 141828.71989152586
+    },
+    {
+      "scene": "kujiale_0184",
+      "room_polygon_area_m2": 126.59484330858447,
+      "collision_triangles": 20327788,
+      "triangles_per_m2": 160573.58632254464
+    },
+    {
+      "scene": "kujiale_0187",
+      "room_polygon_area_m2": 135.22362568751606,
+      "collision_triangles": 19937898,
+      "triangles_per_m2": 147443.89450164462
+    },
+    {
+      "scene": "kujiale_0188",
+      "room_polygon_area_m2": 218.33696076904295,
+      "collision_triangles": 24847193,
+      "triangles_per_m2": 113802.04667355146
+    },
+    {
+      "scene": "kujiale_0189",
+      "room_polygon_area_m2": 128.26285580688477,
+      "collision_triangles": 11510376,
+      "triangles_per_m2": 89740.52485881229
+    },
+    {
+      "scene": "kujiale_0191",
+      "room_polygon_area_m2": 147.457178395427,
+      "collision_triangles": 15526526,
+      "triangles_per_m2": 105295.15191429645
+    },
+    {
+      "scene": "kujiale_0192",
+      "room_polygon_area_m2": 126.72889249461902,
+      "collision_triangles": 23389739,
+      "triangles_per_m2": 184565.16536663604
+    },
+    {
+      "scene": "kujiale_0193",
+      "room_polygon_area_m2": 146.73411615913272,
+      "collision_triangles": 8989240,
+      "triangles_per_m2": 61262.099335175706
+    },
+    {
+      "scene": "kujiale_0194",
+      "room_polygon_area_m2": 129.0461460598261,
+      "collision_triangles": 16940182,
+      "triangles_per_m2": 131272.2814065791
+    },
+    {
+      "scene": "kujiale_0195",
+      "room_polygon_area_m2": 198.840508698988,
+      "collision_triangles": 3284859,
+      "triangles_per_m2": 16520.069383712646
+    },
+    {
+      "scene": "kujiale_0196",
+      "room_polygon_area_m2": 128.75765339965244,
+      "collision_triangles": 23373973,
+      "triangles_per_m2": 181534.63023630326
+    },
+    {
+      "scene": "kujiale_0197",
+      "room_polygon_area_m2": 143.92190410986186,
+      "collision_triangles": 16888644,
+      "triangles_per_m2": 117345.89049842033
+    },
+    {
+      "scene": "kujiale_0198",
+      "room_polygon_area_m2": 130.4741026803566,
+      "collision_triangles": 6249216,
+      "triangles_per_m2": 47896.21749926658
+    },
+    {
+      "scene": "kujiale_0199",
+      "room_polygon_area_m2": 141.63359770791968,
+      "collision_triangles": 20153979,
+      "triangles_per_m2": 142296.5971786019
+    },
+    {
+      "scene": "kujiale_0200",
+      "room_polygon_area_m2": 149.54773056564332,
+      "collision_triangles": 6262339,
+      "triangles_per_m2": 41875.185777233666
+    },
+    {
+      "scene": "kujiale_0202",
+      "room_polygon_area_m2": 134.26734161947292,
+      "collision_triangles": 8322607,
+      "triangles_per_m2": 61985.341331826625
+    },
+    {
+      "scene": "kujiale_0203",
+      "room_polygon_area_m2": 176.04427325888616,
+      "collision_triangles": 14875325,
+      "triangles_per_m2": 84497.63644469554
+    },
+    {
+      "scene": "kujiale_0204",
+      "room_polygon_area_m2": 150.0172527385254,
+      "collision_triangles": 9126623,
+      "triangles_per_m2": 60837.155949705135
+    },
+    {
+      "scene": "kujiale_0206",
+      "room_polygon_area_m2": 143.48726897814194,
+      "collision_triangles": 8432604,
+      "triangles_per_m2": 58769.00480477175
+    },
+    {
+      "scene": "kujiale_0211",
+      "room_polygon_area_m2": 136.03753425559344,
+      "collision_triangles": 27572244,
+      "triangles_per_m2": 202681.1508373566
+    },
+    {
+      "scene": "kujiale_0212",
+      "room_polygon_area_m2": 148.02740129433678,
+      "collision_triangles": 18423574,
+      "triangles_per_m2": 124460.56499611634
+    },
+    {
+      "scene": "kujiale_0213",
+      "room_polygon_area_m2": 125.98545577676738,
+      "collision_triangles": 3464569,
+      "triangles_per_m2": 27499.753671081224
+    },
+    {
+      "scene": "kujiale_0214",
+      "room_polygon_area_m2": 138.48591485245626,
+      "collision_triangles": 15811196,
+      "triangles_per_m2": 114171.87095774573
+    },
+    {
+      "scene": "kujiale_0215",
+      "room_polygon_area_m2": 148.66621909368587,
+      "collision_triangles": 6088630,
+      "triangles_per_m2": 40955.03361233053
+    },
+    {
+      "scene": "kujiale_0216",
+      "room_polygon_area_m2": 144.75898604445007,
+      "collision_triangles": 7772928,
+      "triangles_per_m2": 53695.6510431292
+    },
+    {
+      "scene": "kujiale_0217",
+      "room_polygon_area_m2": 137.9224,
+      "collision_triangles": 9746428,
+      "triangles_per_m2": 70666.026693271
+    },
+    {
+      "scene": "kujiale_0218",
+      "room_polygon_area_m2": 102.00942293789895,
+      "collision_triangles": 13021739,
+      "triangles_per_m2": 127652.31509962902
+    },
+    {
+      "scene": "kujiale_0220",
+      "room_polygon_area_m2": 158.20484808334348,
+      "collision_triangles": 17924175,
+      "triangles_per_m2": 113297.25490180562
+    },
+    {
+      "scene": "kujiale_0222",
+      "room_polygon_area_m2": 133.8323712846367,
+      "collision_triangles": 3195218,
+      "triangles_per_m2": 23874.776852039497
+    },
+    {
+      "scene": "kujiale_0223",
+      "room_polygon_area_m2": 137.9334792163086,
+      "collision_triangles": 5474358,
+      "triangles_per_m2": 39688.392050308976
+    },
+    {
+      "scene": "kujiale_0225",
+      "room_polygon_area_m2": 65.77187643383526,
+      "collision_triangles": 9250561,
+      "triangles_per_m2": 140646.14697903313
+    },
+    {
+      "scene": "kujiale_0227",
+      "room_polygon_area_m2": 71.26384131609299,
+      "collision_triangles": 5334753,
+      "triangles_per_m2": 74859.18386489351
+    },
+    {
+      "scene": "kujiale_0228",
+      "room_polygon_area_m2": 70.60119994333644,
+      "collision_triangles": 4634957,
+      "triangles_per_m2": 65649.83320000161
+    },
+    {
+      "scene": "kujiale_0229",
+      "room_polygon_area_m2": 97.68353411421415,
+      "collision_triangles": 7378231,
+      "triangles_per_m2": 75531.98261001878
+    },
+    {
+      "scene": "kujiale_0230",
+      "room_polygon_area_m2": 109.73267615147275,
+      "collision_triangles": 17964534,
+      "triangles_per_m2": 163711.8006235638
+    },
+    {
+      "scene": "kujiale_0231",
+      "room_polygon_area_m2": 128.77131559094192,
+      "collision_triangles": 20445664,
+      "triangles_per_m2": 158774.98731897864
+    },
+    {
+      "scene": "kujiale_0236",
+      "room_polygon_area_m2": 96.17470738191008,
+      "collision_triangles": 10916333,
+      "triangles_per_m2": 113505.23747008873
+    },
+    {
+      "scene": "kujiale_0237",
+      "room_polygon_area_m2": 134.76541571889254,
+      "collision_triangles": 7753177,
+      "triangles_per_m2": 57530.9099789546
+    },
+    {
+      "scene": "kujiale_0239",
+      "room_polygon_area_m2": 100.36454753793586,
+      "collision_triangles": 12428646,
+      "triangles_per_m2": 123835.02247446701
+    },
+    {
+      "scene": "kujiale_0244",
+      "room_polygon_area_m2": 88.56801488017877,
+      "collision_triangles": 10167351,
+      "triangles_per_m2": 114797.09705309676
+    },
+    {
+      "scene": "kujiale_0246",
+      "room_polygon_area_m2": 96.48094386145756,
+      "collision_triangles": 7178124,
+      "triangles_per_m2": 74399.39653065038
+    },
+    {
+      "scene": "kujiale_0249",
+      "room_polygon_area_m2": 130.31371309807315,
+      "collision_triangles": 14416880,
+      "triangles_per_m2": 110632.10200410728
+    },
+    {
+      "scene": "kujiale_0250",
+      "room_polygon_area_m2": 119.93817844494417,
+      "collision_triangles": 6569547,
+      "triangles_per_m2": 54774.44367737878
+    },
+    {
+      "scene": "kujiale_0251",
+      "room_polygon_area_m2": 124.44621425700724,
+      "collision_triangles": 14315241,
+      "triangles_per_m2": 115031.55066200775
+    },
+    {
+      "scene": "kujiale_0252",
+      "room_polygon_area_m2": 126.78199480281377,
+      "collision_triangles": 18094274,
+      "triangles_per_m2": 142719.5874945992
+    },
+    {
+      "scene": "kujiale_0254",
+      "room_polygon_area_m2": 102.30224538307189,
+      "collision_triangles": 4582858,
+      "triangles_per_m2": 44797.23766413374
+    },
+    {
+      "scene": "kujiale_0255",
+      "room_polygon_area_m2": 99.81254173403913,
+      "collision_triangles": 4414046,
+      "triangles_per_m2": 44223.360344451336
+    },
+    {
+      "scene": "kujiale_0261",
+      "room_polygon_area_m2": 98.9999936035546,
+      "collision_triangles": 12878709,
+      "triangles_per_m2": 130087.97810202675
+    },
+    {
+      "scene": "kujiale_0262",
+      "room_polygon_area_m2": 72.8870696627034,
+      "collision_triangles": 12934613,
+      "triangles_per_m2": 177461.01002354734
+    },
+    {
+      "scene": "kujiale_0263",
+      "room_polygon_area_m2": 103.92979221077553,
+      "collision_triangles": 6324208,
+      "triangles_per_m2": 60850.77113571195
+    },
+    {
+      "scene": "kujiale_0264",
+      "room_polygon_area_m2": 112.8010064782201,
+      "collision_triangles": 17929628,
+      "triangles_per_m2": 158949.18458428734
+    },
+    {
+      "scene": "kujiale_0265",
+      "room_polygon_area_m2": 95.01141442289904,
+      "collision_triangles": 10008623,
+      "triangles_per_m2": 105341.26937055455
+    },
+    {
+      "scene": "kujiale_0267",
+      "room_polygon_area_m2": 90.98157809944152,
+      "collision_triangles": 5179273,
+      "triangles_per_m2": 56926.612048200914
+    },
+    {
+      "scene": "kujiale_0268",
+      "room_polygon_area_m2": 101.03305726683855,
+      "collision_triangles": 12229752,
+      "triangles_per_m2": 121047.03481059654
+    },
+    {
+      "scene": "kujiale_0269",
+      "room_polygon_area_m2": 79.61103164306641,
+      "collision_triangles": 16128974,
+      "triangles_per_m2": 202597.2238660812
+    },
+    {
+      "scene": "kujiale_0271",
+      "room_polygon_area_m2": 85.70389320625307,
+      "collision_triangles": 13447947,
+      "triangles_per_m2": 156911.73990936994
+    },
+    {
+      "scene": "kujiale_0274",
+      "room_polygon_area_m2": 99.60462543905977,
+      "collision_triangles": 11814998,
+      "triangles_per_m2": 118618.96922878012
+    },
+    {
+      "scene": "kujiale_0280",
+      "room_polygon_area_m2": 62.95824011375023,
+      "collision_triangles": 4945305,
+      "triangles_per_m2": 78548.97136681451
+    },
+    {
+      "scene": "kujiale_0286",
+      "room_polygon_area_m2": 67.32779172034378,
+      "collision_triangles": 6142621,
+      "triangles_per_m2": 91234.55326612093
+    },
+    {
+      "scene": "kujiale_0287",
+      "room_polygon_area_m2": 66.02784494795895,
+      "collision_triangles": 7582879,
+      "triangles_per_m2": 114843.65430942936
+    },
+    {
+      "scene": "kujiale_0288",
+      "room_polygon_area_m2": 67.3173775922925,
+      "collision_triangles": 4041910,
+      "triangles_per_m2": 60042.59441714762
+    },
+    {
+      "scene": "kujiale_0289",
+      "room_polygon_area_m2": 70.06181402401263,
+      "collision_triangles": 4648276,
+      "triangles_per_m2": 66345.35609378989
+    },
+    {
+      "scene": "kujiale_0292",
+      "room_polygon_area_m2": 63.90597490447998,
+      "collision_triangles": 11506905,
+      "triangles_per_m2": 180059.92424337985
+    },
+    {
+      "scene": "kujiale_0293",
+      "room_polygon_area_m2": 74.68092027343752,
+      "collision_triangles": 32988985,
+      "triangles_per_m2": 441732.4382079623
+    },
+    {
+      "scene": "kujiale_0295",
+      "room_polygon_area_m2": 73.28444213655513,
+      "collision_triangles": 16116225,
+      "triangles_per_m2": 219913.32034662567
+    }
+  ]
+}
