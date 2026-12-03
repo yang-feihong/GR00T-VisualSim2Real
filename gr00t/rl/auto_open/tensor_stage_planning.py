@@ -894,6 +894,12 @@ class GPUStagePlanningMixin:
         return GripperTransitGeometry(self.retract_scene, rows, self.joint_grasp_model,
                                       state['gripper_position'][rows])
 
+    def _retract_soft_region(self, state, rows):
+        from gr00t.rl.auto_open.gripper_soft_region import GripperSoftRegion
+        self.retract_scene.update(state)
+        return GripperSoftRegion(self.joint_grasp_model, self.retract_scene, rows,
+                                 self.gpu_stage_constants['geometry']['panel_body_idx'])
+
     def _retract_handle_geometry(self, state, rows, apertures):
         """The handle-only soft objective, also at scheduled closing apertures."""
         from copy import copy
@@ -922,13 +928,18 @@ class GPUStagePlanningMixin:
             return plan_ee_path(local, end, end_q, self.joint_limits, geometry, geometry,
                                 dt=self.planning_environment.dt)
         handle_geometry = self._retract_handle_geometry(state, rows, state['gripper_position'][rows])
+        from gr00t.rl.auto_open.gripper_soft_region import RED_REGION_COST_WEIGHT
+        soft_region = self._retract_soft_region(state, rows)
         from gr00t.rl.auto_open.retract_guidance import RetractGuidance
         guidance = RetractGuidance(local, state['gripper_position'][rows, 0])
         def cost(owners, positions, orientations, active):
             selected = handle_geometry.select(owners)
             gap = selected.positive_clearance(positions, orientations, .0301, active)
             proximity = 8.*((.03-gap.clamp_min(0)).clamp_min(0)/.03).square()
-            return proximity + guidance.penalty(owners, positions, orientations, gap)
+            angles = state['gripper_position'][rows[owners], 0, None].expand(positions.shape[:2])
+            exterior = soft_region.select(owners).penalty(positions, orientations, angles)
+            return (proximity + guidance.penalty(owners, positions, orientations, gap)
+                    + RED_REGION_COST_WEIGHT*exterior)
         return plan_ee_path(local, end, end_q, self.joint_limits, geometry, geometry,
                             dt=self.planning_environment.dt, clearance_cost=cost,
                             node_sampler=guidance.sample_nodes, max_pose_nodes=160)

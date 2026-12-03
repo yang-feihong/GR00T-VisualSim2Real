@@ -175,9 +175,11 @@ def test_gpu_closure_ranking_still_prefers_withdrawal_before_closing():
     rows=torch.tensor([0],device='cuda');lengths=torch.tensor([101],device='cuda')
     state=dict(ee_pos=p[:,0],ee_orn=q[:,0],gripper_position=torch.tensor([[-1.]],device='cuda'),gripper_command=torch.tensor([[-1.]],device='cuda'))
     planner=SimpleNamespace(planning_environment=SimpleNamespace(dt=.02),retract_scene=scene,joint_grasp_model=m,
-        _retract_handle_geometry=lambda state,rr,aa:GripperTransitGeometry(scene,rr,m,aa))
+        _retract_handle_geometry=lambda state,rr,aa:GripperTransitGeometry(scene,rr,m,aa),
+        _retract_soft_region=lambda state,rr:SimpleNamespace(
+            penalty=lambda p,q,a:torch.zeros_like(a)))
     fsm=SimpleNamespace(q_open=torch.tensor([-1.],device='cuda'),q_closed=torch.zeros(1,device='cuda'),stage=torch.tensor([1],device='cuda'),Stage=SimpleNamespace(STOW_ARM_AFTER_PULL=2,STOW_ARM_AFTER_PUSH=3))
     okay,delay,checks=select_stow_closure(planner,fsm,state,rows,p,q,lengths)
     assert okay.item() and checks['simultaneous_clear'].item() and checks['delayed_clear'].item()
-    assert checks['simultaneous_handle_cost'].item()>checks['delayed_handle_cost'].item()
+    assert checks['simultaneous_soft_cost'].item()>checks['delayed_soft_cost'].item()
     assert delay.item()==101

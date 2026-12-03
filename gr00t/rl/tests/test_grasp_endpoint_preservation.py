@@ -1,4 +1,5 @@
 """An admitted grasp target must survive interpolation and optimization exactly."""
+from gr00t.rl.auto_open import gripper_soft_region
 from types import SimpleNamespace as NS
 
 import pytest
@@ -159,7 +160,7 @@ def test_optimizer_preserves_admitted_target_and_start(device, monkeypatch):
 
     monkeypatch.setattr(ee_red_box_cover, 'build_box_cover', lambda model: Cover())
     monkeypatch.setattr(ee_red_boxes_gpu, 'PackedRedBoxScene', Scene)
-    monkeypatch.setattr(module, 'soft_scene', lambda scene, *args: scene)
+    monkeypatch.setattr(gripper_soft_region, 'soft_scene', lambda scene, *args: scene)
     start, end, q, initial, opened, closed = targets(device)
     p, qq, a, length = initial_grasp_route(start, q, end, q, initial, opened, closed,
                                           dt=.02, capacity=1024)

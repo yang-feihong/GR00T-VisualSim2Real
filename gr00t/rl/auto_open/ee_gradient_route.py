@@ -3,8 +3,8 @@
 Only proposals change. Existing original-mesh, contact, IK and follow-up
 certificates remain authoritative. No wall-clock cutoffs or execution changes.
 """
-from copy import copy
 import torch
+from .gripper_soft_region import GripperSoftRegion, RED_REGION_COST_WEIGHT, soft_scene
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate as rotate
 from gr00t.rl.robot_control.motion_math import _quat_multiply,_quat_conjugate
 
@@ -18,23 +18,6 @@ def nlerp(a,b,u):
     v=torch.lerp(a,b,u[...,None])
     return v/v.norm(dim=-1,keepdim=True).clamp_min(1e-12)
 
-def soft_scene(scene,panel_index,lever=None):
-    result=copy(scene)
-    result.mesh_groups=[(i,g) for i,g in scene.mesh_groups if i!=panel_index]
-    result.box_groups=[g for g in scene.box_groups if g[0]!=panel_index]
-    if lever is not None:
-        from types import SimpleNamespace
-        from gr00t.rl.robot_control.triangle_collision import TriangleCollision
-        geometries=getattr(lever,'_ee_soft_target_geometries',None)
-        if geometries is None:
-            geometries=[TriangleCollision(mesh.points,mesh.device,indices=mesh.faces) for mesh in lever.root_target_meshes]
-            lever._ee_soft_target_geometries=geometries
-        group=SimpleNamespace(geometries=geometries,scene_indices=lever.root_target_indices,origins=lever.pose[:,:3],orientations=lever.pose[:,3:7])
-        result.mesh_groups=result.mesh_groups+[(-2,group)]
-    result._outer_scene_mesh_bank=None
-    return result
-
-
 def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,panel_index,lever=None,iterations=ITERATIONS,roots=None,joints=None,joint_limits=None):
     """Optimize a batch of trajectories; scene owners may repeat for candidates.
 
@@ -43,9 +26,6 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
     if not 0 <= iterations < MAX_EVALUATIONS:
         raise ValueError("EE optimization allows at most 20 objective evaluations")
     from .grasp_routes import retime_grasp_knots
-    from .ee_red_box_cover import build_box_cover
-    from .ee_red_boxes_gpu import PackedRedBoxScene
-    cover=build_box_cover(model)
     n=len(p);device=p.device
     valid=torch.arange(p.shape[1],device=device)[None]<length[:,None]
     anchor=p.masked_fill(~valid[...,None],float('inf')).amin(1).double()
@@ -64,7 +44,7 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
         # Read the fixed boundary once; its contact is never an admission gate.
         fg,mg,*_=lever.gaps(rows,model,end,end_q,a[owner,length-1],maximum_distance=.010)
         terminal_penetration=(-torch.stack((fg,mg),-1)).clamp_min(0)
-    query_scene=PackedRedBoxScene(soft_scene(scene,panel_index,lever),rows)
+    soft_region=GripperSoftRegion(model,scene,rows,panel_index,lever=lever)
     def original(width):
         t=torch.linspace(0,1,width,device=device)[None]*(length[:,None]-1)
         j=t.long();nextj=torch.minimum(j+1,length[:,None]-1);u=t-j
@@ -74,11 +54,8 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
         ba=torch.lerp(a[batch,j],a[batch,nextj],u.double())
         return (bp-anchor[:,None]).float(),bq.float(),ba.float()
     queryp,queryq,angles=original(QUERIES);densep,denseq,densea=original(65)
+    red_query=soft_region.at_apertures(angles)
     queryt=torch.linspace(0,KNOTS-1,QUERIES,device=device);ix=queryt.long().clamp_max(KNOTS-2);u=queryt-ix
-    local,weights,halves=cover.select_boxes(angles)
-    anyactive=(weights>0).reshape(-1,weights.shape[-1]).any(0)
-    local=local[...,anyactive,:].float();weights=weights[...,anyactive].float()
-    halves=halves[...,anyactive,:]
     delta=torch.nn.Parameter(torch.zeros(n,KNOTS-2,3,device=device));rotation=torch.nn.Parameter(torch.zeros(n,KNOTS-2,3,device=device))
     best=None;bestcost=p.new_full((n,),float('inf')).float();initial=None
     initial_red=None;initial_barrier=None;best_red=None;best_barrier=None;best_feasible=None
@@ -90,13 +67,7 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
     def objective(knots,quats):
         pp=queryp+torch.lerp(knots[:,ix],knots[:,ix+1],u[None,:,None])
         qq=_quat_multiply(nlerp(quats[:,ix],quats[:,ix+1],u[None]),queryq)
-        with torch.no_grad():
-            gap,normal,witness=query_scene.overlap(pp.detach().double()+anchor[:,None],qq.detach(),local,halves,cover.local_axes)
-        live=pp[:,:,None]+rotate(qq[:,:,None],witness)
-        gap=gap+((live-live.detach())*normal).sum(-1)
-        deficit=(.001-gap).clamp_min(0)
-
-        red=(deficit.square()*weights).amax(-1).mean(-1)
+        red=red_query.penalty(pp.double()+anchor[:,None],qq).mean(-1)
         barrier=torch.zeros_like(red);feasible=torch.ones(n,device=device,dtype=torch.bool)
         if lever is not None:
             # Contact guidance uses exactly the references that would be
@@ -172,7 +143,7 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
         cost=red+barrier*50+ik_cost*20
         velocity=knots[:,1:]-knots[:,:-1]
         smooth=(velocity[:,1:]-velocity[:,:-1]).square().sum((-1,-2))
-        loss=cost*1500+smooth*.15+delta.square().sum((-1,-2))*.08+rotation.square().sum((-1,-2))*.0003
+        loss=cost*RED_REGION_COST_WEIGHT+smooth*.15+delta.square().sum((-1,-2))*.08+rotation.square().sum((-1,-2))*.0003
         return loss,cost,red,barrier,feasible
     dimension=6*(KNOTS-2)
     scale=p.new_tensor([1.]*(3*(KNOTS-2))+[10.]*(3*(KNOTS-2))).float()
@@ -251,6 +222,6 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
     result=retime_grasp_knots(pp,qq,a[:,0],opened,closed,dt=dt,capacity=capacity,aperture_knots=densea.double())
     metrics=[]
     for i in range(n):
-        metrics.append(dict(initial_cost=float(initial[i]),final_cost=float(bestcost[i]),initial_red_cost=float(initial_red[i]),final_red_cost=float(best_red[i]),initial_contact_barrier=float(initial_barrier[i]),final_contact_barrier=float(best_barrier[i]),red_points=int(local.shape[-2]),distance_queries='red cuboid triangle SAT',red_cell_m=cover.stats['cell_m'],iterations=iterations,objective_evaluations=iterations+1,knots=KNOTS,optimizer="bounded_bfgs_armijo",sampled_route_feasible=bool(best_feasible[i])))
+        metrics.append(dict(initial_cost=float(initial[i]),final_cost=float(bestcost[i]),initial_red_cost=float(initial_red[i]),final_red_cost=float(best_red[i]),initial_contact_barrier=float(initial_barrier[i]),final_contact_barrier=float(best_barrier[i]),red_points=int(red_query.local.shape[-2]),distance_queries='red cuboid triangle SAT',red_cell_m=soft_region.cover.stats['cell_m'],iterations=iterations,objective_evaluations=iterations+1,knots=KNOTS,optimizer="bounded_bfgs_armijo",sampled_route_feasible=bool(best_feasible[i])))
     scene._ee_gradient_last_metrics=metrics
     return result

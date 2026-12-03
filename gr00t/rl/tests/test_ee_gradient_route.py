@@ -1,3 +1,4 @@
+from gr00t.rl.auto_open import gripper_soft_region
 from types import SimpleNamespace as NS
 import torch
 from gr00t.rl.auto_open import ee_gradient_route as module
@@ -19,7 +20,7 @@ def test_full_published_contact_detects_transition_missed_by_65_points(monkeypat
             counter.append(1)
             return local.new_full(local.shape[:-1],.03),torch.zeros_like(local),torch.zeros_like(local)
     monkeypatch.setattr(ee_red_boxes_gpu,'PackedRedBoxScene',Scene)
-    monkeypatch.setattr(module,'soft_scene',lambda scene,*args:scene)
+    monkeypatch.setattr(gripper_soft_region,'soft_scene',lambda scene,*args:scene)
     class Lever:
         def __init__(self):self.history=[]
         def gaps(self,owners,model,p,q,angles,**kwargs):

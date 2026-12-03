@@ -65,17 +65,6 @@ def physical_phase_for_autoopen_stage(stage_name: str) -> str:
     return "pre_roll"
 
 
-def _first_sustained(mask: np.ndarray, length: int, start: int = 0):
-    if length <= 0:
-        raise ValueError("sustained length must be positive")
-    run = 0
-    for index in range(start, len(mask)):
-        run = run + 1 if bool(mask[index]) else 0
-        if run >= length:
-            return index - length + 1
-    return None
-
-
 def derive_stage_boundaries(
     *,
     autoopen_stages,
@@ -157,14 +146,15 @@ def derive_stage_boundaries(
         reasons.append("gripper_not_commanded_closed_before_traversal")
 
     terminal_hold = ~moving & inactive & ~reset & robot_clear & actual_stable
-    terminal_start = _first_sustained(terminal_hold, 50, start=stage3_start)
-    if terminal_start is None:
+    # The final hold must last at least 50 frames; retain every recorded frame.
+    # An earlier hold interrupted by motion does not count toward the final one.
+    stop = frames
+    terminal_start = frames
+    while terminal_start > stage3_start and terminal_hold[terminal_start - 1]:
+        terminal_start -= 1
+    if frames - terminal_start < TERMINAL_STABILITY_FRAMES:
         reasons.append("missing_50_frame_terminal_hold")
-        stop = frames
-    else:
-        stop = terminal_start + 50
-        if stop != frames:
-            reasons.append("frames_after_terminal_hold")
+        terminal_start = None
 
     boundaries = {
         "approach": StageBoundary(

@@ -324,6 +324,37 @@ def test_three_stage_boundaries_are_half_open_and_terminal_hold_is_retained():
     assert result.physical_phase[95:] == ("terminal_hold",) * 50
 
 
+@pytest.mark.parametrize("hold_frames", [49, 50, 56, 59, 100])
+@pytest.mark.parametrize("interrupted_hold", [False, True])
+def test_terminal_hold_is_a_minimum_and_keeps_all_frames(hold_frames, interrupted_hold):
+    hold_start = 151 if interrupted_hold else 95
+    frames = hold_start + hold_frames
+    stable = np.zeros(frames, dtype=bool)
+    if interrupted_hold:
+        stable[95:150] = True
+    stable[hold_start:] = True
+    inactive = np.ones(frames, dtype=bool)
+    inactive[65:90] = False
+    result = derive_stage_boundaries(
+        autoopen_stages=_fsm_stage_names(frames, 65, 90),
+        base_commands=np.zeros((frames, 3)),
+        arm_teleop_inactive=inactive,
+        arm_reset=np.zeros(frames, dtype=bool),
+        gripper_targets=np.zeros(frames),
+        terminal_robot_clear=np.arange(frames) >= 90,
+        terminal_actual_stable=stable,
+    )
+    assert result.boundaries["traversal"].stop_frame == frames
+    assert len(result.physical_phase) == frames
+    if hold_frames >= 50:
+        assert result.quarantine_reasons == ()
+        assert result.physical_phase[hold_start:] == ("terminal_hold",) * hold_frames
+        assert result.physical_phase[hold_start - 1] == "traversal"
+    else:
+        assert result.quarantine_reasons == ("missing_50_frame_terminal_hold",)
+        assert "terminal_hold" not in result.physical_phase
+
+
 def test_terminal_boundary_requires_actual_stability_not_only_zero_command():
     frames = 146
     base = np.zeros((frames, 3), dtype=np.float32)

@@ -1,3 +1,4 @@
+from gr00t.rl.auto_open import gripper_soft_region
 """Parallel initial routes preserve one admitted pair of boundary commands."""
 import pytest
 import torch
@@ -113,7 +114,7 @@ def test_batched_optimizer_matches_independent_candidate_updates(monkeypatch):
             return gap,normal,torch.zeros_like(local)
     monkeypatch.setattr(ee_red_box_cover,'build_box_cover',lambda model:Cover())
     monkeypatch.setattr(ee_red_boxes_gpu,'PackedRedBoxScene',Scene)
-    monkeypatch.setattr(opt,'soft_scene',lambda scene,*args:scene)
+    monkeypatch.setattr(gripper_soft_region,'soft_scene',lambda scene,*args:scene)
     t=torch.linspace(0,1,65,dtype=torch.float64)
     p=torch.stack((.15*t,t*0,.8+t*.03),-1)[None].expand(3,-1,-1).clone()
     p[1,:,2]+=.02

@@ -259,10 +259,12 @@ def test_closure_selection_penalizes_handle_distance_even_when_both_schedules_ar
     state=dict(ee_pos=p[:,0],ee_orn=q[:,0],gripper_position=torch.tensor([[-1.]]),
                gripper_command=torch.tensor([[-1.]]))
     planner=SimpleNamespace(planning_environment=SimpleNamespace(dt=.02),retract_scene=scene,
-        joint_grasp_model=m,_retract_handle_geometry=lambda state,rr,aa:GripperTransitGeometry(scene,rr,m,aa))
+        joint_grasp_model=m,_retract_handle_geometry=lambda state,rr,aa:GripperTransitGeometry(scene,rr,m,aa),
+        _retract_soft_region=lambda state,rr:SimpleNamespace(
+            penalty=lambda p,q,a:torch.zeros_like(a)))
     fsm=SimpleNamespace(q_open=torch.tensor([-1.]),q_closed=torch.zeros(1),stage=torch.tensor([1]),
         Stage=SimpleNamespace(STOW_ARM_AFTER_PULL=2,STOW_ARM_AFTER_PUSH=3))
     okay,delay,checks=select_stow_closure(planner,fsm,state,rows,p,q,lengths)
     assert okay.item() and checks['simultaneous_clear'].item() and checks['delayed_clear'].item()
-    assert checks['simultaneous_handle_cost'].item()>checks['delayed_handle_cost'].item()
+    assert checks['simultaneous_soft_cost'].item()>checks['delayed_soft_cost'].item()
     assert delay.item()==101

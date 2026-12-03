@@ -1,4 +1,5 @@
 """A fixed goal admits its final approach, never unrelated interior collisions."""
+from gr00t.rl.auto_open import gripper_soft_region
 from types import SimpleNamespace as NS
 import pytest
 import torch
@@ -119,7 +120,7 @@ def test_optimizer_cannot_disqualify_all_iterates_due_to_goal(device,monkeypatch
             command_position_world=p-error,command_orientation_world_wxyz=q)
     monkeypatch.setattr(ee_red_box_cover,'build_box_cover',lambda model:Cover())
     monkeypatch.setattr(ee_red_boxes_gpu,'PackedRedBoxScene',Scene)
-    monkeypatch.setattr(module,'soft_scene',lambda scene,*args:scene)
+    monkeypatch.setattr(gripper_soft_region,'soft_scene',lambda scene,*args:scene)
     monkeypatch.setattr(pose_planning,'solve_pose_grid',inverse)
     p,q,length=poses(device,65);a=p.new_full(p.shape[:2],-1.)
     scene=NS()

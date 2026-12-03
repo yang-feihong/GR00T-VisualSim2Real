@@ -128,7 +128,7 @@ def stow_path_clear(planner, fsm, state, rows, positions, orientations, lengths,
     The preceding EE/aperture commands establish the command trajectory's
     initial clearance. Measured tracking state must not replace that origin.
     Initial overlap uses the shared departure deadline and permanent-separation
-    rule. Closing timing is selected using the whole-path handle-distance cost.
+    rule. Closing timing uses handle distance and the shared exterior-volume cost.
     """
     from gr00t.rl.robot_control.execution import GRIPPER_COMMAND_MAX_SPEED_RAD_S
     if not len(rows):
@@ -168,17 +168,21 @@ def stow_path_clear(planner, fsm, state, rows, positions, orientations, lengths,
     handle = planner._retract_handle_geometry(state,rows,angles)
     handle_gap = handle.positive_clearance(pp,qq,.0301,active)
     penalty = 8.*((.03-handle_gap.clamp_min(0)).clamp_min(0)/.03).square()
+    from gr00t.rl.auto_open.gripper_soft_region import RED_REGION_COST_WEIGHT
+    exterior = planner._retract_soft_region(state, rows).penalty(pp, qq, angles)
+    penalty = penalty + RED_REGION_COST_WEIGHT*exterior
     intervals = (clock[:,1:]-clock[:,:-1]) * (active[:,1:] & active[:,:-1])
     score = (((penalty[:,1:]+penalty[:,:-1])*.5)*intervals).sum(-1)
     return valid,score
 
 
 def select_stow_closure(planner, fsm, state, rows, positions, orientations, lengths):
-    """Select a certified closing schedule using the whole handle-distance cost.
+    """Select a certified closing schedule using the whole-path soft cost.
 
     Closing is part of the hand trajectory: a collision-free simultaneous
     schedule can still be worse than withdrawing first and closing farther
-    from the handle. Room/panel/frame never contribute this soft objective.
+    from the handle. The same exterior atlas penalizes room/frame proximity;
+    the panel remains excluded from this soft objective.
     """
     delay = torch.zeros_like(lengths)
     scored = hasattr(planner,'_retract_handle_geometry')
@@ -199,4 +203,4 @@ def select_stow_closure(planner, fsm, state, rows, positions, orientations, leng
         delay[pending[choose]] = candidate_delay[choose]
         admitted[pending] |= clear
     return admitted,delay,dict(simultaneous_clear=simultaneous,delayed_clear=delayed,
-        simultaneous_handle_cost=score,delayed_handle_cost=delayed_score,closure_delay_steps=delay)
+        simultaneous_soft_cost=score,delayed_soft_cost=delayed_score,closure_delay_steps=delay)
