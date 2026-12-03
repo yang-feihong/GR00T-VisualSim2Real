@@ -64,15 +64,16 @@ class GraspScene:
         # it in the same root-local frame as every measured body so identical
         # assets share one BVH across environments; the environment offset and
         # the authored placement both live in this constant pose instead.
+        # place_environment_origins authors the offset on the USD environment
+        # parent. GetLocalToWorldTransform already includes it, just as measured
+        # rigid-body poses do; adding env_origins again displaces static frames.
         static_pose = []
-        for root, origin in zip(roots, env.scene.env_origins.double()):
+        for root in roots:
             transform = xc.GetLocalToWorldTransform(root)
             quaternion = transform.ExtractRotationQuat()
             imaginary = quaternion.GetImaginary()
             translation = transform.ExtractTranslation()
-            static_pose.append([translation[0] + float(origin[0]),
-                                translation[1] + float(origin[1]),
-                                translation[2] + float(origin[2]),
+            static_pose.append([*translation,
                                 quaternion.GetReal(), *imaginary])
         self.static_pose = torch.tensor(static_pose, device=device, dtype=torch.float64)
         self.moving_with_panel = torch.tensor(
@@ -94,15 +95,14 @@ class GraspScene:
                     owner = _rigid_owner(prim, roots[row])
                     belongs = owner is None if static else owner == body
                     return belongs and str(prim.GetPath()) not in allowed
-                inverse = np.asarray(xc.GetLocalToWorldTransform(body).GetInverse())
-                mesh=[obstacle_mesh_triangles(p,xc,float(ground_z[row])) for p in enabled_collision_meshes(stage,root=body) if predicate(p)]
+                mesh=[obstacle_mesh_triangles(p,xc,float(ground_z[row]),relative_to=body) for p in enabled_collision_meshes(stage,root=body) if predicate(p)]
                 mesh=[part for part in mesh if len(part)]
                 if mesh:
-                    tri=np.concatenate(mesh)@inverse[:3,:3]+inverse[3,:3]
+                    tri=np.concatenate(mesh)
                     labels=np.concatenate([np.full(len(part),i,dtype=np.int32)for i,part in enumerate(mesh)])
                     tri=tri.astype(np.float32)
-                    # World/body transform cancellation leaves sub-micron tail
-                    # noise. Pool within 0.1um; retain the first original mesh.
+                    # Pool local geometry within 0.1um; retain the first mesh.
+                    # Environment placement never enters this geometry key.
                     key=hashlib.sha256(np.round(tri.astype(np.float64),7).tobytes()+labels.tobytes()).digest()
                     if key not in lookup:lookup[key]=TriangleCollision(tri,device,
                         face_groups=labels,group_count=len(mesh))

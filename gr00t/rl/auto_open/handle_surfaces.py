@@ -62,14 +62,13 @@ def read_handle_surfaces(stage, paths, relative_to, *, sample_cache=None):
     from gr00t.rl.scene.collision_grid import mesh_triangles
 
     cache = UsdGeom.XformCache()
-    inverse = cache.GetLocalToWorldTransform(stage.GetPrimAtPath(relative_to)).GetInverse()
+    from gr00t.rl.simulator.isaacsim.collision_mesh import relative_transform
+    frame = stage.GetPrimAtPath(relative_to)
     clouds, surfaces = [], []
     for path in paths:
         prim = stage.GetPrimAtPath(path)
         if prim.IsA(UsdGeom.Mesh):
-            matrix = np.asarray(inverse)
-            triangles = mesh_triangles(prim, cache)
-            triangles = triangles @ matrix[:3, :3] + matrix[3, :3]
+            triangles = mesh_triangles(prim, cache, relative_to=frame)
             key = hashlib.sha256(triangles.tobytes()).digest()
             if sample_cache is None:
                 cloud = sample_triangles(triangles)
@@ -89,7 +88,7 @@ def read_handle_surfaces(stage, paths, relative_to, *, sample_cache=None):
                 # concentric samples on the two authored flat end caps.
                 points[:, axis] = np.clip(points[:, axis], -half, half)
                 points = np.unique(points, axis=0)
-            matrix = np.asarray(cache.GetLocalToWorldTransform(prim) * inverse)
+            matrix = np.asarray(relative_transform(prim, cache, frame))
             cloud = points @ matrix[:3, :3] + matrix[3, :3]
             hull = ConvexHull(cloud)
             triangles = cloud[hull.simplices].copy()

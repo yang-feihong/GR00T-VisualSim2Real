@@ -11,7 +11,7 @@ import pyarrow.parquet as pq
 from scipy.spatial.transform import Rotation
 import torch
 
-from gr00t.rl.robot_control.geometry import _read_collider_points
+from gr00t.rl.robot_control.geometry import read_gripper_colliders
 from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
 from gr00t.rl.scripts.probe_auto_open_arm_wall import Robot, points_at
 
@@ -39,17 +39,13 @@ def main():
         prov = json.loads((shard / "meta/simulation_provenance.json").read_text())
         if robot is None:
             robot = Robot(prov["robot_asset"]["path"])
-            shapes = {}
-            for body, tokens, label in [
-                ("link06", ("fixed_convex_023", "fixed_convex_024"), "fixed_jaw"),
-                ("link06", ("",), "fixed_all"),
-                ("gripperMover", ("",), "moving_all"),
-            ]:
-                prim = next(p for p in robot.stage.Traverse() if p.GetName() == body)
-                shapes[label] = (
-                    str(prim.GetPath()),
-                    _read_collider_points(robot.stage, prim, tokens).points_body,
-                )
+            geometry = read_gripper_colliders(robot.stage,
+                scopes=('fixed_finger', 'fixed_contact_surfaces', 'moving_contact_surfaces'))
+            shapes = {label: (str(robot.stage.GetDefaultPrim().GetPath()) + '/' + geometry[key].body_name,
+                              geometry[key].points_body)
+                      for label, key in [('fixed_jaw', 'fixed_finger'),
+                                         ('fixed_all', 'fixed_contact_surfaces'),
+                                         ('moving_all', 'moving_contact_surfaces')]}
         d = pq.read_table(next(shard.rglob("raw_audit/**/*.parquet"))).to_pydict()
         contact = np.flatnonzero(np.asarray(d["autoopen_stage"]) == "MOVE_TO_PANEL_STANDOFF")
         ids = np.split(contact, np.flatnonzero(np.diff(contact) > 1) + 1)[-1]

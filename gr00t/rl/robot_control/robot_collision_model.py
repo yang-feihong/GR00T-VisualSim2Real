@@ -17,7 +17,7 @@ def _rigid_matrix(position, quaternion):
     return np.asarray(matrix).T.copy()
 
 
-def collider_boxes(stage, root, *, relative_to=None, omit_floors=False, predicate=None, ground_z=None):
+def collider_boxes(stage, root, *, relative_to=None, omit_floors=False, predicate=None, ground_z=None, include_paths=False):
     """Read asset metadata once, retaining each collider's own oriented bound."""
     from pxr import Gf, Usd, UsdGeom, UsdPhysics
 
@@ -86,7 +86,8 @@ def collider_boxes(stage, root, *, relative_to=None, omit_floors=False, predicat
         body = prim
         while body and not body.HasAPI(UsdPhysics.RigidBodyAPI):
             body = body.GetParent()
-        boxes.append((body.GetName() if body else "", center, axes, half))
+        box = (body.GetName() if body else "", center, axes, half)
+        boxes.append((*box, str(prim.GetPath())) if include_paths else box)
     return boxes
 
 
@@ -146,7 +147,10 @@ class RobotCollisionModel:
             raise RuntimeError("Reset FK does not cover all robot rigid bodies")
         parts = []
         for body in bodies:
-            parts.extend(collider_boxes(stage, body, relative_to=body))
+            parts.extend(collider_boxes(stage, body, relative_to=body, include_paths=True))
+        from gr00t.rl.robot_control.geometry import is_gripper_collider
+        self.gripper_parts = torch.tensor([is_gripper_collider(p[4]) for p in parts],
+                                          device=device, dtype=torch.bool)
         self.body_indices = torch.tensor([self.names.index(p[0]) for p in parts], device=device)
         self.local_center = torch.tensor(
             np.stack([p[1] for p in parts]), device=device, dtype=PLANNING_DTYPE

@@ -50,13 +50,22 @@ class SceneContactDeparture:
     Anonymous mesh queries remain strict rather than inheriting other pairs.
     """
 
-    def __init__(self, scene, rows, corners, margin, capacity, *, allow_escape=None):
+    def __init__(self, scene, rows, corners, margin, capacity, *, allow_escape=None, terminal_corners=None, allow_arrival=None):
         self.scene, self.rows = scene, rows
         self.initial_pairs, self.initial_strict = self._query(
             torch.arange(len(rows), device=rows.device), corners, margin)
         self.initial_clear = self.initial_strict & self.initial_pairs.all(-1)
         if allow_escape is not None:
             self.initial_pairs = self.initial_pairs | ~allow_escape[:,None]
+        self.start_pairs = self.initial_pairs
+        self.terminal_pairs = None
+        if terminal_corners is not None:
+            # A certified destination is a boundary condition, not a new gate.
+            self.terminal_pairs, _ = self._query(
+                torch.arange(len(rows), device=rows.device), terminal_corners, margin)
+            if allow_arrival is not None:
+                self.terminal_pairs |= ~allow_arrival[:,None]
+            self.initial_pairs = self.initial_pairs & self.terminal_pairs
         # Initially clear pairs can never inherit contact. Their complete
         # contribution is a per-sample strict bit; only initial contacts need
         # a pair-specific separation/recontact history.
@@ -134,13 +143,25 @@ class SceneContactDeparture:
                 pairs = self.pairs[owner, :, pair]
                 gaps = torch.where(pairs, 1., -1.)
                 okay = contact_departure_mask(gaps, active[owner], dt,
-                    allow_escape=self.contact_present[owner,pair],
+                    allow_escape=self.contact_present[owner,pair] & ~self.start_pairs[owner,self.contact_indices[owner,pair]],
                     sample_times_s=None if sample_times_s is None else sample_times_s[owner])
+                if self.terminal_pairs is not None:
+                    reverse = (lengths[owner,None]-1-times).clamp(0, pairs.shape[1]-1)
+                    reverse_gaps = gaps.gather(1, reverse)
+                    reverse_times = None
+                    if sample_times_s is not None:
+                        clock = sample_times_s[owner]
+                        reverse_times = clock.gather(1,(lengths[owner]-1)[:,None])-clock.gather(1,reverse)
+                    arrival = contact_departure_mask(reverse_gaps, active[owner], dt,
+                        allow_escape=self.contact_present[owner,pair] & ~self.terminal_pairs[owner,self.contact_indices[owner,pair]],
+                        sample_times_s=reverse_times)
+                    okay |= arrival.gather(1,reverse)
                 failures.scatter_add_(0,owner[:,None].expand_as(okay),(~okay).to(torch.int32))
             valid &= failures == 0
         last = (lengths-1).clamp(0, self.pairs.shape[1]-1).long()
         batch=torch.arange(len(lengths),device=lengths.device)
-        valid[batch,last] &= self.pair_clear[batch,last]
+        if self.terminal_pairs is None:
+            valid[batch,last] &= self.pair_clear[batch,last]
         return valid
 
 
@@ -209,3 +230,17 @@ def physical_arm_margin(env, state, rows):
     bounds = (_urdf_physical_limits(arms.device, arms.dtype) if bounds is None
               else bounds[env.arm_joint_ids].to(arms))
     return torch.minimum(arms - bounds[:, 0], bounds[:, 1] - arms).amin(-1)
+
+
+def terminal_weight(positions, orientations, lengths, distance_m=.05):
+    """Fade a fixed destination's inherited residual over the final travel.
+
+    Ragged padding contributes no travel. Returning earlier to the same pose
+    does not renew the allowance; only the final approach inherits it.
+    """
+    ticks = torch.arange(positions.shape[1], device=positions.device)[None]
+    reverse = (lengths[:,None]-1-ticks).clamp(0,positions.shape[1]-1)
+    p = positions.gather(1,reverse[...,None].expand(-1,-1,3))
+    q = orientations.gather(1,reverse[...,None].expand(-1,-1,4))
+    weight = prefix_weight(p,q,distance_m)
+    return weight.gather(1,reverse) * (ticks<lengths[:,None])

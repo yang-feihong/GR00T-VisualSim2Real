@@ -516,7 +516,6 @@ class PullEntryGPU:
             "moving_finger",
             "fixed_contact_surfaces",
             "moving_contact_surfaces",
-            "wrist",
         ):
             present = [name in c.center_geometry for c in controllers]
             if not any(present):
@@ -538,7 +537,7 @@ class PullEntryGPU:
             points = tensor([g.points_body.tolist() for g in geometries])
             clouds[name] = ColliderPart(points, body_ids)
             cloud_sources[name] = [g.points_body for g in geometries]
-            if name in ("fixed_contact_surfaces", "moving_contact_surfaces", "wrist"):
+            if name in ("fixed_contact_surfaces", "moving_contact_surfaces"):
                 counts = [len(g.convex_parts_body) for g in geometries]
                 if len(set(counts)) != 1:
                     raise ValueError("Pull convex-part topology differs: " + name)

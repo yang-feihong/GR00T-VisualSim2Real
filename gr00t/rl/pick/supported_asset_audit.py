@@ -11,7 +11,6 @@ import numpy as np
 import torch
 
 from gr00t.rl.robot_control.asset_envelopes import _asset_envelopes
-from gr00t.rl.robot_control.geometry import _read_collider_points
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.asset_library import installed_assets, target_shape_eligible
 from gr00t.rl.pick.assets import ASSET_ROOT
@@ -50,18 +49,10 @@ def stable_pose_bank(points, faces, *, max_poses=8):
 
 @lru_cache(maxsize=4)
 def gripper_collision_clouds(device):
-    from pxr import Usd
-
-    stage = Usd.Stage.Open(str(ROBOT_USD))
-    bodies = {p.GetName(): p for p in stage.Traverse() if p.GetName() in ("link06", "gripperMover")}
-    fixed, moving = [
-        torch.tensor(
-            _read_collider_points(stage, bodies[name], ("/collisions/",)).points_body,
-            device=device,
-            dtype=torch.float32,
-        )
-        for name in ("link06", "gripperMover")
-    ]
+    from gr00t.rl.robot_control.geometry import read_gripper_colliders
+    geometry = read_gripper_colliders(scopes=('fixed_contact_surfaces', 'moving_contact_surfaces'))
+    fixed, moving = [torch.tensor(geometry[label].points_body, device=device, dtype=torch.float32)
+                     for label in ('fixed_contact_surfaces', 'moving_contact_surfaces')]
     _, first, second, _ = _asset_envelopes(str(ROBOT_USD))
     closed = fixed.new_tensor(first @ second)
     moving = moving @ closed[:3, :3].T + closed[:3, 3]

@@ -101,21 +101,29 @@ def test_world_box_cache_does_not_reuse_unversioned_inference_tensors():
         assert scene._world_box(0,center,axes,half).centers[...,0] == .7
 
 
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
 @pytest.mark.parametrize("mesh", [False, True])
 @pytest.mark.parametrize("state_width", [7, 13])
-def test_static_task_colliders_are_checked_without_rigid_body_and_stay_fixed(mesh,state_width):
-    """Generic names, two owners, nested rigid bodies and disabled geometry."""
+def test_static_task_colliders_are_checked_without_rigid_body_and_stay_fixed(mesh,state_width,device):
+    """USD world transforms already include the environment parent placement."""
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
     from pxr import Usd, UsdGeom, UsdPhysics, Gf
     from copy import copy
     from gr00t.rl.auto_open.joint_grasp_scene import GraspScene
     stage = Usd.Stage.CreateInMemory()
-    for row in range(2):
-        root = UsdGeom.Xform.Define(stage, f'/World/envs/env_{row}/door')
-        root.AddTranslateOp().Set(Gf.Vec3d(row*10., 0., 0.))
+    origins = [(0.,0.,0.),(-1160.,-80.,0.)]
+    roots = []
+    for row, origin in enumerate(origins):
+        parent = UsdGeom.Xform.Define(stage, f'/World/envs/env_{row}')
+        parent.AddTranslateOp().Set(Gf.Vec3d(*origin))
+        root = UsdGeom.Xform.Define(stage, f'{parent.GetPath()}/door')
+        root.AddTranslateOp().Set(Gf.Vec3d(-5.5,-.25,.007))
+        root.AddRotateZOp().Set(37.)
+        roots.append(root.GetPrim())
         for name in ('panel', 'panel/child'):
             body = UsdGeom.Xform.Define(stage, str(root.GetPath())+'/'+name)
             UsdPhysics.RigidBodyAPI.Apply(body.GetPrim())
-        # No semantic names: any enabled static task collider is included.
         for name, x, enabled in [('fixture', 2., True), ('disabled', 4., False),
                                  ('panel/solid', 6., True), ('panel/child/solid', 8., True)]:
             if mesh:
@@ -126,78 +134,46 @@ def test_static_task_colliders_are_checked_without_rigid_body_and_stay_fixed(mes
             else:
                 cube = UsdGeom.Cube.Define(stage, str(root.GetPath())+'/'+name)
                 cube.CreateSizeAttr(.4)
-            cube.AddTranslateOp().Set(Gf.Vec3d(x, 0., 1.))
+            cube.AddTranslateOp().Set(Gf.Vec3d(x,0.,1.))
             UsdPhysics.CollisionAPI.Apply(cube.GetPrim()).CreateCollisionEnabledAttr(enabled)
-    env = SimpleNamespace(num_envs=2, device='cpu', sim=SimpleNamespace(stage=stage),
-        scene=SimpleNamespace(env_origins=torch.tensor([[0.,0.,0.],[10.,0.,0.]])),
+    env = SimpleNamespace(num_envs=2, device=device, sim=SimpleNamespace(stage=stage),
+        scene=SimpleNamespace(env_origins=torch.tensor(origins,device=device)),
         door=SimpleNamespace(body_names_for_env=lambda row: ['panel','child']))
-    controllers = [SimpleNamespace(robot_side=1, handle_collider_path='', panel_body_idx=0)
-                   for _ in range(2)]
-    # Measured body states are expressed in environment space as well:
-    # env 1 has its root authored at world x=10 and an origin offset of 10, so
-    # its pose is 20. Authoring 10 here would double-subtract the origin and
-    # silently cancel a whole-origin static-geometry defect.
-    pose = torch.zeros(2,2,state_width); pose[...,3]=1.; pose[1,:,0]=20.
-    if state_width==13:
-        pose[...,7:]=.25
-    scene = GraspScene(env, controllers, {'door_body_state_w':pose}, include_handle=True)
-    torch.testing.assert_close(scene.body[:,:2],pose.double())
-    assert scene.body.shape==(2,3,state_width)
+    controllers = [SimpleNamespace(robot_side=1,handle_collider_path='',panel_body_idx=0)
+                   for _ in roots]
+    # Independent reference: physics body poses and queries both use USD world
+    # transforms, as the live simulator does; never add env_origins a second time.
+    cache=UsdGeom.XformCache()
+    pose=torch.zeros(2,2,state_width,device=device,dtype=torch.float64)
+    centers=[]
+    for row,root in enumerate(roots):
+        transform=cache.GetLocalToWorldTransform(root)
+        quat=transform.ExtractRotationQuat()
+        pose[row,:,:7]=pose.new_tensor([*transform.ExtractTranslation(),
+                                        quat.GetReal(),*quat.GetImaginary()])
+        centers.append([list(transform.Transform(Gf.Vec3d(x,0.,1.))) for x in (2.,4.,6.,8.)])
+    if state_width==13:pose[...,7:]=.25
+    scene=GraspScene(env,controllers,{'door_body_state_w':pose},include_handle=True)
+    torch.testing.assert_close(scene.body[:,:2],pose)
+    torch.testing.assert_close(scene.body[:,scene.static_body_index,:7],pose[:,0,:7])
     assert not scene.body[:,scene.static_body_index,7:].any()
     if mesh:
         assert not scene.box_groups
-        assert [g.geometries[0].group_count for i,g in scene.mesh_groups] == [1,1,1]
-        # Every slot, static included, stores root-local surfaces and carries its
-        # environment offset in its pose. Identical assets therefore share one
-        # BVH per slot, while the anchoring assertion below still proves each
-        # environment resolves its geometry to origin + authored world offset.
-        assert all(len(g.geometries) == 1 for i,g in scene.mesh_groups)
-    else:
-        assert [(i, (h>0).all(-1).sum(-1).tolist()) for i,c,a,h in scene.box_groups] == [
-            (0,[1,1]), (1,[1,1]), (2,[1,1])]
-    signs = torch.tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)],dtype=torch.float64)
-    # Queries are authored in environment space (world + env origin), the frame
-    # ee_pos and every runtime caller use. Static task colliders are held in
-    # that same frame, so dropping the origin here would mask a whole-origin
-    # misalignment instead of exposing it.
-    world = torch.tensor([[[2.,0.,1.],[4.,0.,1.],[6.,0.,1.],[8.,0.,1.]],
-                          [[12.,0.,1.],[14.,0.,1.],[16.,0.,1.],[18.,0.,1.]]])
-    centers = world + env.scene.env_origins[:,None].double()
-    corners = centers[:,:,None]+signs*.05
-    rows=torch.arange(2)
-    margin=torch.zeros(3,dtype=torch.float64)
-    expected=torch.tensor([[False,True,False,False]]).expand(2,-1)
-    # Regression: static geometry must resolve to its environment origin plus
-    # its authored world offset. The box path used to store world - origin while
-    # being queried as world, a whole-origin shift (~1.18 km on the real scene).
-    center_,axes_,half_ = next(((c,a,h) for i,c,a,h in scene.box_groups
-                               if i==scene.static_body_index), (None,None,None))
-    if center_ is not None:
-        anchored = scene._world_box(scene.static_body_index,center_,axes_,half_).centers
-        assert torch.allclose(anchored[:,0], centers[:,0])
-    else:
-        # The static slot owns only the enabled root-level fixture, whose
-        # authored world centre is x=2 in env 0 and x=12 in env 1.
-        group = next(g for i,g in scene.mesh_groups if i==scene.static_body_index)
-        mesh = group.geometries[0]
-        local_center = mesh.points[mesh.indices.reshape(-1,3).long()].mean((0,1))
-        owner = torch.arange(env.num_envs)
-        resolved = group.origins[owner] + local_center
-        expected_static = torch.tensor([[2.,0.,1.],[12.,0.,1.]],dtype=torch.float64)
-        expected_static = expected_static + env.scene.env_origins.double()
-        assert torch.allclose(resolved, expected_static, atol=1e-6)
+        assert all(len(g.geometries)==1 for _,g in scene.mesh_groups)
+    signs=pose.new_tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)])
+    corners=pose.new_tensor(centers)[:,:,None]+signs*.05
+    rows=torch.arange(2,device=device);margin=pose.new_zeros(3)
+    expected=torch.tensor([[False,True,False,False]],device=device).expand(2,-1)
     assert torch.equal(scene.clear(rows,corners,margin),expected)
     assert torch.equal(scene.clear_distance_margin(rows,corners,margin),expected)
-    pairs, strict=scene.clear_pairs(rows,corners,margin)
+    pairs,strict=scene.clear_pairs(rows,corners,margin)
     assert torch.equal(strict & pairs.all(-1),expected)
-    # Task-only endpoint scenes must retain statics when the room is omitted.
     task=copy(scene);task.room=None
     assert not task.clear(rows,corners[:,:1],margin).any()
-    # Moving both measured bodies must not move static geometry.
-    pose=pose.clone();pose[...,1]=3.
+    pose=pose.clone();pose[...,1]+=3.
     scene.update({'door_body_state_w':pose})
     assert not scene.clear(rows,corners[:,:1],margin).any()
     assert scene.clear(rows,corners[:,2:],margin).all()
-    pairs, strict=scene.clear_pairs_at_panel_angle(rows,corners[:,:1],margin,
-        torch.zeros(2,3),torch.full((2,),1.),0)
+    pairs,strict=scene.clear_pairs_at_panel_angle(rows,corners[:,:1],margin,
+        pose.new_zeros(2,3),pose.new_ones(2),0)
     assert not (strict & pairs.all(-1)).any()

@@ -71,35 +71,40 @@ def authored_subtree_collision(stage, roots, origins, *, predicate=None, ground_
     import hashlib
     import numpy as np
     from pxr import UsdGeom
-    from gr00t.rl.simulator.isaacsim.collision_mesh import enabled_collision_meshes, indexed_world_mesh
+    from gr00t.rl.simulator.isaacsim.collision_mesh import enabled_collision_meshes, indexed_relative_mesh
     from gr00t.rl.robot_control.robot_collision_model import collider_boxes
     from gr00t.rl.robot_control.triangle_collision import TriangleCollision
 
     transforms = UsdGeom.XformCache()
     geometries, indices, lookup, primitives = [], [], {}, []
     shared = {} if mesh_cache is None else mesh_cache
-    offsets = origins.detach().cpu().numpy()
+    mesh_origins = []
     for row, root in enumerate(roots):
+        # Keep authored placement separate from immutable geometry. Environment
+        # translation cannot affect a BVH key or split identical query batches.
+        matrix = np.asarray(transforms.GetLocalToWorldTransform(root))
+        mesh_origins.append(matrix[3, :3])
         points, faces, labels, offset = [], [], [], 0
         for prim in enabled_collision_meshes(stage, root=root):
             if predicate is not None and not predicate(prim):
                 continue
-            vertices, triangles = indexed_world_mesh(prim, transforms)
+            vertices, triangles = indexed_relative_mesh(prim, transforms, root)
+            vertices = vertices @ matrix[:3, :3]
             if ground_z is not None:
                 from gr00t.rl.scene.collision_grid import above_ground_indexed_faces
-                triangles = triangles[above_ground_indexed_faces(vertices, triangles, float(ground_z[row])+.002)]
+                triangles = triangles[above_ground_indexed_faces(vertices + matrix[3, :3], triangles, float(ground_z[row])+.002)]
             if not len(triangles):
                 continue
-            points.append((vertices - offsets[row]).astype(np.float32))
+            points.append(vertices.astype(np.float32))
             faces.append(triangles + offset)
             labels.append(np.full(len(triangles),len(labels),dtype=np.int32))
             offset += len(vertices)
         if points:
             vertices, triangles = np.concatenate(points), np.concatenate(faces)
             face_groups=np.concatenate(labels)
-            # Coordinate-frame cancellation may differ in the last bits for
-            # translated instances. A shared cell spans at most 0.1um/axis;
-            # stored vertices are the first original float32 coordinates.
+            # Hash immutable geometry only, not its per-environment position.
+            # Keep the existing 0.1um pooling tolerance for source roundoff;
+            # stored vertices remain the first original float32 coordinates.
             key = hashlib.sha256(np.round(vertices.astype(np.float64),7).tobytes()
                                  + triangles.tobytes()+face_groups.tobytes()).digest()
             if key not in lookup:
@@ -116,7 +121,8 @@ def authored_subtree_collision(stage, roots, origins, *, predicate=None, ground_
                               and (predicate is None or predicate(prim)))))
     parts = []
     if geometries:
-        parts.append(MeshSceneCollision(geometries, torch.tensor(indices, device=origins.device), origins))
+        parts.append(MeshSceneCollision(geometries, torch.tensor(indices, device=origins.device),
+            torch.tensor(np.stack(mesh_origins), device=origins.device, dtype=torch.float64)))
     count = max(map(len, primitives), default=0)
     if count:
         centers = origins.new_zeros((len(roots), count, 3))

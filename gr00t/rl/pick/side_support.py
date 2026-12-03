@@ -9,19 +9,15 @@ SIDE_SUPPORT_MARGIN_M = .006
 
 @lru_cache(maxsize=8)
 def open_gripper_vertices(device, dtype):
-    from pxr import Usd
-    from gr00t.rl.utils.b2z1_asset import ROBOT_USD
-    from gr00t.rl.robot_control.geometry import _read_collider_points
-    stage = Usd.Stage.Open(str(ROBOT_USD))
+    from gr00t.rl.robot_control.geometry import read_gripper_colliders
     clouds = []
-    for name in ('link06', 'gripperMover'):
-        body = next(p for p in stage.Traverse() if p.GetName() == name)
-        geom = _read_collider_points(stage, body, ('/collisions/',))
+    geometry = read_gripper_colliders(scopes=('fixed_contact_surfaces', 'moving_contact_surfaces'))
+    for label, geom in geometry.items():
         # Include every mesh triangle vertex, plus primitive extrema. Do not
         # reduce the hand to distal tips or an axis-aligned bounding box.
         points = torch.cat((torch.as_tensor(geom.points_body, device=device, dtype=dtype),
                             torch.as_tensor(geom.triangles_body, device=device, dtype=dtype).reshape(-1,3)))
-        if name == 'link06':
+        if label == 'fixed_contact_surfaces':
             points = (points-points.new_tensor([.1,0,0])) @ points.new_tensor([[1,0,0],[0,0,1],[0,-1,0]])
         else:
             c,s = math.cos(math.pi/3),math.sin(math.pi/3)

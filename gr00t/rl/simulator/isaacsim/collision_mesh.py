@@ -19,15 +19,40 @@ def enabled_collision_meshes(stage, *, omit_ground_paths=False, root=None):
             yield prim
 
 
+def relative_transform(prim, transforms, ancestor):
+    """Compose below an ancestor without subtracting two translated world poses.
+
+    Reset stacks are world-authored: their position relative to the ancestor
+    really does change when that ancestor moves, so retain the full USD rule.
+    """
+    if not prim.GetPath().HasPrefix(ancestor.GetPath()):
+        return (transforms.GetLocalToWorldTransform(prim)
+                * transforms.GetLocalToWorldTransform(ancestor).GetInverse())
+    matrix, resets = transforms.ComputeRelativeTransform(prim, ancestor)
+    if resets:
+        matrix = (transforms.GetLocalToWorldTransform(prim)
+                  * transforms.GetLocalToWorldTransform(ancestor).GetInverse())
+    return matrix
+
+
+def indexed_relative_mesh(prim, transforms, ancestor):
+    """Indexed surfaces in an ancestor frame, independent of env placement."""
+    return _indexed_mesh(prim, relative_transform(prim, transforms, ancestor))
+
+
 def indexed_world_mesh(prim, transforms):
     """Retain source vertices and triangle indices, never expand every vertex."""
+    return _indexed_mesh(prim, transforms.GetLocalToWorldTransform(prim))
+
+
+def _indexed_mesh(prim, transform):
     from pxr import UsdGeom
 
     mesh = UsdGeom.Mesh(prim)
     points = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64)
     if not len(points):
         return np.empty((0, 3)), np.empty((0, 3), dtype=np.int32)
-    matrix = np.asarray(transforms.GetLocalToWorldTransform(prim))
+    matrix = np.asarray(transform)
     points = points @ matrix[:3, :3] + matrix[3, :3]
     counts = np.asarray(mesh.GetFaceVertexCountsAttr().Get(), dtype=np.int64)
     indices = np.asarray(mesh.GetFaceVertexIndicesAttr().Get(), dtype=np.int32)

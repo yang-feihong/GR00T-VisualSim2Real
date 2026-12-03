@@ -45,7 +45,7 @@ def unflipped_horizontal_orientation(yaw, depth_local=None):
 
 
 def closed_geometry(cache, state, rows, scene):
-    """Bound every authored closed hand/wrist convex part in its EE frame."""
+    """Bound every authored closed gripper convex part in its EE frame."""
     parts = [cache._local(part, state, rows).double() for part in cache.parts]
     low = torch.stack([p.amin(1) for p in parts], 1)
     high = torch.stack([p.amax(1) for p in parts], 1)

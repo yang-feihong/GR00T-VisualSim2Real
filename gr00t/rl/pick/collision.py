@@ -7,7 +7,7 @@ import torch
 from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
 
 from gr00t.rl.robot_control.asset_envelopes import _asset_envelopes
-from gr00t.rl.robot_control.geometry import _read_collider_points
+from gr00t.rl.robot_control.geometry import _read_collider_points, read_gripper_colliders
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.robot_control.kinematics import _ARM_JOINT_AXES, _arm_offset_tensors, _axis_rotation, _fixed_matmul_3x3, _fixed_matvec_3, quaternion_xyzw_to_matrix
 from gr00t.rl.utils.b2z1_asset import read_arm_mount
@@ -67,23 +67,26 @@ class ArmCollisionSamples:
         for index in range(7):
             name = f"link0{index}"
             body = next(p for p in Usd.PrimRange(root) if p.GetName() == name)
-            geom = _read_collider_points(stage, body, ("/collisions/",))
+            tokens = ('link06/collisions/arm_link06_', 'link06/collisions/mesh_0') if index == 6 else ('/collisions/',)
+            geom = _read_collider_points(stage, body, tokens)
             if geom is None:
                 continue
             lower, upper = geom.bounds()
-            if index == 6:
-                self.gripper_surface.append(
-                    torch.tensor(geom.points_body, device=device, dtype=torch.float32)
-                )
             axes = [
                 np.linspace(a, b, max(2, int(np.ceil((b - a) / spacing_m)) + 1))
                 for a, b in zip(lower, upper)
             ]
             cloud = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
             self.parts.append((index, torch.tensor(cloud, device=device, dtype=torch.float32)))
+        self.gripper_part_start = len(self.parts)
+        jaws = read_gripper_colliders(stage, root,
+            scopes=('fixed_contact_surfaces', 'moving_contact_surfaces'))
+        fixed = jaws['fixed_contact_surfaces']
+        fixed_points = torch.tensor(fixed.points_body, device=device, dtype=torch.float32)
+        self.gripper_surface.append(fixed_points)
+        self.parts.append((6, fixed_points))
         # Open moving jaw is rigid relative to link06 throughout approach/insertion.
-        mover = next(p for p in Usd.PrimRange(root) if p.GetName() == "gripperMover")
-        geom = _read_collider_points(stage, mover, ("/collisions/",))
+        geom = jaws['moving_contact_surfaces']
         points = torch.tensor(geom.points_body, device=device, dtype=torch.float32)
         local = moving_jaw_in_wrist(points)
         self.parts.append((6, local))
@@ -151,9 +154,8 @@ class ArmCollisionSamples:
             query_shape = (-1, 1)
         transforms = self.link_transforms(roots.reshape(-1, 13), joints.reshape(-1, 6))
         minima = roots.new_full(shape, maximum_distance_m)
-        for index, local in self.parts:
-            if not include_gripper and index == 6:
-                continue
+        parts = self.parts if include_gripper else self.parts[:self.gripper_part_start]
+        for index, local in parts:
             position, rotation = transforms[index]
             distance = geometry.rigid_surface_clearance(
                 position.reshape(*query_shape, 3),
@@ -170,17 +172,10 @@ class ArmCollisionSamples:
         if hasattr(self, "_local_gripper_surfaces"):
             return self._local_gripper_surfaces
         if not hasattr(self, "gripper_surface"):
-            from pxr import Usd
-
-            from gr00t.rl.utils.b2z1_asset import ROBOT_USD
-
-            stage = Usd.Stage.Open(str(ROBOT_USD))
-            body = next(p for p in stage.Traverse() if p.GetName() == "link06")
-            geom = _read_collider_points(stage, body, ("/collisions/",))
-            self.gripper_surface = [
-                torch.tensor(geom.points_body, device=positions.device, dtype=positions.dtype),
-                self.parts[-1][1],
-            ]
+            jaws = read_gripper_colliders(scopes=('fixed_contact_surfaces', 'moving_contact_surfaces'))
+            fixed = positions.new_tensor(jaws['fixed_contact_surfaces'].points_body)
+            moving = positions.new_tensor(jaws['moving_contact_surfaces'].points_body)
+            self.gripper_surface = [fixed, moving_jaw_in_wrist(moving)]
         points = self.gripper_surface[0]
         offsets = _arm_offset_tensors(points.dtype, points.device)
         wrist_to_tcp = offsets[7] + offsets[8]
@@ -209,9 +204,8 @@ class ArmCollisionSamples:
     def _moving_envelope_intersects(self, geometry, positions, orientations, query_mask=None):
         """Conservative jaw-volume edges catch furniture between sparse surface samples."""
         if not hasattr(self, "_moving_envelope_corners"):
-            from gr00t.rl.utils.b2z1_asset import ROBOT_USD
-
-            bounds = positions.new_tensor(_asset_envelopes(str(ROBOT_USD))[0][-1])
+            jaw = read_gripper_colliders(scopes=('moving_contact_surfaces',))['moving_contact_surfaces']
+            bounds = positions.new_tensor(np.stack(jaw.bounds()))
             corners = torch.cartesian_prod(*[bounds[:, axis] for axis in range(3)])
             wrist = moving_jaw_in_wrist(corners)
             offsets = _arm_offset_tensors(positions.dtype, positions.device)

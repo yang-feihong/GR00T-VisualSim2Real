@@ -13,7 +13,7 @@ GAP_PANEL_CLEARANCE_M = .003
 class GapPanelSeparation:
     """Move toward the gap-facing (-normal) side of the rotating panel.
 
-    All original closed hand/wrist convex parts overlapping the finite panel tangential span
+    All original closed gripper convex parts overlapping the finite panel tangential span
     must lie outside that panel face after 3mm mesh clearance. This is a
     conservative support-plane construction: no particular fingertip vertex
     is assumed to be the contact point. Orientation, height, and tangential

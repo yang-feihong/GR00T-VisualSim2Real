@@ -119,5 +119,13 @@ def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,a
     pp = gather(p, segment)*(1-f[..., None])+gather(p, segment+1)*f[..., None]
     qq = _slerp(gather(q, segment), gather(q, segment+1), f)
     aa = a.gather(1, segment)*(1-f)+a.gather(1, segment+1)*f
+    # Interpolation normalizes quaternions. Keep the already admitted command
+    # at the first/last sample and throughout terminal padding byte-for-byte;
+    # even one float32 ULP can select another nearest CAD contact feature.
+    pp[:, 0], qq[:, 0], aa[:, 0] = points[:, 0], orientations[:, 0], initial
+    terminal = t == clock[:, -1:]
+    pp = torch.where(terminal[..., None], points[:, -1:], pp)
+    qq = torch.where(terminal[..., None], orientations[:, -1:], qq)
+    aa = torch.where(terminal, closed[:, None], aa)
     # Do not smooth or resample after admission: these are exact float32 commands.
     return published_tensor(pp), published_tensor(qq), published_tensor(aa), lengths

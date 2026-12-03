@@ -206,7 +206,7 @@ def test_task_route_scores_panel_handle_and_frame_from_exact_triangles():
     signs = torch.tensor([[x,y,z] for x in (-1.,1.) for y in (-1.,1.) for z in (-1.,1.)],
                          dtype=torch.float64)
     hand = signs*.01
-    original = SimpleNamespace(original_parts=tuple(hand[None].clone() for _ in range(51)),
+    original = SimpleNamespace(original_parts=tuple(hand[None].clone() for _ in range(49)),
         rows=torch.zeros(1, dtype=torch.long), depth_local=torch.zeros(1,3,dtype=torch.float64))
     from gr00t.rl.auto_open.task_route_geometry import reduced_hand_geometry
     reduced = reduced_hand_geometry(original)
@@ -270,7 +270,7 @@ def test_task_route_scores_analytic_door_colliders():
     signs = torch.tensor([[x,y,z] for x in (-1.,1.) for y in (-1.,1.) for z in (-1.,1.)],
                          dtype=torch.float64)
     hand = signs*.01
-    original = SimpleNamespace(original_parts=tuple(hand[None].clone() for _ in range(51)),
+    original = SimpleNamespace(original_parts=tuple(hand[None].clone() for _ in range(49)),
         rows=torch.zeros(1, dtype=torch.long), depth_local=torch.zeros(1,3,dtype=torch.float64))
     endq = torch.tensor([[1.,0.,0.,0.]], dtype=torch.float64)
     geometry = insertion_search_geometry(reduced_hand_geometry(original), scene, endq, panel_index=0)

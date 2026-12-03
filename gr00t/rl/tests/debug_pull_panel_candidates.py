@@ -13,7 +13,7 @@ import pyarrow.parquet as pq
 from scipy.spatial.transform import Rotation
 import torch
 
-from gr00t.rl.robot_control.geometry import _read_collider_points
+from gr00t.rl.robot_control.geometry import read_gripper_colliders
 from gr00t.rl.auto_open.tensor_planning import TensorPlanningCoordinator
 from gr00t.rl.auto_open.tensor_stage_planning import align_vectors, _quat_rotate
 from gr00t.rl.auto_open import panel_push_forecast as forecast_module
@@ -131,18 +131,9 @@ def main():
         prov = json.loads((shard / "meta/simulation_provenance.json").read_text())
         if robot is None:
             robot = Robot(prov["robot_asset"]["path"])
-            shapes = []
-            for body, tokens in [
-                ("link06", ("fixed_convex_023", "fixed_convex_024")),
-                ("gripperMover", ("moving_convex_000",)),
-            ]:
-                prim = next(p for p in robot.stage.Traverse() if p.GetName() == body)
-                shapes.append(
-                    (
-                        str(prim.GetPath()),
-                        _read_collider_points(robot.stage, prim, tokens).points_body,
-                    )
-                )
+            geometry = read_gripper_colliders(robot.stage, scopes=('fixed_finger', 'moving_finger'))
+            shapes = [(str(robot.stage.GetDefaultPrim().GetPath()) + '/' + geom.body_name,
+                       geom.points_body) for geom in geometry.values()]
         d = pq.read_table(
             next(shard.rglob("raw_audit/**/*.parquet")),
             columns=[

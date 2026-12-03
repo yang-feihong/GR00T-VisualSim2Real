@@ -72,20 +72,12 @@ def main():
         source_prims = list(
             Usd.PrimRange.Stage(source_stage, Usd.TraverseInstanceProxies())
         )
-        collision_roots = {
-            "fixed": "/b2_description/link06/collisions/",
-            "moving": "/b2_description/gripperMover/collisions/",
-        }
-        collision_counts = {
-            name: sum(
-                str(prim.GetPath()).startswith(root)
-                and prim.HasAPI(UsdPhysics.CollisionAPI)
-                for prim in source_prims
-            )
-            for name, root in collision_roots.items()
-        }
-        # link06 contains its wrist capsule in addition to the 25 fixed gripper hulls.
-        expected_collision_counts = {"fixed": 26, "moving": 24}
+        from gr00t.rl.robot_control.geometry import read_gripper_colliders
+        jaws = read_gripper_colliders(source_stage,
+            scopes=('fixed_contact_surfaces', 'moving_contact_surfaces'))
+        collision_counts = {'fixed': len(jaws['fixed_contact_surfaces'].convex_parts_body),
+                            'moving': len(jaws['moving_contact_surfaces'].convex_parts_body)}
+        expected_collision_counts = {"fixed": 25, "moving": 24}
         if collision_counts != expected_collision_counts:
             raise RuntimeError(
                 "B2Z1 gripper collision decomposition is incomplete: "

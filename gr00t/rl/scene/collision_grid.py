@@ -5,13 +5,17 @@ from pathlib import Path
 import numpy as np
 
 
-def mesh_triangles(prim, cache):
+def mesh_triangles(prim, cache, *, relative_to=None):
     from pxr import UsdGeom
     mesh = UsdGeom.Mesh(prim)
     points = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64)
     if not len(points):
         return np.empty((0, 3, 3))
-    xf = np.asarray(cache.GetLocalToWorldTransform(prim))
+    if relative_to is None:
+        xf = np.asarray(cache.GetLocalToWorldTransform(prim))
+    else:
+        from gr00t.rl.simulator.isaacsim.collision_mesh import relative_transform
+        xf = np.asarray(relative_transform(prim, cache, relative_to))
     points = points @ xf[:3, :3] + xf[3, :3]
     counts = np.asarray(mesh.GetFaceVertexCountsAttr().Get(), dtype=int)
     indices = np.asarray(mesh.GetFaceVertexIndicesAttr().Get(), dtype=int)
@@ -153,10 +157,14 @@ def above_ground_indexed_faces(points, faces, ceiling):
     return keep
 
 
-def obstacle_mesh_triangles(prim, cache, ground_z):
-    """World surfaces with exactly the shared admitted-ground convention."""
-    triangles = mesh_triangles(prim, cache)
-    return triangles[above_ground_surface_mask(triangles, ground_z + .002)]
+def obstacle_mesh_triangles(prim, cache, ground_z, *, relative_to=None):
+    """Surfaces in the requested frame, filtered by the world ground plane."""
+    triangles = mesh_triangles(prim, cache, relative_to=relative_to)
+    world = triangles
+    if relative_to is not None:
+        matrix = np.asarray(cache.GetLocalToWorldTransform(relative_to))
+        world = triangles @ matrix[:3, :3] + matrix[3, :3]
+    return triangles[above_ground_surface_mask(world, ground_z + .002)]
 
 
 def read_collision_surfaces(usd_path, *, excluded_prims=(), ground_z=0., include_support=False):

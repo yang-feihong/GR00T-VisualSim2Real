@@ -16,7 +16,7 @@ from gr00t.rl.tests.test_auto_open_pull_entry_gpu import fixture, plan
 
 def main():
     from pxr import Usd
-    from gr00t.rl.robot_control.geometry import ROBOT_COLLIDER_SPECS, _read_collider_points
+    from gr00t.rl.robot_control.geometry import read_gripper_colliders
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--environments", type=int, default=4)
@@ -25,16 +25,7 @@ def main():
     args = parser.parse_args()
     asset = Path(__file__).resolve().parents[1] / "data/robots/b2z1_lab30/b2z1.usd"
     stage = Usd.Stage.Open(str(asset))
-    geometries = {}
-    for body_name, key, tokens in ROBOT_COLLIDER_SPECS:
-        if key == "tcp":
-            continue
-        body = next(
-            p
-            for p in Usd.PrimRange(stage.GetDefaultPrim(), Usd.TraverseInstanceProxies())
-            if p.GetName().lower() == body_name.lower()
-        )
-        geometries[key] = _read_collider_points(stage, body, tokens)
+    geometries = read_gripper_colliders(stage)
     _, state, controller = fixture(device="cuda", environments=args.environments)
     controller.center_geometry = geometries
     cache = PullEntryGPU.from_controllers(

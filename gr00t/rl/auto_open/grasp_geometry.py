@@ -63,3 +63,14 @@ def reduced_grasp_model(model):
     proxy=copy(model)
     proxy.original_mesh_spec,_=outer_parts(model.fixed_parts+model.moving_parts)
     return proxy
+
+
+def grasp_contact_tolerance(model,lever,rows,p,q,a,lengths):
+    """Use an admitted goal's penetration as a fading arrival boundary."""
+    from gr00t.rl.robot_control.path_acceptance import terminal_weight
+    own=torch.arange(len(rows),device=rows.device);end=(lengths-1).clamp_max(p.shape[1]-1)
+    fg,mg,*_=lever.gaps(rows,model,p[own,end],q[own,end],a[own,end],maximum_distance=.010)
+    inherited=(-torch.stack((fg,mg),-1)).clamp_min(0)
+    weight=terminal_weight(p,q,lengths,.05)
+    return torch.maximum(p.new_full((*a.shape,2),HANDLE_CONTACT_TOLERANCE_M),
+                         inherited[:,None]*weight[...,None])

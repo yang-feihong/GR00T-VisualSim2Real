@@ -1,8 +1,7 @@
 """Collision geometry and vectorized geometric metrics for AutoOpen."""
 
 from gr00t.rl.robot_control.geometry import (
-    ROBOT_COLLIDER_SPECS,
-    _read_collider_points,
+    read_gripper_colliders,
     _quat_rotate_np,
     _quat_rotate_inverse_np,
 )
@@ -242,7 +241,6 @@ def _introspect_robot_colliders(self, state):
     """Cache collision geometry from the actual loaded robot USD stage."""
     try:
         import omni.usd
-        from pxr import Usd
 
         stage = omni.usd.get_context().get_stage()
     except Exception as exc:
@@ -252,22 +250,8 @@ def _introspect_robot_colliders(self, state):
     root = _stage_robot_root(stage, self.env_id)
     if root is None:
         raise RuntimeError("Unable to find robot root in the loaded USD stage")
-    found = {}
-    for body_name, key, tokens in ROBOT_COLLIDER_SPECS:
-        body = None
-        for prim in Usd.PrimRange(root, Usd.TraverseInstanceProxies()):
-            if prim.GetName().lower() == body_name.lower() and prim.IsValid():
-                body = prim
-                break
-        if body is None:
-            raise RuntimeError(f"robot body {body_name} not found below {root.GetPath()}")
-        geom = _read_collider_points(stage, body, tokens)
-        if geom is None:
-            raise RuntimeError(
-                f"required collider geometry not found for {key} under {body.GetPath()}"
-            )
-        geom.name = key
-        found[key] = geom
+    found = read_gripper_colliders(stage, root)
+    for key, geom in found.items():
         lo, hi = geom.bounds()
         print(
             f"[doorman][geometry] {key}: points={len(geom.points_body)} "

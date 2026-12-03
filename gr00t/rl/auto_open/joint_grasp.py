@@ -316,10 +316,8 @@ class GripperContactModel:
         full_fixed=geometry.get('fixed_contact_surfaces',f)
         full_moving=geometry.get('moving_contact_surfaces',m)
         fixed_parts=[body_local('fixed',part) for part in full_fixed.convex_parts_body]
-        # Preserve wrist/TCP colliders when present, in addition to the two jaws.
-        for name,body_key in [('wrist','fixed'),('tcp','tcp')]:
-            if name in geometry:
-                fixed_parts.extend(body_local(body_key,part) for part in geometry[name].convex_parts_body)
+        if 'tcp' in geometry:
+            fixed_parts.extend(body_local('tcp',part) for part in geometry['tcp'].convex_parts_body)
         return cls(fixed_tri,m.triangles_body,pivot,mq,state['gripper_position'][row,0],fixed_parts,list(full_moving.convex_parts_body),p.device,full_fixed_triangles=body_local('fixed',full_fixed.triangles_body),full_moving_triangles=full_moving.triangles_body)
 
     def moving_pose(self,angles):
@@ -406,6 +404,17 @@ def grasp_route_geometry(model,scene,rows,p,q,a,center,axis,half,radius,lengths,
     """Shared geometry gate, preserving the common real-start contact rule."""
     clear,checks=trajectory_geometry(model,scene,rows,p,q,a,center,axis,half,radius,
                                     lever=lever,query_mask=query_mask)
+    if not query_mask.any():return clear,checks
+    own=torch.arange(len(rows),device=rows.device)
+    end=(lengths-1).clamp_max(p.shape[1]-1)
+    admitted=~query_mask[own,end]
+    contact=(checks['fixed_gap']>=-HANDLE_CONTACT_TOLERANCE_M)&(checks['moving_gap']>=-HANDLE_CONTACT_TOLERANCE_M)
+    if lever is not None and admitted.any():
+        from gr00t.rl.auto_open.grasp_geometry import grasp_contact_tolerance
+        tolerance=grasp_contact_tolerance(model,lever,rows,p,q,a,lengths)
+        tolerance=torch.where(admitted[:,None,None],tolerance,torch.full_like(tolerance,HANDLE_CONTACT_TOLERANCE_M))
+        contact=(checks['fixed_gap']>=-tolerance[...,0])&(checks['moving_gap']>=-tolerance[...,1])
+        clear=torch.where(query_mask,checks['scene_clear']&contact,clear)
     if not hasattr(scene,'clear_pairs'):
         return clear,checks
     scene=original_hand_scene(model,scene)
@@ -420,22 +429,30 @@ def grasp_route_geometry(model,scene,rows,p,q,a,center,axis,half,radius,lengths,
     if len(missing):
         initial[missing]=scene.clear(rows[missing],world_boxes(model,p[missing,0],
             q[missing,0],a[missing,0]),p.new_tensor(.003)).all(-1)
-    inherited=torch.where(~initial)[0]
+    terminal_boxes=None
+    terminal=initial.new_ones(len(rows))
+    if admitted.any():
+        terminal_boxes=world_boxes(model,p[own,end],q[own,end],a[own,end])
+        terminal=scene.clear(rows,terminal_boxes,p.new_tensor(.003)).all(-1)
+    inherited=torch.where(~initial | (admitted & ~terminal))[0]
     if not len(inherited):return clear,checks
     from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
     for ix in inherited.split(16):
-        active=torch.arange(p.shape[1],device=p.device)[None]<lengths[ix,None]
+        time=torch.arange(p.shape[1],device=p.device)[None]
+        active=time<lengths[ix,None]
+        # Boundary contacts are read as references for departure/arrival;
+        # only the caller-selected interior samples can reject this route.
         own,time=torch.where(active)
         initial_boxes=world_boxes(model,p[ix,0],q[ix,0],a[ix,0])
-        history=SceneContactDeparture(scene,rows[ix],initial_boxes,p.new_tensor(.003),p.shape[1])
+        history=SceneContactDeparture(scene,rows[ix],initial_boxes,p.new_tensor(.003),p.shape[1],
+            terminal_corners=None if terminal_boxes is None else terminal_boxes[ix],allow_arrival=admitted[ix])
         chunk=max(1,4194304//max(1,history.initial_pairs.shape[-1]))
         for begin in range(0,len(own),chunk):
             oo,tt=own[begin:begin+chunk],time[begin:begin+chunk]
             boxes=world_boxes(model,p[ix[oo],tt],q[ix[oo],tt],a[ix[oo],tt])
             history.observe(oo,tt,boxes,p.new_tensor(.003),dt)
         okay=history.sample_acceptance(lengths[ix],dt)
-        contact=(checks['fixed_gap'][ix]>=-HANDLE_CONTACT_TOLERANCE_M)&(checks['moving_gap'][ix]>=-HANDLE_CONTACT_TOLERANCE_M)
-        clear[ix]=torch.where(query_mask[ix],okay&contact,clear[ix])
+        clear[ix]=torch.where(query_mask[ix],okay&contact[ix],clear[ix])
     return clear,checks
 
 
@@ -444,7 +461,7 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
                      end_orientation,joint_ids,joint_limits,capacity=1024,free_axis=None,lever=None,state_rows=None,control_dt=.02,*,door_normal,panel_body_index,endpoint_filter=None):
     """Plan fixed EE/aperture references and check their IK reachability.
 
-    Select one grasp endpoint and optimize one contact-directed initial curve.
+    Select one grasp endpoint and optimize its initial curves in parallel.
     Opening and closure retain the existing synchronized publication schedule.
     """
     if control_dt<=0:
@@ -460,8 +477,8 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     q0=state['gripper_command'][state_rows,0].double()
     from gr00t.rl.auto_open.joint_grasp_endpoint import solve_grasp_endpoints
     free=axis if free_axis is None else free_axis
-    # Solve contact against task hardware. External objects still participate
-    # in every route screen and the final full-model certificate below.
+    # Select the grasp against task geometry, excluding room obstacles.
+    # The arrival path checks the full scene without readmitting the endpoint.
     from copy import copy
     endpoint_scene=copy(scene);endpoint_scene.room=None
     chosen,chosen_q,chosen_angle,eligible,tip_clearance,palm_clearance=solve_grasp_endpoints(
@@ -494,8 +511,9 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     chosen_q=chosen_q.gather(1,ids[...,None].expand(n,k,4))
     chosen_angle=chosen_angle.gather(1,ids)
     eligible=eligible.gather(1,ids)
-    from gr00t.rl.auto_open.ee_initial_route import initial_grasp_route
-    from gr00t.rl.auto_open.ee_gradient_route import optimize_route, ITERATIONS, QUERIES
+    from gr00t.rl.auto_open.ee_initial_route import (initial_grasp_route_bank,
+        GRASP_ROUTE_CANDIDATE_COUNT, GRASP_ROUTE_EVALUATIONS)
+    from gr00t.rl.auto_open.ee_gradient_route import optimize_route, QUERIES
     from gr00t.rl.robot_control.pose_planning import validate_pose_path
     out_p=published_tensor(start[:,None].expand(n,capacity,3).clone())
     out_q=published_tensor(start_q[:,None].expand(n,capacity,4).clone())
@@ -509,15 +527,17 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     inverse_probe_rejections=torch.zeros_like(attempted)
     optimization_queries=torch.zeros_like(attempted)
     selected_route=torch.full_like(attempted,-1)
-    final_gap=start.new_zeros((n,2))
-    # The ranked target is fixed before trajectory optimization. Never start
-    # another route after a rejected optimized path.
+    # The ranked target is fixed before trajectory optimization. All initial
+    # routes for this target share one batched optimization call.
     for endpoint in (0,):
         own=torch.where(eligible[:,endpoint])[0]
         if not len(own):continue
-        p,q,a,length=initial_grasp_route(start[own],start_q[own],chosen[own,endpoint],
+        bank=initial_grasp_route_bank(start[own],start_q[own],chosen[own,endpoint],
             chosen_q[own,endpoint],q0[own],q_open[own],chosen_angle[own,endpoint],
-            dt=control_dt,capacity=capacity)
+            dt=control_dt,capacity=capacity,candidate_count=GRASP_ROUTE_CANDIDATE_COUNT)
+        route=torch.arange(GRASP_ROUTE_CANDIDATE_COUNT,device=rows.device).repeat(len(own))
+        own=own.repeat_interleave(GRASP_ROUTE_CANDIDATE_COUNT)
+        p,q,a,length=(value.flatten(0,1) for value in bank)
         raw_length=length.clone()
         if lever is not None:
             fit=torch.where(raw_length<=capacity)[0]
@@ -529,72 +549,67 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
                     panel_index=panel_body_index,lever=lever,
                     roots=state['root_states'][state_rows[own[fit]]].double(),
                     joints=state['dof_pos'][state_rows[own[fit]]][:,joint_ids].double(),
-                    joint_limits=joint_limits.double())
-                optimization_queries[own[fit]]+=(ITERATIONS+1)*QUERIES
+                    joint_limits=joint_limits.double(),iterations=GRASP_ROUTE_EVALUATIONS-1)
+                optimization_queries.index_add_(0,own[fit],torch.full_like(own[fit],GRASP_ROUTE_EVALUATIONS*QUERIES))
         length=torch.where(raw_length<=capacity,length,raw_length)
-        attempted[own]+=1
+        attempted.index_add_(0,own,torch.ones_like(own))
         fits=length<=capacity
         local=torch.where(fits)[0]
         if not len(local):continue
-        own=own[local];p,q,a,length=p[local],q[local],a[local],length[local]
-        active=torch.arange(capacity,device=rows.device)[None]<length[:,None]
+        own,route=own[local],route[local];p,q,a,length=p[local],q[local],a[local],length[local]
+        active=torch.arange(capacity,device=rows.device)[None]<(length-1)[:,None]
         probe=torch.zeros_like(active)
         indices=((length-1)[:,None]*start.new_tensor([0.,.125,.25,.5,.75,.875,1.])[None]).long()
         probe.scatter_(1,indices,True)
+        probe &= active
         # An original-sample IK failure already makes this route impossible.
         # Preserve the full path and initial residual-fade reference; survivors
         # still receive the original dense mesh and complete interior IK checks.
         inverse_probe = probe & (torch.arange(capacity,device=rows.device)[None] < (length-1)[:,None])
-        inverse_probe_queries[own] += inverse_probe.sum(-1)
-        inverse_queries[own] += inverse_probe.sum(-1)
+        inverse_probe_queries.index_add_(0,own,inverse_probe.sum(-1))
+        inverse_queries.index_add_(0,own,inverse_probe.sum(-1))
         roots=state['root_states'][state_rows[own]].double()
         joints=state['dof_pos'][state_rows[own]][:,joint_ids].double()
         preliminary,_=validate_pose_path(p,q,length,roots,joints,joint_limits.double(),
-            start_residual_fade_m=.05,deduplicate_requests=True,checked_mask=inverse_probe)
-        inverse_probe_rejections[own] += (~preliminary).long()
+            start_residual_fade_m=.05,terminal_residual_fade_m=.05,deduplicate_requests=True,checked_mask=inverse_probe)
+        inverse_probe_rejections.index_add_(0,own,(~preliminary).long())
         if not preliminary.any():continue
-        own=own[preliminary];p,q,a,length,active,probe=(p[preliminary],q[preliminary],a[preliminary],
+        own,route=own[preliminary],route[preliminary];p,q,a,length,active,probe=(p[preliminary],q[preliminary],a[preliminary],
             length[preliminary],active[preliminary],probe[preliminary])
-        geometry_queries[own]+=probe.sum(-1)
+        geometry_queries.index_add_(0,own,probe.sum(-1))
         clear,_=grasp_route_geometry(model,scene,rows[own],p,q,a,center[own],axis[own],half[own],radius[own],length,control_dt,lever=lever,query_mask=probe)
         keep=clear.all(-1)
         if not keep.any():continue
-        own=own[keep];p,q,a,length,active,probe=p[keep],q[keep],a[keep],length[keep],active[keep],probe[keep]
-        geometry_queries[own]+=(active & ~probe).sum(-1)
+        own,route=own[keep],route[keep];p,q,a,length,active,probe=p[keep],q[keep],a[keep],length[keep],active[keep],probe[keep]
+        geometry_queries.index_add_(0,own,(active & ~probe).sum(-1))
         clear,_=grasp_route_geometry(model,scene,rows[own],p,q,a,center[own],axis[own],half[own],radius[own],length,control_dt,lever=lever,query_mask=active & ~probe)
         keep=clear.all(-1)
-        geometric_routes[own]+=keep.long()
+        geometric_routes.index_add_(0,own,keep.long())
         if not keep.any():continue
-        own=own[keep];p,q,a,length=p[keep],q[keep],a[keep],length[keep]
+        own,route=own[keep],route[keep];p,q,a,length=p[keep],q[keep],a[keep],length[keep]
         roots=state['root_states'][state_rows[own]].double()
         joints=state['dof_pos'][state_rows[own]][:,joint_ids].double()
         interior=torch.arange(capacity,device=rows.device)[None]<(length-1)[:,None]
-        inverse_queries[own]+=interior.sum(-1)
+        inverse_queries.index_add_(0,own,interior.sum(-1))
         reachable,_=validate_pose_path(p,q,length,roots,joints,joint_limits.double(),
-            start_residual_fade_m=.05,deduplicate_requests=True,checked_mask=interior)
-        inverse_routes[own]+=reachable.long()
-        good=own[reachable]
-        out_p[good],out_q[good],out_a[good]=p[reachable],q[reachable],a[reachable]
-        lengths[good]=length[reachable];valid[good]=True
-        selected_route[good]=0
+            start_residual_fade_m=.05,terminal_residual_fade_m=.05,deduplicate_requests=True,checked_mask=interior)
+        inverse_routes.index_add_(0,own,reachable.long())
+        # Keep candidate identity while the scene owners repeat. Select only
+        # after every candidate has passed the same complete path gates.
+        best=torch.full((n,),GRASP_ROUTE_CANDIDATE_COUNT,device=rows.device,dtype=torch.long)
+        best.scatter_reduce_(0,own[reachable],route[reachable],reduce='amin',include_self=True)
+        take=reachable & (route==best[own])
+        good=own[take]
+        out_p[good],out_q[good],out_a[good]=p[take],q[take],a[take]
+        lengths[good]=length[take];valid[good]=True
+        selected_route[good]=route[take]
         if valid.all():break
     endpoint_index=ids[:,0]
     final_stop_gap=palm_clearance.gather(1,endpoint_index[:,None])[:,0]
     final_tip_clear=tip_clearance.gather(1,endpoint_index[:,None])[:,0]
-    final_contact_margin=start.new_zeros(n)
-    ix=torch.where(valid)[0]
-    if lever is not None and len(ix):
-        fg,mg,fn,mn,points=lever.gaps(rows[ix],model,out_p[ix,-1],out_q[ix,-1],out_a[ix,-1],
-            return_points=True)
-        final_gap[ix]=torch.stack((fg,mg),-1)
-        opposed,clamping=contact_pair_geometry(points,fn,mn)
-        from gr00t.rl.auto_open.grasp_capture import closed_handle_capture
-        enclosed=closed_handle_capture(model,lever,rows[ix],out_p[ix,-1],out_q[ix,-1],
-            out_a[ix,-1],q_closed[ix],closed_tolerance_rad=1e-6)
-        valid[ix] &= (opposed & clamping & (final_gap[ix].abs()<=.0015).all(-1))|enclosed
-        final_contact_margin[ix]=contact_depth_margin(model,points,out_a[ix,-1])
     from gr00t.rl.auto_open.grasp_capture import closure_is_monotone
-    valid &= closure_is_monotone(out_a,lengths)
+    monotone=closure_is_monotone(out_a,lengths)
+    valid &= monotone
     return JointGraspPlan(out_p,out_q,out_a,lengths,valid,dict(
         contact_candidates=torch.full((n,),k,device=rows.device,dtype=torch.long),
         endpoint_clear_candidates=endpoint_clear.sum(-1),geometry_routes=geometric_routes,
@@ -605,5 +620,7 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         route_geometry_queries=geometry_queries,route_inverse_queries=inverse_queries,
         optimization_evaluations=optimization_queries//QUERIES,
         route_inverse_probe_queries=inverse_probe_queries,route_inverse_probe_rejections=inverse_probe_rejections,
-        final_contact_gap_m=final_gap,final_contact_depth_margin_m=final_contact_margin,
+        selected_target_position_world_m=chosen[:,0],selected_target_orientation_world_wxyz=chosen_q[:,0],
+        selected_target_aperture_rad=chosen_angle[:,0],
+        closure_monotone=monotone,
         final_backstop_gap_m=final_stop_gap,final_tip_panel_6mm_clear=final_tip_clear))

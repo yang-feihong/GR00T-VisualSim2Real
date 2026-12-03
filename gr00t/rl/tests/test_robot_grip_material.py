@@ -5,6 +5,7 @@ from pxr import Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
 
 from gr00t.rl.robot_control.contact_materials import install_gripper_contact_material
 from gr00t.rl.utils.b2z1_asset import ROBOT_USD
+from gr00t.rl.robot_control.geometry import is_gripper_collider
 
 
 @pytest.mark.parametrize("clone_mode", ["inherit", "copy"])
@@ -26,7 +27,7 @@ def test_shared_material_reaches_cloned_jaw_colliders_without_changing_objects(c
         child = stage.GetPrimAtPath(f"{robot.GetPath()}/{name}/collisions")
         assert child.IsValid()
         UsdShade.MaterialBindingAPI.Apply(child).Bind(
-            native, UsdShade.Tokens.strongerThanDescendants, "physics"
+            native, UsdShade.Tokens.weakerThanDescendants, "physics"
         )
 
     if clone_mode == "inherit":
@@ -45,6 +46,9 @@ def test_shared_material_reaches_cloned_jaw_colliders_without_changing_objects(c
             assert colliders
             for collider in colliders:
                 bound, _ = UsdShade.MaterialBindingAPI(collider).ComputeBoundMaterial("physics")
+                if not is_gripper_collider(collider.GetPath()):
+                    assert bound.GetPath() == native.GetPath()
+                    continue
                 assert bound.GetPath() == material.GetPath()
                 physics = UsdPhysics.MaterialAPI(bound.GetPrim())
                 assert physics.GetStaticFrictionAttr().Get() == pytest.approx(11.0)

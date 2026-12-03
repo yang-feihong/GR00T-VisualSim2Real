@@ -39,8 +39,9 @@ def test_full_published_contact_detects_transition_missed_by_65_points(monkeypat
     # The 65 optimization query points all miss the narrow transition.
     assert not ((p[0,:,0]-.05078125).abs()<.0002).any()
     pp,qq,aa,length=module.optimize_route(p,q,a,torch.tensor([65]),torch.tensor([0]),None,scene,torch.tensor([-1.]),torch.tensor([-1.]),dt=.02,capacity=1024,panel_index=1,lever=lever)
-    assert lever.history[0][0]>65 and lever.history[0][1]<-.007
-    assert len(counter)==20 and len(lever.history)==20
+    assert lever.history[0][0]==1  # Read the fixed goal as a boundary, not a gate.
+    assert lever.history[1][0]>65 and lever.history[1][1]<-.007
+    assert len(counter)==20 and len(lever.history)==21
     assert torch.isfinite(pp).all() and torch.isfinite(qq).all()
     metrics=scene._ee_gradient_last_metrics[0]
     assert metrics['final_contact_barrier']<metrics['initial_contact_barrier']

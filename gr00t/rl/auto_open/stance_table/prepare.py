@@ -21,7 +21,7 @@ from pxr import Usd, UsdGeom
 from gr00t.rl.auto_open import lifecycle
 from gr00t.rl.auto_open.geometry import _matrix_to_quat_np
 from gr00t.rl.robot_control.geometry import (
-    ColliderGeometry, _read_collider_points,
+    ColliderGeometry, read_gripper_colliders,
 )
 from gr00t.rl.scene.collision_grid import mesh_triangles
 
@@ -35,9 +35,10 @@ def robot_template():
     tcp = xc.GetLocalToWorldTransform(bodies['gripper_link'])
     inverse = tcp.GetInverse()
     result = {}
-    for name,body,tokens in [('fixed','link06',('fixed_convex_023','fixed_convex_024')),
-                             ('moving','gripperMover',('moving_convex_000',))]:
-        geom = _read_collider_points(stage,bodies[body],tokens)
+    geometry = read_gripper_colliders(stage, scopes=('fixed_finger', 'moving_finger'))
+    for name, body, label in [('fixed', 'link06', 'fixed_finger'),
+                              ('moving', 'gripperMover', 'moving_finger')]:
+        geom = geometry[label]
         transform = np.asarray(xc.GetLocalToWorldTransform(bodies[body])*inverse)
         result[name] = geom.points_body@transform[:3,:3]+transform[3,:3]
     return result

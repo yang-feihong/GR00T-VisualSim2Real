@@ -149,10 +149,8 @@ def certify_joint_arrivals(planner, fsm, state, rows, goals, *, approach_normal=
     aperture=fsm.q_closed[env_rows,None]
     full_hand=GripperTransitGeometry(scene,env_rows,planner.joint_grasp_model,aperture)
     static_hand=GripperTransitGeometry(static_scene,env_rows,planner.joint_grasp_model,aperture)
-    # The original hand meshes replace their pose carriers in these queries.
-    keep=torch.tensor([not any(key in model.names[int(b)].lower() for key in
-         ('gripper','finger','link06','wrist','tcp')) for b in model.body_indices.detach().cpu().tolist()],
-         device=rows.device,dtype=torch.bool)
+    # Exact gripper meshes replace only jaw/TCP bounds; link06 arm stays arm.
+    keep = ~model.gripper_parts
     actual=state['dof_pos'][env_rows][:,planner.arm_joint_ids].double()
     previous=env.arm_joint_safety_targets[env_rows].double()
     points=torch.cat((actual[:,None],previous[:,None],produced),1)

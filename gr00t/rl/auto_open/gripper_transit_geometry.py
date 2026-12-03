@@ -1,4 +1,4 @@
-"""Original hand/wrist collision meshes at the commanded aperture during passive EE transit."""
+"""Original gripper collision meshes at the commanded aperture during passive EE transit."""
 import math
 
 import torch

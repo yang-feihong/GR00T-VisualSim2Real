@@ -104,7 +104,8 @@ def test_merged_grasp_preserves_pairwise_start_grace(monkeypatch,pairs,dt,expect
 
 
 @pytest.mark.parametrize('first_checked', [True, False])
-def test_reused_start_scene_result_preserves_departure_for_mixed_rows(monkeypatch, first_checked):
+@pytest.mark.parametrize('endpoint_checked', [True, False])
+def test_reused_start_scene_result_preserves_departure_for_mixed_rows(monkeypatch, first_checked, endpoint_checked):
     from gr00t.rl.auto_open import joint_grasp as planner
     pairs = torch.tensor([[True, True, True], [False, False, True]])
     calls = []
@@ -113,9 +114,10 @@ def test_reused_start_scene_result_preserves_departure_for_mixed_rows(monkeypatc
     def clear(rows, box, margin):
         calls.append(rows.tolist())
         return pairs[rows, box[:, 0, 0, 0].long(), None]
-    scene = SimpleNamespace(clear=clear, clear_pairs=lambda rows, box, margin: (
-        pairs[rows, box[:, 0, 0, 0].long(), None, None],
-        torch.ones(len(rows), 1, dtype=torch.bool)))
+    def clear_pairs(rows, box, margin):
+        times = box[:, 0, 0, 0].long()
+        return pairs[rows, times, None, None], torch.ones(len(rows), 1, dtype=torch.bool)
+    scene = SimpleNamespace(clear=clear, clear_pairs=clear_pairs)
     monkeypatch.setattr(planner, 'original_hand_scene', lambda model, scene: scene)
     monkeypatch.setattr(planner, 'world_boxes', boxes)
     def geometry(model, scene, rows, p, q, a, *args, query_mask, **kwargs):
@@ -128,13 +130,16 @@ def test_reused_start_scene_result_preserves_departure_for_mixed_rows(monkeypatc
     q = torch.zeros(2, 3, 4); q[:, :, 0] = 1
     a = torch.zeros(2, 3)
     mask = torch.ones(2, 3, dtype=torch.bool); mask[1, 0] = first_checked
+    mask[:, -1] = endpoint_checked
     okay, _ = planner.grasp_route_geometry(None, scene, torch.arange(2), p, q, a,
         p[:, 0], p[:, 0], torch.ones(2), torch.ones(2), torch.tensor([3, 3]), .2,
         lever=None, query_mask=mask)
     # Row1 inherits only its actual initial obstruction, leaves it in time,
     # and does not lose that permission when sample0 was omitted from this pass.
     assert okay.all()
-    assert calls == ([] if first_checked else [[1]])
+    expected = ([] if first_checked else [[1]])
+    if not endpoint_checked: expected.append([0, 1])
+    assert calls == expected
 
 
 @pytest.mark.parametrize('bad_sample', [2, 3])
@@ -155,6 +160,8 @@ def test_ik_probe_rejects_only_original_failures_and_dense_check_catches_unprobe
         n=len(start);p=start[:,None].expand(n,capacity,3).clone()
         p[:,:,0]=torch.arange(capacity,dtype=p.dtype)[None]*.01
         return p,start_q[:,None].expand(n,capacity,4).clone(),p.new_zeros((n,capacity)),torch.full((n,),8,dtype=torch.long)
+    # This fixture tests sparse/dense gates on one prescribed eight-pose route.
+    monkeypatch.setattr(ee_initial_route, 'GRASP_ROUTE_CANDIDATE_COUNT', 1)
     monkeypatch.setattr(ee_initial_route, 'initial_grasp_route', route)
     def validate(p,q,length,*args,checked_mask,**kwargs):
         # Index3 is among the original probes; index2 is deliberately between

@@ -36,7 +36,10 @@ def soft_scene(scene,panel_index,lever=None):
 
 
 def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,panel_index,lever=None,iterations=ITERATIONS,roots=None,joints=None,joint_limits=None):
-    """Optimize one initial trajectory per owner; retain its best iterate."""
+    """Optimize a batch of trajectories; scene owners may repeat for candidates.
+
+    Knots, curvature, line search and best iterates remain independent per row.
+    """
     if not 0 <= iterations < MAX_EVALUATIONS:
         raise ValueError("EE optimization allows at most 20 objective evaluations")
     from .grasp_routes import retime_grasp_knots
@@ -46,6 +49,21 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
     n=len(p);device=p.device
     valid=torch.arange(p.shape[1],device=device)[None]<length[:,None]
     anchor=p.masked_fill(~valid[...,None],float('inf')).amin(1).double()
+    owner=torch.arange(n,device=device)
+    end=p[owner,length-1];end_q=q[owner,length-1]
+    def world_knots(local_positions,orientations):
+        # Endpoints are fixed optimization constraints, including their actual
+        # command representation, not just zero-valued displacement variables.
+        world=local_positions.double()+anchor[:,None]
+        turns=orientations.double().clone()
+        world[:,0],world[:,-1]=p[:,0],end
+        turns[:,0],turns[:,-1]=q[:,0],end_q
+        return world,turns
+    terminal_penetration=None
+    if lever is not None:
+        # Read the fixed boundary once; its contact is never an admission gate.
+        fg,mg,*_=lever.gaps(rows,model,end,end_q,a[owner,length-1],maximum_distance=.010)
+        terminal_penetration=(-torch.stack((fg,mg),-1)).clamp_min(0)
     query_scene=PackedRedBoxScene(soft_scene(scene,panel_index,lever),rows)
     def original(width):
         t=torch.linspace(0,1,width,device=device)[None]*(length[:,None]-1)
@@ -85,9 +103,10 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
             # published, including aperture interpolation and retiming.
             # A fixed 65-pose screen can miss a narrow contact transition.
             with torch.no_grad():
-                rp,rq,ra,rl=retime_grasp_knots(pp.detach().double()+anchor[:,None],qq.detach().double(),
+                wp0,wq0=world_knots(pp.detach(),qq.detach())
+                rp,rq,ra,rl=retime_grasp_knots(wp0,wq0,
                     a[:,0],opened,closed,dt=dt,capacity=capacity,aperture_knots=angles.double())
-                active=torch.arange(capacity,device=device)[None]<rl[:,None].clamp_max(capacity)
+                active=torch.arange(capacity,device=device)[None]<(rl[:,None]-1).clamp_max(capacity)
                 owner,sample=torch.where(active)
                 actualp=rp[owner,sample];actualq=rq[owner,sample]
                 # Recover a local interpolation carrier without differentiating
@@ -111,19 +130,24 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
                 normals=torch.stack((fn,mn),1)
                 gaps=torch.stack((fg,mg),-1)
                 from .grasp_geometry import HANDLE_CONTACT_TOLERANCE_M
-                bad=(gaps<-HANDLE_CONTACT_TOLERANCE_M+.0001).any(-1)
+                from gr00t.rl.robot_control.path_acceptance import terminal_weight
+                arrival=terminal_weight(rp,rq,rl.clamp_max(capacity),.05)[owner,sample]
+                inherited=terminal_penetration[owner]*arrival[:,None]
+                limit=torch.maximum(torch.full_like(gaps,HANDLE_CONTACT_TOLERANCE_M-.0001),inherited)
+                bad=(gaps<-limit).any(-1)
                 failures=torch.zeros(n,device=device,dtype=torch.long).index_add_(0,owner,bad.long())
                 feasible=(failures==0)&(rl<=capacity)
                 witness=wp0.detach()[:,None]+rotate(wq0.detach()[:,None],contacts)
             local_witness=rotate(_quat_conjugate(wq0)[:,None],witness-wp0[:,None])
             linearized=gaps+((local_witness-contacts)*normals).sum(-1)
-            penalty=(.00005-linearized).clamp_min(0).square().amax(-1).float()
+            target=torch.minimum(torch.full_like(linearized,.00005),-inherited)
+            penalty=(target-linearized).clamp_min(0).square().amax(-1).float()
             barrier=torch.zeros_like(red).index_add_(0,owner,penalty)/active.sum(-1).clamp_min(1)
         ik_cost=torch.zeros_like(red)
         if roots is not None:
             from gr00t.rl.robot_control.pose_planning import solve_pose_grid,PLANNING_POSITION_TOLERANCE_M
-            from gr00t.rl.robot_control.path_acceptance import prefix_weight
-            worldp=pp.double()+anchor[:,None];worldq=qq.double()
+            from gr00t.rl.robot_control.path_acceptance import prefix_weight,terminal_weight
+            worldp,worldq=world_knots(pp,qq)
             with torch.no_grad():
                 inverse=solve_pose_grid(worldp.detach(),worldq.detach(),roots,joints,joint_limits)
                 weight=prefix_weight(worldp.detach(),worldq.detach(),.05)
@@ -131,17 +155,20 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
                 initial_q=inverse.orientation_error[:,0].norm(dim=-1)
                 ptol=torch.maximum(torch.full_like(weight,PLANNING_POSITION_TOLERANCE_M),initial_p[:,None]*weight)
                 qtol=1e-4+initial_q[:,None]*weight
+                arrival=terminal_weight(worldp,worldq,torch.full((n,),QUERIES,device=device,dtype=torch.long),.05)
                 pe=inverse.position_error.norm(dim=-1);qe=inverse.orientation_error.norm(dim=-1)
+                ptol=torch.maximum(ptol,pe[:,-1:]*arrival)
+                qtol=qtol+qe[:,-1:]*arrival
                 margin=torch.minimum(inverse.arm_joint_positions-joint_limits[...,0],joint_limits[...,1]-inverse.arm_joint_positions).amin(-1)
-                feasible &= ((pe<=ptol)&(qe<=qtol)&(margin>=0)&torch.isfinite(pe)&torch.isfinite(qe)).all(-1)
+                feasible &= ((pe<=ptol)&(qe<=qtol)&(margin>=0)&torch.isfinite(pe)&torch.isfinite(qe))[:,:-1].all(-1)
                 achieved_p=inverse.command_position_world
                 achieved_q=inverse.command_orientation_world_wxyz
-                target_p=torch.maximum(torch.full_like(weight,.001),initial_p[:,None]*weight)
+                target_p=torch.maximum(torch.maximum(torch.full_like(weight,.001),initial_p[:,None]*weight),pe[:,-1:]*arrival)
             position_residual=(worldp-achieved_p).norm(dim=-1)
             relative=_quat_multiply(worldq,_quat_conjugate(achieved_q))
             orientation_residual=relative[...,1:].norm(dim=-1)
             ik_cost=((position_residual-target_p).clamp_min(0).square()+
-                     .01*(orientation_residual-qtol).clamp_min(0).square()).mean(-1).float()
+                     .01*(orientation_residual-qtol).clamp_min(0).square())[:,:-1].mean(-1).float()
         cost=red+barrier*50+ik_cost*20
         velocity=knots[:,1:]-knots[:,:-1]
         smooth=(velocity[:,1:]-velocity[:,:-1]).square().sum((-1,-2))
@@ -218,11 +245,12 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
                 delta.copy_(dp);rotation.copy_(dr.clamp(-.35,.35))
     knots,quats=best
     denseu=torch.linspace(0,KNOTS-1,65,device=device);di=denseu.long().clamp_max(KNOTS-2);du=denseu-di
-    pp=(densep+torch.lerp(knots[:,di],knots[:,di+1],du[None,:,None])).double()+anchor[:,None]
-    qq=_quat_multiply(nlerp(quats[:,di],quats[:,di+1],du[None]),denseq).double()
+    pp=densep+torch.lerp(knots[:,di],knots[:,di+1],du[None,:,None])
+    qq=_quat_multiply(nlerp(quats[:,di],quats[:,di+1],du[None]),denseq)
+    pp,qq=world_knots(pp,qq)
     result=retime_grasp_knots(pp,qq,a[:,0],opened,closed,dt=dt,capacity=capacity,aperture_knots=densea.double())
     metrics=[]
     for i in range(n):
-        metrics.append(dict(initial_cost=float(initial[i]),final_cost=float(bestcost[i]),initial_red_cost=float(initial_red[i]),final_red_cost=float(best_red[i]),initial_contact_barrier=float(initial_barrier[i]),final_contact_barrier=float(best_barrier[i]),red_points=int(local.shape[-2]),distance_queries='red cuboid triangle SAT',red_cell_m=cover.stats['cell_m'],iterations=iterations,objective_evaluations=iterations+1,knots=KNOTS,optimizer="bounded_bfgs_armijo"))
+        metrics.append(dict(initial_cost=float(initial[i]),final_cost=float(bestcost[i]),initial_red_cost=float(initial_red[i]),final_red_cost=float(best_red[i]),initial_contact_barrier=float(initial_barrier[i]),final_contact_barrier=float(best_barrier[i]),red_points=int(local.shape[-2]),distance_queries='red cuboid triangle SAT',red_cell_m=cover.stats['cell_m'],iterations=iterations,objective_evaluations=iterations+1,knots=KNOTS,optimizer="bounded_bfgs_armijo",sampled_route_feasible=bool(best_feasible[i])))
     scene._ee_gradient_last_metrics=metrics
     return result

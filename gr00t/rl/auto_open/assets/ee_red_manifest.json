@@ -4,8 +4,9 @@
   "cell_m": 0.003,
   "root_back_excluded": true,
   "aperture_exemption": "joint_euclidean",
+  "geometry_scope": "gripper jaws and TCP only",
   "files": {
-    "ee_red_cuboids.npz": "8c7a2c30744ac4b5355bed8352de90a6358e7030f76f953fbea7cbc9454a0d72",
-    "ee_red_reference.npz": "d33fc8ec4e6e0f2418c1cc880d8e85dc4a72afb090870ddc22955fb4c1ef905f"
+    "ee_red_reference.npz": "25300090df85c4817d693bc3bc47a2513ee4052cff4b39076962ad36db494f05",
+    "ee_red_cuboids.npz": "361e9cf91e42e20cb4f42af160276b4531493ba7af0c4fa325c1849137974763"
   }
 }

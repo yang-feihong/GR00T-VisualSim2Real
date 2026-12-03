@@ -52,7 +52,9 @@ def test_indexed_triangle_query_matches_expanded_vertices():
     signs=torch.tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)]).float()
     boxes=centers[:,None]+.06*signs
     torch.testing.assert_close(indexed.clear(boxes),expanded.clear(boxes))
-    assert indexed.points.numel()<expanded.points.numel()
+    # The expanded-input constructor also interns its repeated vertices.
+    # Both input formats retain exactly the four source vertices.
+    assert indexed.points.numel()==expanded.points.numel()==points.size
 
 
 def test_two_meshes_in_one_bvh_keep_independent_departure_pairs():

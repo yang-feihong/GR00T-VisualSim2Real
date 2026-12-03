@@ -18,7 +18,7 @@ from gr00t.rl.auto_open import pull_entry_gpu as gpu
 
 def main():
     from pxr import Usd
-    from gr00t.rl.robot_control.geometry import ROBOT_COLLIDER_SPECS, _read_collider_points
+    from gr00t.rl.robot_control.geometry import read_gripper_colliders
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=1700)
@@ -79,16 +79,7 @@ def main():
         panel_half_thickness=panel["xformOp:scale"][0],
     )
     stage = Usd.Stage.Open("gr00t/rl/data/robots/b2z1_lab30/b2z1.usd")
-    controller.center_geometry = {}
-    for body_name, key, tokens in ROBOT_COLLIDER_SPECS:
-        if key == "tcp":
-            continue
-        body = next(
-            p
-            for p in Usd.PrimRange(stage.GetDefaultPrim(), Usd.TraverseInstanceProxies())
-            if p.GetName().lower() == body_name.lower()
-        )
-        controller.center_geometry[key] = _read_collider_points(stage, body, tokens)
+    controller.center_geometry = read_gripper_colliders(stage)
     with contextlib.redirect_stdout(io.StringIO()):
         cache = gpu.PullEntryGPU.from_controllers(
             [controller], device="cuda", max_samples=1024, max_route_nodes=args.max_route_nodes

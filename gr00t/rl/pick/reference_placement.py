@@ -8,20 +8,17 @@ from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 @lru_cache(maxsize=1)
 def _fingertip_parameters():
     """Anatomical distal material points and the deployed jaw joint frames."""
-    from pxr import Usd
     from gr00t.rl.utils.b2z1_asset import ROBOT_USD
-    from gr00t.rl.robot_control.geometry import ROBOT_COLLIDER_SPECS, _read_collider_points
+    from gr00t.rl.robot_control.geometry import read_gripper_colliders
     from gr00t.rl.robot_control.kinematics import _arm_offset_tensors
     from gr00t.rl.pick.collision import moving_jaw_in_wrist
     from gr00t.rl.robot_control.asset_envelopes import _asset_envelopes
-    stage = Usd.Stage.Open(str(ROBOT_USD))
+    geometry = read_gripper_colliders(scopes=("fixed_finger", "moving_finger"))
     offsets = _arm_offset_tensors(torch.float64, torch.device('cpu'))
     rotation = torch.tensor([[1., 0., 0.], [0., 0., 1.], [0., -1., 0.]], dtype=torch.float64)
     tips = []
     for label in ('fixed_finger', 'moving_finger'):
-        body_name, _, tokens = next(x for x in ROBOT_COLLIDER_SPECS if x[1] == label)
-        body = next(x for x in stage.Traverse() if x.GetName() == body_name)
-        geom = _read_collider_points(stage, body, tokens)
+        geom = geometry[label]
         raw = torch.from_numpy(np.unique(geom.triangles_body.reshape(-1, 3), axis=0)).double()
         closed = moving_jaw_in_wrist(raw, aperture_rad=0.) if label == 'moving_finger' else raw
         closed = (closed - offsets[7] - offsets[8]) @ rotation

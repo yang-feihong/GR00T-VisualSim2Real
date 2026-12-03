@@ -10,16 +10,11 @@ import numpy as np
 import torch
 import warp as wp
 
-ROOT_COLLIDER_TOKENS = ('fixed_convex_000', 'fixed_convex_001', 'fixed_convex_017')
 
 @lru_cache(maxsize=1)
 def _root_triangles_cpu():
-    from pxr import Usd
-    from gr00t.rl.utils.b2z1_asset import ROBOT_USD
-    from gr00t.rl.robot_control.geometry import _read_collider_points
-    stage=Usd.Stage.Open(str(ROBOT_USD))
-    body=next(p for p in stage.Traverse() if p.GetName()=='link06')
-    geometry=_read_collider_points(stage,body,ROOT_COLLIDER_TOKENS)
+    from gr00t.rl.robot_control.geometry import read_gripper_colliders
+    geometry = read_gripper_colliders(scopes=('fixed_palm',))['fixed_palm']
     t=(geometry.triangles_body-np.array([.1,0,0],dtype=np.float32))@np.array([[1,0,0],[0,0,1],[0,-1,0]],dtype=np.float32)
     n=np.cross(t[:,1]-t[:,0],t[:,2]-t[:,0]);n/=np.maximum(np.linalg.norm(n,axis=1,keepdims=True),1e-15)
     # Jaw-facing main-palm skin. Exclude rear mounting/internal faces of the

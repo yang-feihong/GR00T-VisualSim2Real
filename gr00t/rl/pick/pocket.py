@@ -7,7 +7,7 @@ import torch
 import torch.nn.functional as F
 import warp as wp
 
-from gr00t.rl.robot_control.geometry import ROBOT_COLLIDER_SPECS, _read_collider_points
+from gr00t.rl.robot_control.geometry import read_gripper_colliders
 
 GRASP_FRICTION = 0.75
 PICK_OBJECT_CONTACT_OFFSET_M = 0.002
@@ -32,18 +32,9 @@ def _distal_support_kernel(
 
 @lru_cache(maxsize=1)
 def _contact_colliders():
-    from pxr import Usd
+    return {name: geometry.triangles_body for name, geometry in read_gripper_colliders(
+        scopes=('fixed_contact_surfaces', 'moving_contact_surfaces')).items()}
 
-    from gr00t.rl.utils.b2z1_asset import ROBOT_USD
-
-    stage = Usd.Stage.Open(str(ROBOT_USD))
-    result = {}
-    for body_name, name, tokens in ROBOT_COLLIDER_SPECS:
-        if name not in ("fixed_contact_surfaces", "moving_contact_surfaces"):
-            continue
-        body = next(prim for prim in stage.Traverse() if prim.GetName() == body_name)
-        result[name] = _read_collider_points(stage, body, tokens).triangles_body
-    return result
 
 
 class ContactProfiles:
@@ -135,18 +126,9 @@ def jaw_distal_limits(aperture):
 
 @lru_cache(maxsize=8)
 def gripper_pocket_geometry(device="cpu", dtype=torch.float32):
-    from pxr import Usd
-
-    from gr00t.rl.utils.b2z1_asset import ROBOT_USD
-
-    stage = Usd.Stage.Open(str(ROBOT_USD))
-    specs = {name: (body, tokens) for body, name, tokens in ROBOT_COLLIDER_SPECS}
-    clouds = {}
-    for name in ("fixed_finger", "moving_finger"):
-        body_name, tokens = specs[name]
-        body = next(prim for prim in stage.Traverse() if prim.GetName() == body_name)
-        geometry = _read_collider_points(stage, body, tokens)
-        clouds[name] = torch.as_tensor(geometry.points_body, device=device, dtype=dtype)
+    geometry = read_gripper_colliders(scopes=('fixed_finger', 'moving_finger'))
+    clouds = {name: torch.as_tensor(geom.points_body, device=device, dtype=dtype)
+              for name, geom in geometry.items()}
     fixed = clouds["fixed_finger"]
     # Same link06 -> TCP transform used by ArmCollisionSamples.gripper_clearance.
     fixed = (fixed - fixed.new_tensor([0.100, 0, 0])) @ fixed.new_tensor(

@@ -169,7 +169,7 @@ def _height_at(triangles, x, y, upper):
 
 
 def non_inner_surfaces(model):
-    """Cache physical surface partition, including wrist/TCP fixed colliders."""
+    """Cache physical surface partition, including the gripper TCP collider."""
     if hasattr(model, '_non_inner_surfaces'):
         return model._non_inner_surfaces
     from gr00t.rl.robot_control.planning_geometry import _quat_rotate as rotate

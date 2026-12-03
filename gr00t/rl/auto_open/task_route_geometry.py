@@ -70,10 +70,10 @@ class TaskRouteGeometry:
 
 def insertion_search_geometry(original,scene,endq,panel_index):
     parts=original.original_parts
-    if len(parts)!=51:
-        raise ValueError('Insertion proxy requires the authored 26 fixed / 24 moving / wrist topology')
-    groups=[torch.cat(parts[:23],1),parts[23],parts[24],parts[25],parts[26],
-            torch.cat(parts[27:50],1),parts[50]]
+    if len(parts)!=49:
+        raise ValueError('Insertion proxy requires the authored 25 fixed / 24 moving gripper topology')
+    groups=[torch.cat(parts[:23],1),parts[23],parts[24],parts[25],
+            torch.cat(parts[26:49],1)]
     # The shared hull keeps the fixed 26-direction support frame; exact scene
     # triangle queries need no obstacle-derived axes.
     spec,vertices=outer_parts(groups,support_directions(endq))

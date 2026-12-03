@@ -167,7 +167,7 @@ def pose_target_admissible(position_error, orientation_error, positions, *, grou
 
 @planning_precision
 def validate_pose_path(positions, orientations, lengths, roots, joints, limits,
-                       *, inherited_until_z=None, feedback_ground_z=None, deduplicate_requests=False, checked_mask=None, start_residual_fade_m=None):
+                       *, inherited_until_z=None, feedback_ground_z=None, deduplicate_requests=False, checked_mask=None, start_residual_fade_m=None, terminal_residual_fade_m=None):
     """Check task paths with the shared inverse and 4mm position tolerance.
 
     Validate the original references, without replacing commands by achieved poses.
@@ -185,10 +185,14 @@ def validate_pose_path(positions, orientations, lengths, roots, joints, limits,
         if checked_mask.shape != active.shape or checked_mask.dtype != torch.bool:
             raise ValueError("Checked sample mask must match the pose path")
         query &= checked_mask
+    solve_query = query.clone()
+    if terminal_residual_fade_m is not None:
+        boundary = (lengths-1).clamp(0,width-1)
+        solve_query[torch.arange(count,device=positions.device),boundary] = True
     feedback = low_target_feedback_mask(positions, feedback_ground_z) & active
     result = solve_pose_grid(
         positions, orientations, roots, joints,
-        limits, query_mask=query, deduplicate_requests=deduplicate_requests,
+        limits, query_mask=solve_query, deduplicate_requests=deduplicate_requests,
     )
     owner, sample = torch.where(query)
     if result is None:
@@ -254,6 +258,14 @@ def validate_pose_path(positions, orientations, lengths, roots, joints, limits,
             # variation between almost identical starting poses rejects an
             # escape before it has travelled even a tenth of a millimetre.
             orientation_tolerance += initial_q[:, None] * weight
+        if terminal_residual_fade_m is not None:
+            from gr00t.rl.robot_control.path_acceptance import terminal_weight
+            own = torch.arange(count,device=positions.device)
+            weight = terminal_weight(positions,orientations,lengths,terminal_residual_fade_m)
+            end_p = result.position_error[own,boundary].norm(dim=-1)
+            end_q = result.orientation_error[own,boundary].norm(dim=-1)
+            position_tolerance = torch.maximum(position_tolerance,end_p[:,None]*weight)
+            orientation_tolerance += end_q[:,None]*weight
         bad = active & ~sample_ok
         bad[owner, sample] |= (
             (((result.position_error[owner, sample].norm(dim=-1) > position_tolerance[owner, sample])

@@ -50,7 +50,7 @@ def main():
 
     asset.ARM_MOUNT_XYZ = recorded_mount
     from pxr import Usd
-    from gr00t.rl.robot_control.geometry import ROBOT_COLLIDER_SPECS, _read_collider_points
+    from gr00t.rl.robot_control.geometry import read_gripper_colliders
     from gr00t.rl.auto_open.tensor_stage_planning import align_vectors, _quat_rotate
     from gr00t.rl.auto_open.planning_ik import solve_candidate_ik
     from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian, quaternion_xyzw_to_matrix
@@ -217,15 +217,8 @@ def main():
             for i in range(1, 7)
         ]
     )
-    clouds = {}
-    for body_name, key, tokens in ROBOT_COLLIDER_SPECS:
-        if key in ("fixed_finger", "moving_finger"):
-            body = next(
-                p
-                for p in Usd.PrimRange(stage.GetDefaultPrim(), Usd.TraverseInstanceProxies())
-                if p.GetName().lower() == body_name.lower()
-            )
-            clouds[key] = _read_collider_points(stage, body, tokens).points_body
+    clouds = {key: geom.points_body for key, geom in read_gripper_colliders(
+        stage, scopes=('fixed_finger', 'moving_finger')).items()}
     fixed = Rotation.from_euler("x", math.pi / 2).apply(clouds["fixed_finger"] - [0.1, 0, 0])
     records = []
     for failure in failures:

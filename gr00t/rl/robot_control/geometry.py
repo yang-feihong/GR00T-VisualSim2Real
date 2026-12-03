@@ -2,14 +2,24 @@
 import math
 import numpy as np
 
+# Task-local gripper geometry: authored jaw hulls and TCP only.
+# Sharing link06 with the arm does not make every link06 collider a jaw.
 ROBOT_COLLIDER_SPECS = (
-    ("link06", "wrist", ("link06/collisions/mesh_0", "link06/collisions/arm_link06_0")),
     ("link06", "fixed_finger", ("fixed_convex_023", "fixed_convex_024")),
     ("gripperMover", "moving_finger", ("moving_convex_000",)),
-    ("link06", "fixed_contact_surfaces", ("link06/collisions/",)),
-    ("gripperMover", "moving_contact_surfaces", ("grippermover/collisions/",)),
+    ("link06", "fixed_contact_surfaces", ("link06/collisions/fixed_convex_",)),
+    ("gripperMover", "moving_contact_surfaces", ("grippermover/collisions/moving_convex_",)),
     ("gripper_link", "tcp", ("gripper_link/collisions",)),
+    ("link06", "fixed_palm", ("fixed_convex_000", "fixed_convex_001", "fixed_convex_017")),
 )
+
+
+def is_gripper_collider(path):
+    """Identify authored jaw/TCP colliders, independent of their rigid body."""
+    path = str(path).lower()
+    return any(token.lower() in path for _, label, tokens in ROBOT_COLLIDER_SPECS
+               if label in ('fixed_contact_surfaces', 'moving_contact_surfaces', 'tcp')
+               for token in tokens)
 
 
 def _quat_rotate_np(quat, vector):
@@ -216,3 +226,41 @@ def _read_collider_points(stage, body_prim, tokens):
     if not points:
         return None
     return ColliderGeometry("", body_prim.GetName(), np.asarray(points), paths, triangles, parts)
+
+
+def read_gripper_colliders(stage=None, root=None, *, scopes=None):
+    """Read authored jaw/TCP geometry through the shared source definition.
+
+    Points, triangles and convex parts remain in each owning body's frame.
+    ``fixed_finger``/``moving_finger`` are distal contact pads; contact-surface
+    scopes contain the complete jaws. No arm collider belongs to these scopes.
+    With no stage, read the deployed asset; otherwise use the supplied robot
+    root (or the stage default prim). ``scopes`` selects semantic names only.
+    """
+    from pxr import Usd
+    if stage is None:
+        from gr00t.rl.utils.b2z1_asset import ROBOT_USD
+        stage = Usd.Stage.Open(str(ROBOT_USD))
+    if stage is None:
+        raise RuntimeError('Unable to open robot collision asset')
+    root = stage.GetDefaultPrim() if root is None else root
+    if not root or not root.IsValid():
+        raise ValueError('Gripper geometry requires a valid robot root')
+    requested = {label for _, label, _ in ROBOT_COLLIDER_SPECS} if scopes is None else set(scopes)
+    unknown = requested - {label for _, label, _ in ROBOT_COLLIDER_SPECS}
+    if unknown:
+        raise ValueError(f'Unknown gripper geometry scopes: {sorted(unknown)}')
+    bodies = {p.GetName().lower(): p for p in Usd.PrimRange(root, Usd.TraverseInstanceProxies())}
+    result = {}
+    for body_name, label, tokens in ROBOT_COLLIDER_SPECS:
+        if label not in requested:
+            continue
+        body = bodies.get(body_name.lower())
+        if body is None:
+            raise ValueError(f'Missing gripper body {body_name} below {root.GetPath()}')
+        geometry = _read_collider_points(stage, body, tokens)
+        if geometry is None:
+            raise ValueError(f'Missing gripper collision geometry {label} below {body.GetPath()}')
+        geometry.name = label
+        result[label] = geometry
+    return result

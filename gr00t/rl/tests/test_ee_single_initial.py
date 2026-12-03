@@ -45,7 +45,7 @@ def test_full_admission_rejection_does_not_restart_optimization(monkeypatch):
 
 
 
-def test_low_level_planner_builds_only_one_initial_route(monkeypatch):
+def test_low_level_planner_keeps_single_route_configuration(monkeypatch):
     from gr00t.rl.auto_open import joint_grasp as module, joint_grasp_endpoint as endpoint
     from gr00t.rl.auto_open import grasp_kinematics as kin, ee_initial_route as initial_routes
     from gr00t.rl.robot_control import pose_planning as pose
@@ -60,6 +60,7 @@ def test_low_level_planner_builds_only_one_initial_route(monkeypatch):
     monkeypatch.setattr(pose,'validate_pose_path',lambda p,*a,**kw:(torch.ones(len(p),dtype=torch.bool),None))
     def sample(start,start_q,end,end_q,initial,opened,closed,*a,**kw):
         return start[:,None].expand(-1,capacity,-1).clone(),start_q[:,None].expand(-1,capacity,-1).clone(),initial[:,None].expand(-1,capacity).clone(),torch.full((len(start),),capacity)
+    monkeypatch.setattr(initial_routes,'GRASP_ROUTE_CANDIDATE_COUNT',1)
     monkeypatch.setattr(initial_routes,'initial_grasp_route',sample)
     def blocked(model,obstacles,rr,p,*args,**kwargs):
         assert obstacles is scene and obstacles.room=='external obstacles'

@@ -73,7 +73,7 @@ def test_coupled_path_and_environment_rejection(monkeypatch):
 
 def robot_model():
     from pxr import Usd,UsdGeom,Gf
-    from gr00t.rl.robot_control.geometry import _read_collider_points
+    from gr00t.rl.robot_control.geometry import read_gripper_colliders
     from gr00t.rl.utils.b2z1_asset import ROBOT_USD
     stage=Usd.Stage.Open(str(ROBOT_USD))
     names=('link06','gripperMover','gripper_link')
@@ -83,6 +83,6 @@ def robot_model():
         q=Gf.Transform(matrix).GetRotation().GetQuat()
         return [*matrix.ExtractTranslation(),q.GetReal(),*q.GetImaginary()]
     poses=torch.tensor([[pose(bodies[k]) for k in names]],device='cuda',dtype=torch.float64)
-    geometry=dict(fixed_finger=_read_collider_points(stage,bodies['link06'],('fixed_convex_023','fixed_convex_024')),moving_finger=_read_collider_points(stage,bodies['gripperMover'],('moving_convex_000',)))
+    geometry=read_gripper_colliders(stage,scopes=('fixed_finger','moving_finger'))
     state=dict(ee_pos=poses[:,2,:3],ee_orn=poses[:,2,3:7],robot_body_state_w=poses,gripper_position=torch.zeros((1,1),device='cuda'))
     return GripperContactModel.from_state(state,geometry,dict(fixed_body_idx=0,moving_body_idx=1,tcp_body_idx=2))
