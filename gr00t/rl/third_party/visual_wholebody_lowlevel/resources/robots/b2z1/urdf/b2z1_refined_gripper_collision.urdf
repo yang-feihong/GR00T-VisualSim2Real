@@ -1105,11 +1105,11 @@
         <mesh filename="../meshes/z1_Link00.dae" scale="1 1 1" />
       </geometry>
     </visual>
-    <collision>
+    <collision name="arm_link00_0">
+      <origin xyz="0 0 0.02925" rpy="0 0 0" />
       <geometry>
-        <cylinder length="0.03" radius="0.0325" />
+        <cylinder radius="0.0325" length="0.0585" />
       </geometry>
-      <origin rpy="0 0 0" xyz="0 0 0.0255" />
     </collision>
     <inertial>
       <origin rpy="0 0 0" xyz="-0.00334984 -0.00013615 0.02495843" />
@@ -1153,23 +1153,23 @@
         <mesh filename="../meshes/z1_Link02.dae" scale="1 1 1" />
       </geometry>
     </visual>
-    <collision>
+    <collision name="arm_link02_0">
+      <origin xyz="-0.002133914982968845 -4.757551540696067e-05 3.375583291101967e-05" rpy="1.570796326794896 1.570796278388429 0" />
       <geometry>
-        <cylinder length="0.102" radius="0.02" />
+        <cylinder radius="0.03397581315255529" length="0.10436892345601" />
       </geometry>
-      <origin rpy="1.5707963267948966 0 0" xyz="0 0 0" />
     </collision>
-    <collision>
+    <collision name="arm_link02_1">
+      <origin xyz="-0.1760669574921891 0.0009598681970106625 -3.709272462954418e-06" rpy="-6.617444900424224e-24 1.570796292566355 0" />
       <geometry>
-        <cylinder length="0.235" radius="0.0225" />
+        <cylinder radius="0.02263753588960426" length="0.3478660850158756" />
       </geometry>
-      <origin rpy="0 1.5707963267948966 0" xyz="-0.16249999999999998 0 0" />
     </collision>
-    <collision>
+    <collision name="arm_joint_link02_link03">
+      <origin xyz="-0.35 -3.784482208279982e-05 0" rpy="1.570796326794896 1.570796278388429 0" />
       <geometry>
-        <cylinder length="0.051" radius="0.0325" />
+        <cylinder radius="0.0325" length="0.07947563299591121" />
       </geometry>
-      <origin rpy="1.5707963267948966 0 0" xyz="-0.35 0 0" />
     </collision>
     <inertial>
       <origin rpy="0 0 0" xyz="-0.11012601 0.00240029 0.00158266" />
@@ -1192,17 +1192,23 @@
         <mesh filename="../meshes/z1_Link03.dae" scale="1 1 1" />
       </geometry>
     </visual>
-    <collision>
+    <collision name="arm_link03_0">
+      <origin xyz="0.05020287025156501 -0.008115402161031822 0.04370337524406884" rpy="-0.1627672405482754 1.038837120957742 0.1627672405482754" />
       <geometry>
-        <cylinder length="0.116" radius="0.02" />
+        <cylinder radius="0.02452649298110712" length="0.05313138727856251" />
       </geometry>
-      <origin rpy="0 1.5707963267948966 0" xyz="0.128 0 0.055" />
     </collision>
-    <collision>
+    <collision name="arm_link03_1">
+      <origin xyz="0.1345430282881746 -0.003 0.057" rpy="-0 1.570796326794897 0" />
       <geometry>
-        <cylinder length="0.059" radius="0.0325" />
+        <cylinder radius="0.02112431410841911" length="0.1209139434236508" />
       </geometry>
-      <origin rpy="0 1.5707963267948966 0" xyz="0.2205 0 0.055" />
+    </collision>
+    <collision name="arm_joint_link03_link04">
+      <origin xyz="0.218 0.001500006770747853 0.057" rpy="1.570796326794896 1.570796278388429 0" />
+      <geometry>
+        <cylinder radius="0.0325" length="0.07599996774264584" />
+      </geometry>
     </collision>
     <inertial>
       <origin rpy="0 0 0" xyz="0.10609208 -0.00541815 0.03476383" />
@@ -1225,11 +1231,11 @@
         <mesh filename="../meshes/z1_Link04.dae" scale="1 1 1" />
       </geometry>
     </visual>
-    <collision>
+    <collision name="arm_joint_link04_link05">
+      <origin xyz="0.07000000000000001 0 -0.0004999954253435135" rpy="0 0 0" />
       <geometry>
-        <cylinder length="0.073" radius="0.0325" />
+        <cylinder radius="0.0325" length="0.0759999118745327" />
       </geometry>
-      <origin rpy="1.5707963267948966 0 0" xyz="0.0472 0 0" />
     </collision>
     <inertial>
       <origin rpy="0 0 0" xyz="0.04366681 0.00364738 -0.00170192" />
@@ -1273,11 +1279,11 @@
         <mesh filename="../meshes/z1_Link06.dae" scale="1 1 1" />
       </geometry>
     </visual>
-    <collision>
+    <collision name="arm_link06_0">
+      <origin xyz="0.02480772328489226 4.069261380626783e-05 3.269275215444839e-05" rpy="-6.617444900424224e-24 1.570796292566355 0" />
       <geometry>
-        <cylinder length="0.051" radius="0.0325" />
+        <cylinder radius="0.03216900414293473" length="0.04991561422669987" />
       </geometry>
-      <origin rpy="0 1.5707963267948966 0" xyz="0.0255 0 0" />
     </collision>
     <inertial>
       <origin rpy="0 0 0" xyz="0.0241569 -0.00017355 -0.00143876" />

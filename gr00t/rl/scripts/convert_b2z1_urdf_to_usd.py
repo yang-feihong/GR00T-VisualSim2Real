@@ -280,7 +280,7 @@ def main():
         ),
         self_collision=False,
         collision_from_visuals=False,
-        replace_cylinders_with_capsules=True,
+        replace_cylinders_with_capsules=False,
     )
     converter = UrdfConverter(cfg)
     print(f"Wrote USD: {converter.usd_path}")

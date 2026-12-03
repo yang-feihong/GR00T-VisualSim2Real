@@ -6,6 +6,41 @@ import torch
 from scipy.spatial import ConvexHull
 
 
+@pytest.mark.parametrize('device',['cpu']+(['cuda'] if torch.cuda.is_available() else []))
+@pytest.mark.parametrize('bank_width,length_values,last_values',[
+    (8,[7,4,8],[-.008,-.04,0.]),
+    (4,[3,2,4],[-.04,-.008,0.]),
+])
+def test_grasp_closure_tail_preserves_prefix_and_reaches_goal_at_bank_end(
+        device,bank_width,length_values,last_values):
+    from gr00t.rl.auto_open.tensor_stage_planning import GPUStagePlanningMixin
+    from gr00t.rl.robot_control.execution import GRIPPER_COMMAND_MAX_SPEED_RAD_S
+    capacity=8
+    rows=torch.tensor([4,1,3],device=device)
+    lengths=torch.tensor(length_values,device=device)
+    last=torch.tensor(last_values,device=device)
+    fsm=NS(grasp_path=NS(capacity=capacity),dt=.02,q_closed=torch.zeros(5,device=device))
+    positions=torch.arange(3*bank_width*3,device=device,dtype=torch.float32).reshape(3,bank_width,3)
+    orientations=torch.zeros(3,bank_width,4,device=device);orientations[...,0]=1
+    apertures=last[:,None].expand(-1,bank_width).clone()
+    before=[x.clone() for x in (positions,orientations,apertures,lengths)]
+    p,q,a,ll=GPUStagePlanningMixin._close_to_goal(
+        None,fsm,rows,positions,orientations,apertures,lengths)
+    step=GRIPPER_COMMAND_MAX_SPEED_RAD_S*fsm.dt
+    torch.testing.assert_close(ll,lengths+((-last).clamp_min(0)/step).ceil().long())
+    for owner in range(len(rows)):
+        old_length=int(lengths[owner]);new_length=int(ll[owner])
+        for result,original in zip((p,q,a),before[:3]):
+            torch.testing.assert_close(result[owner,:old_length],original[owner,:old_length])
+        torch.testing.assert_close(a[owner,new_length-1:],torch.zeros_like(a[owner,new_length-1:]))
+        delta=a[owner,old_length-1:new_length].diff()
+        assert (delta>=0).all() and (delta<=step+1e-7).all()
+        torch.testing.assert_close(p[owner,old_length-1:],
+            before[0][owner,old_length-1].expand(capacity-old_length+1,3))
+        torch.testing.assert_close(q[owner,old_length-1:],
+            before[1][owner,old_length-1].expand(capacity-old_length+1,4))
+
+
 def test_shared_support_hulls_enclose_different_owner_shapes_and_keep_vertex_order():
     from gr00t.rl.robot_control.convex_proxy import outer_parts
     rng=np.random.default_rng(8)
@@ -25,7 +60,8 @@ def test_shared_support_hulls_enclose_different_owner_shapes_and_keep_vertex_ord
 def test_templates_batch_matches_sparse_independent_owners(monkeypatch):
     from gr00t.rl.auto_open.insertion_templates import insertion_templates
     import gr00t.rl.auto_open.insertion_templates as module
-    monkeypatch.setattr(module,'solve_pose_targets',lambda p,q,**kw:NS(arm_joint_positions=p.new_zeros((len(p),6))))
+    monkeypatch.setattr(module,'validate_pose_path',lambda p,q,lengths,*a,**k:
+        (torch.ones(len(p),device=p.device,dtype=torch.bool),{}))
     n=3;dtype=torch.float64
     root=torch.zeros(n,13,dtype=dtype);root[:,3]=1
     root[:,:3]=torch.tensor([[0.,0.,.4],[5.,-2.,.6],[-3.,1.,.8]])
@@ -34,18 +70,26 @@ def test_templates_batch_matches_sparse_independent_owners(monkeypatch):
     local=dict(ee_pos=start,ee_orn=q,arm_joint_positions=root.new_zeros(n,6),root_states=root,
         panel_normal=root.new_tensor([1.,0.,0.]).expand(n,-1),panel_tangent=root.new_tensor([0.,1.,0.]).expand(n,-1))
     class Geometry:
-        def select(self,owner):return self
+        def __init__(self,rows):
+            self.rows=rows
+            body=root.new_zeros(n,1,13);body[:,:,3]=1
+            self.scene=NS(body=body)
+            # Distinct hand extents catch lost/repeated owner selection.
+            vertices=root.new_tensor([[[-.08,-.02,0.],[.08,.02,.04]]]).expand(n,-1,-1)
+            self.vertices=(vertices*(torch.arange(n,dtype=dtype)+1)[:,None,None])[rows,None]
+        def select(self,owner):return Geometry(self.rows[owner])
         def clearance(self,p,q,maximum_distance):return p.new_full(p.shape[:2],maximum_distance)
-    geometry=Geometry();limits=root.new_tensor([[-3.,3.]]*6)
+    geometry=Geometry(torch.arange(n));limits=root.new_tensor([[-3.,3.]]*6)
     selected=torch.tensor([2,0,2]);sub={k:v[selected]for k,v in local.items()}
-    batched=insertion_templates(sub,end[selected],q[selected],limits,geometry)
-    assert batched[0].shape==(3,16,33,3)
+    batched=insertion_templates(sub,end[selected],q[selected],limits,geometry.select(selected))
+    assert batched[0].shape==(3,36,33,3)
     for i,owner in enumerate(selected):
-        single=insertion_templates({k:v[owner:owner+1]for k,v in local.items()},end[owner:owner+1],q[owner:owner+1],limits,geometry)
+        single=insertion_templates({k:v[owner:owner+1]for k,v in local.items()},end[owner:owner+1],q[owner:owner+1],limits,geometry.select(owner[None]))
         for key in range(4):torch.testing.assert_close(batched[key][i:i+1],single[key])
     for i,owner in enumerate(selected):
-        torch.testing.assert_close(batched[0][i,:,0],start[owner].expand(16,-1))
-        torch.testing.assert_close(batched[0][i,:,-1],end[owner].expand(16,-1))
+        torch.testing.assert_close(batched[0][i,:,0],start[owner].expand(36,-1))
+        torch.testing.assert_close(batched[0][i,:,-1],end[owner].expand(36,-1))
+
 
 
 @pytest.mark.parametrize('elapsed_per_search',[0.,3600.])
@@ -129,3 +173,117 @@ def test_search_continues_pitches_only_until_a_qualified_target_is_found(monkeyp
     assert seen==[[2,0],[0]]
     assert result['plan'].valid.tolist()==[True,True]
     assert result['valid'].tolist()==[[True,False],[False,True]]
+
+
+def test_task_route_scores_panel_handle_and_frame_from_exact_triangles():
+    """Insertion scoring visits every door slot's triangles; no AABB bounds."""
+    from pxr import Usd, UsdGeom, UsdPhysics, Gf
+    from types import SimpleNamespace
+    from gr00t.rl.auto_open.joint_grasp_scene import GraspScene
+    from gr00t.rl.auto_open.task_route_geometry import insertion_search_geometry
+    stage = Usd.Stage.CreateInMemory()
+    root = UsdGeom.Xform.Define(stage, '/World/envs/env_0/door')
+    for name in ('panel', 'handle', 'latch'):
+        body = UsdGeom.Xform.Define(stage, str(root.GetPath())+'/'+name)
+        UsdPhysics.RigidBodyAPI.Apply(body.GetPrim())
+    # One enabled mesh per slot: rigid panel, rigid handle, static frame.
+    for name, x in (('panel/solid', .5), ('handle/solid', .8), ('fixture', 1.1)):
+        cube = UsdGeom.Mesh.Define(stage, str(root.GetPath())+'/'+name)
+        cube.CreatePointsAttr([(-.02,-.02,-.02),(.02,-.02,-.02),(.02,.02,-.02),(-.02,.02,-.02),
+                               (-.02,-.02,.02),(.02,-.02,.02),(.02,.02,.02),(-.02,.02,.02)])
+        cube.CreateFaceVertexCountsAttr([4]*6)
+        cube.CreateFaceVertexIndicesAttr([0,1,2,3, 4,7,6,5, 0,4,5,1, 1,5,6,2, 2,6,7,3, 3,7,4,0])
+        cube.AddTranslateOp().Set(Gf.Vec3d(x, 0., .5))
+        UsdPhysics.CollisionAPI.Apply(cube.GetPrim()).CreateCollisionEnabledAttr(True)
+    env = SimpleNamespace(num_envs=1, device='cpu', sim=SimpleNamespace(stage=stage),
+        scene=SimpleNamespace(env_origins=torch.zeros(1, 3)),
+        door=SimpleNamespace(body_names_for_env=lambda row: ['panel','handle','latch']))
+    controllers = [SimpleNamespace(robot_side=1, handle_collider_path='', panel_body_idx=0)]
+    pose = torch.zeros(1, 3, 7, dtype=torch.float64); pose[...,3] = 1.
+    scene = GraspScene(env, controllers, {'door_body_state_w': pose}, include_handle=True)
+    assert not scene.box_groups
+    # A small box hand: 8 corners, one convex part, authored carrier topology.
+    signs = torch.tensor([[x,y,z] for x in (-1.,1.) for y in (-1.,1.) for z in (-1.,1.)],
+                         dtype=torch.float64)
+    hand = signs*.01
+    original = SimpleNamespace(original_parts=tuple(hand[None].clone() for _ in range(51)),
+        rows=torch.zeros(1, dtype=torch.long), depth_local=torch.zeros(1,3,dtype=torch.float64))
+    from gr00t.rl.auto_open.task_route_geometry import reduced_hand_geometry
+    reduced = reduced_hand_geometry(original)
+    endq = torch.tensor([[1.,0.,0.,0.]], dtype=torch.float64)
+    geometry = insertion_search_geometry(reduced, scene, endq, panel_index=0)
+    # Every populated slot feeds the exact-triangle scoring pass, frame included.
+    populated = sorted(i for i,g in scene.mesh_groups if g.geometries)
+    assert sorted(i for i,g in geometry.obstacles.mesh_groups) == populated
+    assert scene.static_body_index in populated
+    # AABB-era attributes must not survive anywhere on the scoring geometry.
+    for dead in ('oc','oa','oh','exact'):
+        assert not hasattr(geometry, dead), dead
+    q = endq.expand(1,1,4)
+    def score(x):
+        p = torch.tensor([[[x,0.,.5]]], dtype=torch.float64)
+        return geometry.clearance(p, q, .0031)[0,0].item()
+    # Far from every obstacle: the capped maximum distance.
+    assert score(-1.) == .0031
+    # Touching each obstacle's surface (half-extent .02 + hand .01 + 3mm margin)
+    # must fail: panel x=.5, handle x=.8, static frame x=1.1. Deep interior is
+    # not a surface contact for the triangle query, so probe the boundary band.
+    for x in (.5, .8, 1.1):
+        assert score(x + .031) == float('-inf'), x
+        assert score(x + .05) == .0031, x
+
+
+def test_task_route_scores_analytic_door_colliders():
+    """Assets whose panel/handle/frame are analytic still veto the scoring pass."""
+    from pxr import Usd, UsdGeom, UsdPhysics, Gf
+    from types import SimpleNamespace
+    from gr00t.rl.auto_open.joint_grasp_scene import GraspScene
+    from gr00t.rl.auto_open.task_route_geometry import (insertion_search_geometry,
+        reduced_hand_geometry)
+    stage = Usd.Stage.CreateInMemory()
+    root = UsdGeom.Xform.Define(stage, '/World/envs/env_0/door')
+    for name in ('panel', 'handle', 'latch'):
+        body = UsdGeom.Xform.Define(stage, str(root.GetPath())+'/'+name)
+        UsdPhysics.RigidBodyAPI.Apply(body.GetPrim())
+    # No CAD mesh at all: the panel is a Cube, the handle a Capsule and the
+    # static frame a Cube, exactly as the analytic-only assets author them.
+    panel = UsdGeom.Cube.Define(stage, str(root.GetPath())+'/panel/solid')
+    panel.CreateSizeAttr(.04)
+    panel.AddTranslateOp().Set(Gf.Vec3d(.5, 0., .5))
+    UsdPhysics.CollisionAPI.Apply(panel.GetPrim()).CreateCollisionEnabledAttr(True)
+    handle = UsdGeom.Capsule.Define(stage, str(root.GetPath())+'/handle/solid')
+    handle.CreateRadiusAttr(.02); handle.CreateHeightAttr(.0); handle.CreateAxisAttr('Z')
+    handle.AddTranslateOp().Set(Gf.Vec3d(.8, 0., .5))
+    UsdPhysics.CollisionAPI.Apply(handle.GetPrim()).CreateCollisionEnabledAttr(True)
+    frame = UsdGeom.Cube.Define(stage, str(root.GetPath())+'/fixture')
+    frame.CreateSizeAttr(.04)
+    frame.AddTranslateOp().Set(Gf.Vec3d(1.1, 0., .5))
+    UsdPhysics.CollisionAPI.Apply(frame.GetPrim()).CreateCollisionEnabledAttr(True)
+    env = SimpleNamespace(num_envs=1, device='cpu', sim=SimpleNamespace(stage=stage),
+        scene=SimpleNamespace(env_origins=torch.zeros(1, 3)),
+        door=SimpleNamespace(body_names_for_env=lambda row: ['panel','handle','latch']))
+    controllers = [SimpleNamespace(robot_side=1, handle_collider_path='', panel_body_idx=0)]
+    pose = torch.zeros(1, 3, 7, dtype=torch.float64); pose[...,3] = 1.
+    scene = GraspScene(env, controllers, {'door_body_state_w': pose}, include_handle=True)
+    assert not any(group.geometries for _,group in scene.mesh_groups)
+    assert sorted(i for i,_,_,_ in scene.box_groups) == [0, 1, scene.static_body_index]
+    signs = torch.tensor([[x,y,z] for x in (-1.,1.) for y in (-1.,1.) for z in (-1.,1.)],
+                         dtype=torch.float64)
+    hand = signs*.01
+    original = SimpleNamespace(original_parts=tuple(hand[None].clone() for _ in range(51)),
+        rows=torch.zeros(1, dtype=torch.long), depth_local=torch.zeros(1,3,dtype=torch.float64))
+    endq = torch.tensor([[1.,0.,0.,0.]], dtype=torch.float64)
+    geometry = insertion_search_geometry(reduced_hand_geometry(original), scene, endq, panel_index=0)
+    # Every analytic slot reaches the scoring walk, static frame included.
+    assert not geometry.obstacles.mesh_groups
+    assert sorted(i for i,_,_,_ in geometry.obstacles.box_groups) == [0, 1, scene.static_body_index]
+    q = endq.expand(1,1,4)
+    def score(x):
+        p = torch.tensor([[[x,0.,.5]]], dtype=torch.float64)
+        return geometry.clearance(p, q, .0031)[0,0].item()
+    assert score(-1.) == .0031
+    # Analytic SAT is solid, so both the boundary band and the interior veto.
+    for x in (.5, .8, 1.1):
+        assert score(x + .031) == float('-inf'), x
+        assert score(x) == float('-inf'), x
+        assert score(x + .05) == .0031, x

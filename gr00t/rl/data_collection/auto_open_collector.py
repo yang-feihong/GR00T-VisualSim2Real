@@ -475,11 +475,11 @@ class AutoOpenStandardEpisodeCollector:
                 **ee_recording_metadata(self.ee_recording_mode),
                 "action_semantics_version": ACTION_SEMANTICS_VERSION,
                 "door_gap_measurement": {
-                    "version": "free_jamb_collider_section_v1",
+                    "version": "free_jamb_collider_section_angle_width_cap_v2",
                     "audit_field": "door_edge_gap_m",
                     "measurement_height_world_m": self.gap_measurement_height_m,
                     "backend": GAP_BACKEND_VERSION,
-                    "definition": "minimum_panel_to_free_jamb_section_distance",
+                    "definition": "min(section_distance, max(0, abs(angle_rad)*width_m-thickness_m))",
                 },
                 "fisheye_border_augmentation": {
                     name: border.metadata

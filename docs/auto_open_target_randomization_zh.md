@@ -100,11 +100,13 @@
 | --- | --- | --- |
 | `turn_gap_extra_clearance_m` | 0.02m（0–2cm） | 完成阈值为推门2cm、拉门10cm，加上每个episode固定采样一次的余量 |
 
-在离地1m处，复用`gap_clearance_scene`缓存的原始碰撞截面，通过`GapSection.angle_for_clearance`反求角度。指令目标固定为推门6cm、拉门14cm；运行完成阈值为推门2–4cm、拉门10–12cm。反求按开门方向搜索90°以内第一个达到净空的区间，再二分细化；缺失截面或找不到解会明确报错，不回退到旧公式。
+在离地1m处，复用`gap_clearance_scene`缓存的原始碰撞截面，通过共享 GPU 后端 `GapClearanceGPU.angles_for_clearance`反求角度。指令目标固定为推门6cm、拉门14cm；运行完成阈值为推门2–4cm、拉门10–12cm。反求按开门方向搜索90°以内第一个达到净空的区间，再二分细化；缺失截面或找不到解会明确报错，不回退到旧公式。
 
 轨迹与抓取后续IK预检共用固定指令角度（`turn_gap_angle`）；运行达到随机完成角度（`turn_gap_acceptance_angle`）的当帧直接进入`RESET_HANDLE`，不等待轨迹终点、门速低于2°/s、100帧低速窗口或把手接触保持。日志同时记录指令与完成阈值的角度、净空。随机幅度设为0时，完成阈值为基础2cm／10cm，指令仍为6cm／14cm。把手复位从切换时的状态构建；其他阶段的门速检查与离线数据验收规则不受此次修改影响。
 
-离线数据验收中的`door_edge_gap_m`和`door_gap_20mm`事件同样使用FSM缓存的原始碰撞截面：按有符号实际门角旋转门板，计算与自由端门框的最短净空。已删除按门自由边位移估算的旧公式`L*sin(abs(theta))-t*(1-cos(abs(theta)))`。采集器共享同一个`GapSection`对象，避免重复提取几何或两套计算口径；缺失截面会报错。新记录的provenance通过`door_gap_measurement.version=free_jamb_collider_section_v1`标识口径，字段名保持兼容。20mm门槛和松爪时序条件不变；旧数据的既有数值与验收结果不会自动改写，复核须从原始资产及门角重新计算。
+离线数据验收中的`door_edge_gap_m`和`door_gap_20mm`事件同样使用FSM缓存的原始碰撞截面：按有符号实际门角旋转门板，计算与自由端门框的最短净空。已删除按门自由边位移估算的旧公式`L*sin(abs(theta))-t*(1-cos(abs(theta)))`。采集器共享同一个`GapSection`对象，避免重复提取几何或两套计算口径；缺失截面会报错。新记录的provenance通过`door_gap_measurement.version=free_jamb_collider_section_angle_width_cap_v2`标识口径，字段名保持兼容。20mm门槛和松爪时序条件不变；旧数据的既有数值与验收结果不会自动改写，复核须从原始资产及门角重新计算。
+
+门缝统一增加上限：`gap = min(原截面最短净空, max(0, abs(门角rad) * 门板宽度 - 门板最大厚度))`。宽度为门板沿宽度方向的全跨度，厚度为整块门板沿法向的最大包络厚度，均不含把手、把手轴；不只测量离地1m的局部厚度。DoorMan 使用标准门板几何路径，VLNVerse 使用 `native_cad_role=panel_body` 识别门板。尺寸在场景初始化时缓存，GPU每次查询仅增加常数次算术和限幅。逆映射的扫描、二分都调用限幅后的正向计算，数据采集和拉门站位选择也使用该结果。离线站位条件重算同样应用上限；已有站位表和旧采集文件不会自动重算。
 
 把手复位阶段没有单独新增的随机参数。
 

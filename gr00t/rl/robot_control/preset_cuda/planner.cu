@@ -5,7 +5,7 @@
 #include "blas.cuh"
 #include "lbfgsb.cuh"
 
-constexpr int SP=82, BX=65, CP=11, DIM=66, FREE=30, MAX_GRID=182;
+constexpr int SP=GEOMETRY_SPHERES, BX=GEOMETRY_BOXES, CP=11, DIM=66, FREE=30, MAX_GRID=182;
 #define INF (__longlong_as_double(0x7ff0000000000000ULL))
 
 struct Geometry {
@@ -174,8 +174,8 @@ extern "C" __global__ void preset_plan(
     double* workspace,double* controls,double* reports,int* statuses,double clock_khz) {
     int row=blockIdx.x;Work* w=reinterpret_cast<Work*>(workspace+row*8192);
     Geometry g={origin,axis,lc,lcos,lsin,radii,body,lower,upper,seeds,rate1,rate2,grid,depth};
-    if(threadIdx.x==0){w->started=clock64();w->finished=0;w->evals=0;w->grid_count=62;
-        for(int i=0;i<62;++i)w->grid[i]=grid[i];
+    if(threadIdx.x==0){w->started=clock64();w->finished=0;w->evals=0;w->grid_count=GEOMETRY_GRID;
+        for(int i=0;i<GEOMETRY_GRID;++i)w->grid[i]=grid[i];
         bool valid=isfinite(gripper[row]);
         for(int j=0;j<6;++j)valid&=isfinite(start[6*row+j]) && isfinite(goal[6*row+j]) &&
             fmin(start[6*row+j],goal[6*row+j])>=lower[j]-1e-6 && fmax(start[6*row+j],goal[6*row+j])<=upper[j]+1e-6;

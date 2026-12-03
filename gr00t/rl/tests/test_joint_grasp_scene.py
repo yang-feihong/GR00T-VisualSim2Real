@@ -102,7 +102,8 @@ def test_world_box_cache_does_not_reuse_unversioned_inference_tensors():
 
 
 @pytest.mark.parametrize("mesh", [False, True])
-def test_static_task_colliders_are_checked_without_rigid_body_and_stay_fixed(mesh):
+@pytest.mark.parametrize("state_width", [7, 13])
+def test_static_task_colliders_are_checked_without_rigid_body_and_stay_fixed(mesh,state_width):
     """Generic names, two owners, nested rigid bodies and disabled geometry."""
     from pxr import Usd, UsdGeom, UsdPhysics, Gf
     from copy import copy
@@ -132,23 +133,59 @@ def test_static_task_colliders_are_checked_without_rigid_body_and_stay_fixed(mes
         door=SimpleNamespace(body_names_for_env=lambda row: ['panel','child']))
     controllers = [SimpleNamespace(robot_side=1, handle_collider_path='', panel_body_idx=0)
                    for _ in range(2)]
-    pose = torch.zeros(2,2,7); pose[...,3]=1.; pose[1,:,0]=10.
+    # Measured body states are expressed in environment space as well:
+    # env 1 has its root authored at world x=10 and an origin offset of 10, so
+    # its pose is 20. Authoring 10 here would double-subtract the origin and
+    # silently cancel a whole-origin static-geometry defect.
+    pose = torch.zeros(2,2,state_width); pose[...,3]=1.; pose[1,:,0]=20.
+    if state_width==13:
+        pose[...,7:]=.25
     scene = GraspScene(env, controllers, {'door_body_state_w':pose}, include_handle=True)
+    torch.testing.assert_close(scene.body[:,:2],pose.double())
+    assert scene.body.shape==(2,3,state_width)
+    assert not scene.body[:,scene.static_body_index,7:].any()
     if mesh:
         assert not scene.box_groups
         assert [g.geometries[0].group_count for i,g in scene.mesh_groups] == [1,1,1]
-        # Identical surfaces at different environment origins share the BVH.
-        assert all(len(g.geometries)==1 for i,g in scene.mesh_groups)
+        # Every slot, static included, stores root-local surfaces and carries its
+        # environment offset in its pose. Identical assets therefore share one
+        # BVH per slot, while the anchoring assertion below still proves each
+        # environment resolves its geometry to origin + authored world offset.
+        assert all(len(g.geometries) == 1 for i,g in scene.mesh_groups)
     else:
         assert [(i, (h>0).all(-1).sum(-1).tolist()) for i,c,a,h in scene.box_groups] == [
             (0,[1,1]), (1,[1,1]), (2,[1,1])]
     signs = torch.tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)],dtype=torch.float64)
-    centers = torch.tensor([[[2.,0.,1.],[4.,0.,1.],[6.,0.,1.],[8.,0.,1.]],
-                            [[12.,0.,1.],[14.,0.,1.],[16.,0.,1.],[18.,0.,1.]]])
+    # Queries are authored in environment space (world + env origin), the frame
+    # ee_pos and every runtime caller use. Static task colliders are held in
+    # that same frame, so dropping the origin here would mask a whole-origin
+    # misalignment instead of exposing it.
+    world = torch.tensor([[[2.,0.,1.],[4.,0.,1.],[6.,0.,1.],[8.,0.,1.]],
+                          [[12.,0.,1.],[14.,0.,1.],[16.,0.,1.],[18.,0.,1.]]])
+    centers = world + env.scene.env_origins[:,None].double()
     corners = centers[:,:,None]+signs*.05
     rows=torch.arange(2)
     margin=torch.zeros(3,dtype=torch.float64)
     expected=torch.tensor([[False,True,False,False]]).expand(2,-1)
+    # Regression: static geometry must resolve to its environment origin plus
+    # its authored world offset. The box path used to store world - origin while
+    # being queried as world, a whole-origin shift (~1.18 km on the real scene).
+    center_,axes_,half_ = next(((c,a,h) for i,c,a,h in scene.box_groups
+                               if i==scene.static_body_index), (None,None,None))
+    if center_ is not None:
+        anchored = scene._world_box(scene.static_body_index,center_,axes_,half_).centers
+        assert torch.allclose(anchored[:,0], centers[:,0])
+    else:
+        # The static slot owns only the enabled root-level fixture, whose
+        # authored world centre is x=2 in env 0 and x=12 in env 1.
+        group = next(g for i,g in scene.mesh_groups if i==scene.static_body_index)
+        mesh = group.geometries[0]
+        local_center = mesh.points[mesh.indices.reshape(-1,3).long()].mean((0,1))
+        owner = torch.arange(env.num_envs)
+        resolved = group.origins[owner] + local_center
+        expected_static = torch.tensor([[2.,0.,1.],[12.,0.,1.]],dtype=torch.float64)
+        expected_static = expected_static + env.scene.env_origins.double()
+        assert torch.allclose(resolved, expected_static, atol=1e-6)
     assert torch.equal(scene.clear(rows,corners,margin),expected)
     assert torch.equal(scene.clear_distance_margin(rows,corners,margin),expected)
     pairs, strict=scene.clear_pairs(rows,corners,margin)

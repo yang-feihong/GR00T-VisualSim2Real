@@ -124,6 +124,15 @@ def test_shared_scene_physics_runs_in_common_action_path_not_door_override():
     door = ast.parse((root / 'vlnverse_doors/environment.py').read_text())
     assert not any(isinstance(node, ast.FunctionDef) and node.name == '_apply_action' for node in ast.walk(door))
     assert not (root / 'vlnverse_doors/native_latch.py').exists()
+    # ManipLoco replaces the base action path wholesale. Checking only the base
+    # let a locked VLNVerse hinge swing free, so every override must drive the
+    # shared scene physics too.
+    manip = root / 'third_party/visual_wholebody_lowlevel/legged_gym/envs/manip_loco/manip_loco.py'
+    text = manip.read_text()
+    override = next(node for node in ast.walk(ast.parse(text))
+                    if isinstance(node, ast.FunctionDef) and node.name == '_apply_action')
+    body = ast.get_source_segment(text, override)
+    assert body.index('set_joint_position_target') < body.index('assembly.apply_physics()')
 
 
 def test_100_room_rows_preserve_asset_mapping_and_independent_overrides(tmp_path):

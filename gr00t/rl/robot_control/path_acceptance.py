@@ -180,7 +180,8 @@ def packed_prefix_allowance(values, nominal, positions, orientations, owner, sam
     """Return per-sample inherited allowance for packed, row-major path solves.
 
     Paths without a queried initial sample get no allowance. Virtual candidate
-    targets must not use this function: only paths beginning at measured state.
+    targets must not use this function: only continuations of the real start
+    (measured state or the last published EE command) inherit its residual.
     """
     initial = values.new_full((len(positions),), nominal)
     first = sample == 0

@@ -56,11 +56,25 @@ class GraspScene:
             for _ in names:
                 found |= {child for parent in tuple(found) for child in children.get(parent, ())}
             moving.append([name in found for name in names])
-        # A final fixed-pose slot owns static task geometry in environment space.
+        # A final fixed-pose slot owns static task geometry in root-local space.
         # Keep it in the existing groups so every shared scene consumer sees it,
         # including task-only endpoint scenes that deliberately omit the room.
         self.static_body_index = body_count
-        self.static_origins = env.scene.env_origins.double().clone()
+        # Static task geometry is rigid geometry whose pose never changes. Keep
+        # it in the same root-local frame as every measured body so identical
+        # assets share one BVH across environments; the environment offset and
+        # the authored placement both live in this constant pose instead.
+        static_pose = []
+        for root, origin in zip(roots, env.scene.env_origins.double()):
+            transform = xc.GetLocalToWorldTransform(root)
+            quaternion = transform.ExtractRotationQuat()
+            imaginary = quaternion.GetImaginary()
+            translation = transform.ExtractTranslation()
+            static_pose.append([translation[0] + float(origin[0]),
+                                translation[1] + float(origin[1]),
+                                translation[2] + float(origin[2]),
+                                quaternion.GetReal(), *imaginary])
+        self.static_pose = torch.tensor(static_pose, device=device, dtype=torch.float64)
         self.moving_with_panel = torch.tensor(
             [row + [False] for row in moving], device=device, dtype=torch.bool)
         allowed_by_row=[]
@@ -80,11 +94,7 @@ class GraspScene:
                     owner = _rigid_owner(prim, roots[row])
                     belongs = owner is None if static else owner == body
                     return belongs and str(prim.GetPath()) not in allowed
-                inverse = (np.eye(4) if static else
-                           np.asarray(xc.GetLocalToWorldTransform(body).GetInverse()))
-                if static:
-                    static_origin = self.static_origins[row].cpu().numpy()
-                    inverse[3,:3] = -static_origin
+                inverse = np.asarray(xc.GetLocalToWorldTransform(body).GetInverse())
                 mesh=[obstacle_mesh_triangles(p,xc,float(ground_z[row])) for p in enabled_collision_meshes(stage,root=body) if predicate(p)]
                 mesh=[part for part in mesh if len(part)]
                 if mesh:
@@ -100,18 +110,6 @@ class GraspScene:
                     if obj not in geometries:geometries.append(obj)
                     indices[row]=geometries.index(obj)
                 parts = collider_boxes(stage,body,relative_to=body,ground_z=float(ground_z[row]),predicate=lambda p: not p.IsA(UsdGeom.Mesh) and predicate(p))
-                if static and parts:
-                    matrix = np.asarray(xc.GetLocalToWorldTransform(body))
-                    world_parts = []
-                    for name, center, axes, half in parts:
-                        world_axes = matrix[:3,:3].T @ axes
-                        scale = np.linalg.norm(world_axes, axis=0)
-                        world_axes = world_axes / scale
-                        if not np.allclose(world_axes.T @ world_axes, np.eye(3), atol=1e-5):
-                            raise ValueError('Sheared static task collider')
-                        world_parts.append((name, center @ matrix[:3,:3] + matrix[3,:3] - static_origin,
-                                            world_axes, half * scale))
-                    parts = world_parts
                 primitives.append(parts)
             # Origins are filled by update() before any query.
             self.mesh_groups.append((body_index,MeshSceneCollision(geometries,indices,
@@ -136,9 +134,10 @@ class GraspScene:
     def update(self,state):
         self.body=state['door_body_state_w'].double()
         if hasattr(self, 'static_body_index'):
-            static = self.body.new_zeros((len(self.body), 1, self.body.shape[-1]))
-            static[...,3] = 1.
-            static[...,:3] = self.static_origins[:,None]
+            # Runtime rigid-body states also carry linear/angular velocity.
+            # Static colliders use the same layout, with zero velocity.
+            static = self.body.new_zeros((len(self.body),1,self.body.shape[-1]))
+            static[:,:,:7] = self.static_pose[:,None].to(self.body)
             self.body = torch.cat((self.body, static), dim=1)
         self._world_box_cache = {}
         for index,group in self.mesh_groups:

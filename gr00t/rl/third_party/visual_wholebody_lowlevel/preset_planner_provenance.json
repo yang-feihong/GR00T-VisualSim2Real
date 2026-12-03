@@ -12,7 +12,7 @@
   "sha256": {
     "legged_gym/utils/preset_planner.py": "a8be4b9aa89ca2fe10a8a8fe60ab3c5a266f09a1615bbdad62a5dc4d56e3ee29",
     "legged_gym/utils/_preset_planner_native.cpp": "dee8382a24b25b3e00ed8b0fad9cf1210ceaca2f4ebc9c0be3f0b193af3f1f3d",
-    "resources/robots/b2z1/urdf/b2z1_refined_gripper_collision.urdf": "490b06f1ca1cf4c4842acc95ba22d2a731c5bde66f539acf19660607d3669b54",
+    "resources/robots/b2z1/urdf/b2z1_refined_gripper_collision.urdf": "c7834377525e34b5e6d185bf2877ff859bfc1bcb8e2b96b3b664e996aaf45d3f",
     "resources/robots/b2z1/meshes/gripper_collision_hulls/fixed_000.obj": "1fdcbf596e83595dd809b1eb04fa4146f5530e37010aba56c2ef1d05575fce25",
     "resources/robots/b2z1/meshes/gripper_collision_hulls/fixed_001.obj": "176bbaddb97ef7cd1b3332075441ca2d59d04a2332b215aa8f0735f7d06650f4",
     "resources/robots/b2z1/meshes/gripper_collision_hulls/fixed_002.obj": "dfd2d64c9f04cd3ccaad196ba7bd1897d9952c6c154ba28f72b083ef8654893e",
@@ -62,5 +62,6 @@
     "resources/robots/b2z1/meshes/gripper_collision_hulls/moving_021.obj": "039d6754ea60728d11dc9ed8b2be3c2d788307a502a6001e1a5e0958509c0fec",
     "resources/robots/b2z1/meshes/gripper_collision_hulls/moving_022.obj": "89c55e3e0fe5dd19b0a95df5902f2359f34fd0e066ee2528ad35182464d1cea8",
     "resources/robots/b2z1/meshes/gripper_collision_hulls/moving_023.obj": "4c778df0fd5e2c5b91cf8aaa4b7483efa0defeedc500bae9891696681ec19d29"
-  }
+  },
+  "local_asset_revision": "arm_9_cylinders_20261203"
 }

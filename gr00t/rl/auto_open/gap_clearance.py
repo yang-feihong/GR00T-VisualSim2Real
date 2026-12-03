@@ -3,7 +3,7 @@
 Host code only extracts/validates geometry; gap distances and inverse targets
 are computed by GapClearanceGPU.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import numpy as np
 
@@ -57,8 +57,13 @@ class GapSection:
     frame: tuple
     hinge_xy: tuple = (0., 0.)
     height_m: float = DEFAULT_HEIGHT_M
+    width_m: float = field(kw_only=True)
+    thickness_m: float = field(kw_only=True)
 
     def __post_init__(self):
+        if not (math.isfinite(self.width_m) and self.width_m > 0
+                and math.isfinite(self.thickness_m) and self.thickness_m > 0):
+            raise ValueError("Expected positive finite door width and full thickness")
         for role in ("panel", "frame"):
             parts = []
             for part in getattr(self, role):
@@ -91,4 +96,5 @@ def canonical_gap_section(width, *, center_x_m=-.02, depth_m=.10,
     panel = polygon_segments([[x-t, 0], [x+t, 0], [x+t, width], [x-t, width]])
     lo, hi = center_x_m-depth_m/2, center_x_m+depth_m/2
     frame = polygon_segments([[lo, width], [hi, width], [hi, width+side_span_m], [lo, width+side_span_m]])
-    return GapSection((panel,), (frame,), height_m=height_m)
+    return GapSection((panel,), (frame,), height_m=height_m,
+                      width_m=width, thickness_m=2*t)

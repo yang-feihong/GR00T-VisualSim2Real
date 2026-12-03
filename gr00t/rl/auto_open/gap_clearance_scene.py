@@ -43,6 +43,7 @@ def gap_section_from_stage(stage, door_path, *, hinge_xy, free_direction_xy,
     tangent = tangent/np.linalg.norm(tangent)
     cache = UsdGeom.XformCache()
     parts = {'panel': [], 'frame': []}
+    panel_points = []
     for prim in Usd.PrimRange(root, Usd.TraverseInstanceProxies()):
         if not (prim.IsA(UsdGeom.Mesh) or prim.IsA(UsdGeom.Cube)):
             continue
@@ -64,7 +65,8 @@ def gap_section_from_stage(stage, door_path, *, hinge_xy, free_direction_xy,
                 if owner.GetName() in ('left_frame', 'right_frame', 'top_frame'):
                     role = 'frame'
                     break
-                if path == door_path+'/door_panel' or path == door_path+'/door_panel/panel':
+                if path == door_path+'/door_panel/panel' or (
+                        owner == prim and path == door_path+'/door_panel'):
                     role = 'panel'
                     break
             owner = owner.GetParent()
@@ -84,12 +86,23 @@ def gap_section_from_stage(stage, door_path, *, hinge_xy, free_direction_xy,
             vertices = vertices@matrix[:3, :3]+matrix[3, :3]
             faces = np.array([[0,1,3],[0,3,2],[4,6,7],[4,7,5],[0,4,5],[0,5,1],
                               [2,3,7],[2,7,6],[0,2,6],[0,6,4],[1,5,7],[1,7,3]])
+        if role == 'panel':
+            panel_points.append(vertices[:, :2])
         section = horizontal_section(vertices, faces, height_world_m)
         if role == 'frame':
             section = _free_side(section, hinge, tangent, width_m/2)
         if len(section):
             parts[role].append(section)
-    return GapSection(tuple(parts['panel']), tuple(parts['frame']), tuple(hinge), height_world_m)
+    # Use the entire panel body, including thicker regions above/below the
+    # measurement plane. Handle and shaft roles never enter this envelope.
+    if not panel_points:
+        raise ValueError('Missing panel geometry for door dimensions')
+    points = np.concatenate(panel_points)
+    normal = np.array([-tangent[1], tangent[0]])
+    panel_width_m = float(np.ptp(points @ tangent))
+    thickness_m = float(np.ptp(points @ normal))
+    return GapSection(tuple(parts['panel']), tuple(parts['frame']), tuple(hinge), height_world_m,
+                      width_m=panel_width_m, thickness_m=thickness_m)
 
 
 def initialize_runtime_clearance(fsm, controllers):

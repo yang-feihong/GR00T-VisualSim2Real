@@ -88,8 +88,13 @@ def _collision_owner(prim):
     return prim
 
 
-def _copy_collision_properties(source, owner, clone):
-    """Copy collider settings only; never create a second rigid body or mass."""
+def _copy_collision_properties(source, owner, clone, *, preserve_collision_enabled=False):
+    """Copy collider settings only; never create a second rigid body or mass.
+
+    Newly authored collider children must be enabled. Materializing an existing
+    Mesh must instead keep its authored opinion, including an explicit
+    ``collisionEnabled = False`` inside a merge collection.
+    """
     from pxr import Sdf, UsdPhysics
 
     names = {"PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"}
@@ -116,7 +121,16 @@ def _copy_collision_properties(source, owner, clone):
                     name, attribute.GetTypeName(), attribute.IsCustom())
                 target.Set(value)
     clone.SetMetadata("apiSchemas", Sdf.TokenListOp.CreateExplicit(sorted(names)))
-    UsdPhysics.CollisionAPI.Apply(clone).CreateCollisionEnabledAttr(True)
+    UsdPhysics.CollisionAPI.Apply(clone)
+    if preserve_collision_enabled:
+        for prim in (source, owner):
+            api = UsdPhysics.CollisionAPI(prim) if prim.HasAPI(UsdPhysics.CollisionAPI) else None
+            attr = api.GetCollisionEnabledAttr() if api else None
+            if attr and attr.Get() is not None:
+                UsdPhysics.CollisionAPI(clone).CreateCollisionEnabledAttr(attr.Get())
+                break
+    else:
+        UsdPhysics.CollisionAPI(clone).CreateCollisionEnabledAttr(True)
 
 
 def explicit_mesh_colliders(stage, pristine, mesh_paths):
@@ -139,7 +153,8 @@ def explicit_mesh_colliders(stage, pristine, mesh_paths):
         if not any(path == root or path.startswith(root + "/") for root in merges):
             continue
         source = pristine.GetPrimAtPath(path)
-        _copy_collision_properties(source, _collision_owner(source), _make_editable(stage, path))
+        _copy_collision_properties(source, _collision_owner(source), _make_editable(stage, path),
+                                   preserve_collision_enabled=True)
         materialized += 1
     for path in merges:
         prim = _make_editable(stage, path)

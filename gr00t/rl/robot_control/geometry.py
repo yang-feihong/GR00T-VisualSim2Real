@@ -3,7 +3,7 @@ import math
 import numpy as np
 
 ROBOT_COLLIDER_SPECS = (
-    ("link06", "wrist", ("link06/collisions/mesh_0",)),
+    ("link06", "wrist", ("link06/collisions/mesh_0", "link06/collisions/arm_link06_0")),
     ("link06", "fixed_finger", ("fixed_convex_023", "fixed_convex_024")),
     ("gripperMover", "moving_finger", ("moving_convex_000",)),
     ("link06", "fixed_contact_surfaces", ("link06/collisions/",)),
@@ -162,6 +162,18 @@ def _read_collider_points(stage, body_prim, tokens):
                 for y in (-size, size)
                 for z in (-size, size)
             ]
+        elif prim.IsA(UsdGeom.Cylinder):
+            cylinder = UsdGeom.Cylinder(prim)
+            radius = float(cylinder.GetRadiusAttr().Get())
+            half = float(cylinder.GetHeightAttr().Get()) / 2
+            axis = "XYZ".index(str(cylinder.GetAxisAttr().Get()))
+            radial_axes = [i for i in range(3) if i != axis]
+            ring = np.zeros((2, 64, 3))
+            angles = np.arange(64) * (2 * np.pi / 64)
+            ring[:, :, radial_axes[0]] = radius * np.cos(angles)
+            ring[:, :, radial_axes[1]] = radius * np.sin(angles)
+            ring[0, :, axis], ring[1, :, axis] = -half, half
+            local_points = [Gf.Vec3d(*p) for p in ring.reshape(-1, 3)]
         elif prim.IsA(UsdGeom.Capsule):
             capsule = UsdGeom.Capsule(prim)
             radius = float(capsule.GetRadiusAttr().Get() or 0.0)

@@ -182,8 +182,8 @@ def validate_panel_arrivals(
             .expand(-1, capacity, -1)
             .clone()
         )
-        command_p[owner, sample] = result.command_position_world.to(command_p.dtype)
-        command_q[owner, sample] = result.command_orientation_world_wxyz.to(command_q.dtype)
+        # Keep the certified EE references. Solved joints describe feasibility
+        # and retiming; their FK residual must not rewrite command waypoints.
         joints[owner, sample] = result.arm_joint_positions.to(joints.dtype)
         from gr00t.rl.auto_open.first_pull_wall import first_pull_path_steps
         steps = first_pull_path_steps(command_p, command_q, joints, count.clamp_min(1),

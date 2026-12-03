@@ -37,15 +37,80 @@ def test_net_gap_is_not_nominal_opening():
         assert _measure(section, -math.radians(angle)) == pytest.approx(target, abs=1e-6)
 
 
+@pytest.mark.parametrize('direction', [-1, 1])
+def test_gap_cap_and_inverse_with_distant_jamb(direction):
+    # The geometric distance is large, so only the new cap limits these queries.
+    section = canonical_gap_section(.9)
+    section = GapSection(section.panel, tuple(p + [0., 2.] for p in section.frame),
+                         width_m=.9, thickness_m=.04)
+    backend = _backend([section])
+    angles = torch.tensor([0., .02, .1, .2], device=backend.device) * direction
+    rows = torch.zeros(4, dtype=torch.long, device=backend.device)
+    result = backend.measure(angles, rows)
+    torch.testing.assert_close(result, torch.tensor([0., 0., .05, .14], device=backend.device))
+    target = .10
+    angle = math.radians(_inverse(section, target, direction=direction))
+    assert angle == pytest.approx((target + .04)/.9, abs=1e-6)
+    assert _measure(section, direction*angle) == pytest.approx(target, abs=1e-6)
+
+
+@pytest.mark.parametrize('field,value', [('width_m', 0.), ('thickness_m', -.01),
+                                        ('width_m', float('nan'))])
+def test_invalid_cap_dimensions(field, value):
+    sizes = dict(width_m=.9, thickness_m=.04)
+    sizes[field] = value
+    with pytest.raises(ValueError, match='width and full thickness'):
+        GapSection((), (), **sizes)
+
+
+@pytest.mark.parametrize('native', [False, True])
+def test_panel_cap_dimensions_use_full_body_and_exclude_handle_and_shaft(native):
+    from pxr import Usd, UsdGeom, UsdPhysics, Gf
+    from gr00t.rl.auto_open.gap_clearance_scene import gap_section_from_stage
+    stage = Usd.Stage.CreateInMemory()
+    root = UsdGeom.Xform.Define(stage, '/Door').GetPrim()
+    if native:
+        root.SetCustomDataByKey('native_cad_mode', 'complete_source_cad_v1')
+    def cube(path, center, half, role):
+        if native:
+            # Native CAD assets use authored meshes rather than DoorMan cubes.
+            shape = UsdGeom.Mesh.Define(stage, path)
+            shape.CreatePointsAttr([Gf.Vec3f(x, y, z)
+                                    for x in (-1., 1.) for y in (-1., 1.) for z in (-1., 1.)])
+            faces = [[0,1,3],[0,3,2],[4,6,7],[4,7,5],[0,4,5],[0,5,1],
+                     [2,3,7],[2,7,6],[0,2,6],[0,6,4],[1,5,7],[1,7,3]]
+            shape.CreateFaceVertexCountsAttr([3]*len(faces))
+            shape.CreateFaceVertexIndicesAttr(np.asarray(faces).flatten().tolist())
+        else:
+            shape = UsdGeom.Cube.Define(stage, path)
+        shape.AddTranslateOp().Set(Gf.Vec3d(*center))
+        shape.AddScaleOp().Set(Gf.Vec3f(*half))
+        UsdPhysics.CollisionAPI.Apply(shape.GetPrim())
+        if native:
+            shape.GetPrim().SetCustomDataByKey('native_cad_role', role)
+    panel_path = '/Door/cad/body' if native else '/Door/door_panel/panel'
+    cube(panel_path+'/base', (0., .45, 1.), (.02, .45, 1.), 'panel_body')
+    # Thick region lies above the measurement plane, but must still set the cap.
+    cube(panel_path+'/thick', (0., .45, 1.8), (.06, .3, .1), 'panel_body')
+    cube('/Door/door_panel/handle', (1., 2., 1.), (.3, .3, .3), 'handle')
+    cube('/Door/door_panel/handle_axis', (-1., 2., 1.), (.3, .3, .3), 'handle_shaft')
+    cube('/Door/right_frame', (0., 1.9, 1.), (.05, 1., 1.), 'frame')
+    section = gap_section_from_stage(stage, '/Door', hinge_xy=[0., 0.],
+        free_direction_xy=[0., 1.], width_m=1.1, height_world_m=1.)
+    assert section.width_m == pytest.approx(.9)
+    assert section.thickness_m == pytest.approx(.12)
+    assert len(section.panel) == 1
+
+
 def test_missing_sections_overlap_and_containment():
     square = polygon_segments([[0,0],[1,0],[1,1],[0,1]])
     inner = square*.1+.4
-    assert _measure(GapSection((square,), (inner,)), 0.) == 0
-    assert _measure(GapSection((square,), (square+.5,)), 0.) == 0
-    assert math.isnan(_measure(GapSection((square,), ()), 0.))
-    assert math.isnan(_measure(GapSection((), ()), 0.))
+    assert _measure(GapSection((square,), (inner,), width_m=1., thickness_m=1.), 0.) == 0
+    assert _measure(GapSection((square,), (square+.5,), width_m=1., thickness_m=1.), 0.) == 0
+    assert math.isnan(_measure(GapSection((square,), (), width_m=1., thickness_m=1.), 0.))
+    assert math.isnan(_measure(GapSection((), (), width_m=.9, thickness_m=.04), 0.))
     with pytest.raises(ValueError, match='Missing'):
-        _inverse(GapSection((square,), ()), .08)
+        _inverse(GapSection((square,), (), width_m=1., thickness_m=1.), .08)
     with pytest.raises(ValueError, match='not reached'):
         _inverse(canonical_gap_section(.5), .4)
 
@@ -53,9 +118,9 @@ def test_missing_sections_overlap_and_containment():
 def test_reflected_door_and_nonrectangular_frame():
     panel = polygon_segments([[-.04,0],[0,0],[0,.9],[-.04,.9]])
     frame = polygon_segments([[-.07,.9],[.01,.9],[.01,.94],[.03,.94],[.03,1.2],[-.07,1.2]])
-    section = GapSection((panel,), (frame,))
+    section = GapSection((panel,), (frame,), width_m=.9, thickness_m=.04)
     mirror = np.array([1., -1.])
-    reflected = GapSection((panel*mirror,), (frame*mirror,))
+    reflected = GapSection((panel*mirror,), (frame*mirror,), width_m=.9, thickness_m=.04)
     for angle in (5, 12, 25):
         assert _measure(section, -math.radians(angle)) == pytest.approx(_measure(reflected, math.radians(angle)))
 
@@ -138,7 +203,7 @@ def test_runtime_clearance_uses_scene_origin_for_controller_environment(monkeypa
     env = SimpleNamespace(scene=SimpleNamespace(env_origins=np.array([[0., 0., 2.5], [0., 0., 7.]])))
     controllers = [SimpleNamespace(env=env, env_id=i, hinge_world=np.array([0., 0., 0.]),
                    panel_hinge_to_free_direction=np.array([0., 1., 0.]),
-                   panel_hinge_to_free_edge=.9, _door_prim_path=lambda i=i: '/Door'+str(i))
+                   panel_hinge_to_free_edge=.9, panel_half_thickness=.02, _door_prim_path=lambda i=i: '/Door'+str(i))
                    for i in (1, 0)]
     from gr00t.rl.auto_open import gap_clearance_gpu
     monkeypatch.setattr(gap_clearance_gpu, "GapClearanceGPU",
@@ -238,7 +303,8 @@ def test_handle_opening_target_inverts_real_section_for_push_and_pull(pull,extra
     if direction == 1:
         mirror = np.array([1.,-1.])
         section = GapSection(tuple(p*mirror for p in section.panel),
-                             tuple(p*mirror for p in section.frame))
+                             tuple(p*mirror for p in section.frame),
+                             width_m=section.width_m, thickness_m=section.thickness_m)
     assert (.10 if pull else .02) + extra == pytest.approx(target)
     angle = math.radians(_inverse(section, target, direction=direction, max_angle_deg=90.))
     assert _measure(section, direction*angle) == pytest.approx(target, abs=1e-6)
@@ -275,7 +341,7 @@ def test_handle_opening_initialization_uses_cached_sections_and_seed_noise(pull,
 
 def test_gpu_backend_interleaved_rows_empty_and_invalid_queries():
     section = canonical_gap_section(.9)
-    backend = _backend([section, canonical_gap_section(.7), GapSection((), ())])
+    backend = _backend([section, canonical_gap_section(.7), GapSection((), (), width_m=.9, thickness_m=.04)])
     angles = torch.tensor([-.2, -.1, -.2, .1, float('nan'), .1, .1], device=backend.device)
     rows = torch.tensor([1, 0, 1, 2, 0, -1, 3], device=backend.device)
     result = backend.measure(angles, rows)
@@ -292,7 +358,8 @@ def test_gpu_backend_world_translation_and_nondefault_stream():
     base = canonical_gap_section(.9)
     origin = np.array([200., -150.])
     translated = GapSection(tuple(p+origin for p in base.panel),
-                            tuple(p+origin for p in base.frame), tuple(origin))
+                            tuple(p+origin for p in base.frame), tuple(origin),
+                            width_m=base.width_m, thickness_m=base.thickness_m)
     backend = _backend([base, translated])
     stream = torch.cuda.Stream(device=backend.device)
     with torch.cuda.stream(stream):
@@ -310,7 +377,7 @@ def test_gpu_backend_does_not_fallback_to_cpu():
 
 def test_mixed_inverse_reports_only_unmeasurable_and_unreachable_rows():
     section = canonical_gap_section(.9)
-    backend = _backend([section, GapSection(section.panel, ()), section])
+    backend = _backend([section, GapSection(section.panel, (), width_m=section.width_m, thickness_m=section.thickness_m), section])
     device = backend.device
     angles = backend.angles_for_clearance(
         torch.tensor([.08, .08, 2.], device=device),

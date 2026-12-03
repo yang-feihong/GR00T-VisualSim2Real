@@ -14,7 +14,7 @@ from gr00t.rl.auto_open.first_pull_station import (
 from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
 from gr00t.rl.robot_control.precision import planning_tensor, command_tensor
 from gr00t.rl.auto_open.panel_motion import PullPanelConfig
-from gr00t.rl.robot_control.pose_planning import PosePlanningMixin, best_feasible
+from gr00t.rl.robot_control.pose_planning import PosePlanningMixin, best_feasible, PLANNING_POSITION_TOLERANCE_M
 from gr00t.rl.auto_open.pull_entry_gpu import PullEntryGPU, quat_rotate
 from gr00t.rl.robot_control.stages import StagePlanningEvents
 from gr00t.rl.auto_open.tensor_stage_planning import GPUStagePlanningMixin
@@ -108,26 +108,33 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         *,
         bank_name="turn_path",
         label="turn_stage_path",
-        prediction_tolerance=None,
+        prediction_tolerance=PLANNING_POSITION_TOLERANCE_M,
         truncate_at_first_unreachable=False,
     ):
         if not len(rows):
             return
         bank = getattr(fsm, bank_name)
         lengths = bank.length[rows].clone()
-        from gr00t.rl.robot_control.ee_commands import ee_command_start
+        from gr00t.rl.robot_control.ee_commands import ee_command_start, prepare_ee_command_path
         start, start_q = ee_command_start(device_state, rows, fsm.env)
-        bank.positions[rows, 0] = start.to(bank.positions)
-        bank.orientations[rows, 0] = start_q.to(bank.orientations)
+        positions, orientations, lengths, continuous = prepare_ee_command_path(
+            bank.positions[rows], bank.orientations[rows], lengths, start, start_q,
+            capacity=bank.capacity)
+        rejected = rows[~continuous]
+        if len(rejected):
+            fsm.fail(rejected, 49)
+        rows = rows[continuous]
+        positions, orientations, lengths = positions[continuous], orientations[continuous], lengths[continuous]
+        if not len(rows):
+            return
+        bank.install_tensor(rows, positions, orientations, lengths)
         desired_positions = bank.positions[rows].clone()
         desired_orientations = bank.orientations[rows].clone()
         result, owner, sample = self._inverse_pose_bank(
             fsm, device_state, rows, desired_positions, desired_orientations, lengths
         )
-        bank.positions[rows[owner], sample] = result.command_position_world.to(bank.positions)
-        bank.orientations[rows[owner], sample] = result.command_orientation_world_wxyz.to(bank.orientations)
-        bank.positions[rows, 0] = start.to(bank.positions)
-        bank.orientations[rows, 0] = start_q.to(bank.orientations)
+        # IK certifies the final command references; its achieved FK poses are
+        # diagnostic evidence, never replacement commands.
         if prediction_tolerance is not None:
             error = torch.linalg.vector_norm(result.position_error, dim=-1)
             angle = 2.0 * torch.asin(
@@ -614,7 +621,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
             frame_edge_m=fsm.pull_frame_edge[rows], wall_front_m=fsm.pull_wall_front[rows],
             hardware_height_bounds=fsm.pull_hardware_z[rows], config=fsm.pull_panel_config,
             goal_reference=goal_reference, dt=fsm.dt, goal_acceptor=witnesses,
-            wall_checker=wall_checker, contact_panel=contact_panel,
+            contact_panel=contact_panel,
             precomputed_targets=targets, panel_index=fsm.panel_body_idx)
         diagnostics = result.setdefault('diagnostics', {})
         diagnostics['linear_sequence_valid'] = sequence['valid']

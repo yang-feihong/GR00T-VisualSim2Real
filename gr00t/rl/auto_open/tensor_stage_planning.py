@@ -286,14 +286,21 @@ class GPUStagePlanningMixin:
             positions, orientations, lengths, route_found = sample_target_route(
                 self, state, rows, end, end_q, bank.capacity, minimum_steps=steps)
             samples = positions, orientations, lengths
-        from gr00t.rl.robot_control.precision import planning_tensor, command_pose_path
+        from gr00t.rl.robot_control.precision import planning_tensor
 
         positions, orientations, lengths = planning_tensor(samples)
-        from gr00t.rl.robot_control.ee_commands import ee_command_start
+        from gr00t.rl.robot_control.ee_commands import ee_command_start, prepare_ee_command_path
         start, start_q = ee_command_start(state, rows, fsm.env)
-        positions[:, 0], orientations[:, 0] = start.to(positions), start_q.to(orientations)
-        valid = route_found & (lengths <= bank.capacity) & torch.isfinite(positions).all(dim=(1, 2))
-        valid &= torch.isfinite(orientations).all(dim=(1, 2))
+        positions, orientations, lengths, continuous = prepare_ee_command_path(
+            positions, orientations, lengths, start, start_q, capacity=bank.capacity)
+        positions, orientations = planning_tensor((positions, orientations))
+        valid = route_found & continuous
+        # Retiming changes contact deadlines. Certify the exact final references,
+        # rather than the pre-publication samples supplied by the route search.
+        selected = torch.where(valid)[0]
+        if len(selected):
+            valid[selected] &= self._retract_route_clear(
+                state, rows[selected], positions[selected], orientations[selected], lengths[selected])
         self.path_diagnostics.append((label+'_route_admission',rows.clone(),dict(
             route_found=route_found,lengths=lengths,capacity=torch.full_like(lengths,bank.capacity),
             target_position_world_m=end,target_orientation_world_wxyz=end_q,
@@ -321,10 +328,7 @@ class GPUStagePlanningMixin:
                 p_error, inverse_tolerance_m, positions, orientations, owner, sample)
             accepted_q_error = q_error - packed_prefix_allowance(
                 q_error, 1e-4, positions, orientations, owner, sample)
-        positions[owner, sample] = result.command_position_world
-        orientations[owner, sample] = result.command_orientation_world_wxyz
-        positions, orientations, _ = command_pose_path(positions, orientations)
-        positions[:, 0], orientations[:, 0] = start[valid].to(positions), start_q[valid].to(orientations)
+        # IK checks the quantized, continuous command path without rewriting it.
         finite = torch.isfinite(positions).all(dim=(1, 2)) & torch.isfinite(orientations).all(
             dim=(1, 2)
         )
@@ -349,28 +353,8 @@ class GPUStagePlanningMixin:
                     },
                 )
             )
-        # Quantization is a command boundary shared with pick. Certify the
-        # float32 references that will actually be installed, in float64 IK.
-        published, published_owner, published_sample = self._inverse_pose_bank(
-            fsm, state, rows, positions, orientations, lengths)
-        from gr00t.rl.robot_control.pose_planning import PLANNING_POSITION_TOLERANCE_M
-
-        # Command quantization must retain the same numerical start allowance;
-        # a second strict check must not silently veto an accepted departure.
-        from gr00t.rl.robot_control.path_acceptance import packed_prefix_allowance
-        pp_error = published.position_error.norm(dim=-1)
-        pq_error = published.orientation_error.norm(dim=-1)
-        pp_error -= packed_prefix_allowance(pp_error, PLANNING_POSITION_TOLERANCE_M,
-            positions, orientations, published_owner, published_sample)
-        pq_error -= packed_prefix_allowance(pq_error, 1e-4,
-            positions, orientations, published_owner, published_sample)
-        bad = (~torch.isfinite(pp_error) | ~torch.isfinite(pq_error)
-               | (pp_error > PLANNING_POSITION_TOLERANCE_M + 1e-9) | (pq_error > 1e-4 + 1e-9))
-        failed = torch.zeros(len(rows), device=rows.device, dtype=torch.int64)
-        failed.scatter_reduce_(0, published_owner, bad.long(), reduce="amax")
-        finite &= failed == 0
         self.path_diagnostics.append((label+'_published_admission',rows.clone(),dict(
-            published_inverse_clear=failed==0,admitted=finite.clone())))
+            published_inverse_clear=finite.clone(),admitted=finite.clone())))
         failed = rows[~finite]
         fsm.fail(failed, failure_code)
         valid[valid.clone()] = finite
@@ -461,6 +445,49 @@ class GPUStagePlanningMixin:
                             result.apertures[accepted],result.lengths[accepted])
 
 
+    def _close_to_goal(self,fsm,rows,positions,orientations,apertures,lengths):
+        """Append an EE-held closure to the exact closed goal before execution.
+
+        `_close_local` stops the planned aperture where the moving jaw meets the
+        handle, so a mid-width handle ends short of `q_closed` and runtime
+        `closed_handle_capture` never opens its geometric path. Extend the tail
+        at the published command speed limit, holding the terminal EE pose, so
+        execution starts from a plan that actually reaches full closure.
+        """
+        from gr00t.rl.robot_control.execution import GRIPPER_COMMAND_MAX_SPEED_RAD_S
+        capacity=fsm.grasp_path.capacity
+        n=len(rows)
+        index=(lengths-1).clamp_min(0)
+        last=apertures.gather(1,index[:,None])[:,0]
+        goal=fsm.q_closed[rows].to(apertures.dtype)
+        step=GRIPPER_COMMAND_MAX_SPEED_RAD_S*float(fsm.dt)
+        extra=((goal-last).clamp_min(0)/step).ceil().long()
+        torch._assert_async((lengths+extra<=capacity).all(),
+            'Grasp closure tail exceeds the padded path capacity')
+        # Shape every buffer from the bank capacity, never from a device value,
+        # so the tail stays inside the padding a certified route already leaves.
+        end_p=positions.gather(1,index[:,None,None].expand(n,1,3))
+        end_q=orientations.gather(1,index[:,None,None].expand(n,1,4))
+        # Grow to the bank width once; padding carries the held pose and goal so
+        # no slot can publish the stale origin a fresh buffer starts with.
+        pad=max(0,capacity-apertures.shape[1])
+        if pad:
+            apertures=torch.cat((apertures,goal[:,None].expand(n,pad)),1)
+            positions=torch.cat((positions,end_p.expand(n,pad,3)),1)
+            orientations=torch.cat((orientations,end_q.expand(n,pad,4)),1)
+        # Address each bank slot once. Clamping scatter destinations near the
+        # bank end would let inactive ticks overwrite the final closure command.
+        slots=torch.arange(capacity,device=rows.device)[None]
+        tail=slots>=lengths[:,None]
+        ticks=(slots-index[:,None]).clamp_min(0).to(apertures.dtype)
+        ramp=(last[:,None]+ticks*step).clamp(max=goal[:,None])
+        # Preserve the original route and hold its terminal EE pose throughout
+        # the closure. Padding after the closure holds the exact closed goal.
+        apertures=torch.where(tail,ramp,apertures)
+        positions=torch.where(tail[...,None],end_p,positions)
+        orientations=torch.where(tail[...,None],end_q,orientations)
+        return positions,orientations,apertures,lengths+extra
+
     def _install_grasp(self,fsm,rows,positions,orientations,apertures,lengths):
         from gr00t.rl.auto_open.grasp_capture import closure_is_monotone
         valid=closure_is_monotone(apertures,lengths)
@@ -468,6 +495,8 @@ class GPUStagePlanningMixin:
         rows,positions,orientations,apertures,lengths=(value[valid] for value in
             (rows,positions,orientations,apertures,lengths))
         if not len(rows):return
+        positions,orientations,apertures,lengths=self._close_to_goal(
+            fsm,rows,positions,orientations,apertures,lengths)
         from gr00t.rl.data_collection.planning import record_trajectory
         record_trajectory(rows=rows,label="coupled_grasp",channels={
             "ee_position_world_m":positions,"ee_orientation_world_wxyz":orientations,
@@ -1058,7 +1087,6 @@ class GPUStagePlanningMixin:
             points[found], quats[found], waypoint_lengths[found])
         capacity = fsm.release_restore_path.capacity
         clear = (~overflow) & (lengths <= capacity)
-        clear &= self._retract_route_clear(device_state, rows, positions, orientations, lengths)
         fsm.fail(rows[~clear], 44)
         rows, end, end_q = rows[clear], end[clear], end_q[clear]
         if not len(rows):
@@ -1067,6 +1095,8 @@ class GPUStagePlanningMixin:
             fsm, device_state, rows, "release_restore_path", "release_restore_path", end, end_q,
             samples=(positions[clear, :capacity], orientations[clear, :capacity], lengths[clear]),
             inverse_tolerance_m=PLANNING_POSITION_TOLERANCE_M)
+        if not len(planned):
+            return
         # Certify the continued commands after IK and quantization. Measured
         # contact history is independent evidence, never a replacement command.
         from gr00t.rl.auto_open.gripper_transit_geometry import select_stow_closure

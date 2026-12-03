@@ -32,7 +32,18 @@ class PresetCUDA:
         torch.empty(0, device=self.device)
         wp.init()
         folder = Path(__file__).resolve().parent
-        source = (folder / 'planner.cu').read_text()
+        data = json.loads((folder / 'geometry.json').read_text())
+        spheres, boxes, grid = (len(data[k]) for k in ('radii', 'body', 'grid'))
+        if not (spheres > 0 and boxes > 0 and 0 < grid <= 182):
+            raise ValueError('Invalid exported preset geometry dimensions')
+        if any(len(data[k]) != spheres for k in ('local_const', 'local_cos', 'local_sin', 'depths')):
+            raise ValueError('Inconsistent exported preset sphere geometry')
+        # Specialize immutable geometry dimensions alongside the kernel source;
+        # changing the authored robot asset also changes the compilation cache key.
+        source = (f'#define GEOMETRY_SPHERES {spheres}\n'
+                  f'#define GEOMETRY_BOXES {boxes}\n'
+                  f'#define GEOMETRY_GRID {grid}\n'
+                  + (folder / 'planner.cu').read_text())
         for name in ('blas.cuh', 'lbfgsb.cuh'):
             source = source.replace('#include "'+name+'"', (folder / name).read_text())
         major, minor = torch.cuda.get_device_capability(self.device)
@@ -65,9 +76,6 @@ class PresetCUDA:
         clock = ctypes.c_int()
         self._check(self.driver.cuDeviceGetAttribute(ctypes.byref(clock), 13, self.device.index))
         self.clock_khz = float(clock.value)
-        data = json.loads((folder / 'geometry.json').read_text())
-        if (len(data['radii']), len(data['body']), len(data['grid'])) != (82,65,62):
-            raise ValueError('Preset CUDA geometry layout differs from the pinned deployment')
         names = ('origins','axes','local_const','local_cos','local_sin','depths','radii',
                  'body','lower','upper','random_seeds')
         self.geometry = [torch.tensor(data[name], device=self.device,

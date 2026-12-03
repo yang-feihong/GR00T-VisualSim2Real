@@ -358,7 +358,7 @@ def test_collector_records_shared_gpu_gap_without_recomputing_geometry():
     from gr00t.rl.auto_open.gap_clearance_scene import runtime_clearance
     panel = polygon_segments([[0, 0], [.04, 0], [.04, .9], [0, .9]])
     frame = polygon_segments([[0, .93], [.04, .93], [.04, 1.1], [0, 1.1]])
-    backend = GapClearanceGPU([GapSection((panel,), (frame,))])
+    backend = GapClearanceGPU([GapSection((panel,), (frame,), width_m=.9, thickness_m=.04)])
     fsm = SimpleNamespace(gap_clearance=backend,
                           hinge_axis_sign=torch.tensor([-1.], device=backend.device))
     rows = torch.zeros(1, dtype=torch.long, device=backend.device)
@@ -374,7 +374,7 @@ def test_collector_records_shared_gpu_gap_without_recomputing_geometry():
                                       stage_name="OPEN_DOOR_WITH_HANDLE", begin_contact_tick=False)
         assert recorded[-1] == measured
         collector._pending = None
-    assert recorded[0] == pytest.approx(.03, abs=1e-6)
+    assert recorded[0] == 0.  # Closed-door cap applies even with authored jamb clearance.
 
 
 @pytest.mark.parametrize("gap", [float("nan"), float("inf"), -.01])

@@ -1714,6 +1714,12 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
         self.robot.set_joint_position_target(pos_targets)
         self._capture_debug_physics_substep(pos_targets)
         self._profile_record("set_position", time.perf_counter() - section_start)
+        # This override replaces the base action path, so it must also drive the
+        # shared scene physics; otherwise a bound door bolt never constrains its
+        # hinge and a locked door swings under ordinary contact.
+        assembly = getattr(self, "scene_assembly", None)
+        if assembly is not None:
+            assembly.apply_physics()
         
         if self.teleop_mode and self.teleop_debug and int(self.global_steps) % 5 == 0:
             self._draw_ee_goal_curr()        

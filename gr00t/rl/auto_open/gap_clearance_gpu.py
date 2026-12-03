@@ -8,7 +8,7 @@ import numpy as np
 import torch
 import warp as wp
 
-BACKEND_VERSION = "warp_full_section_gpu_v1"
+BACKEND_VERSION = "warp_full_section_gpu_angle_width_cap_v2"
 
 @wp.func
 def _rotate(p: wp.vec2, c: float, s: float):
@@ -97,6 +97,17 @@ def _containment_kernel(
                     wp.atomic_min(out, query, 0.)
 
 
+@wp.kernel
+def _cap_kernel(angles: wp.array(dtype=float), rows: wp.array(dtype=int),
+                limits: wp.array(dtype=wp.vec2), out: wp.array(dtype=float)):
+    query = wp.tid()
+    # Invalid rows/geometry remain nonfinite and are converted to NaN by measure.
+    if wp.isfinite(out[query]):
+        size = limits[rows[query]]
+        cap = wp.max(0., wp.abs(angles[query]) * size[0] - size[1])
+        out[query] = wp.min(out[query], cap)
+
+
 class GapClearanceGPU:
     """Persistent packed geometry, indexed by FSM environment row.
 
@@ -112,6 +123,10 @@ class GapClearanceGPU:
         self.sections = tuple(sections)
         if not self.sections:
             raise ValueError("Door-gap backend requires at least one section")
+        self._limits_tensor = torch.tensor(
+            [(s.width_m, s.thickness_m) for s in self.sections],
+            device=self.device, dtype=torch.float32)
+        self._limits = wp.from_torch(self._limits_tensor, dtype=wp.vec2)
         edges, offsets, counts = [], [], []
         part_offsets, part_counts, part_closed, role_parts = [], [], [], []
         for section in self.sections:
@@ -175,6 +190,8 @@ class GapClearanceGPU:
                         part_counts, closed, roles, out, len(self.sections)],
                 device=str(self.device), stream=stream,
             )
+            wp.launch(_cap_kernel, dim=len(angles), inputs=[a, ids, self._limits, out],
+                      device=str(self.device), stream=stream)
         return torch.where(torch.isfinite(distances), distances, torch.nan)
 
     def angles_for_clearance(
