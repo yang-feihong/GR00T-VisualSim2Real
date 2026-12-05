@@ -54,6 +54,12 @@ class SceneAssembly:
         if self._door_physics is not None:
             self._door_physics.step()
 
+    def door_latch_locked(self, group_env_ids, num_envs):
+        """Read the applied mechanism lock state without changing physics."""
+        if self._door_physics is None:
+            return None
+        return self._door_physics.locked_state(group_env_ids, num_envs)
+
     def initialize(self, sim_utils, scene, terrain_prim_path, *,
                    replaced_prims=None, install_task_assets=None,
                    explicit_renderables=False, dynamic_mechanisms=None, episode_seeds=None):

@@ -256,6 +256,8 @@ def test_approach_terminal_stops_without_requesting_pregrasp():
     fsm.Stage, fsm.device, fsm.terminal_stage = Stage, "cpu", Stage.APPROACH_HANDLE
     fsm.stage = torch.tensor([int(Stage.APPROACH_HANDLE)] * 2)
     fsm.stage_steps = torch.zeros(2, dtype=torch.int32)
+    fsm.dt = .02
+    fsm.approach_post_arrival_steps = torch.zeros_like(fsm.stage_steps)
     fsm.base_arrival_confirmed = torch.tensor([True, False])
     fsm.base_stability_confirmed = torch.ones(2, dtype=torch.bool)
     fsm.base_arrival_settle_steps = fsm.base_stability_steps = torch.ones(2)
@@ -263,6 +265,9 @@ def test_approach_terminal_stops_without_requesting_pregrasp():
     fsm.record_acceptance = lambda *args, **kwargs: None
     state = {"root_states": torch.arange(26).float().reshape(2, 13), "dof_pos": torch.ones(2, 19),
              "door_body_state_w": torch.arange(78).float().reshape(2, 3, 13)}
+    for _ in range(15):
+        assert not len(fsm.advance_approach_handle(state))
+        assert fsm.stage.tolist() == [int(Stage.APPROACH_HANDLE)] * 2
     assert not len(fsm.advance_approach_handle(state))
     assert fsm.stage.tolist() == [int(Stage.SUCCESS), int(Stage.APPROACH_HANDLE)]
     torch.testing.assert_close(fsm.approach_completion_roots[0], state["root_states"][0])

@@ -5,6 +5,7 @@ import math
 import numpy as np
 import torch
 
+from gr00t.rl.auto_open.grasp_orientation import handle_grasp_candidates
 from gr00t.rl.auto_open.control import (
     ROBOT_TRUNK_REAR_X,
     THROUGH_TAIL_TARGET_DISTANCE,
@@ -12,7 +13,7 @@ from gr00t.rl.auto_open.control import (
     _effective_grasp_target,
     _quat_distance,
 )
-from gr00t.rl.auto_open.geometry import _initialize_gripper_limits, _introspect_robot_colliders, _matrix_to_quat_np, _measure_handle_geometry, _measure_panel_geometry, _physical_handle_grasp_position
+from gr00t.rl.auto_open.geometry import _initialize_gripper_limits, _introspect_robot_colliders, _measure_handle_geometry, _measure_panel_geometry, _physical_handle_grasp_position
 from gr00t.rl.robot_control.geometry import _quat_conjugate_np, _quat_rotate_np, _quat_rotate_points_np
 from gr00t.rl.robot_control.utils import as_numpy as _as_np
 from gr00t.rl.envs.door.reset_sampling import MIN_DOOR_RESET_SIDE_DISTANCE_M
@@ -293,56 +294,16 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
         nominal_handle_q=np.r_[nq.GetReal(),np.asarray(nq.GetImaginary())]
         nominal_handle_position=np.asarray(nominal.ExtractTranslation())
         handle_axis_world = _quat_rotate_np(nominal_handle_q, self.handle_axis_local)
-        handle_axis_world -= desired_axis_world * float(
-            np.dot(handle_axis_world, desired_axis_world)
-        )
-        handle_axis_world /= max(float(np.linalg.norm(handle_axis_world)), 1.0e-8)
-        # Canonicalize the unoriented lever axis to door-local -Y for wrist
-        # orientation only, independently of the asset's axis convention.
-        reference_axis_world = _quat_rotate_np(
-            door_root[3:7], np.array([0.0, -1.0, 0.0], dtype=np.float32)
-        )
-        if float(np.dot(handle_axis_world, reference_axis_world)) < 0.0:
-            handle_axis_world = -handle_axis_world
-
-        def _grasp_candidate(joint_axis_world):
-            joint_axis_world = np.asarray(joint_axis_world, dtype=np.float32)
-            closing_plane_axis = np.cross(desired_axis_world, joint_axis_world)
-            closing_plane_axis /= max(float(np.linalg.norm(closing_plane_axis)), 1.0e-8)
-            return _matrix_to_quat_np(
-                np.column_stack(
-                    (
-                        desired_axis_world,
-                        joint_axis_world,
-                        closing_plane_axis,
-                    )
-                )
+        # Construct and select both wrist branches in the same robot-facing
+        # frame, including approaches from the back of the source door.
+        grasp_candidates, selected_candidate, handle_axis_world, lever_free_end_direction = (
+            handle_grasp_candidates(
+                self.door_normal, handle_axis_world,
+                self.hinge_world - nominal_handle_position,
             )
-
-        # Candidate 1 retains the branch convention used for a free end
-        # pointing right; candidate 0 is the 180-degree roll equivalent.
-        grasp_candidates = (
-            _grasp_candidate(-handle_axis_world),
-            _grasp_candidate(handle_axis_world),
         )
         candidate_distances = [_quat_distance(ee_quat, candidate) for candidate in grasp_candidates]
-        # Mirror the wrist-roll branch with the lever direction.  From the
-        # robot-facing view, a lever pointing toward the right hinge must
-        # turn the gripper right (branch 1); a lever pointing left must
-        # turn it left (branch 0).  Choosing the opposite branch still
-        # reaches the handle, but puts the gripper in the wrong mirrored
-        # configuration.
-        door_up = np.array([0.0, 0.0, 1.0], dtype=np.float32)
-        viewer_right = np.cross(-self.door_normal, door_up)
-        viewer_right /= max(float(np.linalg.norm(viewer_right)), 1.0e-8)
-        lever_free_end_direction = self.hinge_world - nominal_handle_position
-        lever_free_end_direction -= (
-            float(np.dot(lever_free_end_direction, self.door_normal)) * self.door_normal
-        )
-        lever_free_end_direction[2] = 0.0
-        lever_free_end_direction /= max(float(np.linalg.norm(lever_free_end_direction)), 1.0e-8)
-        free_end_right = float(np.dot(lever_free_end_direction, viewer_right)) > 0.0
-        selected_candidate = 1 if free_end_right else 0
+        free_end_right = selected_candidate == 1
         self.grasp_orientation_quat = grasp_candidates[selected_candidate]
         target_gripper_axis_world = _quat_rotate_np(self.grasp_orientation_quat, gripper_axis_local)
         target_joint_axis_world = _quat_rotate_np(

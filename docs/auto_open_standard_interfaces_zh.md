@@ -38,6 +38,10 @@
 | 23 | `STOW_ARM_AFTER_PULL` | 拉门链路拨门或推板后收臂 |
 | 24 | `FOLLOW_WALL_TO_PANEL` | 沿预计算肩部轨迹贴近门板，推进受门角限制 |
 
+`APPROACH_HANDLE` 在原有底盘到位、稳定条件满足后，额外保持当前阶段目标至少0.3秒，再进入把手操作；期间到位或稳定条件失效则重新计时，不重设EE目标。50Hz下以16个连续采样点覆盖0.3秒。此调整供下一轮采集使用，已采集数据继续有效，不追加追溯验收条件。
+
+下一轮VLNVerse采集的 `door_latch_state`、`post_door_latch_state` 与 `handle_unlocked` 事件读取原生门锁状态机实际施加的锁定状态，保留解锁与重锁的历史记忆。`door_latch_position` 仍是锁舌位置，不能用缩回不足20mm推断门已重新锁住。`door_latch_state_definition` 在来源元数据中标明版本2及 `native_physics_locked_state`；尚无原生门锁驱动的旧式程序门沿用位置口径，并标明 `legacy_bolt_retraction_20mm`。已有数据不追溯改写。
+
 ## 分层
 
 推门、拉门及后续任务使用相同的目标规划、控制执行和验收工具。阶段只负责选择目标、定义任务反馈及任务完成条件；不实现另一套速度控制器、逆映射、坐标转换或稳定窗口。

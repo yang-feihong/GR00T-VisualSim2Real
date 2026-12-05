@@ -20,11 +20,13 @@ def test_door_terminal_checks_joint_stops_using_physical_joint_ids():
     assert observed['physical_arm_joint_margin_rad'][0].tolist() == [True, False, True]
 
 
-def test_approach_completes_only_for_arrived_stable_bases_regardless_of_arm_state():
+def test_approach_holds_arrived_stable_bases_before_handle_motion():
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.device = 'cpu'
     fsm.Stage = SimpleNamespace(APPROACH_HANDLE=1)
     fsm.stage_steps = torch.zeros(5, dtype=torch.long)
+    fsm.dt = .02
+    fsm.approach_post_arrival_steps = torch.zeros_like(fsm.stage_steps)
     fsm.mask = lambda stage: torch.tensor([True, True, True, True, False])
     fsm.base_arrival_confirmed = torch.tensor([True, True, False, False, True])
     fsm.base_stability_confirmed = torch.tensor([True, False, True, False, True])
@@ -42,6 +44,23 @@ def test_approach_completes_only_for_arrived_stable_bases_regardless_of_arm_stat
                  dof_pos=torch.full((5, 6), 2.))
     observed = {}
     fsm.record_acceptance = lambda stage, rows, conditions: observed.update(conditions)
+    for _ in range(15):
+        assert not len(fsm.advance_approach_handle(state))
     assert fsm.advance_approach_handle(state).tolist() == [0]
-    assert set(observed) == {'base_arrival_confirmed', 'base_stability_confirmed'}
-    assert fsm.stage_steps.tolist() == [1, 1, 1, 1, 0]
+    assert set(observed) == {'base_arrival_confirmed', 'base_stability_confirmed',
+                             'post_arrival_hold'}
+    assert fsm.stage_steps.tolist() == [16, 16, 16, 16, 0]
+
+    # Loss of stability discards the accumulated hold independently per row.
+    fsm.base_stability_confirmed[0] = False
+    assert not len(fsm.advance_approach_handle(state))
+    assert fsm.approach_post_arrival_steps[0] == 0
+    fsm.base_stability_confirmed[:2] = True
+    for _ in range(15):
+        assert not len(fsm.advance_approach_handle(state))
+    assert fsm.advance_approach_handle(state).tolist() == [0, 1]
+
+    # Re-entering approach cannot inherit a previous visit's completed hold.
+    fsm.stage_steps[:2] = 0
+    assert not len(fsm.advance_approach_handle(state))
+    assert fsm.approach_post_arrival_steps[:2].tolist() == [1, 1]

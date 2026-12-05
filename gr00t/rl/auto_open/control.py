@@ -18,6 +18,9 @@ THROUGH_TARGET_LEAD_DISTANCE = 0.05
 # architecture does not depend on them, so they can be tuned without changing
 # stage logic.
 APPROACH_ARRIVAL = BaseArrivalProfile(0.02, 0.10, 0.05, 0.15, 25, 0.02, 0.05)
+# Keep the approach endpoint after base acceptance so downstream 0.2 s
+# completion witnesses have additional time for the arm to settle.
+APPROACH_POST_ARRIVAL_HOLD_S = 0.3
 # A held wall-follow endpoint can retain a few centimetres of gait tracking
 # error. Stop inside3cm, then apply the unchanged physical clearance gate.
 FOLLOW_WALL_ARRIVAL = BaseArrivalProfile(0.03, 0.10, 0.05, 0.15, 25, 0.02, 0.05)

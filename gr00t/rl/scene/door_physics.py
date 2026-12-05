@@ -58,6 +58,20 @@ class DoorPhysics:
         self.asset_parameters = asset_parameters
         self.groups = None
 
+    def locked_state(self, group_env_ids, num_envs):
+        """Snapshot the lock state actually applied, in environment row order.
+
+        Observing never advances the latch or reconstructs it from joint angles.
+        Before the first physics update there is no applied state to report.
+        """
+        if not self.groups or any(latch.locked is None for _, latch, *_ in self.groups):
+            return None
+        output = torch.empty(num_envs, dtype=torch.bool,
+                             device=self.groups[0][1].locked.device)
+        for (_, latch, *_), rows in zip(self.groups, group_env_ids, strict=True):
+            output[rows] = latch.locked
+        return output
+
     def step(self):
         if self.groups is None:
             self.groups = []

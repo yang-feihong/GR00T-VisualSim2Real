@@ -11,6 +11,12 @@ from gr00t.rl.vlnverse_doors.room_geometry import load_room_grid
 class VlnverseDoorEnvironment(ManipLocoIsaacLab):
     copy_environment_source=True
 
+    def get_control_state(self):
+        state = super().get_control_state()
+        state['door_latch_locked'] = self.scene_assembly.door_latch_locked(
+            self.door.group_env_ids, self.num_envs)
+        return state
+
     def _prepare_task_scene(self):
         self.vlnverse_doorways=self.cfg.vlnverse_doorways
         self.vlnverse_robot_sides=[robot_side(r,self.cfg.vlnverse_door_motion) for r in self.vlnverse_doorways]

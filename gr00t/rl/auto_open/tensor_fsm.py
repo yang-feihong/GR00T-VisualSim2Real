@@ -27,6 +27,7 @@ from gr00t.rl.auto_open.doorway_clearance import (
     DOOR_OPEN_ANGLE_RAD, door_open,
 )
 from gr00t.rl.auto_open.control import ALIGN_PANEL_ARRIVAL, APPROACH_ARRIVAL, FOLLOW_WALL_ARRIVAL, BASE_STATION_TOLERANCE_M, through_forward_targets_gpu
+from gr00t.rl.auto_open.control import APPROACH_POST_ARRIVAL_HOLD_S
 from gr00t.rl.robot_control.execution import StageExecutionMixin, TensorCommandBuffers
 from gr00t.rl.auto_open.geometry import _quat_rotate_points_torch
 from gr00t.rl.robot_control.planning_geometry import align_vectors
@@ -159,6 +160,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             (self.num_envs,), int(stage_enum.APPROACH_HANDLE), dtype=torch.int64, device=device
         )
         self.stage_steps = torch.zeros(self.num_envs, dtype=torch.int32, device=device)
+        self.approach_post_arrival_steps = torch.zeros_like(self.stage_steps)
         self.base_arrival_settle_steps = torch.zeros_like(self.stage_steps)
         self.base_arrival_max_settle_steps = torch.zeros_like(self.stage_steps)
         self.base_arrival_confirmed = torch.zeros(self.num_envs, dtype=torch.bool, device=device)
@@ -656,11 +658,19 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         return physical, conditions
 
     def advance_approach_handle(self, state: dict[str, torch.Tensor]) -> torch.Tensor:
-        """Complete approach on confirmed base arrival and stability."""
+        """Hold the accepted approach endpoint before starting handle motion."""
         mask = self.mask(self.Stage.APPROACH_HANDLE)
         if not torch.any(mask):
             return torch.empty(0, dtype=torch.int64, device=self.device)
         rows = torch.where(mask)[0]
+        arrived = self.base_arrival_confirmed[rows] & self.base_stability_confirmed[rows]
+        # Count intervals between samples, including both endpoints. Reset on
+        # loss of arrival/stability or a new approach visit; targets stay intact.
+        required = math.ceil(APPROACH_POST_ARRIVAL_HOLD_S / self.dt) + 1
+        previous = torch.where(self.stage_steps[rows] == 0, 0,
+                               self.approach_post_arrival_steps[rows])
+        held = consecutive_steps(arrived, previous).clamp_max(required)
+        self.approach_post_arrival_steps[rows] = held
         self.record_acceptance(
             self.Stage.APPROACH_HANDLE,
             rows,
@@ -677,10 +687,11 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                     ">=frames",
                     self.base_arrival_required_frames[rows],
                 ),
+                "post_arrival_hold": (held >= required, held, ">=frames", required),
             },
         )
         self.stage_steps[rows] += 1
-        completed = rows[self.base_arrival_confirmed[rows] & self.base_stability_confirmed[rows]]
+        completed = rows[held >= required]
         if getattr(self, "terminal_stage", None) == self.Stage.APPROACH_HANDLE:
             if not hasattr(self, "approach_completion_roots"):
                 self.approach_completion_roots = torch.zeros_like(state["root_states"])

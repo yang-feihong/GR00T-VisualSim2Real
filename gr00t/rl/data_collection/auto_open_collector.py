@@ -433,6 +433,7 @@ class AutoOpenStandardEpisodeCollector:
         self.audit["post_door_latch_position"].append(
             door_q[self.controller.latch_joint_idx]
         )
+        self.audit["post_door_latch_state"].append(self._door_latch_label(state))
         self.audit["post_handle_finger_contact_forces_world"].append(
             handle_forces.reshape(-1)
         )
@@ -474,6 +475,11 @@ class AutoOpenStandardEpisodeCollector:
                 **dict(provenance or {}),
                 **ee_recording_metadata(self.ee_recording_mode),
                 "action_semantics_version": ACTION_SEMANTICS_VERSION,
+                "door_latch_state_definition": {
+                    "version": 2,
+                    "source": getattr(self, "_latch_state_source", "not_recorded"),
+                    "native_definition": "applied physics latch locked state, including release/relock memory",
+                },
                 "door_gap_measurement": {
                     "version": "free_jamb_collider_section_angle_width_cap_v2",
                     "audit_field": "door_edge_gap_m",
@@ -487,6 +493,18 @@ class AutoOpenStandardEpisodeCollector:
                 },
             },
         )
+
+    def _door_latch_label(self, state):
+        if "door_latch_locked" in state:
+            if state["door_latch_locked"] is None:
+                raise RuntimeError("Cannot record latch state before mechanism physics initialization")
+            self._latch_state_source = "native_physics_locked_state"
+            return "locked" if bool(_numpy(state["door_latch_locked"]).reshape(-1)[0]) else "unlocked"
+        # Procedural doors without the native latch driver retain their existing
+        # position-based definition, explicitly distinguished in provenance.
+        self._latch_state_source = "legacy_bolt_retraction_20mm"
+        latch = float(_numpy(state["door_joint_position"])[0, self.controller.latch_joint_idx])
+        return "unlocked" if latch >= 0.02 else "locked"
 
     def _snapshot_state(self, state):
         root = _numpy(state["root_states"])[0]
@@ -542,6 +560,7 @@ class AutoOpenStandardEpisodeCollector:
             "foot_normal_force": foot_normal_force,
             "door_q": door_q,
             "door_qd": door_qd,
+            "door_latch_state": self._door_latch_label(state),
             "handle_finger_contact_forces": _numpy(
                 state.get(
                     "handle_finger_contact_forces_w",
@@ -617,7 +636,7 @@ class AutoOpenStandardEpisodeCollector:
         self.audit["handle_velocity"].append(value["door_qd"][controller.handle_joint_idx])
         latch = float(value["door_q"][controller.latch_joint_idx])
         self.audit["door_latch_position"].append(latch)
-        self.audit["door_latch_state"].append("unlocked" if latch >= 0.02 else "locked")
+        self.audit["door_latch_state"].append(value["door_latch_state"])
         self.audit["robot_clear_of_door"].append(
             bool(
                 _through_tail_clearance(
@@ -715,10 +734,9 @@ class AutoOpenStandardEpisodeCollector:
 
     def _record_events(self, state):
         frame = len(self.actions) - 1
-        joints = _numpy(state["door_joint_position"])[0]
         if (
             "handle_unlocked" not in self.events
-            and float(joints[self.controller.latch_joint_idx]) >= 0.02
+            and self._door_latch_label(state) == "unlocked"
         ):
             self.events["handle_unlocked"] = frame
         if (
