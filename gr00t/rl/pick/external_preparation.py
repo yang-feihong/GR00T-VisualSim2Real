@@ -1,6 +1,7 @@
 """Prepare a rank's external tasks with scene-grouped GPU placement queries."""
 
 from pathlib import Path
+from gr00t.rl.data_collection.output_layout import data_root
 
 import numpy as np
 
@@ -43,7 +44,7 @@ def prepare_external_batch(
     config = PickRandomizationConfig(semantic_sampling=load_sampling_config(sampling_config), support_request=support)
     records = discover_vlnverse_scenes(scenes_root, scene_ids=[scene_id] if scene_id else None)
     groups, results = {}, {}
-    cache_root = Path(__file__).resolve().parents[3] / "datasets/pick/.cache/geometry"
+    cache_root = data_root('pick_external') / '.cache/geometry'
     fixed = None
     if asset_name:
         fixed = next((a for a in installed_assets() if a["name"] == asset_name), None)
@@ -123,7 +124,7 @@ def prepare_external_batch(
                 scene_rejections=[],
                 geometry_cache_root=str(cache_root),
                 scene_selection=scene_selection_metadata(seed, fixed=scene_id is not None),
-                candidate_selection_policy="semantic_category_region_then_gpu_priority_v2",
+                candidate_selection_policy="semantic_category_then_per_pair_region_gpu_priority_v3",
             )
             accepted.append((episode, pool if distractor_assets is None else distractor_assets))
         if not accepted:

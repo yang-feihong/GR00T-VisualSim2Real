@@ -62,8 +62,8 @@
 
 离线产物目录：`/mnt/data2/yangfeihong/auto_open_sandboxes/vlnverse_push_seed2_grasp_frame_audit_20261203`。
 
-- [旧代码完整场景结果](../datasets/auto_open/analysis/environment_offset_audit_20261203/world_scene.log)、[修复后的结果](../datasets/auto_open/analysis/environment_offset_audit_20261203/world_scene_fixed.log)。
-- [最终测试日志](../datasets/auto_open/analysis/environment_offset_audit_20261203/environment_final_tests.log)、[冻结源码反向验证](../datasets/auto_open/analysis/environment_offset_audit_20261203/frozen_verified_regressions.log)。反向验证明确断言模块来自 `/frozen/`，避免 pytest 导入当前工作区造成假阳性。
-- [独立首帧几何结果](../datasets/auto_open/analysis/environment_offset_audit_20261203/first_contact_geometry.json)、[结构化普查摘要](../datasets/auto_open/analysis/environment_offset_audit_20261203/environment_audit_summary.json)。
+- [旧代码完整场景结果](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/environment_offset_audit_20261203/world_scene.log)、[修复后的结果](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/environment_offset_audit_20261203/world_scene_fixed.log)。
+- [最终测试日志](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/environment_offset_audit_20261203/environment_final_tests.log)、[冻结源码反向验证](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/environment_offset_audit_20261203/frozen_verified_regressions.log)。反向验证明确断言模块来自 `/frozen/`，避免 pytest 导入当前工作区造成假阳性。
+- [独立首帧几何结果](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/environment_offset_audit_20261203/first_contact_geometry.json)、[结构化普查摘要](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/environment_offset_audit_20261203/environment_audit_summary.json)。
 
 日志与中间产物通过忽略目录中的链接引用，不复制到代码工作区。历史实验结果保持原样；本报告记录离线发现和修复，不把它计为新的闭环实验结果。

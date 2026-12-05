@@ -25,9 +25,51 @@ lightwheel_SM_P_Flavour_03_Cover,瓶盖,True,18,4,64,64,1.0,dimension_pose_revie
 lightwheel_SaltShaker011,盐罐,True,13,4,56,56,1.0,dimension_pose_review_and_benchmark_passed
 lightwheel_SaltShaker012,盐罐,True,13,4,60,60,1.0,dimension_pose_review_and_benchmark_passed
 lightwheel_Shrimp008,虾,True,7,4,64,64,1.0,dimension_pose_review_and_benchmark_passed
+photo_base_half_cylinder_camo_07_arctic,半圆_迷彩_8x4x4cm · 07_arctic,True,4,4,64,64,1.0,dimension_pose_review_and_benchmark_passed
+photo_base_isosceles_right_triangle_black,等腰直角三角形_黑_8x8x5.5cm,True,5,5,70,70,1.0,dimension_pose_review_and_benchmark_passed
+photo_base_isosceles_right_triangle_camo,等腰直角三角形_迷彩_8x8x5.5cm,True,5,5,70,70,1.0,dimension_pose_review_and_benchmark_passed
+photo_base_isosceles_right_triangle_camo_01_woodland,等腰直角三角形_迷彩_8x8x5.5cm · 01_woodland,True,5,5,70,70,1.0,dimension_pose_review_and_benchmark_passed
+photo_base_isosceles_right_triangle_camo_02_urban,等腰直角三角形_迷彩_8x8x5.5cm · 02_urban,True,5,5,70,70,1.0,dimension_pose_review_and_benchmark_passed
+photo_base_isosceles_right_triangle_camo_06_urban,等腰直角三角形_迷彩_8x8x5.5cm · 06_urban,True,5,5,70,70,1.0,dimension_pose_review_and_benchmark_passed
+photo_base_isosceles_right_triangle_camo_07_arctic,等腰直角三角形_迷彩_8x8x5.5cm · 07_arctic,True,5,5,70,70,1.0,dimension_pose_review_and_benchmark_passed
+photo_base_large_cylinder_camo,大圆柱_迷彩_4.5x4.5x16.5cm,True,16,16,256,256,1.0,dimension_pose_review_and_benchmark_passed
+photo_base_large_cylinder_camo_05_woodland,大圆柱_迷彩_4.5x4.5x16.5cm · 05_woodland,True,15,15,240,240,1.0,dimension_pose_review_and_benchmark_passed
+photo_base_large_cylinder_camo_07_arctic,大圆柱_迷彩_4.5x4.5x16.5cm · 07_arctic,True,16,16,256,256,1.0,dimension_pose_review_and_benchmark_passed
+photo_base_small_box_camo_01_woodland,小长方体_迷彩_4x4x8cm · 01_woodland,True,6,6,88,88,1.0,dimension_pose_review_and_benchmark_passed
+photo_base_small_box_camo_03_arctic,小长方体_迷彩_4x4x8cm · 03_arctic,True,6,6,88,88,1.0,dimension_pose_review_and_benchmark_passed
+photo_base_small_box_camo_05_woodland,小长方体_迷彩_4x4x8cm · 05_woodland,True,6,6,88,88,1.0,dimension_pose_review_and_benchmark_passed
+photo_base_small_cylinder_camo_01_woodland,小圆柱_迷彩_4x4x8cm · 01_woodland,True,17,17,264,264,1.0,dimension_pose_review_and_benchmark_passed
+photo_base_small_cylinder_camo_05_woodland,小圆柱_迷彩_4x4x8cm · 05_woodland,True,15,15,232,232,1.0,dimension_pose_review_and_benchmark_passed
+photo_fruit_mango,芒果_12x5x4.5cm,True,11,11,176,176,1.0,dimension_pose_review_and_benchmark_passed
+photo_fruit_green_apple,苹果_青_5x5x6.5cm,True,35,35,546,547,0.9981718464351006,dimension_pose_review_and_benchmark_passed
+photo_fruit_bright_red_apple,苹果_亮红_6x5.5x6cm,True,33,33,499,500,0.998,dimension_pose_review_and_benchmark_passed
+photo_base_small_cylinder_camo_03_arctic,小圆柱_迷彩_4x4x8cm · 03_arctic,True,18,18,279,280,0.9964285714285714,dimension_pose_review_and_benchmark_passed
+photo_base_large_cylinder_camo_06_urban,大圆柱_迷彩_4.5x4.5x16.5cm · 06_urban,True,17,17,271,272,0.9963235294117647,dimension_pose_review_and_benchmark_passed
+photo_base_small_cylinder_camo,小圆柱_迷彩_4x4x8cm,True,17,17,263,264,0.9962121212121212,dimension_pose_review_and_benchmark_passed
+photo_base_large_cylinder_black,大圆柱_黑_4x4x16cm,True,16,16,255,256,0.99609375,dimension_pose_review_and_benchmark_passed
+photo_base_large_cylinder_camo_01_woodland,大圆柱_迷彩_4.5x4.5x16.5cm · 01_woodland,True,16,16,255,256,0.99609375,dimension_pose_review_and_benchmark_passed
+photo_base_large_cylinder_camo_02_urban,大圆柱_迷彩_4.5x4.5x16.5cm · 02_urban,True,15,15,239,240,0.9958333333333333,dimension_pose_review_and_benchmark_passed
+photo_base_large_cylinder_camo_03_arctic,大圆柱_迷彩_4.5x4.5x16.5cm · 03_arctic,True,15,15,239,240,0.9958333333333333,dimension_pose_review_and_benchmark_passed
+photo_base_small_cylinder_camo_06_urban,小圆柱_迷彩_4x4x8cm · 06_urban,True,15,15,231,232,0.9956896551724138,dimension_pose_review_and_benchmark_passed
+photo_base_small_cylinder_camo_07_arctic,小圆柱_迷彩_4x4x8cm · 07_arctic,True,18,18,278,280,0.9928571428571429,dimension_pose_review_and_benchmark_passed
+photo_fruit_pomegranate,石榴_6x6x7cm,True,38,38,536,540,0.9925925925925926,dimension_pose_review_and_benchmark_passed
+photo_base_small_cylinder_camo_02_urban,小圆柱_迷彩_4x4x8cm · 02_urban,True,17,17,262,264,0.9924242424242424,dimension_pose_review_and_benchmark_passed
+photo_base_small_cylinder_black,小圆柱_黑_4x4x8cm,True,18,18,277,280,0.9892857142857143,dimension_pose_review_and_benchmark_passed
+photo_base_u_arch_camo,U型_迷彩_16x4x8cm,True,6,6,90,91,0.989010989010989,dimension_pose_review_and_benchmark_passed
+photo_base_small_box_black,小长方体_黑_4x4x8cm,True,6,6,87,88,0.9886363636363636,dimension_pose_review_and_benchmark_passed
+photo_base_small_box_camo_06_urban,小长方体_迷彩_4x4x8cm · 06_urban,True,6,6,87,88,0.9886363636363636,dimension_pose_review_and_benchmark_passed
+photo_base_small_box_camo_07_arctic,小长方体_迷彩_4x4x8cm · 07_arctic,True,6,6,87,88,0.9886363636363636,dimension_pose_review_and_benchmark_passed
+photo_base_u_arch_camo_03_arctic,U型_迷彩_16x4x8cm · 03_arctic,True,6,6,86,87,0.9885057471264368,dimension_pose_review_and_benchmark_passed
+photo_base_isosceles_right_triangle_camo_03_arctic,等腰直角三角形_迷彩_8x8x5.5cm · 03_arctic,True,5,5,69,70,0.9857142857142858,dimension_pose_review_and_benchmark_passed
+photo_base_isosceles_right_triangle_camo_05_woodland,等腰直角三角形_迷彩_8x8x5.5cm · 05_woodland,True,5,5,69,70,0.9857142857142858,dimension_pose_review_and_benchmark_passed
+photo_fruit_orange,橘子_7x6.5x6cm,True,34,34,510,518,0.9845559845559846,dimension_pose_review_and_benchmark_passed
 lightwheel_Marshmallow003,棉花糖,True,13,4,63,64,0.984375,dimension_pose_review_and_benchmark_passed
 lightwheel_Shrimp012,虾,True,8,4,63,64,0.984375,dimension_pose_review_and_benchmark_passed
+photo_base_half_cylinder_black,半圆_黑_8x4x4cm,True,4,4,63,64,0.984375,dimension_pose_review_and_benchmark_passed
+photo_base_half_cylinder_camo,半圆_迷彩_8x4x4cm,True,4,4,63,64,0.984375,dimension_pose_review_and_benchmark_passed
+photo_base_half_cylinder_camo_03_arctic,半圆_迷彩_8x4x4cm · 03_arctic,True,4,4,63,64,0.984375,dimension_pose_review_and_benchmark_passed
 lightwheel_HotdogBun011,热狗面包,True,5,4,62,63,0.9841269841269841,dimension_pose_review_and_benchmark_passed
+photo_fruit_pear,梨_6x5x9cm,True,13,13,186,189,0.9841269841269841,dimension_pose_review_and_benchmark_passed
 lightwheel_Mustard007,芥末瓶,True,7,4,59,60,0.9833333333333333,dimension_pose_review_and_benchmark_passed
 lightwheel_Mustard001,芥末瓶,True,5,4,59,60,0.9833333333333333,dimension_pose_review_and_benchmark_passed
 lightwheel_Mustard003,芥末瓶,True,10,4,59,60,0.9833333333333333,dimension_pose_review_and_benchmark_passed
@@ -35,29 +77,55 @@ gso_CoQ10_BjTLbuRVt1t,药瓶,True,12,4,55,56,0.9821428571428571,dimension_pose_r
 lightwheel_PepperShaker002,胡椒罐,True,12,4,55,56,0.9821428571428571,dimension_pose_review_and_benchmark_passed
 lightwheel_SaltShaker005,盐罐,True,14,4,55,56,0.9821428571428571,dimension_pose_review_and_benchmark_passed
 lightwheel_Mustard005,芥末瓶,True,7,4,50,51,0.9803921568627451,dimension_pose_review_and_benchmark_passed
+photo_fruit_banana,香蕉_13.5x3x3cm,False,3,3,47,48,0.9791666666666666,fewer_than_four_physical_settled_classes
+photo_base_u_arch_camo_05_woodland,U型_迷彩_16x4x8cm · 05_woodland,True,6,6,87,89,0.9775280898876404,dimension_pose_review_and_benchmark_passed
+photo_base_small_box_camo_02_urban,小长方体_迷彩_4x4x8cm · 02_urban,True,6,6,86,88,0.9772727272727273,dimension_pose_review_and_benchmark_passed
+photo_fruit_persimmon,柿子_7x7x6cm,True,34,34,513,526,0.9752851711026616,dimension_pose_review_and_benchmark_passed
+photo_fruit_peach,桃子_5x4x6.5cm,True,31,31,432,443,0.9751693002257337,dimension_pose_review_and_benchmark_passed
+photo_fruit_fig,无花果_5x4.5x6.5cm,True,23,23,348,357,0.9747899159663865,dimension_pose_review_and_benchmark_passed
+photo_fruit_dark_red_apple,苹果_深红_5x4.5x8cm,True,20,20,307,316,0.9715189873417721,dimension_pose_review_and_benchmark_passed
+photo_fruit_papaya,木瓜_12x7x5cm,True,12,12,166,171,0.9707602339181286,dimension_pose_review_and_benchmark_passed
+photo_base_large_box_camo_06_urban,大长方体_迷彩_7.5x7.5x26cm · 06_urban,True,6,6,65,67,0.9701492537313433,dimension_pose_review_and_benchmark_passed
 lightwheel_SugarCube006,方糖,True,6,4,62,64,0.96875,dimension_pose_review_and_benchmark_passed
 lightwheel_SugarCube005,方糖,True,7,4,62,64,0.96875,dimension_pose_review_and_benchmark_passed
 lightwheel_CookieDoughBall001,饼干面团球,True,31,4,62,64,0.96875,dimension_pose_review_and_benchmark_passed
 lightwheel_SugarCube002,方糖,True,6,4,62,64,0.96875,dimension_pose_review_and_benchmark_passed
+photo_base_half_cylinder_camo_02_urban,半圆_迷彩_8x4x4cm · 02_urban,True,4,4,62,64,0.96875,dimension_pose_review_and_benchmark_passed
+photo_base_half_cylinder_camo_05_woodland,半圆_迷彩_8x4x4cm · 05_woodland,True,4,4,62,64,0.96875,dimension_pose_review_and_benchmark_passed
+photo_base_half_cylinder_camo_06_urban,半圆_迷彩_8x4x4cm · 06_urban,True,4,4,62,64,0.96875,dimension_pose_review_and_benchmark_passed
 gso_Cole_Hardware_Mini_Honey_Dipper,蜂蜜搅拌棒,True,8,4,59,61,0.9672131147540983,dimension_pose_review_and_benchmark_passed
 gso_Nintendo_Mario_Action_Figure,马里奥公仔,True,5,4,58,60,0.9666666666666667,dimension_pose_review_and_benchmark_passed
 gso_Perricone_MD_No_Lipstick_Lipstick,口红盒,True,6,4,58,60,0.9666666666666667,dimension_pose_review_and_benchmark_passed
 lightwheel_ChickenDrumstick014,鸡腿,True,9,4,58,60,0.9666666666666667,dimension_pose_review_and_benchmark_passed
 lightwheel_HotdogBun008,热狗面包,True,4,4,58,60,0.9666666666666667,dimension_pose_review_and_benchmark_passed
 lightwheel_Mustard004,芥末瓶,True,6,4,58,60,0.9666666666666667,dimension_pose_review_and_benchmark_passed
+photo_base_u_arch_camo_01_woodland,U型_迷彩_16x4x8cm · 01_woodland,True,6,6,87,90,0.9666666666666667,dimension_pose_review_and_benchmark_passed
+photo_base_u_arch_camo_02_urban,U型_迷彩_16x4x8cm · 02_urban,True,6,6,86,89,0.9662921348314607,dimension_pose_review_and_benchmark_passed
+photo_base_small_box_camo,小长方体_迷彩_4x4x8cm,True,6,6,85,88,0.9659090909090909,dimension_pose_review_and_benchmark_passed
+photo_base_u_arch_camo_07_arctic,U型_迷彩_16x4x8cm · 07_arctic,True,6,6,84,87,0.9655172413793104,dimension_pose_review_and_benchmark_passed
 lightwheel_PepperShaker003,胡椒罐,True,12,4,54,56,0.9642857142857143,dimension_pose_review_and_benchmark_passed
 lightwheel_SaltShaker002,盐罐,True,12,4,54,56,0.9642857142857143,dimension_pose_review_and_benchmark_passed
 lightwheel_SaltShaker003,盐罐,True,13,4,54,56,0.9642857142857143,dimension_pose_review_and_benchmark_passed
 gso_CoQ10,药瓶,True,13,4,54,56,0.9642857142857143,dimension_pose_review_and_benchmark_passed
 gso_Kong_Puppy_Teething_Rubber_Small_Pink,狗磨牙玩具,True,10,4,54,56,0.9642857142857143,dimension_pose_review_and_benchmark_passed
 017_orange,橙子,True,30,4,46,48,0.9583333333333334,dimension_pose_review_and_benchmark_passed
+photo_base_large_box_black,大长方体_黑_4x4x16cm,True,6,6,92,96,0.9583333333333334,dimension_pose_review_and_benchmark_passed
+photo_base_large_box_camo_03_arctic,大长方体_迷彩_7.5x7.5x26cm · 03_arctic,True,6,6,66,69,0.9565217391304348,dimension_pose_review_and_benchmark_passed
+photo_base_large_box_camo_01_woodland,大长方体_迷彩_7.5x7.5x26cm · 01_woodland,True,6,6,65,68,0.9558823529411765,dimension_pose_review_and_benchmark_passed
+photo_base_large_box_camo,大长方体_迷彩_7.5x7.5x26cm,True,6,6,64,67,0.9552238805970149,dimension_pose_review_and_benchmark_passed
 073-a_lego_duplo,乐高积木,True,6,4,61,64,0.953125,dimension_pose_review_and_benchmark_passed
 lightwheel_Marshmallow004,棉花糖,True,6,4,61,64,0.953125,dimension_pose_review_and_benchmark_passed
 018_plum,李子,True,27,4,61,64,0.953125,dimension_pose_review_and_benchmark_passed
+photo_base_half_cylinder_camo_01_woodland,半圆_迷彩_8x4x4cm · 01_woodland,True,4,4,61,64,0.953125,dimension_pose_review_and_benchmark_passed
 extwin_bottle_032,瓶子,True,11,4,57,60,0.95,dimension_pose_review_and_benchmark_passed
 gso_Perricone_MD_No_Foundation_Serum,粉底盒,True,6,4,57,60,0.95,dimension_pose_review_and_benchmark_passed
 lightwheel_HotdogBun007,热狗面包,True,4,4,57,60,0.95,dimension_pose_review_and_benchmark_passed
 lightwheel_HotdogBun012,热狗面包,True,4,4,57,60,0.95,dimension_pose_review_and_benchmark_passed
+photo_product_can,旺仔牛奶白族罐,True,15,15,204,215,0.9488372093023256,dimension_pose_review_and_benchmark_passed
+photo_base_u_arch_black,U型_黑_16x4x8cm,True,6,6,83,88,0.9431818181818182,dimension_pose_review_and_benchmark_passed
+photo_base_large_box_camo_05_woodland,大长方体_迷彩_7.5x7.5x26cm · 05_woodland,True,6,6,65,69,0.9420289855072463,dimension_pose_review_and_benchmark_passed
+photo_base_large_box_camo_02_urban,大长方体_迷彩_7.5x7.5x26cm · 02_urban,True,6,6,64,68,0.9411764705882353,dimension_pose_review_and_benchmark_passed
+photo_base_large_box_camo_07_arctic,大长方体_迷彩_7.5x7.5x26cm · 07_arctic,True,6,6,64,68,0.9411764705882353,dimension_pose_review_and_benchmark_passed
 lightwheel_ChickenDrumstick007,鸡腿,True,5,4,60,64,0.9375,dimension_pose_review_and_benchmark_passed
 lightwheel_HotdogBun004,热狗面包,True,4,4,60,64,0.9375,dimension_pose_review_and_benchmark_passed
 lightwheel_Marshmallow001,棉花糖,True,9,4,60,64,0.9375,dimension_pose_review_and_benchmark_passed
@@ -66,9 +134,11 @@ lightwheel_CookieDoughBall002,饼干面团球,True,28,4,60,64,0.9375,dimension_p
 lightwheel_CookieDoughBall006,饼干面团球,True,28,4,60,64,0.9375,dimension_pose_review_and_benchmark_passed
 lightwheel_CookieDoughBall009,饼干面团球,True,19,4,60,64,0.9375,dimension_pose_review_and_benchmark_passed
 lightwheel_IceCube001,冰块,True,6,4,60,64,0.9375,dimension_pose_review_and_benchmark_passed
+photo_base_right_triangle_camo_07_arctic,直角三角形_迷彩_16x8x7cm · 07_arctic,True,5,5,60,64,0.9375,dimension_pose_review_and_benchmark_passed
 lightwheel_ChickenDrumstick001,鸡腿,False,2,4,59,63,0.9365079365079365,fewer_than_four_physical_settled_classes
 gso_Perricone_MD_No_Mascara_Mascara,睫毛膏盒,True,6,4,56,60,0.9333333333333333,dimension_pose_review_and_benchmark_passed
 extwin_soap_001,香皂,True,6,4,56,60,0.9333333333333333,dimension_pose_review_and_benchmark_passed
+photo_base_u_arch_camo_06_urban,U型_迷彩_16x4x8cm · 06_urban,True,6,6,84,90,0.9333333333333333,dimension_pose_review_and_benchmark_passed
 lightwheel_HotdogBun005,热狗面包,True,8,4,54,58,0.9310344827586207,dimension_pose_review_and_benchmark_passed
 extwin_bottle_001,瓶子,True,11,4,52,56,0.9285714285714286,dimension_pose_review_and_benchmark_passed
 lightwheel_HotdogBun003,热狗面包,True,4,4,59,64,0.921875,dimension_pose_review_and_benchmark_passed
@@ -85,7 +155,10 @@ lightwheel_Mustard002,芥末瓶,True,12,4,55,60,0.9166666666666666,dimension_pos
 extwin_rubik_cube_001,魔方,True,6,4,58,64,0.90625,dimension_pose_review_and_benchmark_passed
 extwin_lemon_003,柠檬,True,22,4,58,64,0.90625,dimension_pose_review_and_benchmark_passed
 lightwheel_CookieDoughBall004,饼干面团球,True,20,4,58,64,0.90625,dimension_pose_review_and_benchmark_passed
+photo_base_right_triangle_camo_01_woodland,直角三角形_迷彩_16x8x7cm · 01_woodland,True,5,5,57,63,0.9047619047619048,dimension_pose_review_and_benchmark_passed
+photo_base_right_triangle_camo_03_arctic,直角三角形_迷彩_16x8x7cm · 03_arctic,True,5,5,57,63,0.9047619047619048,dimension_pose_review_and_benchmark_passed
 lightwheel_Mustard009,芥末瓶,True,4,4,47,52,0.9038461538461539,dimension_pose_review_and_benchmark_passed
+photo_base_right_triangle_camo,直角三角形_迷彩_16x8x7cm,True,5,5,56,62,0.9032258064516129,dimension_pose_review_and_benchmark_passed
 lightwheel_ChickenDrumstick011,鸡腿,True,10,4,54,60,0.9,dimension_pose_review_and_benchmark_passed
 gso_Android_Figure_Chrome,机器人公仔,True,10,4,54,60,0.9,dimension_pose_review_and_benchmark_passed
 extwin_soap_002,香皂,True,6,4,54,60,0.9,dimension_pose_review_and_benchmark_passed
@@ -95,10 +168,13 @@ lightwheel_Mayonnaise012,蛋黄酱,True,10,4,50,56,0.8928571428571429,dimension_
 gso_Toysmith_Windem_Up_Flippin_Animals_Dog,小狗玩具,True,7,4,57,64,0.890625,dimension_pose_review_and_benchmark_passed
 lightwheel_CookieDoughBall011,饼干面团球,True,6,4,57,64,0.890625,dimension_pose_review_and_benchmark_passed
 lightwheel_Mayonnaise011,蛋黄酱,True,11,4,48,54,0.8888888888888888,dimension_pose_review_and_benchmark_passed
+photo_base_right_triangle_camo_06_urban,直角三角形_迷彩_16x8x7cm · 06_urban,True,5,5,56,63,0.8888888888888888,dimension_pose_review_and_benchmark_passed
 061_foam_brick,泡沫砖,True,6,4,53,60,0.8833333333333333,dimension_pose_review_and_benchmark_passed
+photo_base_right_triangle_camo_05_woodland,直角三角形_迷彩_16x8x7cm · 05_woodland,True,5,5,58,66,0.8787878787878788,dimension_pose_review_and_benchmark_passed
 gso_5_HTP,药瓶,True,12,4,49,56,0.875,dimension_pose_review_and_benchmark_passed
 extwin_lemon_001,柠檬,True,25,4,56,64,0.875,dimension_pose_review_and_benchmark_passed
 005_tomato_soup_can,汤罐头,True,15,4,49,56,0.875,dimension_pose_review_and_benchmark_passed
+photo_base_right_triangle_camo_02_urban,直角三角形_迷彩_16x8x7cm · 02_urban,True,5,5,54,62,0.8709677419354839,dimension_pose_review_and_benchmark_passed
 lightwheel_PepperShaker004,胡椒罐,True,13,4,52,60,0.8666666666666667,dimension_pose_review_and_benchmark_passed
 lightwheel_SaltShaker004,盐罐,True,15,4,52,60,0.8666666666666667,dimension_pose_review_and_benchmark_passed
 lightwheel_ChickenDrumstick012,鸡腿,True,7,4,52,60,0.8666666666666667,dimension_pose_review_and_benchmark_passed
@@ -107,15 +183,18 @@ gso_Perricone_MD_Face_Finishing_Moisturizer,面霜盒,True,6,4,52,60,0.866666666
 014_lemon,柠檬,True,24,4,55,64,0.859375,dimension_pose_review_and_benchmark_passed
 lightwheel_LemonWedge007,柠檬角,True,4,4,55,64,0.859375,dimension_pose_review_and_benchmark_passed
 lightwheel_Mayonnaise007,蛋黄酱,True,12,4,48,56,0.8571428571428571,dimension_pose_review_and_benchmark_passed
+photo_base_right_triangle_black,直角三角形_黑_16x8x7cm,True,5,5,59,69,0.855072463768116,dimension_pose_review_and_benchmark_passed
 lightwheel_Juice012,果汁瓶,True,14,4,41,48,0.8541666666666666,dimension_pose_review_and_benchmark_passed
 gso_Thomas_Friends_Wooden_Railway_Porter_5JzRhMm3a9o,火车玩具,True,4,4,51,60,0.85,dimension_pose_review_and_benchmark_passed
 lightwheel_HotdogBun010,热狗面包,False,4,4,50,59,0.847457627118644,object_benchmark_incomplete_or_success_rate
 lightwheel_HotdogBun001,热狗面包,False,9,4,54,64,0.84375,object_benchmark_incomplete_or_success_rate
 lightwheel_CookieDoughBall010,饼干面团球,False,9,4,54,64,0.84375,object_benchmark_incomplete_or_success_rate
 lightwheel_HotdogBun009,热狗面包,False,3,4,53,63,0.8412698412698413,object_benchmark_incomplete_or_success_rate
+photo_product_bottle,百岁山348mL水瓶,False,7,7,92,110,0.8363636363636363,object_benchmark_incomplete_or_success_rate
 lightwheel_LemonWedge010,柠檬角,False,3,3,40,48,0.8333333333333334,object_benchmark_incomplete_or_success_rate
 013_apple,苹果,False,17,4,40,48,0.8333333333333334,object_benchmark_incomplete_or_success_rate
 gso_Nintendo_Yoshi_Action_Figure,耀西公仔,False,4,4,46,56,0.8214285714285714,object_benchmark_incomplete_or_success_rate
+photo_product_toy,玩具长柄,False,11,11,143,175,0.8171428571428572,object_benchmark_incomplete_or_success_rate
 016_pear,梨,False,10,4,48,59,0.8135593220338984,object_benchmark_incomplete_or_success_rate
 073-c_lego_duplo,乐高积木,False,7,4,52,64,0.8125,object_benchmark_incomplete_or_success_rate
 lightwheel_HotdogBun002,热狗面包,False,6,4,52,64,0.8125,object_benchmark_incomplete_or_success_rate

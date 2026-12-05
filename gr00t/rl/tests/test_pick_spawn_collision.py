@@ -57,10 +57,10 @@ def test_coarse_survivors_only_room_and_target_fallback(setup):
 def test_spawn_margin_rejects_near_wall_and_object_geometry_is_cached(setup):
     device,checker,_,_=setup
     owners=torch.tensor([0,0],device=device)
-    poses=torch.tensor([[.14,0.,0.],[.16,0.,0.]],device=device)
-    # Raw robot extends 10cm; initialization adds 50mm horizontal clearance.
+    poses=torch.tensor([[.105,0.,0.],[.12,0.,0.]],device=device)
+    # Raw robot extends 10cm; shared initialization adds 10mm horizontal clearance.
     assert checker.room_clear(owners,poses).tolist()==[False,True]
-    assert sc.SPAWN_CLEARANCE_M == (.05, .05, .025)
+    torch.testing.assert_close(sc.initialization_margin(poses), poses.new_tensor([.01,.01,.005]))
     corners=checker.corners(owners,torch.tensor([[1.,0.,0.],[1.,0.,0.]],device=device))
     asset={'size_m':[.05,.05,.05]}
     positions=torch.tensor([[1.,0.,.55],[5.,0.,.55]],device=device)
@@ -87,9 +87,9 @@ def test_object_broadphase_contains_rotated_padded_box(setup):
     device,checker,_,_=setup
     owner=torch.tensor([0],device=device)
     corners=checker.corners(owner,torch.tensor([[1.,0.,torch.pi/4]],device=device))
-    # At 45 degrees, 50mm OBB padding adds 100mm in world X.
-    # A raw-AABB + 50mm test would incorrectly skip this collision.
-    x=1.+2**.5*.1+.075+.002
+    # At 45 degrees, 10mm OBB padding adds 20mm in world X.
+    # A raw-AABB + 10mm test would incorrectly skip this collision.
+    x=1.+2**.5*.1+.015+.002
     position=torch.tensor([[x,0.,.55]],device=device)
     assert not checker.object_clear(corners,{'size_m':[.004,.004,.004]},position,
                                      torch.zeros(1,device=device)).any()

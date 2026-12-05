@@ -1,18 +1,16 @@
 """Runtime scene maps and device-resident sampling, independent of tasks."""
 from concurrent.futures import Future, ThreadPoolExecutor
-import math
 from pathlib import Path
 from threading import RLock
 
 import numpy as np
 import torch
-import torch.nn.functional as F
 
 from .collision_grid import CollisionGrid, project_collision_grid, read_collision_surfaces
 
 
 class NoSafeRobotSpawn(ValueError):
-    """No supported map cell satisfies the requested footprint clearance."""
+    """No supported, unoccupied map cell is available."""
 
 
 _maps = {}
@@ -98,33 +96,22 @@ def _generate_scene_occupancy(source, excluded_prims, ground_z, resolution, prov
     return (grid, floors.occupied.astype(bool)), dependencies
 
 
-def clearance_mask(free, radius):
-    """Separable device-side square erosion, with outside-map cells blocked."""
-    if radius <= 0:
-        return free.clone()
-    blocked = (~free)[None, None].float()
-    blocked = F.pad(blocked, (radius, radius, radius, radius), value=1.)
-    blocked = F.max_pool2d(blocked, (2 * radius + 1, 1), stride=1)
-    blocked = F.max_pool2d(blocked, (1, 2 * radius + 1), stride=1)
-    return blocked[0, 0] == 0
-
-
 class Occupancy:
-    """Scene-local floor and footprint proposals; all repeated queries use torch."""
+    """Uninflated scene-local floor proposals; robot safety uses articulated colliders."""
     def __init__(self, record, device, config):
         grid, supported = load_scene_occupancy(record.usd_path)
         self.scale = grid.resolution
         self.shape = grid.occupied.shape
         self.lower = torch.as_tensor(grid.lower, device=device, dtype=torch.float32)
         free = torch.as_tensor(supported & ~grid.occupied.astype(bool), device=device)
-        self.spawn = clearance_mask(free, math.ceil(config.spawn_clearance_m / self.scale))
-        self.station = clearance_mask(free, math.ceil(config.station_clearance_m / self.scale))
+        self.grid = grid
+        self.free_mask = free
         def positions(mask):
             row, col = torch.where(mask)
             return torch.stack((col, row), -1).to(self.lower) * self.scale + self.lower
         self.floor_positions = positions(free)
-        self.positions = positions(self.spawn)
-        self.station_positions = positions(self.station)
+        self.positions = self.floor_positions
+        self.station_positions = self.floor_positions
         if not len(self.positions):
             raise NoSafeRobotSpawn(f'No safe robot spawn: {record.scene_id}')
 
@@ -136,8 +123,13 @@ class Occupancy:
         size = pixels.new_tensor(self.shape[::-1])
         return torch.isfinite(xy).all(-1) & ((pixels >= 0) & (pixels < size)).all(-1)
 
-    def free(self, xy, *, station=False):
-        mask = self.station if station else self.spawn
+    def free(self, xy):
+        mask = self.free_mask
         pixels = self._pixels(xy)
         return self.contains(xy) & mask[pixels[..., 1].clamp(0, self.shape[0] - 1),
                                         pixels[..., 0].clamp(0, self.shape[1] - 1)]
+
+    def segment_clear(self, start, end):
+        from gr00t.rl.robot_control.initialization_safety import scene_segment_query
+        return scene_segment_query(self.grid, self.lower.device).clear(start.reshape(-1,2),
+            end.reshape(-1,2)).reshape(start.shape[:-1])

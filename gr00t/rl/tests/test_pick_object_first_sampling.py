@@ -57,8 +57,8 @@ def test_real_occupancy_bounds_are_distinct_from_robot_clearance(tmp_path):
     occ=randomization.Occupancy(record,'cpu',randomization.PickRandomizationConfig())
     points=torch.tensor([[1.9,0.],[2.51,0.],[0.,2.51],[float('nan'),0.]])
     assert occ.contains(points).tolist()==[True,False,False,False]
-    assert not occ.free(points).any()
-    assert len(occ.floor_positions)>len(occ.positions)
+    assert occ.free(points).tolist()==[True,False,False,False]
+    assert len(occ.floor_positions)==len(occ.positions)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(),reason='Native BVH queries use CUDA')
@@ -105,6 +105,8 @@ def test_coarse_approach_preference_never_removes_other_edges():
     class Occupancy:
         def free(self, xy, **kwargs):
             return xy[..., 0] < 0
+        def segment_clear(self,start,end):
+            return self.free(start)&self.free(end)
     geometry = SimpleNamespace(device='cpu', visible=lambda a,b: torch.ones(a.shape[:-1], dtype=torch.bool))
     edges = torch.tensor([[[-2.1,0,.6],[-1.9,0,.6]], [[1.9,0,.6],[2.1,0,.6]]])
     inward = torch.tensor([[0.,1.], [0.,1.]])

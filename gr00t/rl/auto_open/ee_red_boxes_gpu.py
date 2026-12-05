@@ -7,6 +7,7 @@ Only proposals use these approximate depths. Full admission is unchanged.
 """
 import torch
 import warp as wp
+from contextlib import ExitStack
 from .ee_soft_scene_gpu import PackedSoftScene
 
 @wp.func
@@ -119,8 +120,14 @@ def overlap(positions:wp.array(dtype=wp.vec3d),quaternions:wp.array(dtype=wp.vec
     distances[pose,box]=best;normals[pose,box]=normal;witnesses[pose,box]=witness
 
 class PackedRedBoxScene(PackedSoftScene):
-    def __init__(self,scene,owners):
-        super().__init__(scene,owners)
+    def __init__(self,scene,owners,*,resident_bank=False):
+        from .ee_soft_scene_gpu import managed_owner_partitions
+        owners=owners.reshape(-1).long().contiguous()
+        self._managed_partitions=None if resident_bank else managed_owner_partitions(scene,owners)
+        if self._managed_partitions is not None:
+            self.scene=scene;self.device=owners.device;self.owners=owners
+            return
+        super().__init__(scene,owners,selected_bank=resident_bank)
         from .ee_soft_scene_gpu import _parts
         groups=([scene.room] if scene.room is not None else [])+[g for _,g in scene.mesh_groups]
         lows=[];highs=[]
@@ -135,7 +142,8 @@ class PackedRedBoxScene(PackedSoftScene):
                     geometry=parts[slot]
                     bounds=getattr(geometry,'_ee_red_bounds',None)
                     if bounds is None:
-                        points=wp.to_torch(geometry.mesh.points)
+                        points=getattr(geometry,'points',None)
+                        if points is None:points=wp.to_torch(geometry.mesh.points)
                         bounds=(points.amin(0),points.amax(0))
                         geometry._ee_red_bounds=bounds
                     lo.append(bounds[0]);hi.append(bounds[1])
@@ -148,6 +156,21 @@ class PackedRedBoxScene(PackedSoftScene):
         self.mesh_high=wp.from_torch(self._mesh_high,dtype=wp.vec3)
 
     def overlap(self,positions,quaternions,local_centers,local_halves,local_axes):
+        if self._managed_partitions is not None:
+            shape=local_halves.shape[:-1]
+            distances=torch.empty(shape,device=positions.device,dtype=torch.float32)
+            normals=torch.empty((*shape,3),device=positions.device,dtype=torch.float32)
+            witnesses=torch.empty_like(normals)
+            for rows,parts in self._managed_partitions:
+                caches={}
+                for part in parts:
+                    caches.setdefault(part._acceleration_cache,[]).append(part)
+                with ExitStack() as stack:
+                    for cache,geometries in caches.items():stack.enter_context(cache.pin(geometries))
+                    query=PackedRedBoxScene(self.scene,self.owners[rows],resident_bank=True)
+                    d,g,w=query.overlap(positions[rows],quaternions[rows],local_centers[rows],local_halves[rows],local_axes)
+                    distances[rows]=d;normals[rows]=g;witnesses[rows]=w
+            return distances,normals,witnesses
         shape=local_halves.shape[:-1];p=positions.reshape(-1,3).double().contiguous();q=quaternions.reshape(-1,4).float().contiguous();c=local_centers.reshape(len(p),-1,3).float().contiguous();h=local_halves.reshape(len(p),-1,3).float().contiguous()
         d=torch.empty(c.shape[:2],device=p.device);g=torch.empty_like(c);w=torch.empty_like(c)
         wp.launch(overlap,dim=c.shape[:2],inputs=[wp.from_torch(p,dtype=wp.vec3d),wp.from_torch(q,dtype=wp.vec4),wp.from_torch(c,dtype=wp.vec3),wp.from_torch(h,dtype=wp.vec3),wp.vec4(*local_axes),wp.from_torch(self.owners,dtype=wp.int64),len(p)//len(self.owners),self.meshes,self.mesh_low,self.mesh_high,self.origins,self.turns,wp.from_torch(self.centers,dtype=wp.vec3d),wp.from_torch(self.axes,dtype=wp.mat33),wp.from_torch(self.half,dtype=wp.vec3),wp.from_torch(d),wp.from_torch(g,dtype=wp.vec3),wp.from_torch(w,dtype=wp.vec3)],device=str(p.device),stream=wp.stream_from_torch(torch.cuda.current_stream(p.device)))

@@ -62,6 +62,25 @@ def test_invalid_identity_cannot_escape_root():
     with pytest.raises(ValueError):default_output_root(seeds=[])
 
 
+def test_configured_storage_is_shared_across_tasks(tmp_path, monkeypatch):
+    import json
+    monkeypatch.delenv('GR00T_DATASETS_ROOT', raising=False)
+    destination = tmp_path / 'data2' / 'datasets'
+    (tmp_path / '.collection-storage.json').write_text(
+        json.dumps({'datasets_root': str(destination)}))
+    for task, family in [('door', 'auto_open'), ('pick_external', 'pick'), ('pick_basket', 'pick')]:
+        assert data_root(task, repository=tmp_path) == destination / family
+    assert not destination.exists()
+    monkeypatch.setenv('GR00T_DATASETS_ROOT', str(tmp_path / 'override'))
+    assert data_root('door', repository=tmp_path) == tmp_path / 'override' / 'auto_open'
+
+
+def test_configured_storage_rejects_cwd_dependent_paths(tmp_path, monkeypatch):
+    monkeypatch.setenv('GR00T_DATASETS_ROOT', 'relative/datasets')
+    with pytest.raises(ValueError, match='absolute path'):
+        data_root('door', repository=tmp_path)
+
+
 @pytest.mark.parametrize('mode,phase', [('none','canonical'),('six','debug'),('dual','work')])
 def test_camera_defaults_do_not_publish_unvalidated_releases(mode, phase):
     from gr00t.rl.data_collection.output_layout import resolve_arguments_output

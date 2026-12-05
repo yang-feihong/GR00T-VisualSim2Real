@@ -34,6 +34,9 @@ class ClearOccupancy:
 
     contains = free
 
+    def segment_clear(self, start, end):
+        return self.free(start)
+
 
 @pytest.mark.parametrize('width,accepted', [(0.01367, False), (0.049, False), (0.05, True), (0.08, True)])
 def test_target_sampling_excludes_narrow_support_before_selection(width, accepted):
@@ -46,6 +49,7 @@ def test_target_sampling_excludes_narrow_support_before_selection(width, accepte
         (random, torch.tensor([[-0.6, 0.0]]), torch.zeros(1), torch.tensor([[1.0, 0.0]]),
          torch.zeros(1, 2), torch.tensor([[0.0183, 0.0183, 0.1164]])),
         PickRandomizationConfig(), support_contacts=contacts, support_centers=torch.zeros(1, 3),
+        starts=(torch.tensor([[-1.5, 0.0]]), torch.zeros(1), torch.ones(1, dtype=torch.bool)),
     )
     assert bool(result['checks']['flat_support_width_at_least_5cm'][0]) is accepted
     assert bool(result['checks']['valid'][0]) is accepted
@@ -76,3 +80,21 @@ def test_distractor_sampling_also_excludes_narrow_strips():
     assets = [{'name': '015_peach', 'size_m': [0.005, 0.005, 0.02]}]
     _, diagnostics = sample_nearby_objects(episode(), assets, NarrowStrips(), count=1)
     assert diagnostics['placed_count'] == 0
+
+
+def test_geometric_preparation_does_not_predict_balance_from_bottom_band():
+    # Same failure shape as seed35: COM lies outside the raw bottom-band probes,
+    # but the full planar support can receive the object as it physically settles.
+    contacts = torch.tensor([[[.01, -.006, 0.], [.02, -.006, 0.],
+                              [.02, .006, 0.], [.01, .006, 0.]]])
+    random = torch.full((1, 8), .5)
+    proposals = (random, torch.tensor([[-.6, 0.]]), torch.zeros(1),
+                 torch.tensor([[1., 0.]]), torch.zeros(1, 2), torch.tensor([[.15, .07, .07]]))
+    def evaluate(width, center):
+        return _evaluate_candidates(StripSurface(width), ClearOccupancy(), proposals,
+            PickRandomizationConfig(), support_contacts=contacts, support_centers=center,
+            starts=(torch.tensor([[-1.5, 0.]]), torch.zeros(1), torch.ones(1, dtype=torch.bool)))
+    assert evaluate(.20, torch.tensor([[-.01, 0., 0.]]))['checks']['flat_supported'].all()
+    # Retain the existing minimum surface width and actual COM support ray.
+    assert not evaluate(.04, torch.tensor([[-.01, 0., 0.]]))['checks']['flat_supported'].any()
+    assert not evaluate(.20, torch.tensor([[.15, 0., 0.]]))['checks']['flat_supported'].any()

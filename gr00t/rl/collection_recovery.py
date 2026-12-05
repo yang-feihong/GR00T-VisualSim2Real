@@ -45,9 +45,24 @@ def initialization_retry_plan(log_text, seeds, task):
     if data is None:
         return None
     expected = sorted(seeds)
-    prefix = f'auto_open_{task}_v1_seeds{min(seeds)}-{max(seeds)}_'
+    # The maintained launcher writes auto_open_v1_seeds..., not
+    # auto_open_<task>_v1_seeds.... Prefer the completed physics named by this
+    # attempt; another historical run of the same seeds is not its provenance.
+    completed = re.findall(
+        r'(?:AutoOpen none phase completed: (\S+)/manifest\.json|'
+        r'\[workflow\] canonical reused without physics: (\S+))', log_text
+    )
+    if completed:
+        candidates = [Path(next(value for value in completed[-1] if value))]
+    else:
+        prefixes = (f'auto_open_v1_seeds{min(seeds)}-{max(seeds)}_',
+                    f'auto_open_{task}_v1_seeds{min(seeds)}-{max(seeds)}_')
+        candidates = list({p for prefix in prefixes
+                           for p in (data / 'canonical').glob(prefix + '*')})
     canonicals = []
-    for path in (data / 'canonical').glob(prefix + '*'):
+    for path in candidates:
+        if path.parent != data / 'canonical':
+            continue
         try:
             report = json.loads((path / 'acceptance_report.json').read_text())
         except (OSError, ValueError):

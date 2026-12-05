@@ -1,0 +1,20 @@
+{
+  "publication_date": "2026-12-05",
+  "source_objects": 31,
+  "new_assets": 79,
+  "new_admitted": 76,
+  "new_not_admitted": 3,
+  "new_pose_classes": 837,
+  "all_reviewed_assets": 227,
+  "all_admitted": 182,
+  "all_not_admitted": 45,
+  "all_pose_classes": 2343,
+  "settling_trials": 5160,
+  "controlled_cases": 13392,
+  "qualified_attempts": 12514,
+  "complete_successes": 12245,
+  "benchmark_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+  "analysis_source_sha256": "4bc92f9af902ac0cf1e7880ac8fa82430c87a60cc8dfe0ad19fb787a6710c8e6",
+  "original_records_preserved": true,
+  "native_asset_root": "/datasets/vlnverse_scenes/pick_assets"
+}

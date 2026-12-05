@@ -274,6 +274,19 @@ def test_basket_writer_does_not_require_object_above_rim():
     )
 
 
+@pytest.mark.parametrize('task_type',['pick_external','pick_basket'])
+@pytest.mark.parametrize('walking_distance',[0.,.05,.3])
+def test_successful_pick_acceptance_does_not_require_walking_distance(task_type,walking_distance):
+    from gr00t.rl.pick.dataset import pick_acceptance_reasons
+
+    record=dataset_record()
+    roots=record['post']['root_states']
+    roots[:,:2]=0
+    roots[:,0]=torch.linspace(0,walking_distance,len(roots))
+    assert not pick_acceptance_reasons(
+        record,{'success':True},{'accepted':True},episode={'task_type':task_type})
+
+
 @pytest.mark.parametrize("debug", [False, True])
 def test_collector_preserves_pre_control_states_and_dispatched_actions(debug):
     from types import SimpleNamespace

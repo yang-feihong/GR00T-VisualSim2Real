@@ -19,7 +19,6 @@ from gr00t.rl.pick.support_features import (
     asset_support_features,
     flat_support_probe_mask,
     flat_support_probe_origins,
-    supported_contact_margin,
 )
 from gr00t.rl.scene.support_surfaces import native_support_rays, support_geometry, support_rays, upward_support
 from gr00t.rl.scene.occupancy import NoSafeRobotSpawn, Occupancy
@@ -27,11 +26,9 @@ from gr00t.rl.scene.occupancy import NoSafeRobotSpawn, Occupancy
 
 @dataclass(frozen=True)
 class PickRandomizationConfig:
-    camera_distance_min_m: float = 1.0
-    camera_distance_max_m: float = 3.0
+    spawn_distance_min_m: float = 1.0
+    spawn_distance_max_m: float = 3.2
     max_heading_error_deg: float = 60.0
-    spawn_clearance_m: float = 0.55
-    station_clearance_m: float = 0.48
     edge_setback_max_m: float = 0.16
     support_height_max_m: float = 1.05
     support_flatness_m: float = 0.006
@@ -78,12 +75,11 @@ def _prefer_approachable_edges(occupancy, geometry, boundary, config):
     angle = torch.atan2(inward[:, 1], inward[:, 0])[:, None] + offsets[None]
     angle = angle[:, :, None].expand(-1, -1, 5).reshape(len(edges), -1)
     forward = torch.stack((angle.cos(), angle.sin()), -1)
-    distance = torch.linspace(1.5, 3.2, 5, device=geometry.device).repeat(7)
+    distance = torch.linspace(config.spawn_distance_min_m, config.spawn_distance_max_m, 5,
+                              device=geometry.device).repeat(7)
     start = center[:, None, :2] - distance[None, :, None] * forward
     station = center[:, None, :2] - 0.69 * forward
-    fraction = torch.linspace(0, 1, 40, device=geometry.device)
-    corridor = start[:, :, None] + fraction[None, None, :, None] * (station - start)[:, :, None]
-    possible = occupancy.free(start) & occupancy.free(corridor, station=True).all(-1)
+    possible = occupancy.free(start) & occupancy.segment_clear(start, station)
     camera = torch.cat((
         start + 0.46 * forward, start.new_full((*start.shape[:-1], 1), 0.546),
     ), -1)
@@ -173,8 +169,11 @@ def sample_candidates_batch(record, assets, geometry, seeds, config=None, *, sem
         identity,
         sizes.new_zeros(len(assets)),
     )
-    target_xy, heading, semantic_region, semantic_category, category_mass = semantic_catalog.sample_targets(
+    target_xy, semantic_region, semantic_category, category_mass = semantic_catalog.sample_targets(
         seed_tensor, random, regions, contacts, config, fixed=semantic_requests)
+    from gr00t.rl.pick.room_spawn_sampling import sample_room_starts_batch
+    start, start_yaw, heading, room_found = sample_room_starts_batch(
+        record, geometry, occupancy, semantic_catalog, target_xy, semantic_region, random, config)
     forward = torch.stack((heading.cos(), heading.sin()), -1)
     radius = 0.60 + random[..., 1] * 0.18
     station = target_xy - radius[..., None] * forward
@@ -191,6 +190,7 @@ def sample_candidates_batch(record, assets, geometry, seeds, config=None, *, sem
         occupancy,
         proposals,
         config,
+        starts=(start.flatten(0, 1), start_yaw.flatten(), room_found.flatten()),
         shape_profiles={
             key: value[:, None].expand(-1, config.candidates, *value.shape[1:]).flatten(0, 1)
             for key, value in shape_profiles.items()
@@ -199,12 +199,12 @@ def sample_candidates_batch(record, assets, geometry, seeds, config=None, *, sem
         non_floor=((semantic_category==NON_FLOOR[0]) | (semantic_category==NON_FLOOR[1]))[:,None].expand(-1,config.candidates).flatten(),
         support_centers=centers[:, None].expand(-1, config.candidates, -1).flatten(0, 1),
     )
-    semantic_membership = semantic_catalog.contains(semantic_region[:,None],
+    semantic_membership = semantic_catalog.contains(semantic_region,
         result['object_position'][:,:2].reshape(len(seeds),config.candidates,2),
         result['support_z'].reshape(len(seeds),config.candidates))
     result['checks']['semantic_region_membership'] = semantic_membership.flatten()
     result['checks']['valid'] &= semantic_membership.flatten()
-    result['semantic_region_index'] = semantic_region[:,None].expand(-1,config.candidates).flatten()
+    result['semantic_region_index'] = semantic_region.flatten()
     result['semantic_category_index'] = semantic_category[:,None].expand(-1,config.candidates).flatten()
     result['semantic_catalog'] = semantic_catalog
     result['semantic_category_probabilities'] = category_mass
@@ -226,7 +226,7 @@ def sample_candidates_batch(record, assets, geometry, seeds, config=None, *, sem
     return rows
 
 
-def _approach_spawn_candidates(geometry, occupancy, random, station, heading, forward, target, surface, config, *, non_floor=None):
+def _approach_spawn_candidates(geometry, occupancy, random, station, heading, forward, target, surface, config, *, starts, non_floor=None):
     """Shared external-target start, heading, corridor and camera predicates."""
     count, device = len(random), geometry.device
     target_xy = target[:, :2]
@@ -258,9 +258,7 @@ def _approach_spawn_candidates(geometry, occupancy, random, station, heading, fo
     overhead_to = overhead_from.clone()
     overhead_to[..., 2] += 0.25
     overhead_clear = geometry.visible(overhead_from, overhead_to).all(-1)
-    start_distance = 1.5 + random[:, 2] * 1.7
-    start = target_xy - start_distance[:, None] * forward
-    start_yaw = heading + (random[:, 3] - 0.5) * math.radians(36)
+    start, start_yaw, room_found = starts
     camera = target.new_zeros(count, 3)
     camera[:, :2] = start + 0.46 * torch.stack((start_yaw.cos(), start_yaw.sin()), -1)
     camera[:, 2] = 0.546
@@ -273,9 +271,7 @@ def _approach_spawn_candidates(geometry, occupancy, random, station, heading, fo
     in_fov = (heading_error.abs() < math.radians(30)) & (
         torch.atan2(camera_delta[:, 2].abs(), horizontal) < math.radians(32)
     )
-    fraction = torch.linspace(0, 1, 40, device=device)
-    corridor = start[:, None, :] + fraction[None, :, None] * (station - start)[:, None, :]
-    safe_corridor = occupancy.free(corridor, station=True).all(-1)
+    safe_corridor = occupancy.segment_clear(start, station)
     robot_floor_from = torch.cat((start, torch.full((count, 1), 0.2, device=device)), -1)
     robot_floor_to = robot_floor_from.clone()
     robot_floor_to[:, 2] = -0.2
@@ -283,17 +279,16 @@ def _approach_spawn_candidates(geometry, occupancy, random, station, heading, fo
     ground_valid = (ground[:, 2].abs() < 0.025) & upward_support(ground_normal)
     visible = geometry.visible(camera, target)
     valid = (
-        near_edge
+        room_found
+        & near_edge
         & overhead_clear
         & occupancy.free(start)
-        & occupancy.free(station, station=True)
+        & occupancy.free(station)
         & safe_corridor
         & ground_valid
         & visible
         & in_fov
         & (heading_error.abs() <= math.radians(config.max_heading_error_deg))
-        & (camera_distance >= config.camera_distance_min_m)
-        & (camera_distance <= config.camera_distance_max_m)
     )
     return {
         "base_xy": start, "base_yaw": start_yaw,
@@ -301,10 +296,11 @@ def _approach_spawn_candidates(geometry, occupancy, random, station, heading, fo
         "camera_distance": camera_distance, "heading_error": heading_error,
         "selection_priority": random[:, 7],
         "checks": {
+            "same_room_spawn_domain": room_found,
             "near_accessible_edge_or_floor": near_edge,
             "gripper_overhead_volume_clear": overhead_clear,
-            "spawn_footprint_clear": occupancy.free(start),
-            "approach_corridor_clear": safe_corridor,
+            "spawn_center_on_free_floor": occupancy.free(start),
+            "approach_centerline_clear": safe_corridor,
             "ground_support": ground_valid,
             "unoccluded_body_camera": visible,
             "body_camera_fov": in_fov,
@@ -327,12 +323,22 @@ def sample_fixed_approach_batch(record, geometry, seeds, targets, config=PickRan
     surface[:, 2] = random.new_tensor([item["support_z"] for item in targets])
     target = target[:, None].expand(-1, config.candidates, -1).flatten(0, 1)
     surface = surface[:, None].expand(-1, config.candidates, -1).flatten(0, 1)
-    heading = random[..., 0] * (2 * math.pi)
+    catalog = scene_semantic_catalog(record, geometry, config)
+    try:
+        region = torch.tensor([catalog.id_to_index[item['support_semantic']['region_id']] for item in targets],
+                              device=geometry.device)[:, None].expand(-1, config.candidates)
+    except KeyError as error:
+        raise NoSafeRobotSpawn('Fixed external target needs its maintained room/region binding') from error
+    from gr00t.rl.pick.room_spawn_sampling import sample_room_starts_batch
+    start, start_yaw, heading, room_found = sample_room_starts_batch(
+        record, geometry, occupancy, catalog, target[:, :2].reshape(len(seeds), config.candidates, 2),
+        region, random, config)
     forward = torch.stack((heading.cos(), heading.sin()), -1)
     station = target[:, :2].reshape(len(seeds), config.candidates, 2) - (0.60 + random[..., 1] * .18)[..., None] * forward
     result = _approach_spawn_candidates(
         geometry, occupancy, random[..., :8].flatten(0, 1), station.flatten(0, 1),
         heading.flatten(), forward.flatten(0, 1), target, surface, config,
+        starts=(start.flatten(0, 1), start_yaw.flatten(), room_found.flatten()),
         non_floor=torch.tensor([item.get("support_semantic", {}).get("category") in ("furniture_on", "windowsill")
             if "support_semantic" in item else item["support_z"] >= .12 for item in targets],
             device=geometry.device)[:,None].expand(-1,config.candidates).flatten(),
@@ -354,6 +360,7 @@ def _evaluate_candidates(
     proposals,
     config,
     *,
+    starts,
     support_contacts=None,
     support_centers=None,
     shape_profiles=None,
@@ -395,14 +402,15 @@ def _evaluate_candidates(
     )
     hit_supported = (corner_hits[..., 2] - support_z[:, None]).abs() < config.support_flatness_m
     hit_supported &= upward_support(corner_normals)
+    # Raw-mesh bottom-band vertices are support probes, not the cooked PhysX
+    # contact manifold. Do not infer static balance from their convex hull:
+    # reviewed resting poses may settle slightly before acquiring support.
+    # Keep geometric support evidence; actual settling and support identity
+    # remain mandatory in task_initialization's physical admission.
     supported = (
         hit_supported.all(-1)
         if support_contacts is None
-        else (
-            supported_contact_margin(corners[:, :-1], hit_supported[:, :-1], corners[:, -1])
-            >= 0.001
-        )
-        & hit_supported[:, -1]
+        else hit_supported[:, :-1].any(-1) & hit_supported[:, -1]
     )
     support = (
         upward_support(normal)
@@ -414,7 +422,7 @@ def _evaluate_candidates(
     in_map = occupancy.contains(support_probes[..., :2]).all(-1)
     support &= in_map
     approach = _approach_spawn_candidates(
-        geometry, occupancy, random, station, heading, forward, target, surface, config, non_floor=non_floor
+        geometry, occupancy, random, station, heading, forward, target, surface, config, starts=starts, non_floor=non_floor
     )
     near_edge = approach["checks"]["near_accessible_edge_or_floor"]
     valid = support & approach["checks"]["valid"]
@@ -486,7 +494,8 @@ def select_and_serialize_batch(candidates, record, assets, seeds, supports, conf
         torch.where(requested[:, None] == -3, heights < 0.12, kinds == requested[:, None])),
     )
     priority = torch.stack([row["selection_priority"] for row in candidates])
-    selected = priority.masked_fill(~valid, torch.inf).argmin(-1)
+    from gr00t.rl.robot_control.initialization_sampling import select_pose_candidates
+    selected, _ = select_pose_candidates(valid, priority)
     rows = torch.arange(len(candidates), device=valid.device)
     checks = {
         key: torch.stack([row["checks"][key] for row in candidates])

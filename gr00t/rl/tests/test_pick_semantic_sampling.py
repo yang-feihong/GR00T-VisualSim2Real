@@ -76,6 +76,34 @@ def test_retry_preserves_identity_and_rejects_stale_or_disabled():
         cat.choose_regions(seeds[:1],SemanticSamplingConfig((0,1,1,1,1,1)),fixed=fixed)
 
 
+@pytest.mark.parametrize('device',['cpu',pytest.param('cuda:0',marks=pytest.mark.skipif(not torch.cuda.is_available(),reason='CUDA'))])
+def test_candidate_regions_span_one_category_and_preserve_batch_determinism(device):
+    cat=catalog(device)
+    seeds=torch.arange(24,device=device)
+    cfg=SemanticSamplingConfig((1.,)*6)
+    _,expected_category,_=cat.choose_regions(seeds,cfg)
+    regions,category,_=cat.choose_regions(seeds,cfg,candidates=1000)
+    assert regions.shape==(24,1000)
+    assert torch.equal(category,expected_category)
+    assert (cat.categories[regions]==category[:,None]).all()
+    for row in range(len(seeds)):
+        available=torch.where(cat.categories==category[row])[0]
+        assert torch.equal(regions[row].unique(),available)
+        counts=torch.bincount(regions[row],minlength=len(cat.entries))[available]
+        assert ((counts.float()/1000-1/len(available)).abs()<.06).all()
+    order=torch.tensor([18,2,7],device=device)
+    selected,c,_=cat.choose_regions(seeds[order],cfg,candidates=1000)
+    assert torch.equal(selected,regions[order]) and torch.equal(c,category[order])
+    # Support requests must also constrain every candidate's region.
+    selected,c,_=cat.choose_regions(seeds,cfg,request='floor',candidates=1000)
+    assert not ((c==0)|(c==2)).any()
+    assert (cat.categories[selected]==c[:,None]).all()
+    fixed=[cat.descriptor(int(regions[i,9]),[1/6]*6) for i in range(len(seeds))]
+    selected,c,_=cat.choose_regions(seeds+100,cfg,fixed=fixed,candidates=1000)
+    assert torch.equal(selected,regions[:,9:10].expand_as(selected))
+    assert torch.equal(c,category)
+
+
 def test_region_membership_and_nonfloor_edge_inset():
     # One table: edge y=0, region occupies its first two 5cm rows.
     cat=SemanticRegionCatalog(dict(shape=[10,21],x0=0.,y0=0.,step_m=.05),
@@ -85,11 +113,10 @@ def test_region_membership_and_nonfloor_edge_inset():
     cfg=SimpleNamespace(semantic_sampling=SemanticSamplingConfig((1,0,0,0,0,0)),support_request='any',support_min_width_m=.04)
     seeds=torch.tensor([19,21]); random=episode_uniform(seeds,0x504C4143,128,12)
     contacts=torch.tensor([[[-.02,-.02,0],[.02,-.02,0],[.02,.02,0],[-.02,.02,0]]]).expand(2,-1,-1)
-    xy,heading,region,category,_=cat.sample_targets(seeds,random,boundary,contacts,cfg)
+    xy,region,category,_=cat.sample_targets(seeds,random,boundary,contacts,cfg)
     assert (xy[...,1]>.022).all() and (xy[...,1]<.052).all()
-    assert ((heading-torch.pi/2).abs()<=torch.pi/3).all()
-    assert cat.contains(region[:,None],xy,torch.full((2,128),.6)).all()
-    assert not cat.contains(region[:,None],xy,torch.zeros((2,128))).any()
+    assert cat.contains(region,xy,torch.full((2,128),.6)).all()
+    assert not cat.contains(region,xy,torch.zeros((2,128))).any()
     assert not cat.contains(torch.tensor([0]),torch.tensor([[2.,0.]])).any()
 
 

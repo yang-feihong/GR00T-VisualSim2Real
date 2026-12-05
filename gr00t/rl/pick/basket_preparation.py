@@ -1,6 +1,7 @@
 """Scene-grouped basket layout and robot spawn preparation on GPU."""
 
 from pathlib import Path
+from gr00t.rl.data_collection.output_layout import data_root
 
 import torch
 
@@ -19,6 +20,15 @@ from gr00t.rl.pick.scene_selection import select_pick_scene
 from gr00t.rl.scene.support_surfaces import support_rays, upward_support
 from gr00t.rl.simulator.isaacsim.vlnverse_scene import discover_vlnverse_scenes
 from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
+
+
+def basket_spawn_room_clear(geometry, seeds, joints, xy, yaw, valid):
+    from gr00t.rl.pick.spawn_collision import SpawnCollision
+    checker = SpawnCollision(geometry, seeds, PickRandomizationConfig(), initial_joints=joints)
+    from gr00t.rl.robot_control.initialization_sampling import filter_pose_candidates
+    poses=torch.cat((xy,yaw[...,None]),-1)
+    return filter_pose_candidates(valid,poses,lambda owners,cols,pose:checker.room_clear(owners,pose))
+
 
 
 def prepare_basket_batch(
@@ -92,7 +102,7 @@ def prepare_basket_batch(
             continue
         record = select_pick_scene(records, seed)
         groups.setdefault(record.scene_id, (record, []))[1].append(seed)
-    cache_root = Path(__file__).resolve().parents[3] / "datasets/pick/.cache/geometry"
+    cache_root = data_root('pick_basket') / '.cache/geometry'
     device = basket.boxes.device
     preset = basket.boxes.new_tensor([1.57, 1.57, -1.3, 1.1, 0, 0])
     limits = basket.boxes.new_tensor(read_arm_joint_limits(ROBOT_URDF).copy())
@@ -116,8 +126,9 @@ def prepare_basket_batch(
 
         seed_tensor = torch.tensor(group, device=device, dtype=torch.int64)
         draws = episode_uniform(seed_tensor, 0x4241534B, config.base_candidates, 3)
-        xy = occupancy.positions[(draws[..., 0] * len(occupancy.positions)).long()]
-        yaw, priority = draws[..., 1] * (2 * torch.pi), draws[..., 2]
+        from gr00t.rl.robot_control.initialization_sampling import sample_grid_positions, sample_yaws
+        xy=sample_grid_positions(occupancy.positions,draws[...,0])
+        yaw,priority=sample_yaws(draws[...,1],0.,2*torch.pi),draws[...,2]
         joints = (
             preset
             + (episode_uniform(seed_tensor, 0x41524D, 1, 6)[:, 0] * 2 - 1)
@@ -138,7 +149,9 @@ def prepare_basket_batch(
         hit, normal, _ = support_rays(geometry, floor, below)
         valid = geometry.visible(overhead, ceiling).all(-1)
         valid &= (hit[..., 2].abs() < 0.025) & upward_support(normal)
-        selected = priority.masked_fill(~valid, torch.inf).argmin(-1)
+        valid &= basket_spawn_room_clear(geometry, group, joints, xy, yaw, valid)
+        from gr00t.rl.robot_control.initialization_sampling import select_pose_candidates
+        selected, _ = select_pose_candidates(valid,priority)
         owner = torch.arange(len(group), device=device)
         root = roots[owner, selected]
         payloads = [layouts[seed][0] for seed in group]

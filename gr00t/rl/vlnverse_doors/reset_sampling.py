@@ -1,13 +1,10 @@
 """Original Doorman proposals, rigidly placed in a room and rejection filtered."""
 
-import numpy as np
 import torch
 
 from gr00t.rl.robot_control.kinematics import _axis_rotation
-from gr00t.rl.robot_control.precision import planning_tensor
 from gr00t.rl.envs.door.reset_sampling import sample_door_resets, NoCollisionFreeDoorReset
-from gr00t.rl.robot_control.grid_segment_query import GridSegmentQuery
-from gr00t.rl.robot_control.pose_collision import pose_collision_margin, ROUTE_SAMPLING_RESOLUTION_M
+from gr00t.rl.robot_control.initialization_safety import RobotInitializationSafety, scene_segment_query
 
 
 def scene_pose_transform(center, door_yaw):
@@ -24,38 +21,8 @@ def scene_pose_transform(center, door_yaw):
     return transform
 
 
-def door_line_free(grid, start, end):
-    """Intersect the segment with occupied grid cells, including diagonal ones.
-
-    A zero-width OpenCV raster line can slip diagonally between wall pixels.
-    Slab intersections cover the complete segment without adding a new radius.
-    """
-    a = (np.asarray(start) - grid.lower) / grid.resolution
-    b = (np.asarray(end) - grid.lower) / grid.resolution
-    low = np.floor(np.minimum(a, b) + .5).astype(int)
-    high = np.floor(np.maximum(a, b) + .5).astype(int)
-    if (low < 0).any() or high[0] >= grid.occupied.shape[1] or high[1] >= grid.occupied.shape[0]:
-        return False
-    cells = np.argwhere(grid.occupied[low[1]:high[1]+1, low[0]:high[0]+1])
-    if not len(cells):
-        return True
-    lower = cells[:, ::-1] + low - .5
-    upper = lower + 1.
-    enter, leave = np.zeros(len(cells)), np.ones(len(cells))
-    for axis in (0, 1):
-        delta = b[axis] - a[axis]
-        if abs(delta) < 1e-12:
-            leave[(a[axis] < lower[:, axis]) | (a[axis] > upper[:, axis])] = -1.
-        else:
-            first = (lower[:, axis] - a[axis]) / delta
-            last = (upper[:, axis] - a[axis]) / delta
-            enter = np.maximum(enter, np.minimum(first, last))
-            leave = np.minimum(leave, np.maximum(first, last))
-    return not bool((enter <= leave + 1e-12).any())
-
-
 def sample_room_reset(seeds, joints, geometry, obstacles, widths, side, offset_xy,
-                      height, *, center, door_yaw, grid, room):
+                      height, *, center, door_yaw, grid, room, rejected=None, rejected_valid=None):
     """Reject room collisions and a wall/obstacle between the root and doorway.
 
     All doors use the same predicates. No spawn lists, approach anchors, heading
@@ -63,31 +30,20 @@ def sample_room_reset(seeds, joints, geometry, obstacles, widths, side, offset_x
     half disk and visibility checks belong to Doorman. Room rejection permits
     additional rounds of the same proposal stream without weakening any check.
     """
-    queries = getattr(grid, '_segment_queries', None)
-    if queries is None:
-        queries = grid._segment_queries = {}
-    key = str(joints.device)
-    if key not in queries:
-        queries[key] = GridSegmentQuery(grid.occupied, grid.lower, grid.resolution, joints.device)
-    segment_query = queries[key]
-    local_center, local_axes = planning_tensor(geometry.local_boxes(joints))
-    signs = local_center.new_tensor([[x, y, z] for x in (-1, 1)
-                               for y in (-1, 1) for z in (-1, 1)])
-    corners = local_center[:, :, None] + torch.einsum(
-        'rbij,bkj->rbki', local_axes, signs[None] * geometry.half.to(local_center)[:, None])
+    segment_query = scene_segment_query(grid, joints.device)
+    safety = RobotInitializationSafety.from_model(
+        geometry, joints, lambda owners, world, margin: room.clear(world, margin=margin))
 
     rejection_counts = dict(tested_after_original_checks=0, room_collision_free=0,
                             doorway_line_free=0, both_room_checks_passed=0)
 
     def accept(roots, yaw, owners):
-        roots, yaw = planning_tensor((roots, yaw))
-        rotation = _axis_rotation(yaw, 2, roots.dtype)
-        world = torch.einsum('rij,rbkj->rbki', rotation, corners[owners])
-        world += roots[:, None, None]
-        clear = room.clear(world, margin=pose_collision_margin(
-            world, sampling_margin=ROUTE_SAMPLING_RESOLUTION_M/2)).all(-1)
+        clear = safety.room_clear(roots, yaw, owners)
         connected = segment_query.clear(roots[:, :2], center[:2])
         accepted = clear & connected
+        if rejected is not None:
+            from gr00t.rl.envs.door.reset_sampling import reset_candidate_is_new
+            accepted &= reset_candidate_is_new(roots,yaw,owners,rejected,rejected_valid)
         rejection_counts['tested_after_original_checks'] += len(roots)
         rejection_counts['room_collision_free'] += int(clear.sum().item())
         rejection_counts['doorway_line_free'] += int(connected.sum().item())
@@ -114,7 +70,7 @@ def sample_room_reset(seeds, joints, geometry, obstacles, widths, side, offset_x
 
 
 def sample_grouped_room_resets(seeds, joints, geometry, obstacles, widths, sides,
-                               offset_xy, height, records, grids, rooms):
+                               offset_xy, height, records, grids, rooms, *, rejected=None, rejected_valid=None):
     """Batch the existing sampler across identical room/door coordinate frames."""
     groups = {}
     for row, record in enumerate(records):
@@ -131,5 +87,7 @@ def sample_grouped_room_resets(seeds, joints, geometry, obstacles, widths, sides
             widths[rows], sides[first], offset_xy, height,
             center=record['center'], door_yaw=record['yaw_rad'],
             grid=grids[first], room=rooms[first],
+            rejected=None if rejected is None else rejected[rows],
+            rejected_valid=None if rejected_valid is None else rejected_valid[rows],
         )
     return result

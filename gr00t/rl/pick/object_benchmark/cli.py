@@ -161,6 +161,9 @@ def summarize(plan_path, publish=False):
     for name,asset in plan['assets'].items():
         source=[r for r in rows if r['asset']==name];valid=[r for r in source if r['comfortable_capture_setup']];success=sum(r['physical_endpoint_verified'] for r in valid);count=len(valid);pose=plan['poses'][name]
         scores[name]={'source_asset':name,'protocol_id':plan['protocol_id'],'source_fingerprint':pose['source_fingerprint'],'native_size_m':asset['size_m'],'native_mass_kg':asset['mass_kg'],'selected_pose_count':len(pose['systematic_representative_indices']),'planned_trials':len(source),'completed_trials':len(source),'comfortable_attempts':count,'complete_successes':success,'success_rate':success/count if count else None,'measurement_complete':True,'run_plan':str(plan_path),'outcomes':{key:sum(r['observed_outcome']==key for r in source) for key in sorted({r['observed_outcome'] for r in source})}}
+        if pose.get('settled_catalog_id'):
+            scores[name].update(settled_catalog_id=pose['settled_catalog_id'],
+                                physical_settled_class_count=pose['physical_settled_class_count'])
     result={'protocol_id':plan['protocol_id'],'created':time.time(),'assets':scores}
     write_json(plan_path.parent/'scores.json',result)
     if publish:
@@ -190,6 +193,11 @@ def export_admission_table(assets):
     if target.exists():
         with target.open() as stream:
             labels={row['source_asset']:row.get('object_zh','') for row in csv.DictReader(stream)}
+    from gr00t.rl.pick.assets import ASSET_ROOT
+    for name in assets:
+        metadata_path=ASSET_ROOT/name/'asset.json'
+        if not labels.get(name) and metadata_path.is_file():
+            labels[name]=json.loads(metadata_path.read_text()).get('object_zh','')
     fields=['source_asset','object_zh','admitted','physical_settled_class_count','selected_pose_count','complete_successes','comfortable_attempts','success_rate','reason']
     temp=target.with_suffix('.csv.tmp')
     with temp.open('w') as stream:

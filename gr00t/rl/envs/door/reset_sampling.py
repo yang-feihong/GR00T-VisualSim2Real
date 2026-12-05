@@ -28,35 +28,17 @@ class NoCollisionFreeDoorReset(RuntimeError):
         self.accepted = torch.ones(len(poses), device=poses.device, dtype=torch.bool)
         self.accepted[pending_rows] = False
 
-def reset_uniform(seeds, width, stream, round_index=0):
-    """Stateless integer-hash RNG; no CPU generator or per-environment dispatch."""
-    columns = torch.arange(width, device=seeds.device, dtype=torch.int64)
-    values = (seeds[:, None] + columns * 104729 + stream + round_index * 15485863) & 0xFFFFFFFF
-    for _ in range(3):
-        values = ((values ^ (values >> 16)) * 0x45D9F3B) & 0xFFFFFFFF
-    return (values ^ (values >> 16)).to(torch.float64).div_(4294967296.0).float()
-
-
-def reset_candidate_is_new(roots, yaw, owners, rejected, rejected_valid):
-    """Exclude only recorded failed draws, retaining the original RNG order.
-
-    A few ulps cover batching differences in the camera-to-root transform;
-    this is draw identity, not a physical clearance or spawn exclusion radius.
-    """
-    candidate = torch.cat((roots, yaw[:, None]), -1)
-    previous = rejected[owners].to(candidate)
-    scale = torch.maximum(candidate[:, None].abs(), previous.abs()).clamp_min(1.)
-    same = ((candidate[:, None] - previous).abs()
-            <= 4 * torch.finfo(candidate.dtype).eps * scale).all(-1)
-    return ~(same & rejected_valid[owners]).any(-1)
+from gr00t.rl.robot_control.initialization_sampling import reset_uniform, reset_candidate_is_new
 
 
 def camera_candidates(uniform, width, side, offset_xy, height, *, radius=3.0):
     """Uniform radius, polar angle and yaw on the entire current-side half disk."""
-    distance = radius * uniform[..., 0]
     angle = math.pi * (uniform[..., 1] - 0.5)
-    camera = torch.stack((side * distance * angle.cos(), distance * angle.sin()), -1)
-    yaw = 2 * math.pi * uniform[..., 2] - math.pi
+    from gr00t.rl.robot_control.initialization_sampling import sample_radial_positions
+    direction=torch.stack((side*angle.cos(),angle.sin()),-1)
+    camera=sample_radial_positions(torch.zeros_like(direction),direction,uniform[...,0],0.,radius)
+    from gr00t.rl.robot_control.initialization_sampling import sample_yaws
+    yaw = sample_yaws(uniform[...,2])
     rotation = _axis_rotation(yaw, 2, uniform.dtype)
     offset = uniform.new_tensor((*offset_xy, 0.0))
     root = torch.cat((camera, torch.full_like(camera[..., :1], height)), -1)
@@ -94,31 +76,29 @@ def pack_door_reset_obstacles(records, device):
 def sample_door_resets(seeds, joint_positions, geometry, obstacles, widths, side, offset_xy, height,
                        *, pose_transform=None, extra_acceptance=None, max_candidates=512):
     """Reject invalid poses without excluding near-wall valid poses in advance."""
-    count = 64
-    local_boxes = geometry.local_boxes(joint_positions)
-    result = torch.zeros((len(seeds), 4), device=seeds.device)
-    pending = torch.arange(len(seeds), device=seeds.device)
-    for round_index in range((max_candidates + count - 1) // count):
-        uniform = reset_uniform(seeds[pending], count * 3, 524287, round_index).reshape(-1, count, 3)
-        roots, yaw, visible = camera_candidates(uniform, widths[pending], side, offset_xy, height)
+    from gr00t.rl.robot_control.initialization_sampling import rejection_sample_poses
+    from gr00t.rl.robot_control.initialization_safety import RobotInitializationSafety
+    from gr00t.rl.robot_control.scene_collision import BoxSceneCollision
+    boxes=BoxSceneCollision(*obstacles) if len(obstacles) else None
+    def room_clear(owners,corners,margin):
+        return (boxes.clear(owners,corners,margin) if boxes is not None
+                else torch.ones(corners.shape[:2],device=corners.device,dtype=torch.bool))
+    safety=RobotInitializationSafety.from_model(geometry,joint_positions,room_clear,
+        ground_z=joint_positions.new_zeros(len(seeds)),
+        nonfoot=geometry.nonfoot)
+    def propose(pending,round_index,count):
+        uniform=reset_uniform(seeds[pending],count*3,524287,round_index).reshape(-1,count,3)
+        roots,yaw,valid=camera_candidates(uniform,widths[pending],side,offset_xy,height)
         if pose_transform is not None:
-            roots, yaw = pose_transform(roots, yaw)
-        row, candidate = torch.where(visible)
-        safe = geometry.collision_free(roots[row, candidate], yaw[row, candidate], pending[row], local_boxes, obstacles)
+            roots,yaw=pose_transform(roots,yaw)
+        return torch.cat((roots,yaw[...,None]),-1),valid
+    def check(owners,columns,poses):
+        safe=safety.room_clear(poses[:,:3],poses[:,3],owners)
         if extra_acceptance is not None and bool(safe.any()):
-            accepted = torch.where(safe)[0]
-            safe[accepted] &= extra_acceptance(
-                roots[row[accepted], candidate[accepted]],
-                yaw[row[accepted], candidate[accepted]], pending[row[accepted]],
-            )
-        valid = torch.zeros_like(visible)
-        valid[row, candidate] = safe
-        found = valid.any(-1)
-        first = valid.to(torch.int64).argmax(-1)
-        selected = torch.arange(len(pending), device=seeds.device)
-        pose = torch.cat((roots[selected, first], yaw[selected, first, None]), -1)
-        result[pending[found]] = pose[found]
-        pending = pending[~found]
-        if not len(pending):
-            return result
-    raise NoCollisionFreeDoorReset(f"No collision-free door reset after {max_candidates} candidates for {len(pending)} environments; pending_seeds={seeds[pending].detach().cpu().tolist()}", result, pending)
+            active=torch.where(safe)[0]
+            safe[active] &= extra_acceptance(poses[active,:3],poses[active,3],owners[active])
+        return safe
+    result,pending=rejection_sample_poses(seeds,propose,check,max_candidates=max_candidates)
+    if len(pending):
+        raise NoCollisionFreeDoorReset(f"No collision-free door reset after {max_candidates} candidates for {len(pending)} environments; pending_seeds={seeds[pending].detach().cpu().tolist()}",result,pending)
+    return result

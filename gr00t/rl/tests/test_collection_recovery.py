@@ -34,6 +34,21 @@ def test_replay_retry_reuses_exact_completed_physics(tmp_path):
     assert (p / 'acceptance_report.json').is_file()
 
 
+def test_actual_door_launcher_name_reuses_recorded_physics(tmp_path):
+    text = fault(tmp_path)
+    p = canonical(tmp_path).rename(tmp_path / 'data/canonical/auto_open_v1_seeds10-11_vlnverse_pull_canonical_run')
+    # Another attempt must not make this attempt's explicit provenance ambiguous.
+    canonical(tmp_path, name='another_history')
+    text = f'AutoOpen none phase completed: {p}/manifest.json\n' + text
+    assert initialization_retry_plan(text, [10, 11], 'door')['reuse_canonical'] == str(p)
+
+
+def test_actual_launcher_name_is_found_without_completion_line(tmp_path):
+    text = fault(tmp_path)
+    p = canonical(tmp_path).rename(tmp_path / 'data/canonical/auto_open_v1_seeds10-11_pick_basket_canonical_run')
+    assert initialization_retry_plan(text, [10, 11], 'pick_basket')['reuse_canonical'] == str(p)
+
+
 @pytest.mark.parametrize('phase,reason,token', [
     ('execution', 'rank_stalled', ['episode_step', [12]]),
     ('cleanup', 'rank_stalled', None),

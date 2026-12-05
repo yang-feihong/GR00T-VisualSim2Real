@@ -17,15 +17,15 @@ def scope_scene_lights(stage, scene_roots, *, explicit_renderables=False):
     """Link illumination and shadows to the owning episode, including its robot."""
     from pxr import Usd, UsdGeom, UsdLux
 
-    paths_by_asset = {}
-    for root_path, asset in scene_roots:
+    for root_path, _ in scene_roots:
         root = stage.GetPrimAtPath(root_path)
-        if asset not in paths_by_asset:
-            paths_by_asset[asset] = [
-                prim.GetPath().MakeRelativePath(root.GetPath())
-                for prim in Usd.PrimRange(root, Usd.TraverseInstanceProxies())
-                if prim.HasAPI(UsdLux.LightAPI)
-            ]
+        # Episodes sharing an asset can deactivate different replacement or
+        # mechanism subtrees. Resolve each composed root's active lights.
+        light_paths = [
+            prim.GetPath()
+            for prim in Usd.PrimRange(root, Usd.TraverseInstanceProxies())
+            if prim.HasAPI(UsdLux.LightAPI)
+        ]
         environment = root.GetPath().GetParentPath()
         members = [environment]
         if explicit_renderables:
@@ -39,8 +39,8 @@ def scope_scene_lights(stage, scene_roots, *, explicit_renderables=False):
                 )
                 if prim.IsA(UsdGeom.Gprim)
             ]
-        for relative in paths_by_asset[asset]:
-            light = UsdLux.LightAPI(stage.GetPrimAtPath(root.GetPath().AppendPath(relative)))
+        for light_path in light_paths:
+            light = UsdLux.LightAPI(stage.GetPrimAtPath(light_path))
             _rect_light_extent(light.GetPrim())
             for collection in (light.GetLightLinkCollectionAPI(), light.GetShadowLinkCollectionAPI()):
                 collection.CreateIncludeRootAttr(False)

@@ -64,7 +64,7 @@ USD路径：`/b2_description/link00/collisions/mesh_0/capsule`。固定轴向：
 
 直段接近零、半径增大，变为近球形。原半径上限被触及；视觉底座的法兰外形不能靠一个胶囊完整复现。
 
-![link00胶囊0原始与拟合三视图](../datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/link00_capsule_0.png)
+![link00胶囊0原始与拟合三视图](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/link00_capsule_0.png)
 
 ## 2. link02 / 胶囊0
 
@@ -77,7 +77,7 @@ USD路径：`/b2_description/link02/collisions/mesh_0/capsule`。固定轴向：
 
 关节端胶囊缩短、半径增大；半径触及本次微调上限。应与同link另外两个胶囊共同看待。
 
-![link02胶囊0原始与拟合三视图](../datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/link02_capsule_0.png)
+![link02胶囊0原始与拟合三视图](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/link02_capsule_0.png)
 
 ## 3. link02 / 胶囊1
 
@@ -90,7 +90,7 @@ USD路径：`/b2_description/link02/collisions/mesh_1/capsule`。固定轴向：
 
 长杆胶囊保留长直段，中心和半径小幅调整；它没有被一律缩短。
 
-![link02胶囊1原始与拟合三视图](../datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/link02_capsule_1.png)
+![link02胶囊1原始与拟合三视图](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/link02_capsule_1.png)
 
 ## 4. link02 / 胶囊2
 
@@ -103,7 +103,7 @@ USD路径：`/b2_description/link02/collisions/mesh_2/capsule`。固定轴向：
 
 末端胶囊变为近球形并向视觉关节偏移，局部y位移达到15mm边界。
 
-![link02胶囊2原始与拟合三视图](../datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/link02_capsule_2.png)
+![link02胶囊2原始与拟合三视图](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/link02_capsule_2.png)
 
 ## 5. link03 / 胶囊0
 
@@ -116,7 +116,7 @@ USD路径：`/b2_description/link03/collisions/mesh_0/capsule`。固定轴向：
 
 半径、直段长度、x/z平移触及本次边界。说明该部位在固定轴向与微调范围下仍存在明显拟合困难，不能仅因总指标降低便直接推荐落地。
 
-![link03胶囊0原始与拟合三视图](../datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/link03_capsule_0.png)
+![link03胶囊0原始与拟合三视图](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/link03_capsule_0.png)
 
 ## 6. link03 / 胶囊1
 
@@ -129,7 +129,7 @@ USD路径：`/b2_description/link03/collisions/mesh_1/capsule`。固定轴向：
 
 缩短直段并略增半径，收回长轴端部；本link的整体残余误差仍较大。
 
-![link03胶囊1原始与拟合三视图](../datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/link03_capsule_1.png)
+![link03胶囊1原始与拟合三视图](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/link03_capsule_1.png)
 
 ## 7. link04 / 胶囊0
 
@@ -142,7 +142,7 @@ USD路径：`/b2_description/link04/collisions/mesh_0/capsule`。固定轴向：
 
 长胶囊变为近球形，半径达到本次上限。减少侧向长端外凸，同时增大径向外形；与之前“限制新增漏包”的长胶囊方案不同。
 
-![link04胶囊0原始与拟合三视图](../datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/link04_capsule_0.png)
+![link04胶囊0原始与拟合三视图](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/link04_capsule_0.png)
 
 ## 8. link06 / 胶囊0
 
@@ -155,7 +155,7 @@ USD路径：`/b2_description/link06/collisions/mesh_0/capsule`。固定轴向：
 
 腕部短胶囊变为近球形，中心只小幅移动。这里只显示腕部视觉，固定夹爪碰撞网格保持原样。
 
-![link06胶囊0原始与拟合三视图](../datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/link06_capsule_0.png)
+![link06胶囊0原始与拟合三视图](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/link06_capsule_0.png)
 
 ## 使用判断与证据
 
@@ -163,8 +163,8 @@ USD路径：`/b2_description/link06/collisions/mesh_0/capsule`。固定轴向：
 
 本次没有写入正式USD、没有改变接触偏移、没有启动闭环实验。10mm contact offset没有计入这里的胶囊几何，也不是此次拟合变量。表面拟合改善不能替代动态接触和关节运动下的验证，尤其需要留意胶囊重叠处及关节连接处的漏包。
 
-- [全部8个胶囊的精确参数与拟合期指标](../datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/fit_results.json)
-- [独立双向采样复核](../datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/independent_validation.json)
-- [源码资产哈希、范围、拟合设置](../datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/fit_context.json)
+- [全部8个胶囊的精确参数与拟合期指标](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/fit_results.json)
+- [独立双向采样复核](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/independent_validation.json)
+- [源码资产哈希、范围、拟合设置](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/arm_capsule_symmetric_fit_20261203/previous_workspace_assets/fit_context.json)
 
 临时计算目录：`/mnt/data2/yangfeihong/auto_open_sandboxes/arm_capsule_symmetric_fit_20261203`。其中 `fit.py`、`validate.py`、`geometry_helpers.py` 是实际计算脚本，`run.log`、`validation.log` 为运行记录。全部计算为CPU离线几何拟合。

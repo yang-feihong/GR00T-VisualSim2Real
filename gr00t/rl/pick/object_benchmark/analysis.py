@@ -10,6 +10,19 @@ from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
 from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
 from gr00t.rl.pick.object_benchmark.protocol import HOLD_SECONDS, frames_for_seconds
 
+def has_control_frames(run):
+    """Empty shared episodes represent rejected setups, not recorded control states."""
+    from gr00t.rl.pick.dataset import episode_dataset_root
+    run = Path(run)
+    manifest = episode_dataset_root(run) / 'episodes/episode_000000/manifest.json'
+    if manifest.exists():
+        frames = json.loads(manifest.read_text())['frames']
+        if not isinstance(frames, int) or frames < 0:
+            raise ValueError(f'Invalid recorded frame count: {manifest}')
+        return frames > 0
+    return (run / 'control_record.pt').exists()
+
+
 def extract_job(job_path, outfile=None):
     job = json.loads(Path(job_path).read_text())
     root = Path(job['container_output'])
@@ -52,7 +65,7 @@ def extract_job(job_path, outfile=None):
             r[phase] = {'frames': 0, 'executed': False}
         rec = p / 'control_record.pt'
         from gr00t.rl.pick.dataset import episode_dataset_root, load_control_record
-        if rec.exists() or (episode_dataset_root(p) / 'episodes/episode_000000/manifest.json').exists():
+        if has_control_frames(p):
             c = load_control_record(p)
             stages = np.array(c['stages'])
             post = c['post']
@@ -158,7 +171,7 @@ def extract_job(job_path, outfile=None):
             r['observed_outcome'] = 'motion_or_acceptance_incomplete'
         rows.append(r)
     assert len(rows) == len(job['cases'])
-    out = {'job': job['id'], 'requested': len(rows), 'rows': rows, 'metric_scope': 'Controlled grip/lift/hold/carry; scene and planning failures are not intrinsic object loss', 'sha256_job': hashlib.sha256(Path(job_path).read_bytes()).hexdigest()}
+    out = {'job': job['id'], 'requested': len(rows), 'rows': rows, 'metric_scope': 'Controlled grip/lift/hold/carry; scene and planning failures are not intrinsic object loss', 'sha256_job': hashlib.sha256(Path(job_path).read_bytes()).hexdigest(), 'analysis_source_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     temp = outpath.with_suffix('.tmp')
     temp.write_text(json.dumps(out, indent=2))
     temp.replace(outpath)

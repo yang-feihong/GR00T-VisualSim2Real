@@ -318,7 +318,18 @@ class GripperContactModel:
         fixed_parts=[body_local('fixed',part) for part in full_fixed.convex_parts_body]
         if 'tcp' in geometry:
             fixed_parts.extend(body_local('tcp',part) for part in geometry['tcp'].convex_parts_body)
-        return cls(fixed_tri,m.triangles_body,pivot,mq,state['gripper_position'][row,0],fixed_parts,list(full_moving.convex_parts_body),p.device,full_fixed_triangles=body_local('fixed',full_fixed.triangles_body),full_moving_triangles=full_moving.triangles_body)
+        result = cls(fixed_tri,m.triangles_body,pivot,mq,state['gripper_position'][row,0],fixed_parts,list(full_moving.convex_parts_body),p.device,full_fixed_triangles=body_local('fixed',full_fixed.triangles_body),full_moving_triangles=full_moving.triangles_body)
+        # Independent world poses are already quantized by the simulator.
+        # Registering multiple rigid parts can compare two relative offsets;
+        # retain their source half-ULP bounds instead of treating promotion to
+        # float64 as a recovery of the lost world-position precision.
+        from gr00t.rl.robot_control.precision import position_quantization_radius
+        indices = [cache[name+'_body_idx'] for name in ('fixed', 'moving', 'tcp')
+                   if name+'_body_idx' in cache]
+        ee_error = position_quantization_radius(state['ee_pos'][row])
+        body_error = position_quantization_radius(state['robot_body_state_w'][row,indices,:3]).amax()
+        result.frame_registration_uncertainty_m = float(2 * (ee_error + body_error))
+        return result
 
     def moving_pose(self,angles):
         axis=self.axis.expand(*angles.shape,3)

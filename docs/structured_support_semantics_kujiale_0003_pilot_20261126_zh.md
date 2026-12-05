@@ -8,7 +8,7 @@
 
 已选取 **kujiale_0003** 完成一轮离线试点：核对房间及参照物实例，关联真实碰撞几何上的支撑区域，构建空间关系，生成可枚举、可查询且保留重叠的语义索引。
 
-**[打开 75 页矢量 PDF](/mnt/data2/yangfeihong/auto_open_sandboxes/structured_support_semantics_kujiale_0003_20261126/kujiale_0003_structured_support_semantics_75pages_songti_vector.pdf)**。每页恰好对应一个独立语义，没有封面或混合语义汇总页；同页左侧是全场景定位，右侧是同一语义的房间局部放大。版式参考用户指定的 [260 场景门台账](/mnt/data1/yangfeihong/docker/doorman_docker_package/vlnverse_selected_1187_doors_260scenes_songti.pdf)，采用 A1 横版、宋体风格中文字体和矢量区域，PDF 约 49.8 MB。
+**[打开 75 页矢量 PDF](/mnt/data2/yangfeihong/auto_open_sandboxes/structured_support_semantics_kujiale_0003_20261126/kujiale_0003_structured_support_semantics_75pages_songti_vector.pdf)**。每页恰好对应一个独立语义，没有封面或混合语义汇总页；同页左侧是全场景定位，右侧是同一语义的房间局部放大。版式参考用户指定的 [260 场景门台账](/mnt/data2/yangfeihong/collection_data/reports/vlnverse_selected_1187_doors_260scenes_songti.pdf)，采用 A1 横版、宋体风格中文字体和矢量区域，PDF 约 49.8 MB。
 
 | 统计口径 | 数量 |
 | --- | ---: |

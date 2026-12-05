@@ -94,6 +94,9 @@ def proposal_fixture(monkeypatch, device):
 
         contains = free
 
+        def segment_clear(self,start,end):
+            return torch.ones(start.shape[:-1],device=start.device,dtype=torch.bool)
+
     class Geometry(Surfaces):
         def __init__(self):
             self.device = device
@@ -134,6 +137,20 @@ def proposal_fixture(monkeypatch, device):
             torch.empty(0, device=device))
     )
     return SimpleNamespace(scene_id="room", usd_path="room.usd"), Geometry()
+
+
+def test_spawn_radius_defaults_and_custom_bounds(monkeypatch, device):
+    record,geometry=proposal_fixture(monkeypatch,device)
+    assets=[{'size_m':[.04]*3}]
+    for low,high in [(1.,3.2),(.8,1.2)]:
+        config=randomization.PickRandomizationConfig(candidates=1000,
+            spawn_distance_min_m=low,spawn_distance_max_m=high)
+        row=randomization.sample_candidates_batch(record,assets,geometry,[17],config)[0]
+        radius=(row['base_xy']-row['object_position'][:,:2]).norm(dim=-1)
+        assert (radius>=low-1e-6).all() and (radius<=high+1e-6).all()
+        assert radius.min()<low+.02 and radius.max()>high-.02
+    defaults=randomization.PickRandomizationConfig()
+    assert defaults.spawn_distance_min_m==1. and defaults.spawn_distance_max_m==3.2
 
 
 def test_scene_proposals_merge_queries_and_preserve_every_seed(monkeypatch, device):
@@ -398,6 +415,8 @@ def test_initial_basket_preparation_is_batch_independent(monkeypatch, device, el
         {"name": f"fruit_{i}", "category": f"fruit_{i}", "size_m": [0.035] * 3} for i in range(4)
     ]
     monkeypatch.setattr(basket_preparation.BasketGeometry, "from_robot_usd", lambda: basket)
+    monkeypatch.setattr(basket_preparation, "basket_spawn_room_clear",
+        lambda geometry,seeds,joints,xy,yaw,valid: valid.clone())
     monkeypatch.setattr(basket_preparation, "episode_asset_pool", lambda *a, **kw: assets)
     monkeypatch.setattr(basket_preparation, "materialize_variant", lambda asset, *a: dict(asset))
     monkeypatch.setattr(basket_preparation, "discover_vlnverse_scenes", lambda *a, **kw: [record])
@@ -434,14 +453,15 @@ def test_basket_prepares_small_and_large_seeds_in_room_with_shared_spawn_clearan
     record = SimpleNamespace(
         scene_id="narrow_room", usd_path=source,
     )
-    with pytest.raises(NoSafeRobotSpawn):
-        Occupancy(record, device, randomization.PickRandomizationConfig(spawn_clearance_m=0.75))
+    assert len(Occupancy(record, device, randomization.PickRandomizationConfig()).positions)
     basket = BasketGeometry.from_robot_usd(device=str(device))
     assets = [
         {"name": f"fruit_{i}", "category": f"fruit_{i}", "size_m": [0.035] * 3}
         for i in range(4)
     ]
     monkeypatch.setattr(basket_preparation.BasketGeometry, "from_robot_usd", lambda: basket)
+    monkeypatch.setattr(basket_preparation, "basket_spawn_room_clear",
+        lambda geometry,seeds,joints,xy,yaw,valid: valid.clone())
     monkeypatch.setattr(basket_preparation, "episode_asset_pool", lambda *a, **kw: assets)
     monkeypatch.setattr(basket_preparation, "materialize_variant", lambda asset, *a: dict(asset))
     monkeypatch.setattr(basket_preparation, "discover_vlnverse_scenes", lambda *a, **kw: [record])

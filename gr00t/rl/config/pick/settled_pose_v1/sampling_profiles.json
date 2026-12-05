@@ -1,6 +1,6 @@
 {
   "schema": "reviewed_posture_sampling_profiles_v1",
-  "review_basis": "148个原始纹理视图、实测落稳方向、用户对001/007/011/016的采样语义；逐物体保存规则与说明",
+  "review_basis": "原有148款审核配置保持不变；新增79份照片重建资产，逐款按源照片、新版网格和实测落稳方向核对。",
   "assets": {
     "005_tomato_soup_can": {
       "template": "axial_signed",
@@ -980,6 +980,1004 @@
       "review_status": "reviewed",
       "source_fingerprint": "750ddeb19a61b9f75b45b94b7d213d22410aab98943fda256f96e667c3308173",
       "review_note": "已核对原模型外形：非旋转对称或有明显不同支撑面；按原始六个主支撑方向归组，合并同一主面附近的细分朝向。"
+    },
+    "photo_base_u_arch_camo": {
+      "template": "explicit",
+      "review_status": "reviewed",
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "upright",
+          "label": "拱口向下、双脚支撑",
+          "class_ids": [
+            0
+          ]
+        },
+        {
+          "group_id": "inverted",
+          "label": "拱口向上、桥背支撑",
+          "class_ids": [
+            1
+          ]
+        },
+        {
+          "group_id": "flat",
+          "label": "前后宽面平放",
+          "class_ids": [
+            2,
+            3
+          ]
+        },
+        {
+          "group_id": "edge",
+          "label": "侧端支撑",
+          "class_ids": [
+            4,
+            5
+          ]
+        }
+      ]
+    },
+    "photo_base_u_arch_camo_01_woodland": {
+      "template": "explicit",
+      "review_status": "reviewed",
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "upright",
+          "label": "拱口向下、双脚支撑",
+          "class_ids": [
+            0
+          ]
+        },
+        {
+          "group_id": "flat",
+          "label": "前后宽面平放",
+          "class_ids": [
+            1,
+            3
+          ]
+        },
+        {
+          "group_id": "inverted",
+          "label": "拱口向上、桥背支撑",
+          "class_ids": [
+            2
+          ]
+        },
+        {
+          "group_id": "edge",
+          "label": "侧端支撑",
+          "class_ids": [
+            4,
+            5
+          ]
+        }
+      ]
+    },
+    "photo_base_u_arch_camo_02_urban": {
+      "template": "explicit",
+      "review_status": "reviewed",
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "inverted",
+          "label": "拱口向上、桥背支撑",
+          "class_ids": [
+            0
+          ]
+        },
+        {
+          "group_id": "upright",
+          "label": "拱口向下、双脚支撑",
+          "class_ids": [
+            1
+          ]
+        },
+        {
+          "group_id": "flat",
+          "label": "前后宽面平放",
+          "class_ids": [
+            2,
+            5
+          ]
+        },
+        {
+          "group_id": "edge",
+          "label": "侧端支撑",
+          "class_ids": [
+            3,
+            4
+          ]
+        }
+      ]
+    },
+    "photo_base_u_arch_camo_03_arctic": {
+      "template": "explicit",
+      "review_status": "reviewed",
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "upright",
+          "label": "拱口向下、双脚支撑",
+          "class_ids": [
+            0
+          ]
+        },
+        {
+          "group_id": "inverted",
+          "label": "拱口向上、桥背支撑",
+          "class_ids": [
+            1
+          ]
+        },
+        {
+          "group_id": "flat",
+          "label": "前后宽面平放",
+          "class_ids": [
+            2,
+            4
+          ]
+        },
+        {
+          "group_id": "edge",
+          "label": "侧端支撑",
+          "class_ids": [
+            3,
+            5
+          ]
+        }
+      ]
+    },
+    "photo_base_u_arch_camo_05_woodland": {
+      "template": "explicit",
+      "review_status": "reviewed",
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "inverted",
+          "label": "拱口向上、桥背支撑",
+          "class_ids": [
+            0
+          ]
+        },
+        {
+          "group_id": "upright",
+          "label": "拱口向下、双脚支撑",
+          "class_ids": [
+            1
+          ]
+        },
+        {
+          "group_id": "flat",
+          "label": "前后宽面平放",
+          "class_ids": [
+            2,
+            5
+          ]
+        },
+        {
+          "group_id": "edge",
+          "label": "侧端支撑",
+          "class_ids": [
+            3,
+            4
+          ]
+        }
+      ]
+    },
+    "photo_base_u_arch_camo_06_urban": {
+      "template": "explicit",
+      "review_status": "reviewed",
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "inverted",
+          "label": "拱口向上、桥背支撑",
+          "class_ids": [
+            0
+          ]
+        },
+        {
+          "group_id": "upright",
+          "label": "拱口向下、双脚支撑",
+          "class_ids": [
+            1
+          ]
+        },
+        {
+          "group_id": "edge",
+          "label": "侧端支撑",
+          "class_ids": [
+            2,
+            3
+          ]
+        },
+        {
+          "group_id": "flat",
+          "label": "前后宽面平放",
+          "class_ids": [
+            4,
+            5
+          ]
+        }
+      ]
+    },
+    "photo_base_u_arch_camo_07_arctic": {
+      "template": "explicit",
+      "review_status": "reviewed",
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "inverted",
+          "label": "拱口向上、桥背支撑",
+          "class_ids": [
+            0
+          ]
+        },
+        {
+          "group_id": "flat",
+          "label": "前后宽面平放",
+          "class_ids": [
+            1,
+            5
+          ]
+        },
+        {
+          "group_id": "upright",
+          "label": "拱口向下、双脚支撑",
+          "class_ids": [
+            2
+          ]
+        },
+        {
+          "group_id": "edge",
+          "label": "侧端支撑",
+          "class_ids": [
+            3,
+            4
+          ]
+        }
+      ]
+    },
+    "photo_base_u_arch_black": {
+      "template": "explicit",
+      "review_status": "reviewed",
+      "source_fingerprint": "ecb4b2bb14e8bd926ce14fbd39918eacfc82c3ed5b8a3f0dd156bd998fcf4c43",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "inverted",
+          "label": "拱口向上、桥背支撑",
+          "class_ids": [
+            0
+          ]
+        },
+        {
+          "group_id": "upright",
+          "label": "拱口向下、双脚支撑",
+          "class_ids": [
+            1
+          ]
+        },
+        {
+          "group_id": "flat",
+          "label": "前后宽面平放",
+          "class_ids": [
+            2,
+            3
+          ]
+        },
+        {
+          "group_id": "edge",
+          "label": "侧端支撑",
+          "class_ids": [
+            4,
+            5
+          ]
+        }
+      ]
+    },
+    "photo_base_half_cylinder_camo": {
+      "template": "explicit",
+      "review_status": "reviewed",
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "flat",
+          "label": "平底面支撑",
+          "class_ids": [
+            0
+          ]
+        },
+        {
+          "group_id": "ends",
+          "label": "前后端面支撑",
+          "class_ids": [
+            1,
+            2
+          ]
+        },
+        {
+          "group_id": "curved",
+          "label": "圆弧面支撑",
+          "class_ids": [
+            3
+          ]
+        }
+      ]
+    },
+    "photo_base_half_cylinder_camo_01_woodland": {
+      "template": "explicit",
+      "review_status": "reviewed",
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "flat",
+          "label": "平底面支撑",
+          "class_ids": [
+            0
+          ]
+        },
+        {
+          "group_id": "curved",
+          "label": "圆弧面支撑",
+          "class_ids": [
+            1
+          ]
+        },
+        {
+          "group_id": "ends",
+          "label": "前后端面支撑",
+          "class_ids": [
+            2,
+            3
+          ]
+        }
+      ]
+    },
+    "photo_base_half_cylinder_camo_02_urban": {
+      "template": "explicit",
+      "review_status": "reviewed",
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "flat",
+          "label": "平底面支撑",
+          "class_ids": [
+            0
+          ]
+        },
+        {
+          "group_id": "ends",
+          "label": "前后端面支撑",
+          "class_ids": [
+            1,
+            2
+          ]
+        },
+        {
+          "group_id": "curved",
+          "label": "圆弧面支撑",
+          "class_ids": [
+            3
+          ]
+        }
+      ]
+    },
+    "photo_base_half_cylinder_camo_03_arctic": {
+      "template": "explicit",
+      "review_status": "reviewed",
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "flat",
+          "label": "平底面支撑",
+          "class_ids": [
+            0
+          ]
+        },
+        {
+          "group_id": "ends",
+          "label": "前后端面支撑",
+          "class_ids": [
+            1,
+            2
+          ]
+        },
+        {
+          "group_id": "curved",
+          "label": "圆弧面支撑",
+          "class_ids": [
+            3
+          ]
+        }
+      ]
+    },
+    "photo_base_half_cylinder_camo_05_woodland": {
+      "template": "explicit",
+      "review_status": "reviewed",
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "flat",
+          "label": "平底面支撑",
+          "class_ids": [
+            0
+          ]
+        },
+        {
+          "group_id": "ends",
+          "label": "前后端面支撑",
+          "class_ids": [
+            1,
+            3
+          ]
+        },
+        {
+          "group_id": "curved",
+          "label": "圆弧面支撑",
+          "class_ids": [
+            2
+          ]
+        }
+      ]
+    },
+    "photo_base_half_cylinder_camo_06_urban": {
+      "template": "explicit",
+      "review_status": "reviewed",
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "flat",
+          "label": "平底面支撑",
+          "class_ids": [
+            0
+          ]
+        },
+        {
+          "group_id": "curved",
+          "label": "圆弧面支撑",
+          "class_ids": [
+            1
+          ]
+        },
+        {
+          "group_id": "ends",
+          "label": "前后端面支撑",
+          "class_ids": [
+            2,
+            3
+          ]
+        }
+      ]
+    },
+    "photo_base_half_cylinder_camo_07_arctic": {
+      "template": "explicit",
+      "review_status": "reviewed",
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "flat",
+          "label": "平底面支撑",
+          "class_ids": [
+            0
+          ]
+        },
+        {
+          "group_id": "ends",
+          "label": "前后端面支撑",
+          "class_ids": [
+            1,
+            2
+          ]
+        },
+        {
+          "group_id": "curved",
+          "label": "圆弧面支撑",
+          "class_ids": [
+            3
+          ]
+        }
+      ]
+    },
+    "photo_base_half_cylinder_black": {
+      "template": "explicit",
+      "review_status": "reviewed",
+      "source_fingerprint": "eb5e575928b8b6e8984c9e89a034dd44acec9acd3bb5b325905c60b914db527e",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "flat",
+          "label": "平底面支撑",
+          "class_ids": [
+            0
+          ]
+        },
+        {
+          "group_id": "curved",
+          "label": "圆弧面支撑",
+          "class_ids": [
+            1
+          ]
+        },
+        {
+          "group_id": "ends",
+          "label": "前后端面支撑",
+          "class_ids": [
+            2,
+            3
+          ]
+        }
+      ]
+    },
+    "photo_base_large_cylinder_camo": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "axis": 2
+    },
+    "photo_base_large_cylinder_camo_01_woodland": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "axis": 2
+    },
+    "photo_base_large_cylinder_camo_02_urban": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "axis": 2
+    },
+    "photo_base_large_cylinder_camo_03_arctic": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "axis": 2
+    },
+    "photo_base_large_cylinder_camo_05_woodland": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "axis": 2
+    },
+    "photo_base_large_cylinder_camo_06_urban": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "axis": 2
+    },
+    "photo_base_large_cylinder_camo_07_arctic": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "axis": 2
+    },
+    "photo_base_large_cylinder_black": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "975026c99d68ca49b97e4f04ba7f9672dbf42a625eca794019abb7f63662a6d7",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "axis": 2
+    },
+    "photo_base_small_cylinder_camo": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "axis": 2
+    },
+    "photo_base_small_cylinder_camo_01_woodland": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "axis": 2
+    },
+    "photo_base_small_cylinder_camo_02_urban": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "axis": 2
+    },
+    "photo_base_small_cylinder_camo_03_arctic": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "axis": 2
+    },
+    "photo_base_small_cylinder_camo_05_woodland": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "axis": 2
+    },
+    "photo_base_small_cylinder_camo_06_urban": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "axis": 2
+    },
+    "photo_base_small_cylinder_camo_07_arctic": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "axis": 2
+    },
+    "photo_base_small_cylinder_black": {
+      "template": "axial_unsigned",
+      "review_status": "reviewed",
+      "source_fingerprint": "bbc8d072e5d65db3b8cf2bc812ae01ed7fbd97c72436a246c32aa77c5f51902a",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "axis": 2
+    },
+    "photo_base_large_box_camo": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_large_box_camo_01_woodland": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_large_box_camo_02_urban": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_large_box_camo_03_arctic": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_large_box_camo_05_woodland": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_large_box_camo_06_urban": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_large_box_camo_07_arctic": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_large_box_black": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "88b7f813941fe9adcc371156a51c249dc888615afe6db205be45f0a2a903a333",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_small_box_camo": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_small_box_camo_01_woodland": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_small_box_camo_02_urban": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_small_box_camo_03_arctic": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_small_box_camo_05_woodland": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_small_box_camo_06_urban": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_small_box_camo_07_arctic": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_small_box_black": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "8900757c3aebc60f652c599b6f27fbbe46a952116621691ecc5b5da514ea06fe",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_right_triangle_camo": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_right_triangle_camo_01_woodland": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_right_triangle_camo_02_urban": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_right_triangle_camo_03_arctic": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_right_triangle_camo_05_woodland": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_right_triangle_camo_06_urban": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_right_triangle_camo_07_arctic": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_right_triangle_black": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "a0c0892726415c14d71b7effee42bf875fcad8d4c29c5e2b961a55eefd16e1c2",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_isosceles_right_triangle_camo": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_isosceles_right_triangle_camo_01_woodland": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_isosceles_right_triangle_camo_02_urban": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_isosceles_right_triangle_camo_03_arctic": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_isosceles_right_triangle_camo_05_woodland": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_isosceles_right_triangle_camo_06_urban": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_isosceles_right_triangle_camo_07_arctic": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_base_isosceles_right_triangle_black": {
+      "template": "support_faces",
+      "review_status": "reviewed",
+      "source_fingerprint": "523781f2f81ca220205370251f08fc2b81d1022bac6e1f52144b09ce5620e88f",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "axis": 2
+    },
+    "photo_fruit_fig": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "a37c6e58db28b32e8770e45a2d1b692ebdc61f26c94435e66e446b1d103037a1",
+      "review_note": "参照照片与新网格确认长轴、收颈/两端差异；按实测端向A、端向B和侧放归组。",
+      "axis": 2,
+      "labels": {
+        "positive": "端向A",
+        "negative": "端向B",
+        "side": "侧放"
+      }
+    },
+    "photo_fruit_papaya": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "fdbf97c85f39e4c0ed015615f2656082a70630468c31fb6ae02dbd826c9fe14a",
+      "review_note": "参照照片与新网格确认长轴、收颈/两端差异；按实测端向A、端向B和侧放归组。",
+      "axis": 0,
+      "labels": {
+        "positive": "端向A",
+        "negative": "端向B",
+        "side": "侧放"
+      }
+    },
+    "photo_fruit_persimmon": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "c1fc604a1c34064b53b20654fae99f658af46464df7bed34238fbb021d068ef0",
+      "review_note": "逐款核对源照片和新版三维外形；圆润果体的实测细分朝向归入一个连续落姿组。"
+    },
+    "photo_fruit_peach": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "e6960a32ac826104257bdf77cde0491231ade3f6b560a4634f86d5c92e78d3f1",
+      "review_note": "逐款核对源照片和新版三维外形；圆润果体的实测细分朝向归入一个连续落姿组。"
+    },
+    "photo_fruit_pear": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "843a4b8a73ce1c0aac8422adf1fa6e94ef75c3134a5eb78d728482def40b94e2",
+      "review_note": "参照照片与新网格确认长轴、收颈/两端差异；按实测端向A、端向B和侧放归组。",
+      "axis": 2,
+      "labels": {
+        "positive": "端向A",
+        "negative": "端向B",
+        "side": "侧放"
+      }
+    },
+    "photo_fruit_orange": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "b83ff88d463944c03d40e7ab46ef1de3754bd07aa9622f4e30688d5a3fbc3973",
+      "review_note": "逐款核对源照片和新版三维外形；圆润果体的实测细分朝向归入一个连续落姿组。"
+    },
+    "photo_fruit_pomegranate": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "591b82d5644561099232ca0cb97bfd7a8eb9b4f9abab47857d0452ebcc97999d",
+      "review_note": "逐款核对源照片和新版三维外形；圆润果体的实测细分朝向归入一个连续落姿组。"
+    },
+    "photo_fruit_mango": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "90c86c56c7fc807e465ccc77e69105c3423a5d899a097321e980666212d56a7f",
+      "review_note": "参照照片与新网格确认长轴、收颈/两端差异；按实测端向A、端向B和侧放归组。",
+      "axis": 0,
+      "labels": {
+        "positive": "端向A",
+        "negative": "端向B",
+        "side": "侧放"
+      }
+    },
+    "photo_fruit_bright_red_apple": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "052b21e3542facf8c39bcb129c007ae58877d02ad89d755c83b00932a66c0616",
+      "review_note": "逐款核对源照片和新版三维外形；圆润果体的实测细分朝向归入一个连续落姿组。"
+    },
+    "photo_fruit_dark_red_apple": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "c4b15fd95e94a7d66b87bf7216f9c1ee1398ec0080c6604a290566ec11caf444",
+      "review_note": "逐款核对源照片和新版三维外形；圆润果体的实测细分朝向归入一个连续落姿组。"
+    },
+    "photo_fruit_green_apple": {
+      "template": "continuous",
+      "review_status": "reviewed",
+      "source_fingerprint": "ff974dda5421370e4a8543f02fcad6c43dad52f990a2ccc46cc1a370e3f08e18",
+      "review_note": "逐款核对源照片和新版三维外形；圆润果体的实测细分朝向归入一个连续落姿组。"
+    },
+    "photo_fruit_banana": {
+      "template": "flat_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "c590035b33e9e78a9256d9ad3116fd5a011627b041e02b6ed6d968a653367f29",
+      "review_note": "香蕉弯曲位于XY面、局部粗细3cm；按实测两面平放及侧立归组，不填平内弯。",
+      "axis": 2
+    },
+    "photo_product_can": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "63bbcbd2ae437a19233cb4befe8a69bfceee8bec7967eb1718f46d2923750bbb",
+      "review_note": "实测主轴两端支撑与侧放分别归组，保留正反端的差异；仅纳入物理落稳实际出现的组。",
+      "axis": 2
+    },
+    "photo_product_bottle": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "4be9253fa84369b6e7d974adffc230b4ac8421fd00c1003e3f3245c08d94d0df",
+      "review_note": "实测主轴两端支撑与侧放分别归组，保留正反端的差异；仅纳入物理落稳实际出现的组。",
+      "axis": 2
+    },
+    "photo_product_toy": {
+      "template": "axial_signed",
+      "review_status": "reviewed",
+      "source_fingerprint": "d9f102931c5b20e0999b3f7308a69a7ec654418d576b9589f5fb3cb68514b988",
+      "review_note": "实测主轴两端支撑与侧放分别归组，保留正反端的差异；仅纳入物理落稳实际出现的组。",
+      "axis": 0
     }
   }
 }

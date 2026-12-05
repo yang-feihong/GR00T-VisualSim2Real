@@ -16,6 +16,20 @@ COLLISION_DTYPE = torch.float32
 COMMAND_DTYPE = torch.float32
 
 
+def position_quantization_radius(positions):
+    """Bound source rounding before promotion; float64 cannot recover lost bits.
+
+    The result is a float64 Euclidean half-ULP radius per xyz point. Keep the
+    simulator's source dtype for nextafter, then perform bound arithmetic in
+    planning precision. This is uncertainty, not a collision clearance.
+    """
+    up = torch.nextafter(positions, torch.full_like(positions, torch.inf))
+    down = torch.nextafter(positions, torch.full_like(positions, -torch.inf))
+    value = positions.double()
+    half_ulp = torch.maximum(up.double() - value, value - down.double()) * 0.5
+    return half_ulp.norm(dim=-1)
+
+
 def planning_tensor(value):
     """Promote floating tensors in planning inputs without mutating live state."""
     if torch.is_tensor(value):

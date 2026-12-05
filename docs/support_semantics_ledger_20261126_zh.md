@@ -10,7 +10,7 @@
 
 ## PDF版式与读图
 
-严格参考用户指定的 [门台账PDF](/mnt/data1/yangfeihong/docker/doorman_docker_package/vlnverse_selected_1187_doors_260scenes_songti.pdf)：A1横向841×594 mm、宋体、场景统一1:75，每个场景一页，左右两幅俯视图。按原尺寸打印时比例成立。
+严格参考用户指定的 [门台账PDF](/mnt/data2/yangfeihong/collection_data/reports/vlnverse_selected_1187_doors_260scenes_songti.pdf)：A1横向841×594 mm、宋体、场景统一1:75，每个场景一页，左右两幅俯视图。按原尺寸打印时比例成立。
 
 - 左图：几何初筛合格的支撑中心，按源资产语义着色。
 - 右图：完全相同的支撑中心，按当前代码的地面、桌、椅、沙发、床、其他家具六类标签着色。

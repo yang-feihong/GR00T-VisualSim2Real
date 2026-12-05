@@ -20,9 +20,15 @@ def room(monkeypatch):
         def free(self, points, **kwargs):
             return torch.ones(points.shape[:-1], dtype=torch.bool)
         contains = free
+        def segment_clear(self, start, end):
+            return self.free(start)
     geometry = SimpleNamespace(device='cpu', visible=lambda start, end: torch.ones(start.shape[:-1], dtype=torch.bool))
     record = SimpleNamespace(scene_id='room', usd_path='room.usd')
     monkeypatch.setattr(random, '_proposal_inputs', lambda *a: (Occupancy(), None))
+    from gr00t.rl.pick import room_spawn_sampling as room_spawn
+    sampler = room_spawn.RoomSpawnSampler([torch.tensor([[-1.5, 0.], [-2., 0.], [-3., 0.]])], torch.tensor([0]))
+    monkeypatch.setattr(room_spawn, 'room_spawn_sampler', lambda *a: sampler)
+    monkeypatch.setattr(random, 'scene_semantic_catalog', lambda *a: SimpleNamespace(id_to_index={'floor': 0}))
     def rays(geo, start, end):
         point = start.clone(); point[..., 2] = 0
         normal = torch.zeros_like(point); normal[..., 2] = 1
@@ -58,11 +64,12 @@ def episode(seed=3009999):
 def test_fixed_target_and_external_sampler_share_start_predicates(room):
     geo, record, _, _ = room
     config = random.PickRandomizationConfig(candidates=64)
-    target = dict(object_position=[0., 0., .5], support_z=0.)
+    target = dict(object_position=[0., 0., .5], support_z=0.,
+                  support_semantic={'region_id': 'floor', 'room_id': 'room'})
     rows = random.sample_fixed_approach_batch(record, geo, [3009999], [target], config)
     row = rows[0]
     distances = row['base_xy'].norm(dim=-1)
-    assert bool(((distances >= 1.5) & (distances <= 3.2)).all())
+    assert bool(((distances >= 1.0) & (distances <= 3.2)).all())
     heading = torch.atan2(-row['base_xy'][:, 1], -row['base_xy'][:, 0])
     error = heading-row['base_yaw']
     error = torch.atan2(error.sin(), error.cos())

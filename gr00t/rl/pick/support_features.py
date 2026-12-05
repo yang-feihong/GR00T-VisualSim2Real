@@ -25,7 +25,11 @@ def flat_support_probe_mask(hits, normals, surface_z, *, flatness_m=0.006):
 
 
 def asset_support_features(assets, geometry, *, contact_band_m=0.002):
-    """Load immutable hulls once, then reduce all missing shapes in one GPU batch."""
+    """Batch rough support probes and COM; these are not physical contact manifolds.
+
+    The bottom band supplies candidate surface probes only. Runtime physics
+    owns the decision that a sampled pose has actually settled on its support.
+    """
     from pathlib import Path
 
     import numpy as np
@@ -108,19 +112,3 @@ def asset_support_features(assets, geometry, *, contact_band_m=0.002):
     return torch.stack([cache[key][0] for key in keys]), torch.stack(
         [cache[key][1] for key in keys]
     )
-
-
-def supported_contact_margin(points, supported, center):
-    """Minimum COM distance to the convex support polygon, in metres on device."""
-    start = points[:, :, None, :2]
-    edge = points[:, None, :, :2] - start
-    delta = points[:, None, None, :, :2] - start[..., None, :]
-    cross = edge[..., 0, None] * delta[..., 1] - edge[..., 1, None] * delta[..., 0]
-    length = edge.norm(dim=-1)
-    boundary = ((cross >= -1e-9) | ~supported[:, None, None]).all(-1)
-    boundary &= supported[:, :, None] & supported[:, None, :] & (length > 1e-7)
-    to_center = center[:, None, None, :2] - start
-    distance = edge[..., 0] * to_center[..., 1] - edge[..., 1] * to_center[..., 0]
-    distance /= length.clamp_min(1e-7)
-    margin = distance.masked_fill(~boundary, torch.inf).amin((-2, -1))
-    return torch.where(boundary.any((-2, -1)), margin, torch.full_like(margin, -torch.inf))

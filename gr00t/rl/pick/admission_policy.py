@@ -1,6 +1,6 @@
 """One physical initialization policy for external and basket picking."""
 
-CONTACT_LIMIT_N = 20.0
+from gr00t.rl.robot_control.initialization_safety import INITIALIZATION_CONTACT_LIMIT_N as CONTACT_LIMIT_N
 SUPPORT_TOLERANCE_M = 0.02
 
 

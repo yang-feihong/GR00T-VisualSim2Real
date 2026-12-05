@@ -2,9 +2,10 @@
 
 物体资产统一维护在宿主机 `/mnt/data2/yangfeihong/vlnverse_scenes/pick_assets/`，与场景及 `door_assets/` 共用资产区；容器路径为 `/datasets/vlnverse_scenes/pick_assets/`。基础物体、`.variants/` 和下载源文件均在此目录。默认根目录由 `VLNVERSE_SCENES_ROOT/pick_assets` 确定；源码内原 `gr00t/rl/data/pick_assets` 仅作历史引用的兼容链接，不再维护第二份资产。读取旧元数据时按其实际目录定位USD及碰撞文件，保持已审核USD和历史记录字节不变。
 
-外部和筐内共用唯一的几何预筛：**物体三个原始维度中，至少两个在1.2～7.5cm闭区间内。** 不再额外限制第三维长度、最短/中间维比例，也不依据夹爪候选、离线支撑面间隙或筐内5mm中心深度排除物体。
+外部和筐内共用唯一的几何预筛：**物体三个原始维度中，至少两个在1.2～9cm闭区间内。** 不再额外限制第三维长度、最短/中间维比例，也不依据夹爪候选、离线支撑面间隙或筐内5mm中心深度排除物体。
 
 - `grasp_size.py`定义统一尺寸判据，导入转换和采样共用；旧离线审计的`enabled=false`不再代表不能参加抓取。
+- 2026-12-04将统一尺寸上限由7.5cm调整为9cm，下限仍为1.2cm；导入、采样、方向判断与在线预抓取搜索共用这一上限。至少4个实测细分落稳姿态和完整成功率≥85%的要求继续沿用。
 - 模型身份、许可和转换有效性检查仍保留。尺寸合格后还须通过下述受控实验门槛；无手动排除特例。
 - 尺寸随机化不使用旧的可抓尺寸库；若随机尺度使物体不满足尺寸条件，使用原始尺度。
 - 初始摆姿先等概率抽取审核保存的主要落姿组，再在组内等概率抽取细分姿态，不按能否找到抓取候选筛摆姿；外部和筐内使用相同规则。
@@ -63,7 +64,9 @@ python -m gr00t.rl.pick.object_benchmark.cli summarize --plan datasets/pick/anal
 
 [打开PDF台账](../artifacts/pick_object_catalog/pick_object_catalog_hybrid_zh.pdf) · [逐物体目录CSV](../artifacts/pick_object_catalog/pick_object_catalog_hybrid_zh.csv)
 
-**148个已审核物体，106个准入、42个未准入；全部1,506类实测落稳姿态，153页。** 先列准入物体，再列未准入物体；每个物体独占一页，PDF目录和书签可点击跳转。骰子的六类姿态见第18页，火鸡肉片004的两类姿态见第150页。
+**227个已审核物体，182个准入、45个未准入；全部2,343类实测落稳姿态，235页。** 先列准入物体，再列未准入物体；每个物体独占一页，PDF目录和书签可点击跳转。
+
+本轮照片重建物体另有[新增79份资产独立台账](../artifacts/pick_object_catalog/pick_object_catalog_photo_models_20261205_zh.pdf)，入库与实测结果见[交付说明](photo_models_library_integration_20261205_zh.md)。原有148个物体的审核与采样记录保持原值。
 
 物体页标出主要落姿采样组的总概率和每个细分姿态的最终概率。
 
@@ -76,8 +79,8 @@ python -m gr00t.rl.pick.object_benchmark.cli summarize --plan datasets/pick/anal
 渲染读取当前原始USD及审核目录，不执行抓取实验，也不更改准入。渲染脚本在Isaac Python环境中运行，依赖`pyrender`、`PyOpenGL`、`freetype-py`和EGL；PDF排版在安装Pillow、reportlab及中文字体的Python环境中运行。
 
 ```bash
-PYOPENGL_PLATFORM=egl python gr00t/rl/scripts/render_pick_object_catalog.py --output datasets/pick/analysis/pick_catalog_20261109/renders
-python3 gr00t/rl/scripts/build_pick_object_catalog_pdf.py --manifest datasets/pick/analysis/pick_catalog_20261109/renders/manifest.json --output artifacts/pick_object_catalog/pick_object_catalog_hybrid_zh.pdf
+PYOPENGL_PLATFORM=egl python gr00t/rl/scripts/render_pick_object_catalog.py --output /mnt/data2/yangfeihong/photo_library_integration_20261204/catalog_renders
+python3 gr00t/rl/scripts/build_pick_object_catalog_pdf.py --manifest /mnt/data2/yangfeihong/photo_library_integration_20261204/catalog_renders/manifest.json --output /mnt/data2/yangfeihong/collection_data/artifacts/pick_object_catalog/pick_object_catalog_hybrid_zh.pdf --date 2026-12-05
 ```
 
 生成清单保存每个物体的PDF页码、类别数和源资产指纹；渲染清单逐类保存实测旋转与图像路径。台账文件位于Git忽略的`artifacts/pick_object_catalog/`，生成脚本在`gr00t/rl/scripts/`中维护。
@@ -139,7 +142,7 @@ python3 gr00t/rl/scripts/build_pick_object_catalog_pdf.py --manifest datasets/pi
 
 实际USD、碰撞缓存、默认采样池、尺寸变体和背筐过滤使用当前发布库。原离线检查数量记录在[6mm诊断统计](../artifacts/unified_grasp_clearance/summary.json)，不控制当前物体池，源贴图核对见[纹理记录](../artifacts/lightwheel_acquisition/texture_repair.json)。
 
-[当前物体与落稳姿态PDF](../artifacts/pick_object_catalog/pick_object_catalog_hybrid_zh.pdf)展示148个审核资产及全部1,506类落稳姿态，标注准入结果、中文名称、尺寸和比例尺。Extwin来源单列于[资产说明](grasp_clearance_zh.md#extwin)。
+[当前物体与落稳姿态PDF](../artifacts/pick_object_catalog/pick_object_catalog_hybrid_zh.pdf)展示227个审核资产及全部2,343类落稳姿态，标注准入结果、中文名称、尺寸和比例尺。Extwin来源单列于[资产说明](grasp_clearance_zh.md#extwin)。
 
 ### 来源
 

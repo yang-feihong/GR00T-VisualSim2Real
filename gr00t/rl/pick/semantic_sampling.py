@@ -44,7 +44,7 @@ class SemanticRegionCatalog:
             result &= torch.isfinite(z) & ((z-self.heights[flat]).abs()<.006)
         return result
 
-    def choose_regions(self, seeds, sampling, request='any', fixed=None):
+    def choose_regions(self, seeds, sampling, request='any', fixed=None, *, candidates=None):
         allowed = []
         for e in self.entries:
             category = CATEGORIES[RELATIONS.index(e['relation'])]
@@ -82,6 +82,13 @@ class SemanticRegionCatalog:
                     raise NoSafeRobotSpawn('Semantic retry category/region mismatch')
                 ids.append(i)
             region=torch.tensor(ids,device=self.device);category=self.categories[region]
+        if candidates is not None:
+            if fixed is None:
+                draws=episode_uniform(seeds,0x5245474E,candidates,1)[...,0]
+                region=table[category[:,None],(draws*counts[category,None]).long()]
+            else:
+                # Physical admission retries retain the selected concrete region.
+                region=region[:,None].expand(-1,candidates)
         return region,category,mass
 
     def prepare_edge_pools(self, boundary, minimum_width):
@@ -110,16 +117,16 @@ class SemanticRegionCatalog:
         self.edge_pools=(eid,weights.cumsum(0),totals.cumsum(0)-totals,totals)
 
     def sample_targets(self, seeds, random, boundary, contacts, config, fixed=None):
-        region,category,mass=self.choose_regions(seeds,config.semantic_sampling,config.support_request,fixed)
+        region,category,mass=self.choose_regions(seeds,config.semantic_sampling,config.support_request,fixed,
+            candidates=random.shape[1])
         self.prepare_edge_pools(boundary,config.support_min_width_m)
-        offsets=self.offsets[region,None]
-        cells=self.keys[offsets+(random[...,10]*self.counts[region,None]).long()]%self.size
+        offsets=self.offsets[region]
+        cells=self.keys[offsets+(random[...,10]*self.counts[region]).long()]%self.size
         xy=torch.stack((cells%self.shape[1],cells//self.shape[1]),-1).to(random)*self.step+self.origin
         xy+=(random[...,5:7]-.5)*self.step
-        heading=random[...,0]*(2*math.pi)
         edge_ids,cdf,prefix,total=self.edge_pools
         if len(edge_ids):
-            choice=torch.searchsorted(cdf,(prefix[region,None]+random[...,9]*total[region,None]).contiguous(),right=True).clamp_max(len(edge_ids)-1)
+            choice=torch.searchsorted(cdf,(prefix[region]+random[...,9]*total[region]).contiguous(),right=True).clamp_max(len(edge_ids)-1)
             edges,inward,_=boundary;edge=edges[edge_ids[choice]];direction=inward[edge_ids[choice]]
             yaw=random[...,4]*(2*math.pi)
             local=torch.stack((yaw.cos()*direction[...,0]+yaw.sin()*direction[...,1],-yaw.sin()*direction[...,0]+yaw.cos()*direction[...,1]),-1)
@@ -128,11 +135,9 @@ class SemanticRegionCatalog:
             margin=torch.maximum(-closest+.003+.02*random[...,6],probe)
             fraction=random[...,5:6]
             edge_xy=edge[...,0,:2]*(1-fraction)+edge[...,1,:2]*fraction+margin[...,None]*direction
-            use=total[region,None]>0
+            use=total[region]>0
             xy=torch.where(use[...,None],edge_xy,xy)
-            edge_heading=torch.atan2(direction[...,1],direction[...,0])+(random[...,0]-.5)*math.radians(120)
-            heading=torch.where(use,edge_heading,heading)
-        return xy,heading,region,category,mass
+        return xy,region,category,mass
 
     def descriptor(self, region, mass):
         entry=self.entries[region]

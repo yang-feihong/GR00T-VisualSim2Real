@@ -69,3 +69,39 @@ def test_frame_allowance_does_not_admit_changed_shape_or_large_displacement(defo
         model.fixed_parts[-1][:,0]+=.00015
     with pytest.raises(ValueError,match='collision CAD'):
         build_box_cover(model)
+
+
+def test_large_world_pose_roundoff_is_bounded_and_conservatively_covered():
+    from gr00t.rl.robot_control.precision import position_quantization_radius
+    source = torch.tensor([[-1000., 1000., .8]], dtype=torch.float32)
+    bound = float(4 * position_quantization_radius(source).amax())
+    assert .00015 < bound < .0002
+    model = split_tcp_model()
+    model.fixed_parts[-1][:, 2] += .000111043764
+    model.pivot[2] += .000111043764
+    with pytest.raises(ValueError, match='registration error'):
+        build_box_cover(model)
+    model.frame_registration_uncertainty_m = bound
+    result = build_box_cover(model)
+    reference = build_box_cover(split_tcp_model())
+    live = result.weights > 0
+    assert result.stats['alignment_error_m'] > .0001
+    assert result.stats['registration_tolerance_m'] == bound
+    assert (result.halves[live] > reference.halves[live]).all()
+    # A larger representational budget never admits deformed immutable CAD.
+    changed = split_tcp_model()
+    changed.frame_registration_uncertainty_m = bound
+    changed.moving_parts[0][0, 0] += .0001
+    with pytest.raises(ValueError, match='shape error'):
+        build_box_cover(changed)
+
+
+def test_registration_bound_retains_source_precision():
+    from gr00t.rl.robot_control.precision import position_quantization_radius
+    world = torch.tensor([[1000., -1000., .8]], dtype=torch.float32)
+    original = world.clone()
+    radius = position_quantization_radius(world)
+    assert radius.dtype == torch.float64
+    assert radius.item() > .00004
+    assert position_quantization_radius(world.double()).item() < 1e-12
+    assert torch.equal(world, original)

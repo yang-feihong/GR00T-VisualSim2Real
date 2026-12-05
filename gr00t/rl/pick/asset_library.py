@@ -136,6 +136,10 @@ def materialize_variant(asset, seed, slot=0, *, root=ASSET_ROOT, placement_profi
     params = parameters if parameters is not None else variant_parameters(
         asset, seed, slot, placement_profile=placement_profile
     )
+    authored_revision = []
+    if asset.get("asset_schema") == "authored_compound_asset_v1":
+        from gr00t.rl.pick.object_benchmark.protocol import source_fingerprint
+        authored_revision = ["authored_affine_geometry_and_mass_v2", source_fingerprint(asset)]
     key = hashlib.sha256(
         json.dumps(
             [
@@ -146,6 +150,7 @@ def materialize_variant(asset, seed, slot=0, *, root=ASSET_ROOT, placement_profi
                 asset.get("grip_aperture_bound_rad"),
                 params,
                 GRASP_CLEARANCE_M,
+                *authored_revision,
             ],
             sort_keys=True,
         ).encode()
@@ -174,22 +179,27 @@ def materialize_variant(asset, seed, slot=0, *, root=ASSET_ROOT, placement_profi
         body = stage.DefinePrim("/Object", "Xform")
         body.GetReferences().AddReference(asset["usd_path"])
         stage.SetDefaultPrim(body)
-        mesh = UsdGeom.Mesh(stage.GetPrimAtPath("/Object/Scan"))
-        mesh.GetPointsAttr().Set(vertices.astype(np.float32).tolist())
-        mesh.CreateExtentAttr().Set([Gf.Vec3f(*vertices.min(0)), Gf.Vec3f(*vertices.max(0))])
+        if asset.get("asset_schema") == "authored_compound_asset_v1":
+            from gr00t.rl.pick.authored_assets import transform_geometry
+            vertices = transform_geometry(stage, scale, rotation, center)
+        else:
+            mesh = UsdGeom.Mesh(stage.GetPrimAtPath("/Object/Scan"))
+            mesh.GetPointsAttr().Set(vertices.astype(np.float32).tolist())
+            mesh.CreateExtentAttr().Set([Gf.Vec3f(*vertices.min(0)), Gf.Vec3f(*vertices.max(0))])
         mass = float(asset["mass_kg"] * scale.prod())
         UsdPhysics.MassAPI(body).CreateMassAttr(mass)
-        shader = UsdShade.Shader(stage.GetPrimAtPath("/Object/Material/Surface"))
-        shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(params["roughness"])
-        texture = stage.GetPrimAtPath("/Object/Material/Texture")
-        tint = params["texture_rgb_multiplier"]
-        if texture:
-            UsdShade.Shader(texture).CreateInput("scale", Sdf.ValueTypeNames.Float4).Set(
-                Gf.Vec4f(*tint, 1.0)
-            )
-        else:
-            old = shader.GetInput("diffuseColor").Get()
-            shader.GetInput("diffuseColor").Set(Gf.Vec3f(*(np.asarray(old) * tint)))
+        if not asset.get("preserve_authored_materials"):
+            shader = UsdShade.Shader(stage.GetPrimAtPath("/Object/Material/Surface"))
+            shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(params["roughness"])
+            texture = stage.GetPrimAtPath("/Object/Material/Texture")
+            tint = params["texture_rgb_multiplier"]
+            if texture:
+                UsdShade.Shader(texture).CreateInput("scale", Sdf.ValueTypeNames.Float4).Set(
+                    Gf.Vec4f(*tint, 1.0)
+                )
+            else:
+                old = shader.GetInput("diffuseColor").Get()
+                shader.GetInput("diffuseColor").Set(Gf.Vec3f(*(np.asarray(old) * tint)))
         stage.GetRootLayer().Save()
         source_directory = Path(asset["usd_path"]).parent
         support_path = directory / "collision_support.npy"

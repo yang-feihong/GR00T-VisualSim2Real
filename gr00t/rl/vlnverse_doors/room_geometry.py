@@ -103,7 +103,7 @@ def _ground_filtered_faces(points, faces, ceiling):
     return faces[~removed], digest
 
 
-def _indexed_geometry(keys, parts, device):
+def _indexed_geometry(keys, parts, device, *, acceleration_cache=None):
     """Upload one indexed BVH; no full triangle-coordinate expansion."""
     if not keys:
         return None
@@ -115,7 +115,8 @@ def _indexed_geometry(keys, parts, device):
         labels.append(np.full(len(indices),len(labels),dtype=np.int32))
         offset += len(vertices)
     return RoomGeometry(np.concatenate(points), device, indices=np.concatenate(faces),
-                        face_groups=np.concatenate(labels),group_count=len(labels))
+                        face_groups=np.concatenate(labels),group_count=len(labels),
+                        acceleration_cache=acceleration_cache)
 
 
 def grouped_room_geometries(records, device):
@@ -131,6 +132,8 @@ def grouped_room_geometries(records, device):
         enabled_collision_meshes, indexed_world_mesh, mesh_surface_identity,
     )
 
+    from gr00t.rl.scene.resources import BoundedMeshCache
+    acceleration_cache = BoundedMeshCache(device) if torch.device(device).type == 'cuda' else None
     scenes = {}
     for row, record in enumerate(records):
         scenes.setdefault(record['scene_id'], []).append((row, record))
@@ -175,9 +178,9 @@ def grouped_room_geometries(records, device):
             memberships.append((keys, owners))
             del stage, transforms
         common = set.intersection(*(keys for keys, _ in memberships))
-        base = _indexed_geometry(common, parts, device)
+        base = _indexed_geometry(common, parts, device, acceleration_cache=acceleration_cache)
         for keys, owners in memberships:
-            delta = _indexed_geometry(keys-common, parts, device)
+            delta = _indexed_geometry(keys-common, parts, device, acceleration_cache=acceleration_cache)
             components = [component for component in (base, delta) if component is not None]
             groups.append((SharedRoomGeometry(components), owners))
         # Drop source arrays before moving to the next scene; only shared GPU

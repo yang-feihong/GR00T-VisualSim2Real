@@ -14,6 +14,10 @@ from gr00t.rl.tests.test_pick_workflow import fake_controller
 
 
 def fixture(monkeypatch, *, layout_valid):
+    monkeypatch.setattr(initial,'initial_robot_collision_checker',
+        lambda env,geometries:lambda state:torch.ones(len(state['root_states']),device=env.device,dtype=torch.bool))
+    monkeypatch.setattr(initial,'_resample_basket_robot_proposals',
+        lambda episodes,rows,geometries,attempt:{row:copy.deepcopy(episodes[row]) for row in rows})
     config, state = fake_controller(monkeypatch)
     state["distractor_states"] = torch.zeros(1, 0, 13)
     state["contact_forces_w"] = torch.zeros(1, 1, 3)

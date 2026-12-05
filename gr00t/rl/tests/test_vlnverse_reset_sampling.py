@@ -11,6 +11,7 @@ from gr00t.rl.vlnverse_doors.reset_sampling import sample_room_reset, sample_gro
 
 
 class Geometry:
+    nonfoot=torch.tensor([True])
     half = torch.tensor([[.05, .05, .05]])
 
     def local_boxes(self, joints):
@@ -156,7 +157,9 @@ def test_extended_budget_continues_original_stream_after_eight_rejected_rounds()
 
 
 def test_initial_door_connectivity_does_not_inflate_the_position_segment():
-    from gr00t.rl.vlnverse_doors.reset_sampling import door_line_free
+    from gr00t.rl.robot_control.initialization_safety import scene_segment_query
+    def door_line_free(grid,start,end):
+        return bool(scene_segment_query(grid,"cpu").clear(torch.tensor([start]),torch.tensor([end]))[0])
     grid = CollisionGrid([-2, -2], [2, 2], .02)
     x, y = grid.pixels([0., .04])
     grid.occupied[y, x] = 1
@@ -175,3 +178,12 @@ def test_buried_door_leaf_base_does_not_lower_robot_through_world_ground():
     assert torch.equal(placed[:, 2], roots[:, 2])
     assert torch.allclose(placed[:, :2], roots[:, :2] + roots.new_tensor(center[:2]))
     assert torch.equal(heading, yaw)
+
+
+def test_room_retry_excludes_previous_failed_draw_without_bypassing_safety():
+    args=arguments(1.)
+    grid=CollisionGrid([-5,-5],[5,5],.02);room=EmptyRoom()
+    original=sample_room_reset(*args,center=[0.,0.,0.],door_yaw=0.,grid=grid,room=room)
+    retry=sample_room_reset(*args,center=[0.,0.,0.],door_yaw=0.,grid=grid,room=room,
+        rejected=original[:,None],rejected_valid=torch.ones(len(original),1,dtype=torch.bool))
+    assert not torch.isclose(original,retry,atol=1e-5,rtol=0).all(-1).any()

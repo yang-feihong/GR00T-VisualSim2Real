@@ -3,7 +3,7 @@
   "policy": {
     "dimension_interval_m": [
       0.012,
-      0.075
+      0.09
     ],
     "minimum_dimensions_in_interval": 2,
     "minimum_selected_poses": 4,
@@ -3270,6 +3270,2119 @@
       "reference_cases": "trials_de2b5ab25dfc0153.csv",
       "physical_settled_class_count": 2,
       "settled_catalog_id": "8a51e8afc7d1b61377cc"
+    },
+    "photo_base_half_cylinder_black": {
+      "source_asset": "photo_base_half_cylinder_black",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "eb5e575928b8b6e8984c9e89a034dd44acec9acd3bb5b325905c60b914db527e",
+      "native_size_m": [
+        0.07999999821186066,
+        0.03999999910593033,
+        0.03999999910593033
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 4,
+      "planned_trials": 64,
+      "completed_trials": 64,
+      "comfortable_attempts": 64,
+      "complete_successes": 63,
+      "success_rate": 0.984375,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 63,
+        "not_lifted_free_of_support": 1
+      },
+      "settled_catalog_id": "e20f4040cc5022ce4a60",
+      "physical_settled_class_count": 4,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_half_cylinder_camo": {
+      "source_asset": "photo_base_half_cylinder_camo",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "native_size_m": [
+        0.07999999821186066,
+        0.03999999910593033,
+        0.03999999910593033
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 4,
+      "planned_trials": 64,
+      "completed_trials": 64,
+      "comfortable_attempts": 64,
+      "complete_successes": 63,
+      "success_rate": 0.984375,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 63,
+        "not_lifted_free_of_support": 1
+      },
+      "settled_catalog_id": "662d51a79d18539327f6",
+      "physical_settled_class_count": 4,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_half_cylinder_camo_01_woodland": {
+      "source_asset": "photo_base_half_cylinder_camo_01_woodland",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "native_size_m": [
+        0.07999999821186066,
+        0.03999999910593033,
+        0.03999999910593033
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 4,
+      "planned_trials": 64,
+      "completed_trials": 64,
+      "comfortable_attempts": 64,
+      "complete_successes": 61,
+      "success_rate": 0.953125,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 61,
+        "not_lifted_free_of_support": 3
+      },
+      "settled_catalog_id": "f213ddfcfaaa26a65a09",
+      "physical_settled_class_count": 4,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_half_cylinder_camo_02_urban": {
+      "source_asset": "photo_base_half_cylinder_camo_02_urban",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "native_size_m": [
+        0.07999999821186066,
+        0.03999999910593033,
+        0.03999999910593033
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 4,
+      "planned_trials": 64,
+      "completed_trials": 64,
+      "comfortable_attempts": 64,
+      "complete_successes": 62,
+      "success_rate": 0.96875,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 62,
+        "not_lifted_free_of_support": 2
+      },
+      "settled_catalog_id": "e4e723885a1bd4c10bdb",
+      "physical_settled_class_count": 4,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_half_cylinder_camo_03_arctic": {
+      "source_asset": "photo_base_half_cylinder_camo_03_arctic",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "native_size_m": [
+        0.07999999821186066,
+        0.03999999910593033,
+        0.03999999910593033
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 4,
+      "planned_trials": 64,
+      "completed_trials": 64,
+      "comfortable_attempts": 64,
+      "complete_successes": 63,
+      "success_rate": 0.984375,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 63,
+        "not_lifted_free_of_support": 1
+      },
+      "settled_catalog_id": "905db6af5b443ee91d33",
+      "physical_settled_class_count": 4,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_half_cylinder_camo_05_woodland": {
+      "source_asset": "photo_base_half_cylinder_camo_05_woodland",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "native_size_m": [
+        0.07999999821186066,
+        0.03999999910593033,
+        0.03999999910593033
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 4,
+      "planned_trials": 64,
+      "completed_trials": 64,
+      "comfortable_attempts": 64,
+      "complete_successes": 62,
+      "success_rate": 0.96875,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 62,
+        "loss_guard_triggered_without_confirmed_fall": 1,
+        "not_lifted_free_of_support": 1
+      },
+      "settled_catalog_id": "cc4a5b8ed813bb171e6d",
+      "physical_settled_class_count": 4,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_half_cylinder_camo_06_urban": {
+      "source_asset": "photo_base_half_cylinder_camo_06_urban",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "native_size_m": [
+        0.07999999821186066,
+        0.03999999910593033,
+        0.03999999910593033
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 4,
+      "planned_trials": 64,
+      "completed_trials": 64,
+      "comfortable_attempts": 64,
+      "complete_successes": 62,
+      "success_rate": 0.96875,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 62,
+        "not_lifted_free_of_support": 2
+      },
+      "settled_catalog_id": "93ee6976c2895c22badd",
+      "physical_settled_class_count": 4,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_half_cylinder_camo_07_arctic": {
+      "source_asset": "photo_base_half_cylinder_camo_07_arctic",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "native_size_m": [
+        0.07999999821186066,
+        0.03999999910593033,
+        0.03999999910593033
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 4,
+      "planned_trials": 64,
+      "completed_trials": 64,
+      "comfortable_attempts": 64,
+      "complete_successes": 64,
+      "success_rate": 1.0,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 64
+      },
+      "settled_catalog_id": "d8659683836e1482f0d3",
+      "physical_settled_class_count": 4,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_isosceles_right_triangle_black": {
+      "source_asset": "photo_base_isosceles_right_triangle_black",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "523781f2f81ca220205370251f08fc2b81d1022bac6e1f52144b09ce5620e88f",
+      "native_size_m": [
+        0.07999999821186066,
+        0.07999999821186066,
+        0.054999999701976776
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 5,
+      "planned_trials": 80,
+      "completed_trials": 80,
+      "comfortable_attempts": 70,
+      "complete_successes": 70,
+      "success_rate": 1.0,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 79,
+        "confirmed_separation_after_free_lift": 1
+      },
+      "settled_catalog_id": "6c68bbf729b484bee07a",
+      "physical_settled_class_count": 5,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_isosceles_right_triangle_camo": {
+      "source_asset": "photo_base_isosceles_right_triangle_camo",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "native_size_m": [
+        0.07999999821186066,
+        0.07999999821186066,
+        0.054999999701976776
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 5,
+      "planned_trials": 80,
+      "completed_trials": 80,
+      "comfortable_attempts": 70,
+      "complete_successes": 70,
+      "success_rate": 1.0,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 80
+      },
+      "settled_catalog_id": "6e33e1241b017e89c369",
+      "physical_settled_class_count": 5,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_isosceles_right_triangle_camo_01_woodland": {
+      "source_asset": "photo_base_isosceles_right_triangle_camo_01_woodland",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "native_size_m": [
+        0.07999999821186066,
+        0.07999999821186066,
+        0.054999999701976776
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 5,
+      "planned_trials": 80,
+      "completed_trials": 80,
+      "comfortable_attempts": 70,
+      "complete_successes": 70,
+      "success_rate": 1.0,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 79,
+        "not_lifted_free_of_support": 1
+      },
+      "settled_catalog_id": "03aa71bf41e46f0c9474",
+      "physical_settled_class_count": 5,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_isosceles_right_triangle_camo_02_urban": {
+      "source_asset": "photo_base_isosceles_right_triangle_camo_02_urban",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "native_size_m": [
+        0.07999999821186066,
+        0.07999999821186066,
+        0.054999999701976776
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 5,
+      "planned_trials": 80,
+      "completed_trials": 80,
+      "comfortable_attempts": 70,
+      "complete_successes": 70,
+      "success_rate": 1.0,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 79,
+        "not_lifted_free_of_support": 1
+      },
+      "settled_catalog_id": "3e961f1ef1b2f446fd6e",
+      "physical_settled_class_count": 5,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_isosceles_right_triangle_camo_03_arctic": {
+      "source_asset": "photo_base_isosceles_right_triangle_camo_03_arctic",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "native_size_m": [
+        0.07999999821186066,
+        0.07999999821186066,
+        0.054999999701976776
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 5,
+      "planned_trials": 80,
+      "completed_trials": 80,
+      "comfortable_attempts": 70,
+      "complete_successes": 69,
+      "success_rate": 0.9857142857142858,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 78,
+        "confirmed_separation_after_free_lift": 2
+      },
+      "settled_catalog_id": "04c81f7b6b0616a28952",
+      "physical_settled_class_count": 5,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_isosceles_right_triangle_camo_05_woodland": {
+      "source_asset": "photo_base_isosceles_right_triangle_camo_05_woodland",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "native_size_m": [
+        0.07999999821186066,
+        0.07999999821186066,
+        0.054999999701976776
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 5,
+      "planned_trials": 80,
+      "completed_trials": 80,
+      "comfortable_attempts": 70,
+      "complete_successes": 69,
+      "success_rate": 0.9857142857142858,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 78,
+        "confirmed_separation_after_free_lift": 1,
+        "not_lifted_free_of_support": 1
+      },
+      "settled_catalog_id": "5329ea6197edec9b9f41",
+      "physical_settled_class_count": 5,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_isosceles_right_triangle_camo_06_urban": {
+      "source_asset": "photo_base_isosceles_right_triangle_camo_06_urban",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "native_size_m": [
+        0.07999999821186066,
+        0.07999999821186066,
+        0.054999999701976776
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 5,
+      "planned_trials": 80,
+      "completed_trials": 80,
+      "comfortable_attempts": 70,
+      "complete_successes": 70,
+      "success_rate": 1.0,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 79,
+        "confirmed_separation_after_free_lift": 1
+      },
+      "settled_catalog_id": "53c536da9b0626a558d5",
+      "physical_settled_class_count": 5,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_isosceles_right_triangle_camo_07_arctic": {
+      "source_asset": "photo_base_isosceles_right_triangle_camo_07_arctic",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "native_size_m": [
+        0.07999999821186066,
+        0.07999999821186066,
+        0.054999999701976776
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 5,
+      "planned_trials": 80,
+      "completed_trials": 80,
+      "comfortable_attempts": 70,
+      "complete_successes": 70,
+      "success_rate": 1.0,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 80
+      },
+      "settled_catalog_id": "50fef0232e5e774e9984",
+      "physical_settled_class_count": 5,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_large_box_black": {
+      "source_asset": "photo_base_large_box_black",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "88b7f813941fe9adcc371156a51c249dc888615afe6db205be45f0a2a903a333",
+      "native_size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.1599999964237213
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 96,
+      "complete_successes": 92,
+      "success_rate": 0.9583333333333334,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 92,
+        "loss_guard_triggered_without_confirmed_fall": 4
+      },
+      "settled_catalog_id": "33aa554dfbb3f2e2f7b6",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_large_box_camo": {
+      "source_asset": "photo_base_large_box_camo",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "native_size_m": [
+        0.07500000298023224,
+        0.07500000298023224,
+        0.25999999046325684
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 67,
+      "complete_successes": 64,
+      "success_rate": 0.9552238805970149,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 80,
+        "loss_guard_triggered_without_confirmed_fall": 3,
+        "planning_or_reachability": 13
+      },
+      "settled_catalog_id": "9d298164da82ec08f146",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_large_box_camo_01_woodland": {
+      "source_asset": "photo_base_large_box_camo_01_woodland",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "native_size_m": [
+        0.07500000298023224,
+        0.07500000298023224,
+        0.25999999046325684
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 68,
+      "complete_successes": 65,
+      "success_rate": 0.9558823529411765,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 81,
+        "loss_guard_triggered_without_confirmed_fall": 3,
+        "planning_or_reachability": 12
+      },
+      "settled_catalog_id": "efb42190da8c4fb85fa2",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_large_box_camo_02_urban": {
+      "source_asset": "photo_base_large_box_camo_02_urban",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "native_size_m": [
+        0.07500000298023224,
+        0.07500000298023224,
+        0.25999999046325684
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 68,
+      "complete_successes": 64,
+      "success_rate": 0.9411764705882353,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 80,
+        "loss_guard_triggered_without_confirmed_fall": 4,
+        "planning_or_reachability": 12
+      },
+      "settled_catalog_id": "c6916c66ed8197f46f80",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_large_box_camo_03_arctic": {
+      "source_asset": "photo_base_large_box_camo_03_arctic",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "native_size_m": [
+        0.07500000298023224,
+        0.07500000298023224,
+        0.25999999046325684
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 69,
+      "complete_successes": 66,
+      "success_rate": 0.9565217391304348,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 82,
+        "loss_guard_triggered_without_confirmed_fall": 3,
+        "planning_or_reachability": 11
+      },
+      "settled_catalog_id": "aa0ce57ee6b6263e8f68",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_large_box_camo_05_woodland": {
+      "source_asset": "photo_base_large_box_camo_05_woodland",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "native_size_m": [
+        0.07500000298023224,
+        0.07500000298023224,
+        0.25999999046325684
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 69,
+      "complete_successes": 65,
+      "success_rate": 0.9420289855072463,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 81,
+        "loss_guard_triggered_without_confirmed_fall": 4,
+        "planning_or_reachability": 11
+      },
+      "settled_catalog_id": "9bd1ad6eec4747b8aa7b",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_large_box_camo_06_urban": {
+      "source_asset": "photo_base_large_box_camo_06_urban",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "native_size_m": [
+        0.07500000298023224,
+        0.07500000298023224,
+        0.25999999046325684
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 67,
+      "complete_successes": 65,
+      "success_rate": 0.9701492537313433,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 81,
+        "loss_guard_triggered_without_confirmed_fall": 2,
+        "planning_or_reachability": 13
+      },
+      "settled_catalog_id": "ffaabf485c62e19cc33f",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_large_box_camo_07_arctic": {
+      "source_asset": "photo_base_large_box_camo_07_arctic",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "native_size_m": [
+        0.07500000298023224,
+        0.07500000298023224,
+        0.25999999046325684
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 68,
+      "complete_successes": 64,
+      "success_rate": 0.9411764705882353,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 80,
+        "loss_guard_triggered_without_confirmed_fall": 4,
+        "planning_or_reachability": 12
+      },
+      "settled_catalog_id": "a8edbd32e7a0009b4e67",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_large_cylinder_black": {
+      "source_asset": "photo_base_large_cylinder_black",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "975026c99d68ca49b97e4f04ba7f9672dbf42a625eca794019abb7f63662a6d7",
+      "native_size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.1599999964237213
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 16,
+      "planned_trials": 256,
+      "completed_trials": 256,
+      "comfortable_attempts": 256,
+      "complete_successes": 255,
+      "success_rate": 0.99609375,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 255,
+        "loss_guard_triggered_without_confirmed_fall": 1
+      },
+      "settled_catalog_id": "b3145652f3d13810f199",
+      "physical_settled_class_count": 16,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_large_cylinder_camo": {
+      "source_asset": "photo_base_large_cylinder_camo",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "native_size_m": [
+        0.04500000178813934,
+        0.04500000178813934,
+        0.16500000655651093
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 16,
+      "planned_trials": 256,
+      "completed_trials": 256,
+      "comfortable_attempts": 256,
+      "complete_successes": 256,
+      "success_rate": 1.0,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 256
+      },
+      "settled_catalog_id": "4ca32ccc0ed9dea0f252",
+      "physical_settled_class_count": 16,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_large_cylinder_camo_01_woodland": {
+      "source_asset": "photo_base_large_cylinder_camo_01_woodland",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "native_size_m": [
+        0.04500000178813934,
+        0.04500000178813934,
+        0.16500000655651093
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 16,
+      "planned_trials": 256,
+      "completed_trials": 256,
+      "comfortable_attempts": 256,
+      "complete_successes": 255,
+      "success_rate": 0.99609375,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 255,
+        "loss_guard_triggered_without_confirmed_fall": 1
+      },
+      "settled_catalog_id": "90e965fe40cd9e8e5e7c",
+      "physical_settled_class_count": 16,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_large_cylinder_camo_02_urban": {
+      "source_asset": "photo_base_large_cylinder_camo_02_urban",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "native_size_m": [
+        0.04500000178813934,
+        0.04500000178813934,
+        0.16500000655651093
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 15,
+      "planned_trials": 240,
+      "completed_trials": 240,
+      "comfortable_attempts": 240,
+      "complete_successes": 239,
+      "success_rate": 0.9958333333333333,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 239,
+        "loss_guard_triggered_without_confirmed_fall": 1
+      },
+      "settled_catalog_id": "32a946bec81b74f324ce",
+      "physical_settled_class_count": 15,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_large_cylinder_camo_03_arctic": {
+      "source_asset": "photo_base_large_cylinder_camo_03_arctic",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "native_size_m": [
+        0.04500000178813934,
+        0.04500000178813934,
+        0.16500000655651093
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 15,
+      "planned_trials": 240,
+      "completed_trials": 240,
+      "comfortable_attempts": 240,
+      "complete_successes": 239,
+      "success_rate": 0.9958333333333333,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 239,
+        "loss_guard_triggered_without_confirmed_fall": 1
+      },
+      "settled_catalog_id": "d29ad5c390a84ce2ff4a",
+      "physical_settled_class_count": 15,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_large_cylinder_camo_05_woodland": {
+      "source_asset": "photo_base_large_cylinder_camo_05_woodland",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "native_size_m": [
+        0.04500000178813934,
+        0.04500000178813934,
+        0.16500000655651093
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 15,
+      "planned_trials": 240,
+      "completed_trials": 240,
+      "comfortable_attempts": 240,
+      "complete_successes": 240,
+      "success_rate": 1.0,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 240
+      },
+      "settled_catalog_id": "fcda44e06cd880bd2bd4",
+      "physical_settled_class_count": 15,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_large_cylinder_camo_06_urban": {
+      "source_asset": "photo_base_large_cylinder_camo_06_urban",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "native_size_m": [
+        0.04500000178813934,
+        0.04500000178813934,
+        0.16500000655651093
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 17,
+      "planned_trials": 272,
+      "completed_trials": 272,
+      "comfortable_attempts": 272,
+      "complete_successes": 271,
+      "success_rate": 0.9963235294117647,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 271,
+        "not_lifted_free_of_support": 1
+      },
+      "settled_catalog_id": "6b8faa0a9388855e793c",
+      "physical_settled_class_count": 17,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_large_cylinder_camo_07_arctic": {
+      "source_asset": "photo_base_large_cylinder_camo_07_arctic",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "native_size_m": [
+        0.04500000178813934,
+        0.04500000178813934,
+        0.16500000655651093
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 16,
+      "planned_trials": 256,
+      "completed_trials": 256,
+      "comfortable_attempts": 256,
+      "complete_successes": 256,
+      "success_rate": 1.0,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 256
+      },
+      "settled_catalog_id": "08cf6a3f833258dba0d7",
+      "physical_settled_class_count": 16,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_right_triangle_black": {
+      "source_asset": "photo_base_right_triangle_black",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "a0c0892726415c14d71b7effee42bf875fcad8d4c29c5e2b961a55eefd16e1c2",
+      "native_size_m": [
+        0.1599999964237213,
+        0.07999999821186066,
+        0.07000000029802322
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 5,
+      "planned_trials": 80,
+      "completed_trials": 80,
+      "comfortable_attempts": 69,
+      "complete_successes": 59,
+      "success_rate": 0.855072463768116,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 62,
+        "confirmed_separation_after_free_lift": 3,
+        "loss_guard_triggered_without_confirmed_fall": 4,
+        "not_lifted_free_of_support": 4,
+        "planning_or_reachability": 7
+      },
+      "settled_catalog_id": "335ef26c715d14be2e1d",
+      "physical_settled_class_count": 5,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_right_triangle_camo": {
+      "source_asset": "photo_base_right_triangle_camo",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "native_size_m": [
+        0.1599999964237213,
+        0.07999999821186066,
+        0.07000000029802322
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 5,
+      "planned_trials": 80,
+      "completed_trials": 80,
+      "comfortable_attempts": 62,
+      "complete_successes": 56,
+      "success_rate": 0.9032258064516129,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 59,
+        "confirmed_separation_after_free_lift": 4,
+        "loss_guard_triggered_without_confirmed_fall": 1,
+        "motion_or_acceptance_incomplete": 1,
+        "not_lifted_free_of_support": 2,
+        "planning_or_reachability": 13
+      },
+      "settled_catalog_id": "3c1e09089e261ddada93",
+      "physical_settled_class_count": 5,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_right_triangle_camo_01_woodland": {
+      "source_asset": "photo_base_right_triangle_camo_01_woodland",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "native_size_m": [
+        0.1599999964237213,
+        0.07999999821186066,
+        0.07000000029802322
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 5,
+      "planned_trials": 80,
+      "completed_trials": 80,
+      "comfortable_attempts": 63,
+      "complete_successes": 57,
+      "success_rate": 0.9047619047619048,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 61,
+        "confirmed_separation_after_free_lift": 6,
+        "planning_or_reachability": 13
+      },
+      "settled_catalog_id": "6ad7ca49667bf3b92609",
+      "physical_settled_class_count": 5,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_right_triangle_camo_02_urban": {
+      "source_asset": "photo_base_right_triangle_camo_02_urban",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "native_size_m": [
+        0.1599999964237213,
+        0.07999999821186066,
+        0.07000000029802322
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 5,
+      "planned_trials": 80,
+      "completed_trials": 80,
+      "comfortable_attempts": 62,
+      "complete_successes": 54,
+      "success_rate": 0.8709677419354839,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 58,
+        "confirmed_separation_after_free_lift": 5,
+        "loss_guard_triggered_without_confirmed_fall": 2,
+        "motion_or_acceptance_incomplete": 1,
+        "not_lifted_free_of_support": 2,
+        "planning_or_reachability": 12
+      },
+      "settled_catalog_id": "909e9ac94ad9a2be6cbc",
+      "physical_settled_class_count": 5,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_right_triangle_camo_03_arctic": {
+      "source_asset": "photo_base_right_triangle_camo_03_arctic",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "native_size_m": [
+        0.1599999964237213,
+        0.07999999821186066,
+        0.07000000029802322
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 5,
+      "planned_trials": 80,
+      "completed_trials": 80,
+      "comfortable_attempts": 63,
+      "complete_successes": 57,
+      "success_rate": 0.9047619047619048,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 62,
+        "confirmed_separation_after_free_lift": 1,
+        "loss_guard_triggered_without_confirmed_fall": 3,
+        "not_lifted_free_of_support": 3,
+        "planning_or_reachability": 11
+      },
+      "settled_catalog_id": "71114411687e1a8f39a8",
+      "physical_settled_class_count": 5,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_right_triangle_camo_05_woodland": {
+      "source_asset": "photo_base_right_triangle_camo_05_woodland",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "native_size_m": [
+        0.1599999964237213,
+        0.07999999821186066,
+        0.07000000029802322
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 5,
+      "planned_trials": 80,
+      "completed_trials": 80,
+      "comfortable_attempts": 66,
+      "complete_successes": 58,
+      "success_rate": 0.8787878787878788,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 61,
+        "confirmed_separation_after_free_lift": 4,
+        "loss_guard_triggered_without_confirmed_fall": 4,
+        "not_lifted_free_of_support": 3,
+        "planning_or_reachability": 8
+      },
+      "settled_catalog_id": "cc80045f3e1924aee851",
+      "physical_settled_class_count": 5,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_right_triangle_camo_06_urban": {
+      "source_asset": "photo_base_right_triangle_camo_06_urban",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "native_size_m": [
+        0.1599999964237213,
+        0.07999999821186066,
+        0.07000000029802322
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 5,
+      "planned_trials": 80,
+      "completed_trials": 80,
+      "comfortable_attempts": 63,
+      "complete_successes": 56,
+      "success_rate": 0.8888888888888888,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 59,
+        "confirmed_separation_after_free_lift": 6,
+        "motion_or_acceptance_incomplete": 1,
+        "not_lifted_free_of_support": 3,
+        "planning_or_reachability": 11
+      },
+      "settled_catalog_id": "3fed1abc3c951a6d32b4",
+      "physical_settled_class_count": 5,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_right_triangle_camo_07_arctic": {
+      "source_asset": "photo_base_right_triangle_camo_07_arctic",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "native_size_m": [
+        0.1599999964237213,
+        0.07999999821186066,
+        0.07000000029802322
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 5,
+      "planned_trials": 80,
+      "completed_trials": 80,
+      "comfortable_attempts": 64,
+      "complete_successes": 60,
+      "success_rate": 0.9375,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 63,
+        "confirmed_separation_after_free_lift": 1,
+        "loss_guard_triggered_without_confirmed_fall": 4,
+        "motion_or_acceptance_incomplete": 1,
+        "not_lifted_free_of_support": 1,
+        "planning_or_reachability": 10
+      },
+      "settled_catalog_id": "ebb918e7b8d5c3ae7b65",
+      "physical_settled_class_count": 5,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_small_box_black": {
+      "source_asset": "photo_base_small_box_black",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "8900757c3aebc60f652c599b6f27fbbe46a952116621691ecc5b5da514ea06fe",
+      "native_size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 88,
+      "complete_successes": 87,
+      "success_rate": 0.9886363636363636,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 95,
+        "loss_guard_triggered_without_confirmed_fall": 1
+      },
+      "settled_catalog_id": "a54e5d0f71aa30021a4a",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_small_box_camo": {
+      "source_asset": "photo_base_small_box_camo",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "native_size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 88,
+      "complete_successes": 85,
+      "success_rate": 0.9659090909090909,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 93,
+        "loss_guard_triggered_without_confirmed_fall": 3
+      },
+      "settled_catalog_id": "6bca848123638664aeb4",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_small_box_camo_01_woodland": {
+      "source_asset": "photo_base_small_box_camo_01_woodland",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "native_size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 88,
+      "complete_successes": 88,
+      "success_rate": 1.0,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 96
+      },
+      "settled_catalog_id": "6e4b9c79a1eb14153bc6",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_small_box_camo_02_urban": {
+      "source_asset": "photo_base_small_box_camo_02_urban",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "native_size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 88,
+      "complete_successes": 86,
+      "success_rate": 0.9772727272727273,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 94,
+        "loss_guard_triggered_without_confirmed_fall": 2
+      },
+      "settled_catalog_id": "2caa0c221b03b1bada6b",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_small_box_camo_03_arctic": {
+      "source_asset": "photo_base_small_box_camo_03_arctic",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "native_size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 88,
+      "complete_successes": 88,
+      "success_rate": 1.0,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 96
+      },
+      "settled_catalog_id": "b1ec1083ca11e186b3aa",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_small_box_camo_05_woodland": {
+      "source_asset": "photo_base_small_box_camo_05_woodland",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "native_size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 88,
+      "complete_successes": 88,
+      "success_rate": 1.0,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 96
+      },
+      "settled_catalog_id": "0cfeed353768215fdb22",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_small_box_camo_06_urban": {
+      "source_asset": "photo_base_small_box_camo_06_urban",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "native_size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 88,
+      "complete_successes": 87,
+      "success_rate": 0.9886363636363636,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 95,
+        "loss_guard_triggered_without_confirmed_fall": 1
+      },
+      "settled_catalog_id": "47e63196952027d939fc",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_small_box_camo_07_arctic": {
+      "source_asset": "photo_base_small_box_camo_07_arctic",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "native_size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 88,
+      "complete_successes": 87,
+      "success_rate": 0.9886363636363636,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 95,
+        "loss_guard_triggered_without_confirmed_fall": 1
+      },
+      "settled_catalog_id": "cf5ad190c1395ea2408e",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_small_cylinder_black": {
+      "source_asset": "photo_base_small_cylinder_black",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "bbc8d072e5d65db3b8cf2bc812ae01ed7fbd97c72436a246c32aa77c5f51902a",
+      "native_size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 18,
+      "planned_trials": 288,
+      "completed_trials": 288,
+      "comfortable_attempts": 280,
+      "complete_successes": 277,
+      "success_rate": 0.9892857142857143,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 285,
+        "confirmed_separation_after_free_lift": 1,
+        "loss_guard_triggered_without_confirmed_fall": 2
+      },
+      "settled_catalog_id": "ee605409f4884f035920",
+      "physical_settled_class_count": 18,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_small_cylinder_camo": {
+      "source_asset": "photo_base_small_cylinder_camo",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "native_size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 17,
+      "planned_trials": 272,
+      "completed_trials": 272,
+      "comfortable_attempts": 264,
+      "complete_successes": 263,
+      "success_rate": 0.9962121212121212,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 271,
+        "loss_guard_triggered_without_confirmed_fall": 1
+      },
+      "settled_catalog_id": "4c0d4a24ea08915b2c03",
+      "physical_settled_class_count": 17,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_small_cylinder_camo_01_woodland": {
+      "source_asset": "photo_base_small_cylinder_camo_01_woodland",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "native_size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 17,
+      "planned_trials": 272,
+      "completed_trials": 272,
+      "comfortable_attempts": 264,
+      "complete_successes": 264,
+      "success_rate": 1.0,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 272
+      },
+      "settled_catalog_id": "a732cb2cbf71115fdc20",
+      "physical_settled_class_count": 17,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_small_cylinder_camo_02_urban": {
+      "source_asset": "photo_base_small_cylinder_camo_02_urban",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "native_size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 17,
+      "planned_trials": 272,
+      "completed_trials": 272,
+      "comfortable_attempts": 264,
+      "complete_successes": 262,
+      "success_rate": 0.9924242424242424,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 270,
+        "confirmed_separation_after_free_lift": 2
+      },
+      "settled_catalog_id": "2542296b40da2a8067a6",
+      "physical_settled_class_count": 17,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_small_cylinder_camo_03_arctic": {
+      "source_asset": "photo_base_small_cylinder_camo_03_arctic",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "native_size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 18,
+      "planned_trials": 288,
+      "completed_trials": 288,
+      "comfortable_attempts": 280,
+      "complete_successes": 279,
+      "success_rate": 0.9964285714285714,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 287,
+        "confirmed_separation_after_free_lift": 1
+      },
+      "settled_catalog_id": "e04a83b0c55f52f51570",
+      "physical_settled_class_count": 18,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_small_cylinder_camo_05_woodland": {
+      "source_asset": "photo_base_small_cylinder_camo_05_woodland",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "native_size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 15,
+      "planned_trials": 240,
+      "completed_trials": 240,
+      "comfortable_attempts": 232,
+      "complete_successes": 232,
+      "success_rate": 1.0,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 240
+      },
+      "settled_catalog_id": "103aaba282a5fa289618",
+      "physical_settled_class_count": 15,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_small_cylinder_camo_06_urban": {
+      "source_asset": "photo_base_small_cylinder_camo_06_urban",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "native_size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 15,
+      "planned_trials": 240,
+      "completed_trials": 240,
+      "comfortable_attempts": 232,
+      "complete_successes": 231,
+      "success_rate": 0.9956896551724138,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 239,
+        "loss_guard_triggered_without_confirmed_fall": 1
+      },
+      "settled_catalog_id": "37ad53269e6ab5b39a8e",
+      "physical_settled_class_count": 15,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_small_cylinder_camo_07_arctic": {
+      "source_asset": "photo_base_small_cylinder_camo_07_arctic",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "native_size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 18,
+      "planned_trials": 288,
+      "completed_trials": 288,
+      "comfortable_attempts": 280,
+      "complete_successes": 278,
+      "success_rate": 0.9928571428571429,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 286,
+        "confirmed_separation_after_free_lift": 1,
+        "loss_guard_triggered_without_confirmed_fall": 1
+      },
+      "settled_catalog_id": "204f59967e6f4229c89d",
+      "physical_settled_class_count": 18,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_u_arch_black": {
+      "source_asset": "photo_base_u_arch_black",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "ecb4b2bb14e8bd926ce14fbd39918eacfc82c3ed5b8a3f0dd156bd998fcf4c43",
+      "native_size_m": [
+        0.1599999964237213,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 88,
+      "complete_successes": 83,
+      "success_rate": 0.9431818181818182,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 83,
+        "confirmed_separation_after_free_lift": 1,
+        "loss_guard_triggered_without_confirmed_fall": 3,
+        "not_lifted_free_of_support": 1,
+        "planning_or_reachability": 8
+      },
+      "settled_catalog_id": "67b10207730914527107",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_u_arch_camo": {
+      "source_asset": "photo_base_u_arch_camo",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "native_size_m": [
+        0.1599999964237213,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 91,
+      "complete_successes": 90,
+      "success_rate": 0.989010989010989,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 90,
+        "loss_guard_triggered_without_confirmed_fall": 1,
+        "planning_or_reachability": 5
+      },
+      "settled_catalog_id": "4d426792e25e8f0765d1",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_u_arch_camo_01_woodland": {
+      "source_asset": "photo_base_u_arch_camo_01_woodland",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "native_size_m": [
+        0.1599999964237213,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 90,
+      "complete_successes": 87,
+      "success_rate": 0.9666666666666667,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 87,
+        "loss_guard_triggered_without_confirmed_fall": 3,
+        "planning_or_reachability": 6
+      },
+      "settled_catalog_id": "e0e307c2488298be9456",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_u_arch_camo_02_urban": {
+      "source_asset": "photo_base_u_arch_camo_02_urban",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "native_size_m": [
+        0.1599999964237213,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 89,
+      "complete_successes": 86,
+      "success_rate": 0.9662921348314607,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 86,
+        "confirmed_separation_after_free_lift": 1,
+        "loss_guard_triggered_without_confirmed_fall": 2,
+        "planning_or_reachability": 7
+      },
+      "settled_catalog_id": "d938c047efe120677033",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_u_arch_camo_03_arctic": {
+      "source_asset": "photo_base_u_arch_camo_03_arctic",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "native_size_m": [
+        0.1599999964237213,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 87,
+      "complete_successes": 86,
+      "success_rate": 0.9885057471264368,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 86,
+        "confirmed_separation_after_free_lift": 1,
+        "planning_or_reachability": 9
+      },
+      "settled_catalog_id": "0698ab207508b16b0bdb",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_u_arch_camo_05_woodland": {
+      "source_asset": "photo_base_u_arch_camo_05_woodland",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "native_size_m": [
+        0.1599999964237213,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 89,
+      "complete_successes": 87,
+      "success_rate": 0.9775280898876404,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 87,
+        "loss_guard_triggered_without_confirmed_fall": 1,
+        "not_lifted_free_of_support": 1,
+        "planning_or_reachability": 7
+      },
+      "settled_catalog_id": "97d0e4c8c02e362ae434",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_u_arch_camo_06_urban": {
+      "source_asset": "photo_base_u_arch_camo_06_urban",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "native_size_m": [
+        0.1599999964237213,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 90,
+      "complete_successes": 84,
+      "success_rate": 0.9333333333333333,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 84,
+        "loss_guard_triggered_without_confirmed_fall": 4,
+        "motion_or_acceptance_incomplete": 1,
+        "not_lifted_free_of_support": 1,
+        "planning_or_reachability": 6
+      },
+      "settled_catalog_id": "9e9d2bff68ac65000629",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_base_u_arch_camo_07_arctic": {
+      "source_asset": "photo_base_u_arch_camo_07_arctic",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "native_size_m": [
+        0.1599999964237213,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 6,
+      "planned_trials": 96,
+      "completed_trials": 96,
+      "comfortable_attempts": 87,
+      "complete_successes": 84,
+      "success_rate": 0.9655172413793104,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 84,
+        "confirmed_separation_after_free_lift": 1,
+        "loss_guard_triggered_without_confirmed_fall": 2,
+        "planning_or_reachability": 9
+      },
+      "settled_catalog_id": "a743c44236d818631c12",
+      "physical_settled_class_count": 6,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_fruit_banana": {
+      "source_asset": "photo_fruit_banana",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "c590035b33e9e78a9256d9ad3116fd5a011627b041e02b6ed6d968a653367f29",
+      "native_size_m": [
+        0.14499999582767487,
+        0.06205674260854721,
+        0.029999999329447746
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 3,
+      "planned_trials": 48,
+      "completed_trials": 48,
+      "comfortable_attempts": 48,
+      "complete_successes": 47,
+      "success_rate": 0.9791666666666666,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 47,
+        "loss_guard_triggered_without_confirmed_fall": 1
+      },
+      "settled_catalog_id": "263a704275743b744749",
+      "physical_settled_class_count": 3,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_fruit_bright_red_apple": {
+      "source_asset": "photo_fruit_bright_red_apple",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "052b21e3542facf8c39bcb129c007ae58877d02ad89d755c83b00932a66c0616",
+      "native_size_m": [
+        0.06700000166893005,
+        0.06499999761581421,
+        0.06400000303983688
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 33,
+      "planned_trials": 528,
+      "completed_trials": 528,
+      "comfortable_attempts": 500,
+      "complete_successes": 499,
+      "success_rate": 0.998,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 527,
+        "loss_guard_triggered_without_confirmed_fall": 1
+      },
+      "settled_catalog_id": "0b3cd4465c54e14f8849",
+      "physical_settled_class_count": 33,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_fruit_dark_red_apple": {
+      "source_asset": "photo_fruit_dark_red_apple",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "c4b15fd95e94a7d66b87bf7216f9c1ee1398ec0080c6604a290566ec11caf444",
+      "native_size_m": [
+        0.06300000101327896,
+        0.05999999865889549,
+        0.07999999821186066
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 20,
+      "planned_trials": 320,
+      "completed_trials": 320,
+      "comfortable_attempts": 316,
+      "complete_successes": 307,
+      "success_rate": 0.9715189873417721,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 311,
+        "confirmed_separation_after_free_lift": 1,
+        "loss_guard_triggered_without_confirmed_fall": 8
+      },
+      "settled_catalog_id": "78940864fcb5cf846f36",
+      "physical_settled_class_count": 20,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_fruit_fig": {
+      "source_asset": "photo_fruit_fig",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "a37c6e58db28b32e8770e45a2d1b692ebdc61f26c94435e66e446b1d103037a1",
+      "native_size_m": [
+        0.05400000140070915,
+        0.052000001072883606,
+        0.07199999690055847
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 23,
+      "planned_trials": 368,
+      "completed_trials": 368,
+      "comfortable_attempts": 357,
+      "complete_successes": 348,
+      "success_rate": 0.9747899159663865,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 358,
+        "confirmed_separation_after_free_lift": 4,
+        "loss_guard_triggered_without_confirmed_fall": 6
+      },
+      "settled_catalog_id": "14102715fab2ef1741c4",
+      "physical_settled_class_count": 23,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_fruit_green_apple": {
+      "source_asset": "photo_fruit_green_apple",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "ff974dda5421370e4a8543f02fcad6c43dad52f990a2ccc46cc1a370e3f08e18",
+      "native_size_m": [
+        0.06199999898672104,
+        0.061000000685453415,
+        0.06800000369548798
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 35,
+      "planned_trials": 560,
+      "completed_trials": 560,
+      "comfortable_attempts": 547,
+      "complete_successes": 546,
+      "success_rate": 0.9981718464351006,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 559,
+        "loss_guard_triggered_without_confirmed_fall": 1
+      },
+      "settled_catalog_id": "113370eabfbbbb797709",
+      "physical_settled_class_count": 35,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_fruit_mango": {
+      "source_asset": "photo_fruit_mango",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "90c86c56c7fc807e465ccc77e69105c3423a5d899a097321e980666212d56a7f",
+      "native_size_m": [
+        0.11999999731779099,
+        0.05700000002980232,
+        0.050999999046325684
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 11,
+      "planned_trials": 176,
+      "completed_trials": 176,
+      "comfortable_attempts": 176,
+      "complete_successes": 176,
+      "success_rate": 1.0,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 176
+      },
+      "settled_catalog_id": "07378912b5e5983ad288",
+      "physical_settled_class_count": 11,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_fruit_orange": {
+      "source_asset": "photo_fruit_orange",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "b83ff88d463944c03d40e7ab46ef1de3754bd07aa9622f4e30688d5a3fbc3973",
+      "native_size_m": [
+        0.07000000029802322,
+        0.07000000029802322,
+        0.06499999761581421
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 34,
+      "planned_trials": 544,
+      "completed_trials": 544,
+      "comfortable_attempts": 518,
+      "complete_successes": 510,
+      "success_rate": 0.9845559845559846,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 536,
+        "confirmed_separation_after_free_lift": 2,
+        "loss_guard_triggered_without_confirmed_fall": 6
+      },
+      "settled_catalog_id": "a5cd87bf4b3f0b882160",
+      "physical_settled_class_count": 34,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_fruit_papaya": {
+      "source_asset": "photo_fruit_papaya",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "fdbf97c85f39e4c0ed015615f2656082a70630468c31fb6ae02dbd826c9fe14a",
+      "native_size_m": [
+        0.11999999731779099,
+        0.07400000095367432,
+        0.06599999964237213
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 12,
+      "planned_trials": 192,
+      "completed_trials": 192,
+      "comfortable_attempts": 171,
+      "complete_successes": 166,
+      "success_rate": 0.9707602339181286,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 173,
+        "confirmed_separation_after_free_lift": 2,
+        "loss_guard_triggered_without_confirmed_fall": 3,
+        "motion_or_acceptance_incomplete": 4,
+        "not_lifted_free_of_support": 1,
+        "planning_or_reachability": 9
+      },
+      "settled_catalog_id": "6c229e76dee098de9322",
+      "physical_settled_class_count": 12,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_fruit_peach": {
+      "source_asset": "photo_fruit_peach",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "e6960a32ac826104257bdf77cde0491231ade3f6b560a4634f86d5c92e78d3f1",
+      "native_size_m": [
+        0.07400000095367432,
+        0.06700000166893005,
+        0.07199999690055847
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 31,
+      "planned_trials": 496,
+      "completed_trials": 496,
+      "comfortable_attempts": 443,
+      "complete_successes": 432,
+      "success_rate": 0.9751693002257337,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 477,
+        "confirmed_separation_after_free_lift": 4,
+        "loss_guard_triggered_without_confirmed_fall": 7,
+        "planning_or_reachability": 8
+      },
+      "settled_catalog_id": "fe01ae096df66f2ba2cb",
+      "physical_settled_class_count": 31,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_fruit_pear": {
+      "source_asset": "photo_fruit_pear",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "843a4b8a73ce1c0aac8422adf1fa6e94ef75c3134a5eb78d728482def40b94e2",
+      "native_size_m": [
+        0.06400000303983688,
+        0.061000000685453415,
+        0.0949999988079071
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 13,
+      "planned_trials": 208,
+      "completed_trials": 208,
+      "comfortable_attempts": 189,
+      "complete_successes": 186,
+      "success_rate": 0.9841269841269841,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 205,
+        "loss_guard_triggered_without_confirmed_fall": 3
+      },
+      "settled_catalog_id": "4c95166d97667093b288",
+      "physical_settled_class_count": 13,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_fruit_persimmon": {
+      "source_asset": "photo_fruit_persimmon",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "c1fc604a1c34064b53b20654fae99f658af46464df7bed34238fbb021d068ef0",
+      "native_size_m": [
+        0.07500000298023224,
+        0.0729999989271164,
+        0.06300000101327896
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 34,
+      "planned_trials": 544,
+      "completed_trials": 544,
+      "comfortable_attempts": 526,
+      "complete_successes": 513,
+      "success_rate": 0.9752851711026616,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 531,
+        "confirmed_separation_after_free_lift": 3,
+        "loss_guard_triggered_without_confirmed_fall": 10
+      },
+      "settled_catalog_id": "a524fa1fe066846b8589",
+      "physical_settled_class_count": 34,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_fruit_pomegranate": {
+      "source_asset": "photo_fruit_pomegranate",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "591b82d5644561099232ca0cb97bfd7a8eb9b4f9abab47857d0452ebcc97999d",
+      "native_size_m": [
+        0.06800000369548798,
+        0.06800000369548798,
+        0.07500000298023224
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 38,
+      "planned_trials": 608,
+      "completed_trials": 608,
+      "comfortable_attempts": 540,
+      "complete_successes": 536,
+      "success_rate": 0.9925925925925926,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 601,
+        "loss_guard_triggered_without_confirmed_fall": 4,
+        "planning_or_reachability": 3
+      },
+      "settled_catalog_id": "8a545207b701d7860fdc",
+      "physical_settled_class_count": 38,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_product_bottle": {
+      "source_asset": "photo_product_bottle",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "4be9253fa84369b6e7d974adffc230b4ac8421fd00c1003e3f3245c08d94d0df",
+      "native_size_m": [
+        0.054999954998493195,
+        0.05512138083577156,
+        0.1720999926328659
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 7,
+      "planned_trials": 112,
+      "completed_trials": 112,
+      "comfortable_attempts": 110,
+      "complete_successes": 92,
+      "success_rate": 0.8363636363636363,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 92,
+        "confirmed_separation_after_free_lift": 1,
+        "initialization_or_setup": 1,
+        "loss_guard_triggered_without_confirmed_fall": 15,
+        "not_lifted_free_of_support": 3
+      },
+      "settled_catalog_id": "227759812605c32e1a79",
+      "physical_settled_class_count": 7,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_product_can": {
+      "source_asset": "photo_product_can",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "63bbcbd2ae437a19233cb4befe8a69bfceee8bec7967eb1718f46d2923750bbb",
+      "native_size_m": [
+        0.06499999761581421,
+        0.06499999761581421,
+        0.09872253984212875
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 15,
+      "planned_trials": 240,
+      "completed_trials": 240,
+      "comfortable_attempts": 215,
+      "complete_successes": 204,
+      "success_rate": 0.9488372093023256,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 222,
+        "confirmed_separation_after_free_lift": 2,
+        "loss_guard_triggered_without_confirmed_fall": 8,
+        "not_lifted_free_of_support": 1,
+        "planning_or_reachability": 7
+      },
+      "settled_catalog_id": "3195d8d57431ae37efa9",
+      "physical_settled_class_count": 15,
+      "reference_cases": "trials_77c2516912aade86.csv"
+    },
+    "photo_product_toy": {
+      "source_asset": "photo_product_toy",
+      "protocol_id": "pick_object_controlled_reviewed_classes_v2",
+      "source_fingerprint": "d9f102931c5b20e0999b3f7308a69a7ec654418d576b9589f5fb3cb68514b988",
+      "native_size_m": [
+        0.2358500063419342,
+        0.04569999873638153,
+        0.04569999873638153
+      ],
+      "native_mass_kg": 0.05,
+      "selected_pose_count": 11,
+      "planned_trials": 176,
+      "completed_trials": 176,
+      "comfortable_attempts": 175,
+      "complete_successes": 143,
+      "success_rate": 0.8171428571428572,
+      "measurement_complete": true,
+      "run_plan": "/mnt/data2/yangfeihong/photo_library_integration_20261204/benchmark/plan_repartitioned.json",
+      "outcomes": {
+        "complete_free_hold_and_transfer": 144,
+        "confirmed_separation_after_free_lift": 6,
+        "loss_guard_triggered_without_confirmed_fall": 19,
+        "motion_or_acceptance_incomplete": 3,
+        "not_lifted_free_of_support": 4
+      },
+      "settled_catalog_id": "d1a60b5705534f8683f5",
+      "physical_settled_class_count": 11,
+      "reference_cases": "trials_77c2516912aade86.csv"
     }
   },
   "settled_pose_review": "../settled_pose_v1/registry.json"

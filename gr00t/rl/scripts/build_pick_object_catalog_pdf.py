@@ -23,8 +23,9 @@ INK = HexColor('#20323e'); MUTED = HexColor('#5d6e79'); BORDER = HexColor('#dbe3
 GREEN = HexColor('#197c68'); RED = HexColor('#af623b')
 
 
-def build(manifest_path, output, font, sampling_path=None):
-    today=datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d")
+def build(manifest_path, output, font, sampling_path=None, report_date=None):
+    today=(datetime.strptime(report_date,'%Y-%m-%d').date().isoformat() if report_date
+           else datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d"))
     manifest_path=Path(manifest_path); manifest=json.loads(manifest_path.read_text())
     image_root=manifest_path.parent
     sampling_path=Path(sampling_path or ROOT/'gr00t/rl/config/pick/settled_pose_v1/sampling.json')
@@ -101,7 +102,7 @@ def build(manifest_path, output, font, sampling_path=None):
         text(x+16,125,label,13,MUTED);text(x+16,150,str(value),30,color)
     text(36,235,'全部 %d 个细分姿态均展示，按主要落姿组均分采样概率。'%poses,17)
     text(36,280,'准入规则',15)
-    for i,line in enumerate(['原始三维尺寸至少两个位于 1.2–7.5 cm 闭区间。','已审核细分落稳姿态至少 4 个；采样组数不参与准入。','筛选基准的完整抓取、持有与转移成功率至少 85%。']):text(48,311+i*30,line,12)
+    for i,line in enumerate(['原始三维尺寸至少两个位于 1.2–9 cm 闭区间。','已审核细分落稳姿态至少 4 个；采样组数不参与准入。','筛选基准的完整抓取、持有与转移成功率至少 85%。']):text(48,311+i*30,line,12)
     text(36,425,'怎样看这本台账',15)
     notes=['先列准入物体，再列未准入物体；目录可以点击跳转，每个物体单独一页。',
            '先等概率抽主要落姿组，再在组内等概率抽细分姿态；分组只改变权重，不改变准入。',
@@ -109,7 +110,7 @@ def build(manifest_path, output, font, sampling_path=None):
            '右下角红 X、绿 Y、蓝 Z 表示原始模型方向，用于区分球形等外观相近姿态。',
            '同一物体的姿态缩略图采用相同展示窗；不同物体按展示窗缩放，图中附毫米比例尺。',
            '球类只有一个采样组；记号笔立放/平放各50%；圆罐正立/倒立/侧躺各1/3。',
-           '抓取分数来自物体筛选基准，分母是合格实际抓取尝试；不表示测遍全部姿态类别。']
+           '抓取分数来自物体筛选基准，分母是合格实际抓取尝试；具体姿态覆盖以各物体审核计划为准。']
     for i,line in enumerate(notes):text(36,460+i*29,line,11,MUTED)
     text(36,710,'审核目录与运行时',15)
     text(36,745,'运行时读取已审核分组，每组总概率相同；同组细分朝向较多不会增加该组概率。',11)
@@ -120,6 +121,8 @@ def build(manifest_path, output, font, sampling_path=None):
     text(36,894,'gr00t/rl/config/pick/object_benchmark_v1/admission.csv',10,MUTED)
     text(36,920,'gr00t/rl/config/pick/settled_pose_v1/sampling.json',10,MUTED)
     text(36,960,'姿态目录指纹：'+manifest['review_sha256'][:32],9,MUTED)
+    if any(o.get('mass_status') == 'placeholder_not_measured' for o in objects):
+        text(36,990,'本轮照片重建物体使用50g占位质量；落稳和抓取结果针对该仿真质量，不代表实物称重。',10,MUTED)
     footer()
     for admitted in (True,False):
         group=[o for o in objects if o['admitted']==admitted]
@@ -144,18 +147,24 @@ def build(manifest_path, output, font, sampling_path=None):
         key='object_%03d'%obj['number'];c.bookmarkPage(key)
         title='%03d %s · %d个姿态 / %d个采样组'%(obj['number'],obj['object_zh'],obj['class_count'],len(obj['sampling_groups']))
         c.addOutlineEntry(title,key,level=0,closed=False)
-        text(36,24,title,21);fit(36,57,obj['name'],W-250,10,MUTED)
+        fit(36,24,title,W-215,21);fit(36,57,obj['name'],W-250,10,MUTED)
         text(W-158,30,'准入' if obj['admitted'] else '未准入',18,GREEN if obj['admitted'] else RED)
         dims=' × '.join('%.1f'%(v*1000) for v in obj['size_m'])
         rate='%d/%d = %.1f%%'%(obj['successes'],obj['attempts'],100*obj['successes']/obj['attempts']) if obj['attempts'] else '无合格尝试'
         basis={'explicit':'按支撑方式核对分组，左右对称姿态合并','continuous':'连续滚转外形：同组覆盖不同朝向','axial_unsigned':'沿长轴区分端部支撑与侧面支撑','axial_signed':'沿主轴区分两端支撑与侧面支撑','flat_signed':'区分正反平放与侧立，绕边朝向合并','support_faces':'非旋转对称外形：按不同主要支撑面分组'}
         text(36,73,'采样依据：'+basis[sampling['assets'][obj['name']]['template']],8,MUTED)
-        text(36,86,'原始 X×Y×Z：'+dims+' mm     质量：%.1f g'%(obj['mass_kg']*1000),10)
+        text(36,86,'原始 X×Y×Z：'+dims+' mm     质量：%.1f g'%(obj['mass_kg']*1000)+('（占位，未称重）' if obj.get('mass_status')=='placeholder_not_measured' else ''),10)
         text(36,106,'完整抓取、持有与转移：'+rate,10)
         reasons=[]
         if obj['class_count']<4:reasons.append('细分落稳姿态少于4个')
-        if not obj['attempts'] or obj['successes']*100<obj['attempts']*85:reasons.append('完整成功率低于85%')
+        if obj.get('reason')=='object_benchmark_missing':reasons.append('抓取准入评测尚未完成')
+        elif not obj['attempts']:reasons.append('没有合格实际抓取尝试')
+        elif obj['successes']*100<obj['attempts']*85:reasons.append('完整成功率低于85%')
         if not obj['admitted']:text(420,106,'未准入原因：'+'；'.join(reasons),10,RED)
+        if obj['name'].startswith('photo_'):
+            note='尺寸为入库原始模型包围盒；名称中的尺寸为实拍目录标注。'
+            if obj['name']=='photo_product_bottle':note+='透明瓶采用USD预览透明度，未显示真实折射。'
+            text(36,120,note,7,MUTED)
         rule(129)
         text(36,140,'物体四视图',11);text(490,141,'展示窗高 %.1f mm，同组视角等比例'%(obj['frame_height_m']*1000),9,MUTED)
         for i,(view,label) in enumerate(zip(obj['views'],view_labels)):
@@ -164,6 +173,8 @@ def build(manifest_path, output, font, sampling_path=None):
         text(36,352,'全部 %d 个细分姿态 · %d 个等概率采样组'%(obj['class_count'],len(obj['sampling_groups'])),14)
         fit(36,378,'； '.join(g['label']+' %.2f%%'%(100*g['probability'])+'（%d个）'%len(g['class_ids']) for g in obj['sampling_groups']),W-72,9,MUTED)
         count=obj['class_count'];cols=2 if count<3 else 3 if count<=6 else 4 if count<=12 else 5 if count<=24 else 6
+        while math.ceil(count/cols)*(((W-72)/cols-10)*.8+27)>H-50-405:
+            cols+=1
         cell_w=(W-72)/cols;iw=cell_w-10;ih=iw*.8;cell_h=ih+27
         for i,pose in enumerate(obj['poses']):
             x=36+(i%cols)*cell_w;y=405+(i//cols)*cell_h
@@ -175,7 +186,7 @@ def build(manifest_path, output, font, sampling_path=None):
         summaries.append({k:v for k,v in obj.items() if k not in ['views','poses']})
         footer()
     page_count=c.getPageNumber()-1;c.save();temporary.replace(output)
-    summary=dict(sampling_policy=sampling['policy'],sampling_sha256=hashlib.sha256(sampling_path.read_bytes()).hexdigest(),sampling_group_count=sum(len(o['sampling_groups']) for o in objects),object_count=n,admitted_count=eligible,excluded_count=n-eligible,pose_count=poses,page_count=page_count,review_sha256=manifest['review_sha256'],admission_sha256=manifest['admission_sha256'],render_manifest=str(manifest_path.relative_to(ROOT)),pdf_sha256=hashlib.sha256(output.read_bytes()).hexdigest(),objects=summaries)
+    summary=dict(sampling_policy=sampling['policy'],sampling_sha256=hashlib.sha256(sampling_path.read_bytes()).hexdigest(),sampling_group_count=sum(len(o['sampling_groups']) for o in objects),object_count=n,admitted_count=eligible,excluded_count=n-eligible,pose_count=poses,page_count=page_count,review_sha256=manifest['review_sha256'],admission_sha256=manifest['admission_sha256'],render_manifest=str(manifest_path),pdf_sha256=hashlib.sha256(output.read_bytes()).hexdigest(),objects=summaries)
     output.with_suffix('.json').write_text(json.dumps(summary,indent=2,ensure_ascii=False)+'\n')
     with output.with_suffix('.csv').open('w',encoding='utf-8-sig',newline='') as stream:
         writer=csv.writer(stream);writer.writerow(['编号','物体','资产ID','准入','细分姿态数','采样组数','成功','合格尝试','PDF页码'])
@@ -188,5 +199,6 @@ if __name__=='__main__':
     parser.add_argument('--manifest',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--sampling',type=Path)
+    parser.add_argument('--date',dest='report_date',help='Explicit YYYY-MM-DD batch date')
     parser.add_argument('--font',type=Path,default='/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf')
-    args=parser.parse_args();build(args.manifest.resolve(),args.output.resolve(),args.font,args.sampling)
+    args=parser.parse_args();build(args.manifest.resolve(),args.output.resolve(),args.font,args.sampling,args.report_date)

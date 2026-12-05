@@ -50,12 +50,15 @@ def test_relocated_asset_rebinds_paths_without_changing_geometry_fingerprint(sca
     [
         ([0.055, 0.060, 0.065], True),
         ([0.02, 0.02, 0.15], True),
-        ([0.016, 0.08, 0.12], False),
+        ([0.016, 0.08, 0.12], True),
         ([0.005, 0.05, 0.05], True),
-        ([0.012, 0.075, 0.5], True),
-        ([0.075, 0.001, 0.012], True),
-        ([0.0119, 0.05, 0.076], False),
-        ([0.03, 0.08, 0.08], False),
+        ([0.012, 0.09, 0.5], True),
+        ([0.09, 0.001, 0.012], True),
+        ([0.090001, 0.09, 0.5], False),
+        ([0.011999, 0.09, 0.5], False),
+        ([0.04, 0.08, 0.16], True),
+        ([0.0119, 0.05, 0.076], True),
+        ([0.03, 0.08, 0.08], True),
         ([0, 0.03, 0.04], False),
         ([0.11, 0.12, 0.13], False),
         ([0.03, 0.04, float("nan")], False),
@@ -66,7 +69,7 @@ def test_target_shapes_require_any_two_dimensions_in_closed_width_interval(size,
         assert target_shape_eligible(ordering) is expected
 
 
-@pytest.mark.parametrize("dimensions", [[0.005, 0.05, 0.05], [0.03, 0.04, 0.35]])
+@pytest.mark.parametrize("dimensions", [[0.005, 0.05, 0.05], [0.03, 0.04, 0.35], [0.04, 0.08, 0.16]])
 def test_import_and_sampling_share_the_same_two_dimension_rule(tmp_path, dimensions):
     import trimesh
 
@@ -77,7 +80,7 @@ def test_import_and_sampling_share_the_same_two_dimension_rule(tmp_path, dimensi
 
 
 def test_randomized_dimensions_obey_the_rule_without_grasp_audit_scales(scan):
-    source = {**scan, "size_m": [0.012, 0.075, 0.35], "admitted_scale_xyz": [[9, 9, 9]]}
+    source = {**scan, "size_m": [0.012, 0.09, 0.35], "admitted_scale_xyz": [[9, 9, 9]]}
     for seed in range(100):
         scale = np.asarray(variant_parameters(source, seed)["scale_xyz"])
         assert target_shape_eligible(np.asarray(source["size_m"]) * scale)
@@ -229,9 +232,9 @@ def test_no_infinite_plane_solution_does_not_disable_furniture_edge_assets(scan,
     assert installed_assets(tmp_path) == [source]
 
 
-def test_thin_asset_is_excluded_even_when_legacy_metadata_marks_it_enabled(scan, tmp_path):
+def test_oversized_asset_is_excluded_even_when_legacy_metadata_marks_it_enabled(scan, tmp_path):
     path = Path(scan["usd_path"]).with_name("asset.json")
-    metadata = {**scan, "enabled": True, "size_m": [0.12, 0.08, 0.016]}
+    metadata = {**scan, "enabled": True, "size_m": [0.12, 0.095, 0.016]}
     path.write_text(json.dumps(metadata))
     with pytest.raises(ValueError, match="No installed pick assets"):
         installed_assets(tmp_path)

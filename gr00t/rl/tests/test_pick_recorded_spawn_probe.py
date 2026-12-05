@@ -24,10 +24,10 @@ def test_stationary_spawn_condition_counts_in_recorded_scene(tmp_path):
     seeds = torch.tensor([1700, 1701, 1702, 1703], device="cuda")
     draws = episode_uniform(seeds, 0x4241534B, 4096, 3)
     report = {"scene_id": record.scene_id, "physics_simulated": False, "cases": {}}
-    for radius in (0.75, 0.55, 0.40):
+    for radius in ("uninflated",):
         try:
             occupancy = Occupancy(
-                record, geometry.device, PickRandomizationConfig(spawn_clearance_m=radius)
+                record, geometry.device, PickRandomizationConfig()
             )
         except NoSafeRobotSpawn:
             report["cases"][str(radius)] = {"occupancy_cells": 0}

@@ -5,6 +5,15 @@ import math
 from pathlib import Path
 
 
+def settling_origins(count):
+    """World XY release locations, also authored before PhysX initialization."""
+    if count <= 0:
+        raise ValueError('A settling batch must contain at least one body')
+    width = math.ceil(math.sqrt(count))
+    return [((i % width - width // 2) * 2., (i // width - width // 2) * 2.)
+            for i in range(count)]
+
+
 def main():
     from isaaclab.app import AppLauncher
     parser=argparse.ArgumentParser(description=__doc__)
@@ -23,16 +32,21 @@ def main():
         from pxr import UsdGeom
         from gr00t.rl.pick.pocket import PICK_OBJECT_CONTACT_OFFSET_M
         job=json.loads(args.job.read_text());cases=job['cases'];n=len(cases);dt=.005
-        sim=sim_utils.SimulationContext(sim_utils.SimulationCfg(dt=dt,device=args.device,create_stage_in_memory=True,physx=sim_utils.PhysxCfg(gpu_max_rigid_contact_count=2**24,gpu_max_rigid_patch_count=2**22)))
+        release_origins=settling_origins(n)
+        sim=sim_utils.SimulationContext(sim_utils.SimulationCfg(dt=dt,device=args.device,create_stage_in_memory=True,physx=sim_utils.PhysxCfg(gpu_max_rigid_contact_count=2**24,gpu_max_rigid_patch_count=2**22,gpu_found_lost_pairs_capacity=2**23,gpu_total_aggregate_pairs_capacity=2**23)))
         with sim_utils.use_stage(sim.get_initial_stage()):
             stage=sim.get_initial_stage()
-            for i in range(n):UsdGeom.Xform.Define(stage,f'/World/envs/env_{i}')
+            for i in range(n):
+                # Disperse before sim.reset(): compound bodies must never be
+                # temporarily instantiated on top of one another at the origin.
+                env=UsdGeom.Xform.Define(stage,f'/World/envs/env_{i}')
+                env.AddTranslateOp().Set((*release_origins[i],0.))
             floor=sim_utils.CuboidCfg(size=(400.,400.,.1),collision_props=sim_utils.CollisionPropertiesCfg(contact_offset=PICK_OBJECT_CONTACT_OFFSET_M,rest_offset=0.),physics_material=sim_utils.RigidBodyMaterialCfg(static_friction=.8,dynamic_friction=.6,restitution=0.))
             floor.func('/World/Ground',floor,translation=(0.,0.,-.05))
             objects=RigidObject(RigidObjectCfg(prim_path='/World/envs/env_.*/Object',spawn=sim_utils.MultiUsdFileCfg(usd_path=[job['assets'][c['asset']]['usd_path'] for c in cases],random_choice=False,rigid_props=sim_utils.RigidBodyPropertiesCfg(solver_position_iteration_count=16,solver_velocity_iteration_count=2,max_depenetration_velocity=1.),collision_props=sim_utils.CollisionPropertiesCfg(contact_offset=PICK_OBJECT_CONTACT_OFFSET_M,rest_offset=0.)),init_state=RigidObjectCfg.InitialStateCfg(pos=(0,0,1))))
             sim_utils.attach_stage_to_usd_context();sim.reset()
-        states=torch.zeros(n,13,device=args.device);indices=torch.arange(n,device=args.device);width=math.ceil(math.sqrt(n))
-        states[:,0]=(indices%width-width//2)*2.;states[:,1]=(indices//width-width//2)*2.
+        states=torch.zeros(n,13,device=args.device)
+        states[:,:2]=states.new_tensor(release_origins)
         origins=states[:,:2].clone();states[:,2]=states.new_tensor([c['height'] for c in cases]);states[:,3:7]=states.new_tensor([c['quaternion_wxyz'] for c in cases])
         objects.write_root_state_to_sim(states);objects.reset()
         positions=[];normals=[];speeds=[]
@@ -53,7 +67,7 @@ def main():
             bottom=float(np.min(points@np.asarray(host['rotations'][i])[2])+host['state'][i][2])
             rows.append({**case,**{k:host[k][i] for k in host},'bottom_z_m':bottom,'stable':bool(host['stable'][i] and -.005<=bottom<=.01)})
         args.output.parent.mkdir(parents=True,exist_ok=True)
-        args.output.write_text(json.dumps({'protocol':'physical_resting_classes_v1','seconds':args.seconds,'dt':dt,'gpu_patch_capacity':2**22,'rows':rows,'assets':job['assets']},indent=2)+'\n')
+        args.output.write_text(json.dumps({'protocol':'physical_resting_classes_v1','seconds':args.seconds,'dt':dt,'gpu_patch_capacity':2**22,'gpu_found_lost_pairs_capacity':2**23,'gpu_total_aggregate_pairs_capacity':2**23,'spawned_at_disjoint_origins':True,'rows':rows,'assets':job['assets']},indent=2)+'\n')
         print('SETTLED',len(rows),'stable',sum(r['stable'] for r in rows),flush=True)
         # Standalone batch: output is closed; avoid Kit shutdown hanging on physics teardown.
         import os,sys

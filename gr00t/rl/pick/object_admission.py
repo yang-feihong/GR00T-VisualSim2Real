@@ -9,7 +9,7 @@ BASELINE_ROOT = Path(__file__).resolve().parents[1]/'config/pick/object_benchmar
 REGISTRY_PATH = BASELINE_ROOT/'registry.json'
 MIN_SETTLED_CLASSES = 4
 MIN_SUCCESS_PERCENT = 85
-POLICY_ID = 'two_dimensions_and_4_settled_classes_85percent_v2'
+POLICY_ID = 'two_dimensions_and_4_settled_classes_85percent_v3'
 
 
 @lru_cache(maxsize=8)
@@ -73,7 +73,7 @@ def target_admission(asset, *, registry=None):
     if size is None and result:
         size = result['native_size_m']
     if not has_two_graspable_dimensions(size if size is not None else []):
-        return {'eligible':False,'reason':'two_dimensions_outside_1p2_to_7p5cm','source':source}
+        return {'eligible':False,'reason':'two_dimensions_outside_1p2_to_9cm','source':source}
     if not result:
         return {'eligible':False,'reason':'object_benchmark_missing','source':source}
     if not result_eligible(result):

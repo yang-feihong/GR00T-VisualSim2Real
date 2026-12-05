@@ -23,7 +23,11 @@ def scene_collision(geometry, ground_z):
         if cached is None:
             if hasattr(mesh, "mesh"):
                 cached = TriangleCollision.__new__(TriangleCollision)
-                cached.mesh, cached.device = mesh.mesh, mesh.device
+                # mesh is a read-only property backed by the optional BVH cache.
+                # Reuse this scene's existing BVH without rebuilding its surface.
+                cached._acceleration_cache = None
+                cached._mesh, cached.device = mesh.mesh, mesh.device
+                cached.points, cached.indices = mesh.points, mesh.faces
                 cached.face_groups=torch.empty(0,device=mesh.device,dtype=torch.int32)
                 cached.group_count=0
             else:

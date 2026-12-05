@@ -115,4 +115,8 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
             self.cfg.doorman_front_camera_offset_xy, float(self.cfg.doorman_robot_init_height),
             [self.vlnverse_doorways[row] for row in rows],
             [self.vlnverse_grids[row] for row in rows], [room_by_row[row] for row in rows],
+            rejected=(self._doorman_rejected_reset_poses[env_ids]
+                      if hasattr(self,'_doorman_rejected_reset_poses') else None),
+            rejected_valid=(self._doorman_rejected_reset_valid[env_ids]
+                            if hasattr(self,'_doorman_rejected_reset_valid') else None),
         )

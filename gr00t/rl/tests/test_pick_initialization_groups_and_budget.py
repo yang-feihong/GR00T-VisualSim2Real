@@ -49,7 +49,7 @@ def test_driver_history_cannot_bypass_total_budget(monkeypatch,tmp_path,proposal
         if not proposal_available:raise NoValidBasketLayout('No placement',{})
         return {0:copy.deepcopy(episode)}
     monkeypatch.setattr(initial,'resample_basket_payloads',resample)
-    _,_,_,checks,_=initial.admit_pick_batch(runner,[episode],[object()],tmp_path)
+    _,_,_,checks,_=initial.admit_pick_batch(runner,[episode],[object()],tmp_path,attempts=16)
     history=runner.env.pick_initialization_history[0]
     assert len(history)==7  # One of the eight checks is reserved for final revalidation.
     assert not checks[0]['accepted']

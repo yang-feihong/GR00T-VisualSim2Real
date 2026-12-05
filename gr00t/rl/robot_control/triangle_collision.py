@@ -85,7 +85,7 @@ def boxes_clear(
 
 class TriangleCollision:
     def __init__(self, triangles, device, *, indices=None, floor_faces=None,
-                 face_groups=None, group_count=None):
+                 face_groups=None, group_count=None, acceleration_cache=None):
         wp.init()
         self.device = torch.device(device)
         if indices is None and not torch.is_tensor(triangles):
@@ -105,11 +105,8 @@ class TriangleCollision:
         from gr00t.rl.scene.resources import release_idle_torch_cache
         release_idle_torch_cache(self.device)
         # Surface and solid queries share the same original triangle BVH.
-        self.mesh = wp.Mesh(
-            points=wp.from_torch(self.points, dtype=wp.vec3),
-            indices=wp.from_torch(self.indices, dtype=wp.int32),
-            support_winding_number=True,
-        )
+        self._acceleration_cache = acceleration_cache
+        self._mesh = self._create_mesh() if acceleration_cache is None else None
         self.floor_faces = torch.as_tensor(
             [] if floor_faces is None else floor_faces, device=device, dtype=torch.int32
         ).reshape(-1).contiguous()
@@ -122,6 +119,17 @@ class TriangleCollision:
         if self.group_count and (self.face_groups.numel()!=self.indices.numel()//3
                 or (self.face_groups<0).any() or (self.face_groups>=self.group_count).any()):
             raise ValueError('Every triangle must identify an authored collider')
+
+    def _create_mesh(self):
+        return wp.Mesh(points=wp.from_torch(self.points, dtype=wp.vec3),
+                       indices=wp.from_torch(self.indices, dtype=wp.int32),
+                       support_winding_number=True)
+
+    @property
+    def mesh(self):
+        if self._acceleration_cache is not None:
+            return self._acceleration_cache.get(self)
+        return self._mesh
 
     def clear(self, corners, margin=0.02, ground_z=None, *, _pairs=False):
         """Exact triangle/OBB SAT for eight corners ordered x, y, z."""

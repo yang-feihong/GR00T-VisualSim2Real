@@ -3,7 +3,7 @@
 import numpy as np
 
 GRASP_WIDTH_MIN_M = 0.012
-GRASP_WIDTH_MAX_M = 0.075
+GRASP_WIDTH_MAX_M = 0.09
 
 
 def has_two_graspable_dimensions(size_m):

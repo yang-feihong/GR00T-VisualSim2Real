@@ -6,11 +6,30 @@ import warp as wp
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate as rotate
 
 def _parts(geometry):
-    if hasattr(geometry,'mesh'):
-        yield geometry
-    else:
+    if hasattr(geometry,'components'):
         for component in geometry.components:
             yield from _parts(component)
+    else:
+        yield geometry
+
+
+def managed_owner_partitions(scene, owners):
+    """Group poses by their immutable room meshes without materializing handles."""
+    groups=([scene.room] if scene.room is not None else [])+[g for _,g in scene.mesh_groups]
+    managed=[]
+    for group in groups:
+        components=[list(_parts(g)) for g in group.geometries]
+        if any(getattr(p,'_acceleration_cache',None) is not None for parts in components for p in parts):
+            managed.append((components,group.scene_indices[owners].detach().cpu().tolist()))
+    if not managed:
+        return None
+    partitions={}
+    for row in range(len(owners)):
+        parts={id(p):p for components,indices in managed if indices[row]>=0
+               for p in components[indices[row]] if getattr(p,'_acceleration_cache',None) is not None}
+        key=tuple(sorted(parts))
+        partitions.setdefault(key,[[],list(parts.values())])[0].append(row)
+    return [(torch.tensor(rows,device=owners.device),parts) for rows,parts in partitions.values()]
 
 
 def _version(tensor):
@@ -22,10 +41,10 @@ def _version(tensor):
         return None
 
 
-def mesh_bank(scene,device):
+def mesh_bank(scene,device,selected_owners=None):
     groups=([scene.room] if scene.room is not None else [])+[g for _,g in scene.mesh_groups]
     signature=[(g,g.origins,g.orientations,(_version(g.origins),_version(g.orientations),_version(g.scene_indices)),g.scene_indices)for g in groups]
-    cached=getattr(scene,'_outer_scene_mesh_bank',None)
+    cached=getattr(scene,'_outer_scene_mesh_bank',None) if selected_owners is None else None
     if cached is not None and len(cached.signature)==len(signature):
         same=all(a[0]is b[0] and a[1]is b[1] and a[2]is b[2] and a[3]==b[3] and a[4]is b[4]
                  for a,b in zip(cached.signature,signature))
@@ -38,10 +57,11 @@ def mesh_bank(scene,device):
         components=[list(_parts(geometry))for geometry in group.geometries]
         width=max(map(len,components),default=0)
         indices=group.scene_indices.detach().cpu().numpy()
+        selected_indices=indices if selected_owners is None else indices[selected_owners.detach().cpu().numpy()]
         for slot in range(width):
             values=np.zeros(len(indices),dtype=np.uint64)
             for index,parts in enumerate(components):
-                if slot<len(parts):
+                if slot<len(parts) and np.any(selected_indices==index):
                     values[indices==index]=parts[slot].mesh.id
             columns.append(values)
             origins.append(group.origins.double())
@@ -57,17 +77,18 @@ def mesh_bank(scene,device):
             signature=signature,slots=len(columns))
     else:
         bank=NS(signature=signature,slots=0)
-    scene._outer_scene_mesh_bank=bank
+    if selected_owners is None:
+        scene._outer_scene_mesh_bank=bank
     return bank
 
 
 
 class PackedSoftScene:
     """Pack original CAD meshes and primitives for repeated trajectory owners."""
-    def __init__(self,scene,owners):
+    def __init__(self,scene,owners,*,selected_bank=False):
         self.scene=scene;self.device=owners.device
         self.owners=owners.reshape(-1).long().contiguous();n=len(self.owners)
-        self.bank=mesh_bank(scene,self.device)
+        self.bank=mesh_bank(scene,self.device,self.owners if selected_bank else None)
         positions=[];rotations=[];halves=[]
         for index,centers,axes,half in scene.box_groups:
             pose=scene.body[self.owners,index,:7].double()

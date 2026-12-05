@@ -81,3 +81,49 @@ def test_headless_single_mesh_ground_hiding_preserves_collision_attributes():
     assert mesh.ComputeVisibility() == UsdGeom.Tokens.invisible
     assert physics.Get() == before
     assert mesh.GetPrim().IsActive()
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+@pytest.mark.parametrize("inactive_row", [0, 1])
+def test_same_asset_with_different_active_subtrees_links_all_surviving_lights(
+    explicit, inactive_row
+):
+    from gr00t.rl.simulator.isaacsim.scene_lighting import scope_scene_lights
+
+    asset = Usd.Stage.CreateInMemory()
+    room = UsdGeom.Xform.Define(asset, "/Room")
+    asset.SetDefaultPrim(room.GetPrim())
+    UsdLux.SphereLight.Define(asset, "/Room/Rendering/native")
+    UsdLux.SphereLight.Define(asset, "/Room/ReplacedDoor/decorative_light")
+
+    stage = Usd.Stage.CreateInMemory()
+    roots = []
+    for row in range(2):
+        environment = f"/World/envs/env_{row}"
+        root = environment + "/VlnverseScene"
+        stage.DefinePrim(root).GetReferences().AddReference(
+            asset.GetRootLayer().identifier
+        )
+        UsdGeom.Mesh.Define(stage, environment + "/Robot/visual")
+        roots.append((root, asset.GetRootLayer().identifier))
+    removed_root = roots[inactive_row][0] + "/ReplacedDoor"
+    stage.GetPrimAtPath(removed_root).SetActive(False)
+
+    for _ in range(2):
+        scope_scene_lights(stage, roots, explicit_renderables=explicit)
+
+    assert not stage.GetPrimAtPath(removed_root + "/decorative_light")
+    for row, (root, _) in enumerate(roots):
+        paths = [root + "/Rendering/native"]
+        if row != inactive_row:
+            paths.append(root + "/ReplacedDoor/decorative_light")
+        for path in paths:
+            light = UsdLux.LightAPI(stage.GetPrimAtPath(path))
+            for collection in (
+                light.GetLightLinkCollectionAPI(), light.GetShadowLinkCollectionAPI()
+            ):
+                query = collection.ComputeMembershipQuery()
+                assert query.IsPathIncluded(f"/World/envs/env_{row}/Robot/visual")
+                assert not query.IsPathIncluded(
+                    f"/World/envs/env_{1-row}/Robot/visual"
+                )

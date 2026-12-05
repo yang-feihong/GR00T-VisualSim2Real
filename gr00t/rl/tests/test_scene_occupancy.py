@@ -103,7 +103,7 @@ def test_no_navigation_files_required_for_gpu_sampling(tmp_path, monkeypatch, de
     path = room(tmp_path)
     monkeypatch.setenv('AUTO_OPEN_DERIVED_CACHE_ROOT', str(tmp_path / 'cache'))
     record = SimpleNamespace(usd_path=path, scene_id='room')
-    config = SimpleNamespace(spawn_clearance_m=.1, station_clearance_m=.05)
+    config = None
     result = occupancy.Occupancy(record, device, config)
     assert len(result.positions)
     assert result.free(torch.tensor([[-1.5, 0.]], device=device)).item()
@@ -179,15 +179,14 @@ def test_support_projection_clips_sloped_floor_to_height_band(tmp_path):
 
 
 @pytest.mark.parametrize('device', ['cpu', 'cuda:0'])
-def test_clearance_matches_original_square_mask(device):
+def test_floor_proposals_are_not_square_eroded(tmp_path, monkeypatch, device):
     if device.startswith('cuda') and not torch.cuda.is_available():
         pytest.skip('CUDA unavailable')
-    free = np.random.default_rng(4).random((31, 40)) > .04
-    for radius in (0, 1, 4, 20):
-        padded = np.pad(free, radius, constant_values=False)
-        expected = np.ones_like(free)
-        for y in range(2 * radius + 1):
-            for x in range(2 * radius + 1):
-                expected &= padded[y:y + free.shape[0], x:x + free.shape[1]]
-        result = occupancy.clearance_mask(torch.tensor(free, device=device), radius)
-        np.testing.assert_array_equal(result.cpu().numpy(), expected)
+    path=room(tmp_path)
+    monkeypatch.setenv('AUTO_OPEN_DERIVED_CACHE_ROOT',str(tmp_path/'cache'))
+    result=occupancy.Occupancy(SimpleNamespace(usd_path=path,scene_id='room'),device,None)
+    grid,support=occupancy.load_scene_occupancy(path)
+    expected=support & ~grid.occupied.astype(bool)
+    np.testing.assert_array_equal(result.free_mask.cpu().numpy(),expected)
+    assert len(result.positions)==int(expected.sum())
+    torch.testing.assert_close(result.positions,result.floor_positions)

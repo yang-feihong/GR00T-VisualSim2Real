@@ -14,9 +14,8 @@ from gr00t.rl.robot_control.pose_collision import (
 )
 from gr00t.rl.robot_control.robot_collision_model import RobotCollisionModel
 from gr00t.rl.robot_control.triangle_collision import TriangleCollision
+from gr00t.rl.robot_control.initialization_safety import RobotInitializationSafety, initialization_margin
 
-
-SPAWN_CLEARANCE_M = (0.050, 0.050, 0.025)
 
 
 @lru_cache(maxsize=4)
@@ -32,14 +31,15 @@ def robot_defaults(device):
 class SpawnCollision:
     """FK once per seed; reuse room BVH and lazily build relevant object BVHs."""
 
-    def __init__(self, geometry, seeds, config):
+    def __init__(self, geometry, seeds, config, *, initial_joints=None):
         from gr00t.rl.pick.randomization import initial_arm_joints
 
         self.device = geometry.device
         self.seeds = {seed: i for i, seed in enumerate(seeds)}
         model, defaults, arm, gripper = robot_defaults(str(self.device))
         joints = defaults[None].repeat(len(seeds), 1)
-        joints[:, arm] = initial_arm_joints(seeds, self.device, config)
+        joints[:, arm] = (initial_arm_joints(seeds, self.device, config)
+                          if initial_joints is None else initial_joints)
         joints[:, gripper] = 0.
         roots = joints.new_zeros(len(seeds), 13)
         roots[:, 2], roots[:, 3] = .55, 1.
@@ -48,20 +48,19 @@ class SpawnCollision:
                                                           dtype=torch.long), roots[:, :3]*0)
         self.checker = RobotPoseCollision(model, roots, joints, scene_collision(room, ground),
                                           ground_z=ground)
+        self.safety = RobotInitializationSafety(self.checker.corners,
+            lambda owners, world, margin: self.checker.obstacles.clear(owners, world, margin=margin),
+            ground_z=ground, nonfoot=self.checker.nonfoot)
         self.assets = {}
 
+    def _roots(self, owners, poses):
+        return torch.cat((poses[:,:2], self.checker.height[owners,None].to(poses)), -1)
+
     def corners(self, owners, poses):
-        shift = torch.cat((poses[:, :2], self.checker.height[owners, None]), -1)
-        return rotate_z(self.checker.corners[owners], poses[:, None, None, 2]) + shift[:, None, None]
+        return self.safety.corners(self._roots(owners,poses), poses[:,2], owners)
 
     def room_clear(self, owners, poses):
-        corners = self.corners(owners, poses)
-        margin = corners.new_tensor(SPAWN_CLEARANCE_M)
-        clear = self.checker.obstacles.clear(owners, corners, margin=margin).all(-1)
-        lower = corners[..., 2].amin(-1)
-        clear &= ~((lower < self.checker.ground_z[owners, None] - 0.005)
-                   & self.checker.nonfoot).any(-1)
-        return clear & torch.isfinite(poses).all(-1)
+        return self.safety.room_clear(self._roots(owners,poses), poses[:,2], owners)
 
     def asset_geometry(self, asset):
         key = (asset.get('usd_path'), asset.get('_variant_seed'), asset.get('_variant_slot'),
@@ -92,7 +91,7 @@ class SpawnCollision:
         data = self.asset_geometry(asset)
         # Work in the object's yaw frame, exactly as the runtime scene adapter.
         local = rotate_z(corners-positions[:, None, None], -yaw[:, None, None])
-        margin = local.new_tensor(SPAWN_CLEARANCE_M)
+        margin = initialization_margin(local)
         vectors = torch.stack((local[:, :, 4]-local[:, :, 0],
                                local[:, :, 2]-local[:, :, 0],
                                local[:, :, 1]-local[:, :, 0]), -2)
@@ -121,26 +120,20 @@ class SpawnCollision:
 
     def filter_candidates(self, candidates, assets, *, include_target=True):
         valid = torch.stack([row['checks']['valid'] for row in candidates])
-        passed = torch.zeros_like(valid)
-        owners, columns = torch.where(valid)
-        poses = torch.stack([torch.cat((row['base_xy'], row['base_yaw'][:, None]), -1)
+        from gr00t.rl.robot_control.initialization_sampling import filter_pose_candidates
+        poses = torch.stack([torch.cat((row['base_xy'],row['base_yaw'][:,None]),-1)
                              for row in candidates])
-        room = torch.zeros(len(owners), device=self.device, dtype=torch.bool)
-        for begin in range(0, len(owners), 128):
-            end = begin+128
-            room[begin:end] = self.room_clear(owners[begin:end],
-                                                  poses[owners[begin:end], columns[begin:end]])
-        if not include_target:
-            passed[owners, columns] = room
-        for seed_row, asset in enumerate(assets if include_target else ()):
-            active = torch.where(room & (owners == seed_row))[0]
-            for batch in active.split(128):
-                if not len(batch):continue
-                own, col = owners[batch], columns[batch]
-                corners = self.corners(own, poses[own, col])
-                row = candidates[seed_row]
-                passed[own, col] = self.object_clear(corners, asset, row['object_position'][col],
-                                                    row['object_yaw'][col])
+        def check(owners,columns,pose):
+            room=self.room_clear(owners,pose)
+            if include_target:
+                for row,asset in enumerate(assets):
+                    active=torch.where(room & (owners==row))[0]
+                    if len(active):
+                        own,col=owners[active],columns[active]
+                        room[active] &= self.object_clear(self.corners(own,pose[active]),asset,
+                            candidates[row]['object_position'][col],candidates[row]['object_yaw'][col])
+            return room
+        passed=filter_pose_candidates(valid,poses,check)
         for i, row in enumerate(candidates):
             row['checks']['spawn_whole_robot_clear'] = passed[i]
             row['checks']['valid'] &= passed[i]

@@ -92,7 +92,11 @@ def test_fk_includes_actual_randomized_arm_and_all_colliders(model):
     actual = transforms[:, geometry.names.index("gripper_link")]
     torch.testing.assert_close(actual[:, :3, 3], expected, atol=3e-6, rtol=0)
     torch.testing.assert_close(actual[:, :3, :3], rotation, atol=3e-6, rtol=0)
-    assert len(geometry.half) == 135
+    stage=Usd.Stage.Open(str(ROBOT_USD))
+    authored=[part for body in Usd.PrimRange(stage.GetDefaultPrim())
+              if body.HasAPI(UsdPhysics.RigidBodyAPI)
+              for part in collider_boxes(stage,body,relative_to=body)]
+    assert len(geometry.half)==len(authored)
     assert {geometry.names[i] for i in geometry.body_indices.tolist()} >= {
         "base_link", "link00", "link02", "link03", "link04", "link06",
         "gripperMover", "FL_foot", "FR_foot", "RL_foot", "RR_foot",

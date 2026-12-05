@@ -26,12 +26,12 @@ def boxes(sizes, device):
 @pytest.mark.parametrize("device", DEVICES)
 def test_width_limit_makes_nearly_square_footprints_direction_sensitive(device):
     sizes = [
-        [0.09, 0.06, 0.03],
+        [0.095, 0.06, 0.03],
         [0.07, 0.06, 0.03],
-        [0.10, 0.09, 0.03],
+        [0.11, 0.10, 0.03],
         [0.015, 0.010, 0.03],
         [0.011, 0.010, 0.03],
-        [0.075, 0.06, 0.03],
+        [0.09, 0.06, 0.03],
         [0.12, 0.04, 0.03],
     ]
     points = boxes(sizes, device)
@@ -54,15 +54,15 @@ def test_width_limit_makes_nearly_square_footprints_direction_sensitive(device):
     ]
     assert profile["direction_sensitive"].tolist() == [True, False, False, True, False, False, True]
     torch.testing.assert_close(
-        profile["gripper_capture_width_max_m"], points.new_full((len(sizes),), 0.075)
+        profile["gripper_capture_width_max_m"], points.new_full((len(sizes),), 0.09)
     )
 
 
 @pytest.mark.parametrize("device", DEVICES)
 def test_direction_lower_bound_tolerance_keeps_upper_and_nominal_limits(device):
     sizes = [
-        [0.075, 0.06, 0.03],
-        [0.075002, 0.06, 0.03],
+        [0.09, 0.06, 0.03],
+        [0.090002, 0.06, 0.03],
         [0.018, 0.012, 0.03],
         [0.018, 0.011998, 0.03],
         [0.018, 0.0115, 0.03],
@@ -82,7 +82,7 @@ def test_direction_lower_bound_tolerance_keeps_upper_and_nominal_limits(device):
         profile["gripper_capture_width_min_m"], points.new_full((len(sizes),), 0.012)
     )
     torch.testing.assert_close(
-        profile["gripper_capture_width_max_m"], points.new_full((len(sizes),), 0.075)
+        profile["gripper_capture_width_max_m"], points.new_full((len(sizes),), 0.09)
     )
 
 

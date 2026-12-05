@@ -94,7 +94,7 @@ SEED_START=0 SEED_END=199 bash gr00t/rl/scripts/run_auto_open.sh
 ## 规划与采样边界
 
 - 静态房间来自176个具备导航元数据的VLNVerse场景；目标和干扰物是独立动态刚体。场景接入见[环境说明](vlnverse_scene_integration_zh.md)。
-- 外部与筐内共用目标准入：原始三个维度至少两个在1.2～7.5cm内，受控实验至少4个选定落姿样本，完整成功／合格尝试≥85%。148个已测物体中108个通过；火鸡肉片004按实测规则排除，不再有手动排除。未通过资产仍可作干扰物。新物体先按[统一实验流程](grasp_clearance_zh.md#object-benchmark)评估；当前结果见[物体筛选基准](pick_current_400seed_validation_zh.md#object-selection)。
+- 外部与筐内共用目标准入：原始三个维度至少两个在1.2～9cm内，受控实验至少4个选定落姿样本，完整成功／合格尝试≥85%。148个已测物体中108个通过；火鸡肉片004按实测规则排除，不再有手动排除。未通过资产仍可作干扰物。新物体先按[统一实验流程](grasp_clearance_zh.md#object-benchmark)评估；当前结果见[物体筛选基准](pick_current_400seed_validation_zh.md#object-selection)。
 - 物体尺寸预筛不检查抓取间隙。6mm间隙属于具体场景中的在线规划检查，不用于删物体；自然稳定摆姿只用于放置，不按是否可抓来筛姿态。尺寸变体也不读取离线可抓姿态库；实际物体落稳后由现有规划及物理验收判断。详见[资产与采样规则](grasp_clearance_zh.md)。
 - 阶段预计算通过[轨迹规划](vlnverse_pick_workflow_zh.md#planning)选择可执行方案，实际完成仍由反馈与验收判断。
 - 靠边目标无法满足前伸条件时当前直接失败，拨物尚未实现。

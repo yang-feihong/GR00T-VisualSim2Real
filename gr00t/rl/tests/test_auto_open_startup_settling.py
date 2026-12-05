@@ -1,7 +1,16 @@
 from types import SimpleNamespace
 import torch
+import pytest
 
 from gr00t.rl.auto_open.startup_settling import settle_initial_robot
+
+
+@pytest.fixture(autouse=True)
+def explicit_mock_scene_certificate(request,monkeypatch):
+    if request.node.name=='test_supported_reset_uses_actual_tilt_and_environment_origin':
+        return
+    monkeypatch.setattr('gr00t.rl.auto_open.startup_settling.supported_reset_clearance',
+        lambda env,state:torch.ones(len(state['root_states']),dtype=torch.bool))
 
 
 class Runner:
@@ -54,14 +63,14 @@ def test_startup_waits_for_all_rows_and_observes_settled_height():
 
 def test_unsupported_reset_does_not_silently_proceed_after_budget():
     runner = Runner(falling_until=(1000, 1000))
-    _, report = settle_initial_robot(runner, max_steps=40)
+    _, report = settle_initial_robot(runner, max_steps=40,max_reinitializations=0)
     assert not report['ready'] and runner.steps == 40
     assert report['unresolved_env_ids'] == [0, 1]
 
 
 def test_quiet_base_cannot_hide_unsettled_arm():
     runner = Runner(falling_until=(0, 0), wobble=True)
-    _, report = settle_initial_robot(runner, max_steps=40)
+    _, report = settle_initial_robot(runner, max_steps=40,max_reinitializations=0)
     assert not report['ready']
     assert report['linear_speed_max_m_s'] == 0.
     assert report['EE_position_span_max_m'] > .005
@@ -69,7 +78,7 @@ def test_quiet_base_cannot_hide_unsettled_arm():
 
 def test_initialization_accepts_position_window_between_one_and_five_mm():
     runner = Runner(falling_until=(0, 0), wobble=True, wobble_m=0.008)
-    _, report = settle_initial_robot(runner, max_steps=40)
+    _, report = settle_initial_robot(runner, max_steps=40,max_reinitializations=0)
     assert report['ready']
     assert .001 < report['EE_position_span_max_m'] < .005
     assert report['EE_position_span_limit_m'] == .005
@@ -77,32 +86,23 @@ def test_initialization_accepts_position_window_between_one_and_five_mm():
 
 def test_supported_reset_uses_actual_tilt_and_environment_origin():
     from gr00t.rl.auto_open.startup_settling import supported_reset_clearance
-    seen = {}
     class Geometry:
-        def local_boxes(self, joints):
-            assert joints.dtype == torch.float64
-            return (joints.new_tensor([0., 1., 0.]).expand(2, 1, 3),
-                    torch.eye(3, dtype=joints.dtype).expand(2, 1, 3, 3))
-        def collision_free(self, roots, yaw, rows, boxes, obstacles):
-            seen.update(roots=roots, yaw=yaw, boxes=boxes)
-            # An elevated collider reaches an overhead fixture only with tilt.
-            return boxes[0][:, 0, 2] < .2
-    origins = torch.tensor([[5., 8., 1.], [15., 25., 2.]])
-    roots = torch.zeros(2, 13)
-    roots[:, :3] = origins + torch.tensor([.4, .2, .51])
-    roots[:, 3] = 1.
-    angle = torch.tensor(.4)
-    roots[0, 3], roots[0, 4] = (angle / 2).cos(), (angle / 2).sin()
-    env = SimpleNamespace(cfg=SimpleNamespace(enable_doorman_scene=True,
-                          doorman_randomize_robot_init=True),
-                          _door_robot_reset_geometry=Geometry(),
-                          _door_reset_obstacles=object(),
-                          scene=SimpleNamespace(env_origins=origins))
-    clear = supported_reset_clearance(env, dict(root_states=roots, dof_pos=torch.zeros(2, 19)))
-    assert clear.tolist() == [False, True]
-    torch.testing.assert_close(seen['roots'], torch.tensor([[.4, .2, .51]]).double().expand(2, -1),
-                               atol=2e-6, rtol=0.)
-    assert abs(float(seen['boxes'][0][0, 0, 2]) - float(angle.sin())) < 1e-7
+        half=torch.full((1,3),.1,dtype=torch.float64)
+        nonfoot=torch.tensor([True])
+        def local_boxes(self,joints):
+            return (torch.tensor([0.,1.,0.],dtype=torch.float64).expand(2,1,3),
+                torch.eye(3,dtype=torch.float64).expand(2,1,3,3))
+    origins=torch.tensor([[5.,8.,1.],[15.,25.,2.]])
+    roots=torch.zeros(2,13);roots[:,:3]=origins+torch.tensor([.4,.2,.51]);roots[:,3]=1.
+    angle=torch.tensor(.4);roots[0,3],roots[0,4]=(angle/2).cos(),(angle/2).sin()
+    centers=torch.tensor([.4,1.12,.9]).expand(2,1,3)
+    axes=torch.eye(3).expand(2,1,3,3);half=torch.tensor([.15,.15,.1]).expand(2,1,3)
+    env=SimpleNamespace(_door_robot_reset_geometry=Geometry(),
+        _door_reset_obstacles=(centers,axes,half),scene=SimpleNamespace(env_origins=origins),
+        contact_sensor=SimpleNamespace(body_names=['base_link']))
+    clear=supported_reset_clearance(env,dict(root_states=roots,dof_pos=torch.zeros(2,19),
+        contact_forces_w=torch.zeros(2,1,3)))
+    assert clear.tolist()==[False,True]
 
 
 def test_bad_supported_draw_is_retried_before_any_task_ee_command(monkeypatch):

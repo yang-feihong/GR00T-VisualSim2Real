@@ -2,7 +2,7 @@
   "policy": "uniform_posture_groups_v1",
   "rule": "uniform major posture group, then uniform measured class within that group",
   "admission_unchanged": true,
-  "profiles_sha256": "fa8609cd66b7b6de97e4d8946c6ecb87ffceec0be939bc6d2a2de7ba2faa50b4",
+  "profiles_sha256": "2dddfc99786c65a92bc671e0aa06ddccd5014bf29750f6b93695982e097f265e",
   "assets": {
     "005_tomato_soup_can": {
       "source_fingerprint": "585a26815a693d41684ec44d760118a1be8aada04afe19458c9063bc7d6d1cef",
@@ -6286,6 +6286,3649 @@
         }
       ],
       "sampling_id": "6e217b19627b7c811f2c"
+    },
+    "photo_base_half_cylinder_black": {
+      "source_fingerprint": "eb5e575928b8b6e8984c9e89a034dd44acec9acd3bb5b325905c60b914db527e",
+      "catalog_id": "e20f4040cc5022ce4a60",
+      "review_status": "reviewed",
+      "template": "explicit",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "flat",
+          "label": "平底面支撑",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "curved",
+          "label": "圆弧面支撑",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "ends",
+          "label": "前后端面支撑",
+          "class_ids": [
+            2,
+            3
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "ed4d1ac6159d3c5836c2"
+    },
+    "photo_base_half_cylinder_camo": {
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "catalog_id": "662d51a79d18539327f6",
+      "review_status": "reviewed",
+      "template": "explicit",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "flat",
+          "label": "平底面支撑",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "ends",
+          "label": "前后端面支撑",
+          "class_ids": [
+            1,
+            2
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "curved",
+          "label": "圆弧面支撑",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "ec6183ce9f9abff86892"
+    },
+    "photo_base_half_cylinder_camo_01_woodland": {
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "catalog_id": "f213ddfcfaaa26a65a09",
+      "review_status": "reviewed",
+      "template": "explicit",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "flat",
+          "label": "平底面支撑",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "curved",
+          "label": "圆弧面支撑",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "ends",
+          "label": "前后端面支撑",
+          "class_ids": [
+            2,
+            3
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "48f91fe339de9a16427c"
+    },
+    "photo_base_half_cylinder_camo_02_urban": {
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "catalog_id": "e4e723885a1bd4c10bdb",
+      "review_status": "reviewed",
+      "template": "explicit",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "flat",
+          "label": "平底面支撑",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "ends",
+          "label": "前后端面支撑",
+          "class_ids": [
+            1,
+            2
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "curved",
+          "label": "圆弧面支撑",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "93e25460c35a59f13b6d"
+    },
+    "photo_base_half_cylinder_camo_03_arctic": {
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "catalog_id": "905db6af5b443ee91d33",
+      "review_status": "reviewed",
+      "template": "explicit",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "flat",
+          "label": "平底面支撑",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "ends",
+          "label": "前后端面支撑",
+          "class_ids": [
+            1,
+            2
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "curved",
+          "label": "圆弧面支撑",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "94ce3a9e65eb301e4cef"
+    },
+    "photo_base_half_cylinder_camo_05_woodland": {
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "catalog_id": "cc4a5b8ed813bb171e6d",
+      "review_status": "reviewed",
+      "template": "explicit",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "flat",
+          "label": "平底面支撑",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "ends",
+          "label": "前后端面支撑",
+          "class_ids": [
+            1,
+            3
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "curved",
+          "label": "圆弧面支撑",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "2451a2dcfbc9ce8fb3ff"
+    },
+    "photo_base_half_cylinder_camo_06_urban": {
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "catalog_id": "93ee6976c2895c22badd",
+      "review_status": "reviewed",
+      "template": "explicit",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "flat",
+          "label": "平底面支撑",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "curved",
+          "label": "圆弧面支撑",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "ends",
+          "label": "前后端面支撑",
+          "class_ids": [
+            2,
+            3
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "721d91fca1a9c2944bf8"
+    },
+    "photo_base_half_cylinder_camo_07_arctic": {
+      "source_fingerprint": "1fef4a1701e3590c6392a76a3cbd36ee03a6bfda8a37d05d0d1ccaf1bab07775",
+      "catalog_id": "d8659683836e1482f0d3",
+      "review_status": "reviewed",
+      "template": "explicit",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "flat",
+          "label": "平底面支撑",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "ends",
+          "label": "前后端面支撑",
+          "class_ids": [
+            1,
+            2
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "curved",
+          "label": "圆弧面支撑",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "5ecd24899ca42f6140df"
+    },
+    "photo_base_isosceles_right_triangle_black": {
+      "source_fingerprint": "523781f2f81ca220205370251f08fc2b81d1022bac6e1f52144b09ce5620e88f",
+      "catalog_id": "6c68bbf729b484bee07a",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "02085f8cdca12fb6d0ff"
+    },
+    "photo_base_isosceles_right_triangle_camo": {
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "catalog_id": "6e33e1241b017e89c369",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "1c7e7cadba5f1657d836"
+    },
+    "photo_base_isosceles_right_triangle_camo_01_woodland": {
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "catalog_id": "03aa71bf41e46f0c9474",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "d607b66422aa6920c7e5"
+    },
+    "photo_base_isosceles_right_triangle_camo_02_urban": {
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "catalog_id": "3e961f1ef1b2f446fd6e",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "5310950cc5b33f8eb579"
+    },
+    "photo_base_isosceles_right_triangle_camo_03_arctic": {
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "catalog_id": "04c81f7b6b0616a28952",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "2a3546350bb5cf83ccfc"
+    },
+    "photo_base_isosceles_right_triangle_camo_05_woodland": {
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "catalog_id": "5329ea6197edec9b9f41",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "4f1c1de576ecc53adba2"
+    },
+    "photo_base_isosceles_right_triangle_camo_06_urban": {
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "catalog_id": "53c536da9b0626a558d5",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "857788a278adc3fe2611"
+    },
+    "photo_base_isosceles_right_triangle_camo_07_arctic": {
+      "source_fingerprint": "df4fd2344fe2a713a68331f159bc306860135dec3a4d2cbe69fc5bb7b33cdde8",
+      "catalog_id": "50fef0232e5e774e9984",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "5e6f96c5283937829bed"
+    },
+    "photo_base_large_box_black": {
+      "source_fingerprint": "88b7f813941fe9adcc371156a51c249dc888615afe6db205be45f0a2a903a333",
+      "catalog_id": "33aa554dfbb3f2e2f7b6",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "9a9d5f48cf745f578dc2"
+    },
+    "photo_base_large_box_camo": {
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "catalog_id": "9d298164da82ec08f146",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "982d64633fcff69add9c"
+    },
+    "photo_base_large_box_camo_01_woodland": {
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "catalog_id": "efb42190da8c4fb85fa2",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "2d6829d6ec1293d3cf6e"
+    },
+    "photo_base_large_box_camo_02_urban": {
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "catalog_id": "c6916c66ed8197f46f80",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "1ef8cb3a4bda0ff6e2b0"
+    },
+    "photo_base_large_box_camo_03_arctic": {
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "catalog_id": "aa0ce57ee6b6263e8f68",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "81b474844b950e4c1f44"
+    },
+    "photo_base_large_box_camo_05_woodland": {
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "catalog_id": "9bd1ad6eec4747b8aa7b",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "b46065294c8aa62f393f"
+    },
+    "photo_base_large_box_camo_06_urban": {
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "catalog_id": "ffaabf485c62e19cc33f",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "b80f801680fc60623a7c"
+    },
+    "photo_base_large_box_camo_07_arctic": {
+      "source_fingerprint": "61dbb4103b0ac3cfbe09df66ded982c127e2b5f097831279c7147c16b539d13f",
+      "catalog_id": "a8edbd32e7a0009b4e67",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "6c06af00807ccc972ada"
+    },
+    "photo_base_large_cylinder_black": {
+      "source_fingerprint": "975026c99d68ca49b97e4f04ba7f9672dbf42a625eca794019abb7f63662a6d7",
+      "catalog_id": "b3145652f3d13810f199",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            0,
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "9e9a0d179afcd26a157f"
+    },
+    "photo_base_large_cylinder_camo": {
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "catalog_id": "4ca32ccc0ed9dea0f252",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            0,
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "6f6e2e473fbbf73bd34e"
+    },
+    "photo_base_large_cylinder_camo_01_woodland": {
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "catalog_id": "90e965fe40cd9e8e5e7c",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            0,
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "ae71bbd015d1bda6224f"
+    },
+    "photo_base_large_cylinder_camo_02_urban": {
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "catalog_id": "32a946bec81b74f324ce",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            0,
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "c54fcf1d58798c693c2e"
+    },
+    "photo_base_large_cylinder_camo_03_arctic": {
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "catalog_id": "d29ad5c390a84ce2ff4a",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            0,
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "26545808345295a740ae"
+    },
+    "photo_base_large_cylinder_camo_05_woodland": {
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "catalog_id": "fcda44e06cd880bd2bd4",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            0,
+            2
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            1,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "fb34902c4d037b78b8f0"
+    },
+    "photo_base_large_cylinder_camo_06_urban": {
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "catalog_id": "6b8faa0a9388855e793c",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            0,
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "5b2a6f49fe9c3a673d19"
+    },
+    "photo_base_large_cylinder_camo_07_arctic": {
+      "source_fingerprint": "e2af6eea2d9cb3db8f52358249ef33f8cc4f4e2ac3391c71721c36a46787d116",
+      "catalog_id": "08cf6a3f833258dba0d7",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            0,
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "4f84a4f2de4f2e825290"
+    },
+    "photo_base_right_triangle_black": {
+      "source_fingerprint": "a0c0892726415c14d71b7effee42bf875fcad8d4c29c5e2b961a55eefd16e1c2",
+      "catalog_id": "335ef26c715d14be2e1d",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "f2adaed2ca820634543f"
+    },
+    "photo_base_right_triangle_camo": {
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "catalog_id": "3c1e09089e261ddada93",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "1d0aa2207f4d00ac8b6d"
+    },
+    "photo_base_right_triangle_camo_01_woodland": {
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "catalog_id": "6ad7ca49667bf3b92609",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "7b83ffe2178feb8cb24f"
+    },
+    "photo_base_right_triangle_camo_02_urban": {
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "catalog_id": "909e9ac94ad9a2be6cbc",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "b0846017a9c41bee8436"
+    },
+    "photo_base_right_triangle_camo_03_arctic": {
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "catalog_id": "71114411687e1a8f39a8",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "8c5caf6bc665fc3051a4"
+    },
+    "photo_base_right_triangle_camo_05_woodland": {
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "catalog_id": "cc80045f3e1924aee851",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "b5169837979b64787b69"
+    },
+    "photo_base_right_triangle_camo_06_urban": {
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "catalog_id": "3fed1abc3c951a6d32b4",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "ee1a55cbf4bbadb51384"
+    },
+    "photo_base_right_triangle_camo_07_arctic": {
+      "source_fingerprint": "557dceaea3cfcfd0843bcec1f458d32492a9981e3cb55d4a52585667f0ca50fa",
+      "catalog_id": "ebb918e7b8d5c3ae7b65",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.2
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.2
+        }
+      ],
+      "sampling_id": "a82f79ce3c92a3746fa3"
+    },
+    "photo_base_small_box_black": {
+      "source_fingerprint": "8900757c3aebc60f652c599b6f27fbbe46a952116621691ecc5b5da514ea06fe",
+      "catalog_id": "a54e5d0f71aa30021a4a",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "62e8300c3d05e4e5ed2a"
+    },
+    "photo_base_small_box_camo": {
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "catalog_id": "6bca848123638664aeb4",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "0345d8aa966b88ca98a9"
+    },
+    "photo_base_small_box_camo_01_woodland": {
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "catalog_id": "6e4b9c79a1eb14153bc6",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "8c0e32f2bd25dad0becb"
+    },
+    "photo_base_small_box_camo_02_urban": {
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "catalog_id": "2caa0c221b03b1bada6b",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "8fc2a8f03407c3371f38"
+    },
+    "photo_base_small_box_camo_03_arctic": {
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "catalog_id": "b1ec1083ca11e186b3aa",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "2868b4d3083ed095b738"
+    },
+    "photo_base_small_box_camo_05_woodland": {
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "catalog_id": "0cfeed353768215fdb22",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "4535faab13196d18312c"
+    },
+    "photo_base_small_box_camo_06_urban": {
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "catalog_id": "47e63196952027d939fc",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "f3f571480251b9136db6"
+    },
+    "photo_base_small_box_camo_07_arctic": {
+      "source_fingerprint": "795f2452ab56e6b89ea82f851f7d961a50324241bc21b18ea8d533beccd0c4e7",
+      "catalog_id": "cf5ad190c1395ea2408e",
+      "review_status": "reviewed",
+      "template": "support_faces",
+      "review_note": "核对原始XYZ轴与各实测支撑面，按有向主要支撑面归组；各迷彩外观单独保留本资产实测目录。",
+      "groups": [
+        {
+          "group_id": "Z+",
+          "label": "正放",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Z-",
+          "label": "倒放",
+          "class_ids": [
+            3
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X+",
+          "label": "侧放A",
+          "class_ids": [
+            4
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "X-",
+          "label": "侧放B",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y+",
+          "label": "侧放C",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.16666666666666666
+        },
+        {
+          "group_id": "Y-",
+          "label": "侧放D",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.16666666666666666
+        }
+      ],
+      "sampling_id": "7c0051c96e62de08b1b2"
+    },
+    "photo_base_small_cylinder_black": {
+      "source_fingerprint": "bbc8d072e5d65db3b8cf2bc812ae01ed7fbd97c72436a246c32aa77c5f51902a",
+      "catalog_id": "ee605409f4884f035920",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            0,
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "b4f6156ba19aaa146d82"
+    },
+    "photo_base_small_cylinder_camo": {
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "catalog_id": "4c0d4a24ea08915b2c03",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            0,
+            2
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            1,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "a3a357686b8da19d8057"
+    },
+    "photo_base_small_cylinder_camo_01_woodland": {
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "catalog_id": "a732cb2cbf71115fdc20",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            0,
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "e0021c9809dfa79b987d"
+    },
+    "photo_base_small_cylinder_camo_02_urban": {
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "catalog_id": "2542296b40da2a8067a6",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            0,
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "c638378adbf2722d5eac"
+    },
+    "photo_base_small_cylinder_camo_03_arctic": {
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "catalog_id": "e04a83b0c55f52f51570",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            0,
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "4b5b344a9992285b819d"
+    },
+    "photo_base_small_cylinder_camo_05_woodland": {
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "catalog_id": "103aaba282a5fa289618",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            0,
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "21f51ec509285079e808"
+    },
+    "photo_base_small_cylinder_camo_06_urban": {
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "catalog_id": "37ad53269e6ab5b39a8e",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            0,
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "71472df5f225716db434"
+    },
+    "photo_base_small_cylinder_camo_07_arctic": {
+      "source_fingerprint": "922a25af334c877f8cf5ae7eb185455f788a2663b4209bcb8b364005d52c39cd",
+      "catalog_id": "204f59967e6f4229c89d",
+      "review_status": "reviewed",
+      "template": "axial_unsigned",
+      "review_note": "轴向Z：两端等价的端面支撑合并为立放，曲面支撑为平放；仅纳入实测存在的组。",
+      "groups": [
+        {
+          "group_id": "end",
+          "label": "立放",
+          "class_ids": [
+            0,
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "平放",
+          "class_ids": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "3a57c6236c6effaede58"
+    },
+    "photo_base_u_arch_black": {
+      "source_fingerprint": "ecb4b2bb14e8bd926ce14fbd39918eacfc82c3ed5b8a3f0dd156bd998fcf4c43",
+      "catalog_id": "67b10207730914527107",
+      "review_status": "reviewed",
+      "template": "explicit",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "inverted",
+          "label": "拱口向上、桥背支撑",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "upright",
+          "label": "拱口向下、双脚支撑",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "flat",
+          "label": "前后宽面平放",
+          "class_ids": [
+            2,
+            3
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "edge",
+          "label": "侧端支撑",
+          "class_ids": [
+            4,
+            5
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "c9a96c7c44b80c846c18"
+    },
+    "photo_base_u_arch_camo": {
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "catalog_id": "4d426792e25e8f0765d1",
+      "review_status": "reviewed",
+      "template": "explicit",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "upright",
+          "label": "拱口向下、双脚支撑",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "inverted",
+          "label": "拱口向上、桥背支撑",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "flat",
+          "label": "前后宽面平放",
+          "class_ids": [
+            2,
+            3
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "edge",
+          "label": "侧端支撑",
+          "class_ids": [
+            4,
+            5
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "ecceca28bf3f40be98be"
+    },
+    "photo_base_u_arch_camo_01_woodland": {
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "catalog_id": "e0e307c2488298be9456",
+      "review_status": "reviewed",
+      "template": "explicit",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "upright",
+          "label": "拱口向下、双脚支撑",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "flat",
+          "label": "前后宽面平放",
+          "class_ids": [
+            1,
+            3
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "inverted",
+          "label": "拱口向上、桥背支撑",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "edge",
+          "label": "侧端支撑",
+          "class_ids": [
+            4,
+            5
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "d31cfb90c3def4cb7862"
+    },
+    "photo_base_u_arch_camo_02_urban": {
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "catalog_id": "d938c047efe120677033",
+      "review_status": "reviewed",
+      "template": "explicit",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "inverted",
+          "label": "拱口向上、桥背支撑",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "upright",
+          "label": "拱口向下、双脚支撑",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "flat",
+          "label": "前后宽面平放",
+          "class_ids": [
+            2,
+            5
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "edge",
+          "label": "侧端支撑",
+          "class_ids": [
+            3,
+            4
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "3d5b96355b49fae7d661"
+    },
+    "photo_base_u_arch_camo_03_arctic": {
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "catalog_id": "0698ab207508b16b0bdb",
+      "review_status": "reviewed",
+      "template": "explicit",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "upright",
+          "label": "拱口向下、双脚支撑",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "inverted",
+          "label": "拱口向上、桥背支撑",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "flat",
+          "label": "前后宽面平放",
+          "class_ids": [
+            2,
+            4
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "edge",
+          "label": "侧端支撑",
+          "class_ids": [
+            3,
+            5
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "51a0c6f1d7f784bcdc1a"
+    },
+    "photo_base_u_arch_camo_05_woodland": {
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "catalog_id": "97d0e4c8c02e362ae434",
+      "review_status": "reviewed",
+      "template": "explicit",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "inverted",
+          "label": "拱口向上、桥背支撑",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "upright",
+          "label": "拱口向下、双脚支撑",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "flat",
+          "label": "前后宽面平放",
+          "class_ids": [
+            2,
+            5
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "edge",
+          "label": "侧端支撑",
+          "class_ids": [
+            3,
+            4
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "395f1f88cb0ac8abaa55"
+    },
+    "photo_base_u_arch_camo_06_urban": {
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "catalog_id": "9e9d2bff68ac65000629",
+      "review_status": "reviewed",
+      "template": "explicit",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "inverted",
+          "label": "拱口向上、桥背支撑",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "upright",
+          "label": "拱口向下、双脚支撑",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "edge",
+          "label": "侧端支撑",
+          "class_ids": [
+            2,
+            3
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "flat",
+          "label": "前后宽面平放",
+          "class_ids": [
+            4,
+            5
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "f732bebf717ca6de5a52"
+    },
+    "photo_base_u_arch_camo_07_arctic": {
+      "source_fingerprint": "2cebcc47dab7848d440e8f9902dc7418e07a930b43a79471b13a7be0c945fd6d",
+      "catalog_id": "a743c44236d818631c12",
+      "review_status": "reviewed",
+      "template": "explicit",
+      "review_note": "按源照片和实测旋转逐类核对，区分宽面、底面、弧面或端面支撑；对称端面在组内均分。",
+      "groups": [
+        {
+          "group_id": "inverted",
+          "label": "拱口向上、桥背支撑",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "flat",
+          "label": "前后宽面平放",
+          "class_ids": [
+            1,
+            5
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "upright",
+          "label": "拱口向下、双脚支撑",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.25
+        },
+        {
+          "group_id": "edge",
+          "label": "侧端支撑",
+          "class_ids": [
+            3,
+            4
+          ],
+          "probability": 0.25
+        }
+      ],
+      "sampling_id": "dabac80c7e8117af65d1"
+    },
+    "photo_fruit_banana": {
+      "source_fingerprint": "c590035b33e9e78a9256d9ad3116fd5a011627b041e02b6ed6d968a653367f29",
+      "catalog_id": "263a704275743b744749",
+      "review_status": "reviewed",
+      "template": "flat_signed",
+      "review_note": "香蕉弯曲位于XY面、局部粗细3cm；按实测两面平放及侧立归组，不填平内弯。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正放",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "翻面",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧立",
+          "class_ids": [
+            2
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "71e6440f72315b718a24"
+    },
+    "photo_fruit_bright_red_apple": {
+      "source_fingerprint": "052b21e3542facf8c39bcb129c007ae58877d02ad89d755c83b00932a66c0616",
+      "catalog_id": "0b3cd4465c54e14f8849",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "逐款核对源照片和新版三维外形；圆润果体的实测细分朝向归入一个连续落姿组。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "f3effb2cb30597cc6ec9"
+    },
+    "photo_fruit_dark_red_apple": {
+      "source_fingerprint": "c4b15fd95e94a7d66b87bf7216f9c1ee1398ec0080c6604a290566ec11caf444",
+      "catalog_id": "78940864fcb5cf846f36",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "逐款核对源照片和新版三维外形；圆润果体的实测细分朝向归入一个连续落姿组。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "8aec8e3c3c5117ab12d9"
+    },
+    "photo_fruit_fig": {
+      "source_fingerprint": "a37c6e58db28b32e8770e45a2d1b692ebdc61f26c94435e66e446b1d103037a1",
+      "catalog_id": "14102715fab2ef1741c4",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "参照照片与新网格确认长轴、收颈/两端差异；按实测端向A、端向B和侧放归组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "端向A",
+          "class_ids": [
+            4,
+            5,
+            10,
+            11,
+            12,
+            17,
+            21
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧放",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            6,
+            7,
+            8,
+            9,
+            13,
+            14,
+            15,
+            16,
+            18,
+            19,
+            20,
+            22
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "2cda77278dde71557fce"
+    },
+    "photo_fruit_green_apple": {
+      "source_fingerprint": "ff974dda5421370e4a8543f02fcad6c43dad52f990a2ccc46cc1a370e3f08e18",
+      "catalog_id": "113370eabfbbbb797709",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "逐款核对源照片和新版三维外形；圆润果体的实测细分朝向归入一个连续落姿组。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "b3dc5471372b51361a6b"
+    },
+    "photo_fruit_mango": {
+      "source_fingerprint": "90c86c56c7fc807e465ccc77e69105c3423a5d899a097321e980666212d56a7f",
+      "catalog_id": "07378912b5e5983ad288",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "参照照片与新网格确认长轴、收颈/两端差异；按实测端向A、端向B和侧放归组。",
+      "groups": [
+        {
+          "group_id": "side",
+          "label": "侧放",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "fd6035a3a828ea7a4ac3"
+    },
+    "photo_fruit_orange": {
+      "source_fingerprint": "b83ff88d463944c03d40e7ab46ef1de3754bd07aa9622f4e30688d5a3fbc3973",
+      "catalog_id": "a5cd87bf4b3f0b882160",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "逐款核对源照片和新版三维外形；圆润果体的实测细分朝向归入一个连续落姿组。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "2a280c5499fd9b49cb54"
+    },
+    "photo_fruit_papaya": {
+      "source_fingerprint": "fdbf97c85f39e4c0ed015615f2656082a70630468c31fb6ae02dbd826c9fe14a",
+      "catalog_id": "6c229e76dee098de9322",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "参照照片与新网格确认长轴、收颈/两端差异；按实测端向A、端向B和侧放归组。",
+      "groups": [
+        {
+          "group_id": "side",
+          "label": "侧放",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "62f7934dc76f8763b911"
+    },
+    "photo_fruit_peach": {
+      "source_fingerprint": "e6960a32ac826104257bdf77cde0491231ade3f6b560a4634f86d5c92e78d3f1",
+      "catalog_id": "fe01ae096df66f2ba2cb",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "逐款核对源照片和新版三维外形；圆润果体的实测细分朝向归入一个连续落姿组。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "55624e9dd8376b4a4914"
+    },
+    "photo_fruit_pear": {
+      "source_fingerprint": "843a4b8a73ce1c0aac8422adf1fa6e94ef75c3134a5eb78d728482def40b94e2",
+      "catalog_id": "4c95166d97667093b288",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "参照照片与新网格确认长轴、收颈/两端差异；按实测端向A、端向B和侧放归组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "端向A",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧放",
+          "class_ids": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "a8581ace2d00869c06fa"
+    },
+    "photo_fruit_persimmon": {
+      "source_fingerprint": "c1fc604a1c34064b53b20654fae99f658af46464df7bed34238fbb021d068ef0",
+      "catalog_id": "a524fa1fe066846b8589",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "逐款核对源照片和新版三维外形；圆润果体的实测细分朝向归入一个连续落姿组。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "7071197ba4ce691e7e37"
+    },
+    "photo_fruit_pomegranate": {
+      "source_fingerprint": "591b82d5644561099232ca0cb97bfd7a8eb9b4f9abab47857d0452ebcc97999d",
+      "catalog_id": "8a545207b701d7860fdc",
+      "review_status": "reviewed",
+      "template": "continuous",
+      "review_note": "逐款核对源照片和新版三维外形；圆润果体的实测细分朝向归入一个连续落姿组。",
+      "groups": [
+        {
+          "group_id": "all",
+          "label": "连续落姿",
+          "class_ids": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37
+          ],
+          "probability": 1.0
+        }
+      ],
+      "sampling_id": "347c3327b5b7841e478c"
+    },
+    "photo_product_bottle": {
+      "source_fingerprint": "4be9253fa84369b6e7d974adffc230b4ac8421fd00c1003e3f3245c08d94d0df",
+      "catalog_id": "227759812605c32e1a79",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "实测主轴两端支撑与侧放分别归组，保留正反端的差异；仅纳入物理落稳实际出现的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "倒立",
+          "class_ids": [
+            5
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            2,
+            3,
+            4,
+            6
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "b433638beb5dfec5f69b"
+    },
+    "photo_product_can": {
+      "source_fingerprint": "63bbcbd2ae437a19233cb4befe8a69bfceee8bec7967eb1718f46d2923750bbb",
+      "catalog_id": "3195d8d57431ae37efa9",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "实测主轴两端支撑与侧放分别归组，保留正反端的差异；仅纳入物理落稳实际出现的组。",
+      "groups": [
+        {
+          "group_id": "positive",
+          "label": "正立",
+          "class_ids": [
+            0
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "negative",
+          "label": "倒立",
+          "class_ids": [
+            9,
+            10,
+            11,
+            12,
+            14
+          ],
+          "probability": 0.3333333333333333
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            13
+          ],
+          "probability": 0.3333333333333333
+        }
+      ],
+      "sampling_id": "f0d39f27726d99955313"
+    },
+    "photo_product_toy": {
+      "source_fingerprint": "d9f102931c5b20e0999b3f7308a69a7ec654418d576b9589f5fb3cb68514b988",
+      "catalog_id": "d1a60b5705534f8683f5",
+      "review_status": "reviewed",
+      "template": "axial_signed",
+      "review_note": "实测主轴两端支撑与侧放分别归组，保留正反端的差异；仅纳入物理落稳实际出现的组。",
+      "groups": [
+        {
+          "group_id": "negative",
+          "label": "倒立",
+          "class_ids": [
+            1
+          ],
+          "probability": 0.5
+        },
+        {
+          "group_id": "side",
+          "label": "侧躺",
+          "class_ids": [
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10
+          ],
+          "probability": 0.5
+        }
+      ],
+      "sampling_id": "441bd488f4ec3b3a0b98"
     }
   }
 }

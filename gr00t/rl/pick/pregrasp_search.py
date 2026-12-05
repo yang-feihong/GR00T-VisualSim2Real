@@ -7,6 +7,8 @@ from gr00t.rl.robot_control.motion_math import _quat_multiply
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.robot_control.pose_planning import solve_pose_grid, PLANNING_POSITION_TOLERANCE_M
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M
+from gr00t.rl.pick.grasp_size import GRASP_WIDTH_MAX_M, GRASP_WIDTH_MIN_M
+from gr00t.rl.pick.grasp_rules import DIRECTION_MIN_WIDTH_TOLERANCE_M
 from gr00t.rl.pick.planning import retime_grasp_approach_batch
 from gr00t.rl.robot_control.motion_planning import plan_ee_path
 from gr00t.rl.pick.straight_insertion import plane_side_placement
@@ -255,7 +257,7 @@ def pose_candidates(state, points, mask, ground, nominal_q, profile, collision, 
     closing=_quat_rotate(q,points.new_tensor([0,0,1]))
     span=torch.einsum('npi,nji->njp',world,closing)
     size=span.masked_fill(~mask[:,None],-torch.inf).amax(-1)-span.masked_fill(~mask[:,None],torch.inf).amin(-1)
-    width_valid=(size>=.0115-1e-6)&(size<=.075+1e-6)
+    width_valid=(size>=GRASP_WIDTH_MIN_M-DIRECTION_MIN_WIDTH_TOLERANCE_M-1e-6)&(size<=GRASP_WIDTH_MAX_M+1e-6)
     y_lower,y_upper,y_found=project_affine_y_interval(
         zero,y_vector,retreat,state['root_states'],normals,bounds,
         robot_reach_bound(),probe_valid&width_valid)

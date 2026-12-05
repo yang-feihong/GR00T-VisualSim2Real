@@ -10,7 +10,7 @@ import numpy as np
 import torch
 
 from gr00t.rl.robot_control.acceptance import TensorStabilityWindow
-from gr00t.rl.robot_control.initial_stability import InitialRobotStability
+from gr00t.rl.robot_control.initial_stability import InitialRobotStability, INITIALIZATION_POLICY
 from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
 from gr00t.rl.robot_control.execution import TensorCommandBuffers
 from gr00t.rl.robot_control.motion_math import _quat_multiply
@@ -109,6 +109,9 @@ def _external_resample_proposals(episodes, rows, cache, attempt):
                 record, [episodes[row]["asset"] for row in group], geometry, seeds, config,
                 semantic_requests=([episodes[row]["support_semantic"] for row in group] if all("support_semantic" in episodes[row] for row in group) else None)
             )
+            from gr00t.rl.pick.spawn_collision import SpawnCollision
+            spawn=SpawnCollision(geometry,seeds,config)
+            spawn.filter_candidates(candidates,[episodes[row]['asset'] for row in group])
             selected, counts = select_and_serialize_batch(
                 candidates,
                 record,
@@ -149,6 +152,7 @@ def _external_resample_proposals(episodes, rows, cache, attempt):
             geometry,
             counts=list(map(len, assets)),
             fixed_sequence=True,
+            spawn_collision=spawn,
         )
         for (row, _, replacement), asset_row, (objects, diagnostics) in zip(
             accepted, assets, distractors, strict=True
@@ -165,7 +169,86 @@ def _external_resample_proposals(episodes, rows, cache, attempt):
     return proposals
 
 
-def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_checks=8, observer=None):
+def _basket_retry_proposals(episodes, rows, basket, attempt, geometries, state, robot_steps, robot_clear, nonfoot):
+    force=state['contact_forces_w'][:,nonfoot].norm(dim=-1).amax(-1)
+    needs_robot=(robot_steps<InitialRobotStability.required_frames)|~robot_clear|(force>=CONTACT_LIMIT_N)
+    requested=to_host(needs_robot[rows])
+    robot_rows=[row for row,needed in zip(rows,requested,strict=True) if needed]
+    source=list(episodes);failures={}
+    if robot_rows:
+        numbers=to_host(attempt)
+        proposals=_resample_basket_robot_proposals(episodes,robot_rows,geometries,
+            [number for number,needed in zip(numbers,requested,strict=True) if needed])
+        for row,value in proposals.items():
+            if isinstance(value,NoValidInitialScene):failures[row]=value
+            else:source[row]=value
+    active=[row for row in rows if row not in failures]
+    numbers=attempt[torch.tensor([i for i,row in enumerate(rows) if row in active],device=attempt.device,dtype=torch.long)]
+    result=resample_basket_payloads(source,active,basket,numbers) if active else {}
+    return {**result,**failures}
+
+
+def _resample_basket_robot_proposals(episodes, rows, geometries, attempt):
+    """Task range adapter; shared sampling/safety selects a new robot pose."""
+    from gr00t.rl.pick.randomization import PickRandomizationConfig, sample_fixed_approach_batch, _proposal_inputs
+    from gr00t.rl.pick.spawn_collision import SpawnCollision
+    from gr00t.rl.robot_control.tensor_random import episode_uniform
+    from gr00t.rl.robot_control.initialization_sampling import sample_grid_positions, sample_yaws, select_pose_candidates
+    from gr00t.rl.pick.scene_selection import AdmissionSceneCache
+    from gr00t.rl.simulator.isaacsim.scene_sources import original_scene_path
+    cache=AdmissionSceneCache(episodes,geometries)
+    groups={};results={}
+    for row,number in zip(rows,attempt,strict=True):
+        groups.setdefault(episodes[row]['scene_usd_path'],[]).append((row,number))
+    for path,group in groups.items():
+        owners=[row for row,_ in group]
+        source=[episodes[row] for row in owners]
+        seeds=[int(np.random.SeedSequence([e['seed'],number,0x524F424F]).generate_state(1)[0])
+               for e,(_,number) in zip(source,group,strict=True)]
+        try:
+            record=discover_vlnverse_scenes(original_scene_path(path).parents[1],scene_ids=[source[0]['scene_id']])[0]
+            geometry=cache.get(record,None);config=PickRandomizationConfig()
+            draws=episode_uniform(torch.tensor(seeds,device=geometry.device),0x504C4143,config.candidates,3)
+            if all('external_support' in e for e in source):
+                candidates=sample_fixed_approach_batch(record,geometry,seeds,[e['external_support'] for e in source],config)
+            else:
+                occupancy,_=_proposal_inputs(record,geometry,config)
+                xy=sample_grid_positions(occupancy.positions,draws[...,0]);yaw=sample_yaws(draws[...,1])
+                candidates=[dict(base_xy=xy[i],base_yaw=yaw[i],station_xy=xy[i],station_yaw=yaw[i],
+                    selection_priority=draws[i,:,2],checks={'valid':torch.ones(config.candidates,device=geometry.device,dtype=torch.bool)})
+                    for i in range(len(source))]
+            joints=torch.tensor([e['initial_arm_joints'] for e in source],device=geometry.device)
+            spawn=SpawnCollision(geometry,seeds,config,initial_joints=joints)
+            spawn.filter_candidates(candidates,[e['asset'] for e in source],include_target=False)
+            valid=torch.stack([c['checks']['valid'] for c in candidates])
+            priority=torch.stack([c['selection_priority'] for c in candidates])
+            selected,found=select_pose_candidates(valid,priority)
+            host=to_host({'found':found,'xy':torch.stack([c['base_xy'] for c in candidates])[torch.arange(len(source),device=geometry.device),selected],
+                'yaw':torch.stack([c['base_yaw'] for c in candidates])[torch.arange(len(source),device=geometry.device),selected],
+                'station':torch.stack([c['station_xy'] for c in candidates])[torch.arange(len(source),device=geometry.device),selected],
+                'station_yaw':torch.stack([c['station_yaw'] for c in candidates])[torch.arange(len(source),device=geometry.device),selected]})
+            for i,row in enumerate(owners):
+                results[row]=({**episodes[row],'base_xy':host['xy'][i],'base_yaw':host['yaw'][i],
+                    'station_xy':host['station'][i],'station_yaw':host['station_yaw'][i]} if host['found'][i]
+                    else NoValidInitialScene('No collision-free robot retry in original task range'))
+        except NoSafeRobotSpawn as error:
+            for row in owners:
+                results[row]=NoValidInitialScene(str(error))
+    return results
+
+
+def initial_robot_collision_checker(env, geometries):
+    from gr00t.rl.robot_control.initialization_safety import supported_robot_clearance
+    from gr00t.rl.robot_control.robot_collision_model import RobotCollisionModel
+    from gr00t.rl.pick.approach_collision import scene_collision
+    model=RobotCollisionModel(list(env.dof_names),env.device)
+    room=scene_collision(BatchedSceneGeometry.from_views(geometries),env.scene.env_origins[:,2])
+    return lambda state: supported_robot_clearance(model,state,
+        lambda rows,corners,margin:room.clear(rows,corners,margin),
+        ground_z=env.scene.env_origins[:,2])
+
+
+def admit_pick_batch(runner, episodes, geometries, output, *, attempts=INITIALIZATION_POLICY.attempts, max_checks=INITIALIZATION_POLICY.max_checks, observer=None):
     if attempts < 1:
         raise ValueError("Scene admission requires at least one attempt")
     env, count = runner.env, runner.env.num_envs
@@ -188,8 +271,8 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
         env.device,
         attempts=attempts,
         max_checks=max_checks,
-        warmup_steps=300,
-        final_warmup_steps=300,
+        warmup_steps=INITIALIZATION_POLICY.warmup_steps,
+        final_warmup_steps=INITIALIZATION_POLICY.warmup_steps,
     )
     admitted = schedule.admitted
     phase_timings = []
@@ -230,6 +313,7 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
     selected_classes = SelectedSettledClasses(episodes, env.device)
     origins_host = to_host(env.scene.env_origins)
     row_ids = torch.arange(count, device=env.device)
+    robot_collision_check=initial_robot_collision_checker(env,geometries)
     robot_stability = InitialRobotStability(count, env.device)
     robot_steps = robot_stability.streak
     object_steps, other_steps = torch.zeros_like(robot_steps), torch.zeros_like(robot_steps)
@@ -284,12 +368,9 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
                         episodes, pending_rows, resampling_scenes, pending_host["attempts"]
                     )
                     if basket is None
-                    else resample_basket_payloads(
-                        episodes,
-                        pending_rows,
-                        basket,
-                        schedule.attempt_index[pending] + 1,
-                    )
+                    else _basket_retry_proposals(episodes,pending_rows,basket,
+                        schedule.attempt_index[pending]+1,geometries,state,robot_steps,robot_clear,nonfoot)
+
                 )
             except NoValidInitialScene as error:
                 proposals = dict.fromkeys(pending_rows, error)
@@ -324,7 +405,7 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
         full_reset_rows = reset_rows
         if len(reset_rows) and cohort and basket is not None and hasattr(env, "reset_payload_rows"):
             body_force = state["contact_forces_w"][:, nonfoot].norm(dim=-1).amax(-1)
-            preserve_robot = (robot_steps >= robot_stability.required_frames) & (body_force < 20)
+            preserve_robot = (robot_steps >= robot_stability.required_frames) & robot_clear & (body_force < CONTACT_LIMIT_N)
             full_reset_rows = reset_rows[~preserve_robot[reset_rows]]
             reset_task_rows(runner, reset_rows, preserve_robot=preserve_robot)
         else:
@@ -398,6 +479,7 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
         warmup_s = time.perf_counter() - warmup_started
         planning_started = time.perf_counter()
         force = state["contact_forces_w"][:, nonfoot].norm(dim=-1).amax(-1)
+        robot_clear=robot_collision_check(state)
         selected_class_ok, selected_class_error = selected_classes.checks(state["object_state"])
         # The last permitted retry keeps the actual settled pose instead of
         # rejecting solely because its reviewed posture group differs.
@@ -409,7 +491,7 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
         selected_pose_fallback_allowed = selected_pose_fallback_active | final_pose_retry
         selected_class_accepted = selected_class_ok | selected_pose_fallback_allowed
         changed = ~selected_class_accepted
-        changed |= ~stable | (object_steps < 15) | (other_steps < 15) | (force >= CONTACT_LIMIT_N)
+        changed |= ~robot_clear | ~stable | (object_steps < 15) | (other_steps < 15) | (force >= CONTACT_LIMIT_N)
         payload_states = torch.cat((state["object_state"][:, None], state["distractor_states"]), 1)
         active_payloads = torch.cat(
             (torch.ones(count, 1, device=env.device, dtype=torch.bool), mask), 1
@@ -517,6 +599,7 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
                 basket, state, *basket_inputs.hulls
             )
             batch_force = state["contact_forces_w"][:, nonfoot].norm(dim=-1).amax(-1)
+            basket_predicates["robot_supported_pose_collision_free"]=robot_clear
             basket_predicates.update(
                 physical_checks(stable, object_steps, other_steps, batch_force)
             )
@@ -547,6 +630,7 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
             )
             force = state["contact_forces_w"][:, nonfoot].norm(dim=-1).amax(-1)
             error = external_metrics["object_support_error_m"][:, 0]
+            external_predicates["robot_supported_pose_collision_free"]=robot_clear
             external_predicates.update(physical_checks(stable, object_steps, other_steps, force))
             external_predicates["selected_settled_pose_group_matched_or_final_pose"] = selected_class_accepted
             external_acceptance_tensor = torch.stack(list(external_predicates.values())).all(0)
@@ -554,7 +638,6 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=16, max_c
             external_visibility = {
                 name: value
                 for name, value in {
-                    "camera_distance_in_range": (eye >= 1) & (eye <= 3),
                     "heading_within_60deg": heading >= 0.5,
                     "camera_distance_m": eye,
                     "heading_cosine": heading,

@@ -11,7 +11,7 @@ from gr00t.rl.pick.grasp_size import GRASP_WIDTH_MAX_M, GRASP_WIDTH_MIN_M
 from gr00t.rl.pick.tensor_rows import pad_device_rows
 
 # Direction classification tolerates a small lower-bound projection error.
-# Source admission and physical geometry retain the shared 12--75mm limits.
+# Source admission and physical geometry retain the shared 12--90mm limits.
 DIRECTION_MIN_WIDTH_TOLERANCE_M = 0.0005
 
 

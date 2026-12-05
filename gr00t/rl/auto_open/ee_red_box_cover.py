@@ -14,7 +14,7 @@ from scipy.spatial.transform import Rotation
 ASSETS = Path(__file__).with_name('assets')
 # CAD shape is immutable, but the model's TCP and jaw pivot are recovered from
 # separately quantized simulator body poses. Keep shape validation strict;
-# allow at most 0.1 mm of registration uncertainty and cover the actual error.
+# allow 0.1 mm or the source pose quantization bound, and cover the actual error.
 CAD_SHAPE_TOLERANCE_M = 2e-5
 FRAME_REGISTRATION_TOLERANCE_M = 1e-4
 
@@ -75,12 +75,16 @@ def build_box_cover(model):
         angular_error = np.linalg.norm(alignment @ closed-reference['closed'], ord=2)
         rotation_displacement = angular_error*np.linalg.norm(moving, axis=-1).max()
         error = max(fixed_error, pivot_error+rotation_displacement+moving_error)
+        source_roundoff = float(getattr(model, 'frame_registration_uncertainty_m', 0.))
+        if not np.isfinite(source_roundoff) or source_roundoff < 0:
+            raise ValueError('Invalid source frame registration uncertainty')
+        registration_limit = max(FRAME_REGISTRATION_TOLERANCE_M, source_roundoff)
         if (max(shape_error, moving_error) >= CAD_SHAPE_TOLERANCE_M
-                or error >= FRAME_REGISTRATION_TOLERANCE_M):
+                or error >= registration_limit):
             raise ValueError('Gripper collision CAD does not match the red-volume atlas: '
                              f'shape error {max(shape_error, moving_error):.9g} m '
                              f'(limit {CAD_SHAPE_TOLERANCE_M:g}), registration error '
-                             f'{error:.9g} m (limit {FRAME_REGISTRATION_TOLERANCE_M:g})')
+                             f'{error:.9g} m (limit {registration_limit:g})')
         root = float(target[:, 0].min())
     import json
     with np.load(ASSETS/'ee_red_cuboids.npz', allow_pickle=False) as data:
@@ -100,7 +104,8 @@ def build_box_cover(model):
     device = model.pivot.device
     stats = dict(meta['stats'], rigid_frame_reuse=True, alignment_error_m=float(error),
                  cad_shape_error_m=float(max(shape_error, moving_error)),
-                 registration_tolerance_m=FRAME_REGISTRATION_TOLERANCE_M,
+                 registration_tolerance_m=registration_limit,
+                 source_pose_quantization_bound_m=source_roundoff,
                  joint_exemption=True, exemption_mode='joint_euclidean',
                  packing=meta['packing'], cuboid_counts=meta['cuboid_counts'])
     result = BoxCover(torch.tensor(points, device=device, dtype=torch.float32),

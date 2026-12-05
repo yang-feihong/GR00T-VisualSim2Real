@@ -1,0 +1,1511 @@
+{
+  "schema": "authored_photo_library_batch_v1",
+  "source_object_count": 31,
+  "installed_asset_count": 79,
+  "asset_root": "${VLNVERSE_SCENES_ROOT:-/datasets/vlnverse_scenes}/pick_assets",
+  "asset_ids": [
+    "photo_base_u_arch_camo",
+    "photo_base_u_arch_camo_01_woodland",
+    "photo_base_u_arch_camo_02_urban",
+    "photo_base_u_arch_camo_03_arctic",
+    "photo_base_u_arch_camo_05_woodland",
+    "photo_base_u_arch_camo_06_urban",
+    "photo_base_u_arch_camo_07_arctic",
+    "photo_base_u_arch_black",
+    "photo_base_half_cylinder_camo",
+    "photo_base_half_cylinder_camo_01_woodland",
+    "photo_base_half_cylinder_camo_02_urban",
+    "photo_base_half_cylinder_camo_03_arctic",
+    "photo_base_half_cylinder_camo_05_woodland",
+    "photo_base_half_cylinder_camo_06_urban",
+    "photo_base_half_cylinder_camo_07_arctic",
+    "photo_base_half_cylinder_black",
+    "photo_base_large_cylinder_camo",
+    "photo_base_large_cylinder_camo_01_woodland",
+    "photo_base_large_cylinder_camo_02_urban",
+    "photo_base_large_cylinder_camo_03_arctic",
+    "photo_base_large_cylinder_camo_05_woodland",
+    "photo_base_large_cylinder_camo_06_urban",
+    "photo_base_large_cylinder_camo_07_arctic",
+    "photo_base_large_cylinder_black",
+    "photo_base_small_cylinder_camo",
+    "photo_base_small_cylinder_camo_01_woodland",
+    "photo_base_small_cylinder_camo_02_urban",
+    "photo_base_small_cylinder_camo_03_arctic",
+    "photo_base_small_cylinder_camo_05_woodland",
+    "photo_base_small_cylinder_camo_06_urban",
+    "photo_base_small_cylinder_camo_07_arctic",
+    "photo_base_small_cylinder_black",
+    "photo_base_large_box_camo",
+    "photo_base_large_box_camo_01_woodland",
+    "photo_base_large_box_camo_02_urban",
+    "photo_base_large_box_camo_03_arctic",
+    "photo_base_large_box_camo_05_woodland",
+    "photo_base_large_box_camo_06_urban",
+    "photo_base_large_box_camo_07_arctic",
+    "photo_base_large_box_black",
+    "photo_base_small_box_camo",
+    "photo_base_small_box_camo_01_woodland",
+    "photo_base_small_box_camo_02_urban",
+    "photo_base_small_box_camo_03_arctic",
+    "photo_base_small_box_camo_05_woodland",
+    "photo_base_small_box_camo_06_urban",
+    "photo_base_small_box_camo_07_arctic",
+    "photo_base_small_box_black",
+    "photo_base_right_triangle_camo",
+    "photo_base_right_triangle_camo_01_woodland",
+    "photo_base_right_triangle_camo_02_urban",
+    "photo_base_right_triangle_camo_03_arctic",
+    "photo_base_right_triangle_camo_05_woodland",
+    "photo_base_right_triangle_camo_06_urban",
+    "photo_base_right_triangle_camo_07_arctic",
+    "photo_base_right_triangle_black",
+    "photo_base_isosceles_right_triangle_camo",
+    "photo_base_isosceles_right_triangle_camo_01_woodland",
+    "photo_base_isosceles_right_triangle_camo_02_urban",
+    "photo_base_isosceles_right_triangle_camo_03_arctic",
+    "photo_base_isosceles_right_triangle_camo_05_woodland",
+    "photo_base_isosceles_right_triangle_camo_06_urban",
+    "photo_base_isosceles_right_triangle_camo_07_arctic",
+    "photo_base_isosceles_right_triangle_black",
+    "photo_fruit_fig",
+    "photo_fruit_papaya",
+    "photo_fruit_persimmon",
+    "photo_fruit_peach",
+    "photo_fruit_pear",
+    "photo_fruit_orange",
+    "photo_fruit_pomegranate",
+    "photo_fruit_mango",
+    "photo_fruit_bright_red_apple",
+    "photo_fruit_dark_red_apple",
+    "photo_fruit_green_apple",
+    "photo_fruit_banana",
+    "photo_product_can",
+    "photo_product_bottle",
+    "photo_product_toy"
+  ],
+  "assets": [
+    {
+      "name": "photo_base_u_arch_camo",
+      "object_zh": "U型_迷彩_16x4x8cm",
+      "category": "photo_u_arch",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "photo_desert",
+      "authored_source_id": "U型_迷彩_16x4x8cm",
+      "authored_source_sha256": "7ad30420eb9b28f61aad260dde602ab771bc23d6d413b5d1fdce6564b0333a97",
+      "size_m": [
+        0.1599999964237213,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 10
+    },
+    {
+      "name": "photo_base_u_arch_camo_01_woodland",
+      "object_zh": "U型_迷彩_16x4x8cm · 01_woodland",
+      "category": "photo_u_arch",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "01_woodland",
+      "authored_source_id": "U型_迷彩_16x4x8cm",
+      "authored_source_sha256": "7ad30420eb9b28f61aad260dde602ab771bc23d6d413b5d1fdce6564b0333a97",
+      "size_m": [
+        0.1599999964237213,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 10
+    },
+    {
+      "name": "photo_base_u_arch_camo_02_urban",
+      "object_zh": "U型_迷彩_16x4x8cm · 02_urban",
+      "category": "photo_u_arch",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "02_urban",
+      "authored_source_id": "U型_迷彩_16x4x8cm",
+      "authored_source_sha256": "7ad30420eb9b28f61aad260dde602ab771bc23d6d413b5d1fdce6564b0333a97",
+      "size_m": [
+        0.1599999964237213,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 10
+    },
+    {
+      "name": "photo_base_u_arch_camo_03_arctic",
+      "object_zh": "U型_迷彩_16x4x8cm · 03_arctic",
+      "category": "photo_u_arch",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "03_arctic",
+      "authored_source_id": "U型_迷彩_16x4x8cm",
+      "authored_source_sha256": "7ad30420eb9b28f61aad260dde602ab771bc23d6d413b5d1fdce6564b0333a97",
+      "size_m": [
+        0.1599999964237213,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 10
+    },
+    {
+      "name": "photo_base_u_arch_camo_05_woodland",
+      "object_zh": "U型_迷彩_16x4x8cm · 05_woodland",
+      "category": "photo_u_arch",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "05_woodland",
+      "authored_source_id": "U型_迷彩_16x4x8cm",
+      "authored_source_sha256": "7ad30420eb9b28f61aad260dde602ab771bc23d6d413b5d1fdce6564b0333a97",
+      "size_m": [
+        0.1599999964237213,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 10
+    },
+    {
+      "name": "photo_base_u_arch_camo_06_urban",
+      "object_zh": "U型_迷彩_16x4x8cm · 06_urban",
+      "category": "photo_u_arch",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "06_urban",
+      "authored_source_id": "U型_迷彩_16x4x8cm",
+      "authored_source_sha256": "7ad30420eb9b28f61aad260dde602ab771bc23d6d413b5d1fdce6564b0333a97",
+      "size_m": [
+        0.1599999964237213,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 10
+    },
+    {
+      "name": "photo_base_u_arch_camo_07_arctic",
+      "object_zh": "U型_迷彩_16x4x8cm · 07_arctic",
+      "category": "photo_u_arch",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "07_arctic",
+      "authored_source_id": "U型_迷彩_16x4x8cm",
+      "authored_source_sha256": "7ad30420eb9b28f61aad260dde602ab771bc23d6d413b5d1fdce6564b0333a97",
+      "size_m": [
+        0.1599999964237213,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 10
+    },
+    {
+      "name": "photo_base_u_arch_black",
+      "object_zh": "U型_黑_16x4x8cm",
+      "category": "photo_u_arch",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "black",
+      "authored_source_id": "U型_黑_16x4x8cm",
+      "authored_source_sha256": "21a3c7678cb3636a553cd78844ec5410533a4d5f7f054bd059bbb24b8743fa00",
+      "size_m": [
+        0.1599999964237213,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 10
+    },
+    {
+      "name": "photo_base_half_cylinder_camo",
+      "object_zh": "半圆_迷彩_8x4x4cm",
+      "category": "photo_half_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "photo_desert",
+      "authored_source_id": "半圆_迷彩_8x4x4cm",
+      "authored_source_sha256": "137a10f0639df9fb703c1af3f1364aa0c4a4560f43585db948715b6518c89fb0",
+      "size_m": [
+        0.07999999821186066,
+        0.03999999910593033,
+        0.03999999910593033
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_half_cylinder_camo_01_woodland",
+      "object_zh": "半圆_迷彩_8x4x4cm · 01_woodland",
+      "category": "photo_half_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "01_woodland",
+      "authored_source_id": "半圆_迷彩_8x4x4cm",
+      "authored_source_sha256": "137a10f0639df9fb703c1af3f1364aa0c4a4560f43585db948715b6518c89fb0",
+      "size_m": [
+        0.07999999821186066,
+        0.03999999910593033,
+        0.03999999910593033
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_half_cylinder_camo_02_urban",
+      "object_zh": "半圆_迷彩_8x4x4cm · 02_urban",
+      "category": "photo_half_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "02_urban",
+      "authored_source_id": "半圆_迷彩_8x4x4cm",
+      "authored_source_sha256": "137a10f0639df9fb703c1af3f1364aa0c4a4560f43585db948715b6518c89fb0",
+      "size_m": [
+        0.07999999821186066,
+        0.03999999910593033,
+        0.03999999910593033
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_half_cylinder_camo_03_arctic",
+      "object_zh": "半圆_迷彩_8x4x4cm · 03_arctic",
+      "category": "photo_half_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "03_arctic",
+      "authored_source_id": "半圆_迷彩_8x4x4cm",
+      "authored_source_sha256": "137a10f0639df9fb703c1af3f1364aa0c4a4560f43585db948715b6518c89fb0",
+      "size_m": [
+        0.07999999821186066,
+        0.03999999910593033,
+        0.03999999910593033
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_half_cylinder_camo_05_woodland",
+      "object_zh": "半圆_迷彩_8x4x4cm · 05_woodland",
+      "category": "photo_half_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "05_woodland",
+      "authored_source_id": "半圆_迷彩_8x4x4cm",
+      "authored_source_sha256": "137a10f0639df9fb703c1af3f1364aa0c4a4560f43585db948715b6518c89fb0",
+      "size_m": [
+        0.07999999821186066,
+        0.03999999910593033,
+        0.03999999910593033
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_half_cylinder_camo_06_urban",
+      "object_zh": "半圆_迷彩_8x4x4cm · 06_urban",
+      "category": "photo_half_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "06_urban",
+      "authored_source_id": "半圆_迷彩_8x4x4cm",
+      "authored_source_sha256": "137a10f0639df9fb703c1af3f1364aa0c4a4560f43585db948715b6518c89fb0",
+      "size_m": [
+        0.07999999821186066,
+        0.03999999910593033,
+        0.03999999910593033
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_half_cylinder_camo_07_arctic",
+      "object_zh": "半圆_迷彩_8x4x4cm · 07_arctic",
+      "category": "photo_half_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "07_arctic",
+      "authored_source_id": "半圆_迷彩_8x4x4cm",
+      "authored_source_sha256": "137a10f0639df9fb703c1af3f1364aa0c4a4560f43585db948715b6518c89fb0",
+      "size_m": [
+        0.07999999821186066,
+        0.03999999910593033,
+        0.03999999910593033
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_half_cylinder_black",
+      "object_zh": "半圆_黑_8x4x4cm",
+      "category": "photo_half_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "black",
+      "authored_source_id": "半圆_黑_8x4x4cm",
+      "authored_source_sha256": "3b9847ce23fbae58c691e8625c9c8333fd1c7764ee0cc24aff7a698effd6ba95",
+      "size_m": [
+        0.07999999821186066,
+        0.03999999910593033,
+        0.03999999910593033
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_large_cylinder_camo",
+      "object_zh": "大圆柱_迷彩_4.5x4.5x16.5cm",
+      "category": "photo_large_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "photo_desert",
+      "authored_source_id": "大圆柱_迷彩_4.5x4.5x16.5cm",
+      "authored_source_sha256": "640b2fb73e51da4357b2f00f3c35f3f104a153190d1a9094aeeaa9c0aad4c30f",
+      "size_m": [
+        0.04500000178813934,
+        0.04500000178813934,
+        0.16500000655651093
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 32
+    },
+    {
+      "name": "photo_base_large_cylinder_camo_01_woodland",
+      "object_zh": "大圆柱_迷彩_4.5x4.5x16.5cm · 01_woodland",
+      "category": "photo_large_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "01_woodland",
+      "authored_source_id": "大圆柱_迷彩_4.5x4.5x16.5cm",
+      "authored_source_sha256": "640b2fb73e51da4357b2f00f3c35f3f104a153190d1a9094aeeaa9c0aad4c30f",
+      "size_m": [
+        0.04500000178813934,
+        0.04500000178813934,
+        0.16500000655651093
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 32
+    },
+    {
+      "name": "photo_base_large_cylinder_camo_02_urban",
+      "object_zh": "大圆柱_迷彩_4.5x4.5x16.5cm · 02_urban",
+      "category": "photo_large_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "02_urban",
+      "authored_source_id": "大圆柱_迷彩_4.5x4.5x16.5cm",
+      "authored_source_sha256": "640b2fb73e51da4357b2f00f3c35f3f104a153190d1a9094aeeaa9c0aad4c30f",
+      "size_m": [
+        0.04500000178813934,
+        0.04500000178813934,
+        0.16500000655651093
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 32
+    },
+    {
+      "name": "photo_base_large_cylinder_camo_03_arctic",
+      "object_zh": "大圆柱_迷彩_4.5x4.5x16.5cm · 03_arctic",
+      "category": "photo_large_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "03_arctic",
+      "authored_source_id": "大圆柱_迷彩_4.5x4.5x16.5cm",
+      "authored_source_sha256": "640b2fb73e51da4357b2f00f3c35f3f104a153190d1a9094aeeaa9c0aad4c30f",
+      "size_m": [
+        0.04500000178813934,
+        0.04500000178813934,
+        0.16500000655651093
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 32
+    },
+    {
+      "name": "photo_base_large_cylinder_camo_05_woodland",
+      "object_zh": "大圆柱_迷彩_4.5x4.5x16.5cm · 05_woodland",
+      "category": "photo_large_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "05_woodland",
+      "authored_source_id": "大圆柱_迷彩_4.5x4.5x16.5cm",
+      "authored_source_sha256": "640b2fb73e51da4357b2f00f3c35f3f104a153190d1a9094aeeaa9c0aad4c30f",
+      "size_m": [
+        0.04500000178813934,
+        0.04500000178813934,
+        0.16500000655651093
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 32
+    },
+    {
+      "name": "photo_base_large_cylinder_camo_06_urban",
+      "object_zh": "大圆柱_迷彩_4.5x4.5x16.5cm · 06_urban",
+      "category": "photo_large_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "06_urban",
+      "authored_source_id": "大圆柱_迷彩_4.5x4.5x16.5cm",
+      "authored_source_sha256": "640b2fb73e51da4357b2f00f3c35f3f104a153190d1a9094aeeaa9c0aad4c30f",
+      "size_m": [
+        0.04500000178813934,
+        0.04500000178813934,
+        0.16500000655651093
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 32
+    },
+    {
+      "name": "photo_base_large_cylinder_camo_07_arctic",
+      "object_zh": "大圆柱_迷彩_4.5x4.5x16.5cm · 07_arctic",
+      "category": "photo_large_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "07_arctic",
+      "authored_source_id": "大圆柱_迷彩_4.5x4.5x16.5cm",
+      "authored_source_sha256": "640b2fb73e51da4357b2f00f3c35f3f104a153190d1a9094aeeaa9c0aad4c30f",
+      "size_m": [
+        0.04500000178813934,
+        0.04500000178813934,
+        0.16500000655651093
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 32
+    },
+    {
+      "name": "photo_base_large_cylinder_black",
+      "object_zh": "大圆柱_黑_4x4x16cm",
+      "category": "photo_large_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "black",
+      "authored_source_id": "大圆柱_黑_4x4x16cm",
+      "authored_source_sha256": "1b2ce5d0f85eda854699bb13d04bc94fbd3aabc8e0eafa58f4692d40c6b2a2f6",
+      "size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.1599999964237213
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_small_cylinder_camo",
+      "object_zh": "小圆柱_迷彩_4x4x8cm",
+      "category": "photo_small_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "photo_desert",
+      "authored_source_id": "小圆柱_迷彩_4x4x8cm",
+      "authored_source_sha256": "d5cb34c9e1083ecf1231e72c9bea8357d10f3305b6713943fda21329e477283a",
+      "size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_small_cylinder_camo_01_woodland",
+      "object_zh": "小圆柱_迷彩_4x4x8cm · 01_woodland",
+      "category": "photo_small_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "01_woodland",
+      "authored_source_id": "小圆柱_迷彩_4x4x8cm",
+      "authored_source_sha256": "d5cb34c9e1083ecf1231e72c9bea8357d10f3305b6713943fda21329e477283a",
+      "size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_small_cylinder_camo_02_urban",
+      "object_zh": "小圆柱_迷彩_4x4x8cm · 02_urban",
+      "category": "photo_small_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "02_urban",
+      "authored_source_id": "小圆柱_迷彩_4x4x8cm",
+      "authored_source_sha256": "d5cb34c9e1083ecf1231e72c9bea8357d10f3305b6713943fda21329e477283a",
+      "size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_small_cylinder_camo_03_arctic",
+      "object_zh": "小圆柱_迷彩_4x4x8cm · 03_arctic",
+      "category": "photo_small_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "03_arctic",
+      "authored_source_id": "小圆柱_迷彩_4x4x8cm",
+      "authored_source_sha256": "d5cb34c9e1083ecf1231e72c9bea8357d10f3305b6713943fda21329e477283a",
+      "size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_small_cylinder_camo_05_woodland",
+      "object_zh": "小圆柱_迷彩_4x4x8cm · 05_woodland",
+      "category": "photo_small_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "05_woodland",
+      "authored_source_id": "小圆柱_迷彩_4x4x8cm",
+      "authored_source_sha256": "d5cb34c9e1083ecf1231e72c9bea8357d10f3305b6713943fda21329e477283a",
+      "size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_small_cylinder_camo_06_urban",
+      "object_zh": "小圆柱_迷彩_4x4x8cm · 06_urban",
+      "category": "photo_small_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "06_urban",
+      "authored_source_id": "小圆柱_迷彩_4x4x8cm",
+      "authored_source_sha256": "d5cb34c9e1083ecf1231e72c9bea8357d10f3305b6713943fda21329e477283a",
+      "size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_small_cylinder_camo_07_arctic",
+      "object_zh": "小圆柱_迷彩_4x4x8cm · 07_arctic",
+      "category": "photo_small_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "07_arctic",
+      "authored_source_id": "小圆柱_迷彩_4x4x8cm",
+      "authored_source_sha256": "d5cb34c9e1083ecf1231e72c9bea8357d10f3305b6713943fda21329e477283a",
+      "size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_small_cylinder_black",
+      "object_zh": "小圆柱_黑_4x4x8cm",
+      "category": "photo_small_cylinder",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "black",
+      "authored_source_id": "小圆柱_黑_4x4x8cm",
+      "authored_source_sha256": "1be67cbe5491c202b4c977bd43fe52781a0b763aa7a4dbce5625316e48167b72",
+      "size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_large_box_camo",
+      "object_zh": "大长方体_迷彩_7.5x7.5x26cm",
+      "category": "photo_large_box",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "photo_desert",
+      "authored_source_id": "大长方体_迷彩_7.5x7.5x26cm",
+      "authored_source_sha256": "2fa3fe740b1bf67d7a45583a207d627ef8976cb643673519a4500c3e65457d16",
+      "size_m": [
+        0.07500000298023224,
+        0.07500000298023224,
+        0.25999999046325684
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_large_box_camo_01_woodland",
+      "object_zh": "大长方体_迷彩_7.5x7.5x26cm · 01_woodland",
+      "category": "photo_large_box",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "01_woodland",
+      "authored_source_id": "大长方体_迷彩_7.5x7.5x26cm",
+      "authored_source_sha256": "2fa3fe740b1bf67d7a45583a207d627ef8976cb643673519a4500c3e65457d16",
+      "size_m": [
+        0.07500000298023224,
+        0.07500000298023224,
+        0.25999999046325684
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_large_box_camo_02_urban",
+      "object_zh": "大长方体_迷彩_7.5x7.5x26cm · 02_urban",
+      "category": "photo_large_box",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "02_urban",
+      "authored_source_id": "大长方体_迷彩_7.5x7.5x26cm",
+      "authored_source_sha256": "2fa3fe740b1bf67d7a45583a207d627ef8976cb643673519a4500c3e65457d16",
+      "size_m": [
+        0.07500000298023224,
+        0.07500000298023224,
+        0.25999999046325684
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_large_box_camo_03_arctic",
+      "object_zh": "大长方体_迷彩_7.5x7.5x26cm · 03_arctic",
+      "category": "photo_large_box",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "03_arctic",
+      "authored_source_id": "大长方体_迷彩_7.5x7.5x26cm",
+      "authored_source_sha256": "2fa3fe740b1bf67d7a45583a207d627ef8976cb643673519a4500c3e65457d16",
+      "size_m": [
+        0.07500000298023224,
+        0.07500000298023224,
+        0.25999999046325684
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_large_box_camo_05_woodland",
+      "object_zh": "大长方体_迷彩_7.5x7.5x26cm · 05_woodland",
+      "category": "photo_large_box",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "05_woodland",
+      "authored_source_id": "大长方体_迷彩_7.5x7.5x26cm",
+      "authored_source_sha256": "2fa3fe740b1bf67d7a45583a207d627ef8976cb643673519a4500c3e65457d16",
+      "size_m": [
+        0.07500000298023224,
+        0.07500000298023224,
+        0.25999999046325684
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_large_box_camo_06_urban",
+      "object_zh": "大长方体_迷彩_7.5x7.5x26cm · 06_urban",
+      "category": "photo_large_box",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "06_urban",
+      "authored_source_id": "大长方体_迷彩_7.5x7.5x26cm",
+      "authored_source_sha256": "2fa3fe740b1bf67d7a45583a207d627ef8976cb643673519a4500c3e65457d16",
+      "size_m": [
+        0.07500000298023224,
+        0.07500000298023224,
+        0.25999999046325684
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_large_box_camo_07_arctic",
+      "object_zh": "大长方体_迷彩_7.5x7.5x26cm · 07_arctic",
+      "category": "photo_large_box",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "07_arctic",
+      "authored_source_id": "大长方体_迷彩_7.5x7.5x26cm",
+      "authored_source_sha256": "2fa3fe740b1bf67d7a45583a207d627ef8976cb643673519a4500c3e65457d16",
+      "size_m": [
+        0.07500000298023224,
+        0.07500000298023224,
+        0.25999999046325684
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_large_box_black",
+      "object_zh": "大长方体_黑_4x4x16cm",
+      "category": "photo_large_box",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "black",
+      "authored_source_id": "大长方体_黑_4x4x16cm",
+      "authored_source_sha256": "b39c96e977672772dde56eb0ef7b260ced6469f994f7c8cbb078160a23b56885",
+      "size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.1599999964237213
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_small_box_camo",
+      "object_zh": "小长方体_迷彩_4x4x8cm",
+      "category": "photo_small_box",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "photo_desert",
+      "authored_source_id": "小长方体_迷彩_4x4x8cm",
+      "authored_source_sha256": "9ab52391321db5ce95b1b04b1b911a2949ac91946a93c884011abf2fc5dea4ae",
+      "size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_small_box_camo_01_woodland",
+      "object_zh": "小长方体_迷彩_4x4x8cm · 01_woodland",
+      "category": "photo_small_box",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "01_woodland",
+      "authored_source_id": "小长方体_迷彩_4x4x8cm",
+      "authored_source_sha256": "9ab52391321db5ce95b1b04b1b911a2949ac91946a93c884011abf2fc5dea4ae",
+      "size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_small_box_camo_02_urban",
+      "object_zh": "小长方体_迷彩_4x4x8cm · 02_urban",
+      "category": "photo_small_box",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "02_urban",
+      "authored_source_id": "小长方体_迷彩_4x4x8cm",
+      "authored_source_sha256": "9ab52391321db5ce95b1b04b1b911a2949ac91946a93c884011abf2fc5dea4ae",
+      "size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_small_box_camo_03_arctic",
+      "object_zh": "小长方体_迷彩_4x4x8cm · 03_arctic",
+      "category": "photo_small_box",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "03_arctic",
+      "authored_source_id": "小长方体_迷彩_4x4x8cm",
+      "authored_source_sha256": "9ab52391321db5ce95b1b04b1b911a2949ac91946a93c884011abf2fc5dea4ae",
+      "size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_small_box_camo_05_woodland",
+      "object_zh": "小长方体_迷彩_4x4x8cm · 05_woodland",
+      "category": "photo_small_box",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "05_woodland",
+      "authored_source_id": "小长方体_迷彩_4x4x8cm",
+      "authored_source_sha256": "9ab52391321db5ce95b1b04b1b911a2949ac91946a93c884011abf2fc5dea4ae",
+      "size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_small_box_camo_06_urban",
+      "object_zh": "小长方体_迷彩_4x4x8cm · 06_urban",
+      "category": "photo_small_box",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "06_urban",
+      "authored_source_id": "小长方体_迷彩_4x4x8cm",
+      "authored_source_sha256": "9ab52391321db5ce95b1b04b1b911a2949ac91946a93c884011abf2fc5dea4ae",
+      "size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_small_box_camo_07_arctic",
+      "object_zh": "小长方体_迷彩_4x4x8cm · 07_arctic",
+      "category": "photo_small_box",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "07_arctic",
+      "authored_source_id": "小长方体_迷彩_4x4x8cm",
+      "authored_source_sha256": "9ab52391321db5ce95b1b04b1b911a2949ac91946a93c884011abf2fc5dea4ae",
+      "size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_small_box_black",
+      "object_zh": "小长方体_黑_4x4x8cm",
+      "category": "photo_small_box",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "black",
+      "authored_source_id": "小长方体_黑_4x4x8cm",
+      "authored_source_sha256": "4b63ba434532b8cd025bec8cd1acd9365fb90c2715d931e102e3d64e473b03c9",
+      "size_m": [
+        0.03999999910593033,
+        0.03999999910593033,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_right_triangle_camo",
+      "object_zh": "直角三角形_迷彩_16x8x7cm",
+      "category": "photo_right_triangle",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "photo_desert",
+      "authored_source_id": "直角三角形_迷彩_16x8x7cm",
+      "authored_source_sha256": "5530e450283ae7de5d68b030a4a4ccb76ff47282c7a6c55aabbabfb6361b38e7",
+      "size_m": [
+        0.1599999964237213,
+        0.07999999821186066,
+        0.07000000029802322
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_right_triangle_camo_01_woodland",
+      "object_zh": "直角三角形_迷彩_16x8x7cm · 01_woodland",
+      "category": "photo_right_triangle",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "01_woodland",
+      "authored_source_id": "直角三角形_迷彩_16x8x7cm",
+      "authored_source_sha256": "5530e450283ae7de5d68b030a4a4ccb76ff47282c7a6c55aabbabfb6361b38e7",
+      "size_m": [
+        0.1599999964237213,
+        0.07999999821186066,
+        0.07000000029802322
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_right_triangle_camo_02_urban",
+      "object_zh": "直角三角形_迷彩_16x8x7cm · 02_urban",
+      "category": "photo_right_triangle",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "02_urban",
+      "authored_source_id": "直角三角形_迷彩_16x8x7cm",
+      "authored_source_sha256": "5530e450283ae7de5d68b030a4a4ccb76ff47282c7a6c55aabbabfb6361b38e7",
+      "size_m": [
+        0.1599999964237213,
+        0.07999999821186066,
+        0.07000000029802322
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_right_triangle_camo_03_arctic",
+      "object_zh": "直角三角形_迷彩_16x8x7cm · 03_arctic",
+      "category": "photo_right_triangle",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "03_arctic",
+      "authored_source_id": "直角三角形_迷彩_16x8x7cm",
+      "authored_source_sha256": "5530e450283ae7de5d68b030a4a4ccb76ff47282c7a6c55aabbabfb6361b38e7",
+      "size_m": [
+        0.1599999964237213,
+        0.07999999821186066,
+        0.07000000029802322
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_right_triangle_camo_05_woodland",
+      "object_zh": "直角三角形_迷彩_16x8x7cm · 05_woodland",
+      "category": "photo_right_triangle",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "05_woodland",
+      "authored_source_id": "直角三角形_迷彩_16x8x7cm",
+      "authored_source_sha256": "5530e450283ae7de5d68b030a4a4ccb76ff47282c7a6c55aabbabfb6361b38e7",
+      "size_m": [
+        0.1599999964237213,
+        0.07999999821186066,
+        0.07000000029802322
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_right_triangle_camo_06_urban",
+      "object_zh": "直角三角形_迷彩_16x8x7cm · 06_urban",
+      "category": "photo_right_triangle",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "06_urban",
+      "authored_source_id": "直角三角形_迷彩_16x8x7cm",
+      "authored_source_sha256": "5530e450283ae7de5d68b030a4a4ccb76ff47282c7a6c55aabbabfb6361b38e7",
+      "size_m": [
+        0.1599999964237213,
+        0.07999999821186066,
+        0.07000000029802322
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_right_triangle_camo_07_arctic",
+      "object_zh": "直角三角形_迷彩_16x8x7cm · 07_arctic",
+      "category": "photo_right_triangle",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "07_arctic",
+      "authored_source_id": "直角三角形_迷彩_16x8x7cm",
+      "authored_source_sha256": "5530e450283ae7de5d68b030a4a4ccb76ff47282c7a6c55aabbabfb6361b38e7",
+      "size_m": [
+        0.1599999964237213,
+        0.07999999821186066,
+        0.07000000029802322
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_right_triangle_black",
+      "object_zh": "直角三角形_黑_16x8x7cm",
+      "category": "photo_right_triangle",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "black",
+      "authored_source_id": "直角三角形_黑_16x8x7cm",
+      "authored_source_sha256": "e45e2b30ab030e8a26797486a65dffb899226d05404cabc9e18d1e857279eaeb",
+      "size_m": [
+        0.1599999964237213,
+        0.07999999821186066,
+        0.07000000029802322
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_isosceles_right_triangle_camo",
+      "object_zh": "等腰直角三角形_迷彩_8x8x5.5cm",
+      "category": "photo_isosceles_right_triangle",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "photo_desert",
+      "authored_source_id": "等腰直角三角形_迷彩_8x8x5.5cm",
+      "authored_source_sha256": "c3012fdcf5851fcb12658c1e1e4a5abe7e787183443d1aab446ce795bdd92fa6",
+      "size_m": [
+        0.07999999821186066,
+        0.07999999821186066,
+        0.054999999701976776
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_isosceles_right_triangle_camo_01_woodland",
+      "object_zh": "等腰直角三角形_迷彩_8x8x5.5cm · 01_woodland",
+      "category": "photo_isosceles_right_triangle",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "01_woodland",
+      "authored_source_id": "等腰直角三角形_迷彩_8x8x5.5cm",
+      "authored_source_sha256": "c3012fdcf5851fcb12658c1e1e4a5abe7e787183443d1aab446ce795bdd92fa6",
+      "size_m": [
+        0.07999999821186066,
+        0.07999999821186066,
+        0.054999999701976776
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_isosceles_right_triangle_camo_02_urban",
+      "object_zh": "等腰直角三角形_迷彩_8x8x5.5cm · 02_urban",
+      "category": "photo_isosceles_right_triangle",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "02_urban",
+      "authored_source_id": "等腰直角三角形_迷彩_8x8x5.5cm",
+      "authored_source_sha256": "c3012fdcf5851fcb12658c1e1e4a5abe7e787183443d1aab446ce795bdd92fa6",
+      "size_m": [
+        0.07999999821186066,
+        0.07999999821186066,
+        0.054999999701976776
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_isosceles_right_triangle_camo_03_arctic",
+      "object_zh": "等腰直角三角形_迷彩_8x8x5.5cm · 03_arctic",
+      "category": "photo_isosceles_right_triangle",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "03_arctic",
+      "authored_source_id": "等腰直角三角形_迷彩_8x8x5.5cm",
+      "authored_source_sha256": "c3012fdcf5851fcb12658c1e1e4a5abe7e787183443d1aab446ce795bdd92fa6",
+      "size_m": [
+        0.07999999821186066,
+        0.07999999821186066,
+        0.054999999701976776
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_isosceles_right_triangle_camo_05_woodland",
+      "object_zh": "等腰直角三角形_迷彩_8x8x5.5cm · 05_woodland",
+      "category": "photo_isosceles_right_triangle",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "05_woodland",
+      "authored_source_id": "等腰直角三角形_迷彩_8x8x5.5cm",
+      "authored_source_sha256": "c3012fdcf5851fcb12658c1e1e4a5abe7e787183443d1aab446ce795bdd92fa6",
+      "size_m": [
+        0.07999999821186066,
+        0.07999999821186066,
+        0.054999999701976776
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_isosceles_right_triangle_camo_06_urban",
+      "object_zh": "等腰直角三角形_迷彩_8x8x5.5cm · 06_urban",
+      "category": "photo_isosceles_right_triangle",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "06_urban",
+      "authored_source_id": "等腰直角三角形_迷彩_8x8x5.5cm",
+      "authored_source_sha256": "c3012fdcf5851fcb12658c1e1e4a5abe7e787183443d1aab446ce795bdd92fa6",
+      "size_m": [
+        0.07999999821186066,
+        0.07999999821186066,
+        0.054999999701976776
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_isosceles_right_triangle_camo_07_arctic",
+      "object_zh": "等腰直角三角形_迷彩_8x8x5.5cm · 07_arctic",
+      "category": "photo_isosceles_right_triangle",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "07_arctic",
+      "authored_source_id": "等腰直角三角形_迷彩_8x8x5.5cm",
+      "authored_source_sha256": "c3012fdcf5851fcb12658c1e1e4a5abe7e787183443d1aab446ce795bdd92fa6",
+      "size_m": [
+        0.07999999821186066,
+        0.07999999821186066,
+        0.054999999701976776
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_base_isosceles_right_triangle_black",
+      "object_zh": "等腰直角三角形_黑_8x8x5.5cm",
+      "category": "photo_isosceles_right_triangle",
+      "family": "regular_geometry",
+      "source_group": "base",
+      "appearance": "black",
+      "authored_source_id": "等腰直角三角形_黑_8x8x5.5cm",
+      "authored_source_sha256": "9d2b744201b8349480e96bb21ff823b1ee204fdbe88774dbdeb241899727037b",
+      "size_m": [
+        0.07999999821186066,
+        0.07999999821186066,
+        0.054999999701976776
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_fruit_fig",
+      "object_zh": "无花果_5x4.5x6.5cm",
+      "category": "fig",
+      "family": "produce",
+      "source_group": "fruit",
+      "appearance": "photo_color",
+      "authored_source_id": "无花果_5x4.5x6.5cm",
+      "authored_source_sha256": "aec34e609a8eda213602105508b92bb3f833b6777c4ffef246d8e3b39bbcaa7c",
+      "size_m": [
+        0.05400000140070915,
+        0.052000001072883606,
+        0.07199999690055847
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_fruit_papaya",
+      "object_zh": "木瓜_12x7x5cm",
+      "category": "papaya",
+      "family": "produce",
+      "source_group": "fruit",
+      "appearance": "photo_color",
+      "authored_source_id": "木瓜_12x7x5cm",
+      "authored_source_sha256": "2af8117a9ce0cc1a23ea7f242f134f26dca4e9d7fc20a9171374e32d348ea5ee",
+      "size_m": [
+        0.11999999731779099,
+        0.07400000095367432,
+        0.06599999964237213
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_fruit_persimmon",
+      "object_zh": "柿子_7x7x6cm",
+      "category": "persimmon",
+      "family": "produce",
+      "source_group": "fruit",
+      "appearance": "photo_color",
+      "authored_source_id": "柿子_7x7x6cm",
+      "authored_source_sha256": "74f5924bdf0fc66aeefb32eca84c4901720c816d315e6d909986df638707bf34",
+      "size_m": [
+        0.07500000298023224,
+        0.0729999989271164,
+        0.06300000101327896
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 6
+    },
+    {
+      "name": "photo_fruit_peach",
+      "object_zh": "桃子_5x4x6.5cm",
+      "category": "peach",
+      "family": "produce",
+      "source_group": "fruit",
+      "appearance": "photo_color",
+      "authored_source_id": "桃子_5x4x6.5cm",
+      "authored_source_sha256": "50f34dba0b701be1942f46751d3bc5c65420c4f5be6be0e4a6517ec2888b6997",
+      "size_m": [
+        0.07400000095367432,
+        0.06700000166893005,
+        0.07199999690055847
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 3
+    },
+    {
+      "name": "photo_fruit_pear",
+      "object_zh": "梨_6x5x9cm",
+      "category": "pear",
+      "family": "produce",
+      "source_group": "fruit",
+      "appearance": "photo_color",
+      "authored_source_id": "梨_6x5x9cm",
+      "authored_source_sha256": "f998b63072c3ef4798ed0c16824f894edbb6a08aea82914f41bd9ddc3d6630db",
+      "size_m": [
+        0.06400000303983688,
+        0.061000000685453415,
+        0.0949999988079071
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 2
+    },
+    {
+      "name": "photo_fruit_orange",
+      "object_zh": "橘子_7x6.5x6cm",
+      "category": "orange",
+      "family": "produce",
+      "source_group": "fruit",
+      "appearance": "photo_color",
+      "authored_source_id": "橘子_7x6.5x6cm",
+      "authored_source_sha256": "ed5ea2a6aaacc9c7f1490c644675d3cb5a3e0380c181eedde9993425a61ecc5f",
+      "size_m": [
+        0.07000000029802322,
+        0.07000000029802322,
+        0.06499999761581421
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_fruit_pomegranate",
+      "object_zh": "石榴_6x6x7cm",
+      "category": "pomegranate",
+      "family": "produce",
+      "source_group": "fruit",
+      "appearance": "photo_color",
+      "authored_source_id": "石榴_6x6x7cm",
+      "authored_source_sha256": "a0264a48233d97f5d01374beee3811b95cb4657b55a9a360f00cbcdcee6eb906",
+      "size_m": [
+        0.06800000369548798,
+        0.06800000369548798,
+        0.07500000298023224
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 7
+    },
+    {
+      "name": "photo_fruit_mango",
+      "object_zh": "芒果_12x5x4.5cm",
+      "category": "mango",
+      "family": "produce",
+      "source_group": "fruit",
+      "appearance": "photo_color",
+      "authored_source_id": "芒果_12x5x4.5cm",
+      "authored_source_sha256": "f828e51245cc29473b78284494382f8b30a313184a097dd45261b19540ba82df",
+      "size_m": [
+        0.11999999731779099,
+        0.05700000002980232,
+        0.050999999046325684
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 2
+    },
+    {
+      "name": "photo_fruit_bright_red_apple",
+      "object_zh": "苹果_亮红_6x5.5x6cm",
+      "category": "apple",
+      "family": "produce",
+      "source_group": "fruit",
+      "appearance": "photo_color",
+      "authored_source_id": "苹果_亮红_6x5.5x6cm",
+      "authored_source_sha256": "00a3c028602626518d92bd5d4fd46e38395b215baec65e964483b19040942318",
+      "size_m": [
+        0.06700000166893005,
+        0.06499999761581421,
+        0.06400000303983688
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 2
+    },
+    {
+      "name": "photo_fruit_dark_red_apple",
+      "object_zh": "苹果_深红_5x4.5x8cm",
+      "category": "apple",
+      "family": "produce",
+      "source_group": "fruit",
+      "appearance": "photo_color",
+      "authored_source_id": "苹果_深红_5x4.5x8cm",
+      "authored_source_sha256": "db04929c2dd95352e6f8f18ff5e2b94e03524c41bdc74694fd13a579743e45cc",
+      "size_m": [
+        0.06300000101327896,
+        0.05999999865889549,
+        0.07999999821186066
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 2
+    },
+    {
+      "name": "photo_fruit_green_apple",
+      "object_zh": "苹果_青_5x5x6.5cm",
+      "category": "apple",
+      "family": "produce",
+      "source_group": "fruit",
+      "appearance": "photo_color",
+      "authored_source_id": "苹果_青_5x5x6.5cm",
+      "authored_source_sha256": "4e8e5b9b02390d0aed095fb940da989d613cd62031458ddbe9a3b42fdb306e11",
+      "size_m": [
+        0.06199999898672104,
+        0.061000000685453415,
+        0.06800000369548798
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 2
+    },
+    {
+      "name": "photo_fruit_banana",
+      "object_zh": "香蕉_13.5x3x3cm",
+      "category": "banana",
+      "family": "produce",
+      "source_group": "fruit",
+      "appearance": "photo_color",
+      "authored_source_id": "香蕉_13.5x3x3cm",
+      "authored_source_sha256": "863b493a33a0cc0870a15fb7764c6dd9b53692793e32359df4c3be4406937daf",
+      "size_m": [
+        0.14499999582767487,
+        0.06205674260854721,
+        0.029999999329447746
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 21
+    },
+    {
+      "name": "photo_product_can",
+      "object_zh": "旺仔牛奶白族罐",
+      "category": "milk can",
+      "family": "photo_products",
+      "source_group": "products",
+      "appearance": "photo_packaging",
+      "authored_source_id": "易拉罐_6.5x6.5x9cm",
+      "authored_source_sha256": "42db01dcd6df4f3590dc2f03e7630544ac9bd779b23a005dd92d85115954e939",
+      "size_m": [
+        0.06499999761581421,
+        0.06499999761581421,
+        0.09872253984212875
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 1
+    },
+    {
+      "name": "photo_product_bottle",
+      "object_zh": "百岁山348mL水瓶",
+      "category": "water bottle",
+      "family": "photo_products",
+      "source_group": "products",
+      "appearance": "photo_packaging",
+      "authored_source_id": "塑料水瓶_5x5x17cm",
+      "authored_source_sha256": "17422b4221cba55dcc97887b01733a95cc21807ec5a941b1a77fbe75dd9ced3b",
+      "size_m": [
+        0.054999954998493195,
+        0.05512138083577156,
+        0.1720999926328659
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 5
+    },
+    {
+      "name": "photo_product_toy",
+      "object_zh": "玩具长柄",
+      "category": "toy handle",
+      "family": "photo_products",
+      "source_group": "products",
+      "appearance": "photo_packaging",
+      "authored_source_id": "玩具_21x4.5x4.5cm",
+      "authored_source_sha256": "e7ddabc53400c985f413276efa39d89618709f415f0645dc5b05518e2df4cfe3",
+      "size_m": [
+        0.2358500063419342,
+        0.04569999873638153,
+        0.04569999873638153
+      ],
+      "mass_kg": 0.05,
+      "mass_status": "placeholder_not_measured",
+      "collision_part_count": 40
+    }
+  ]
+}

@@ -94,6 +94,12 @@ def test_external_retry_uses_same_target_and_original_episode_seed(monkeypatch):
         assert config.semantic_sampling.serialize()==e['support_sampling_config']
         seen.extend(deepcopy(assets));return [{}]
     monkeypatch.setattr(admission,'sample_candidates_batch',candidates)
+    from gr00t.rl.pick import spawn_collision
+    filtered=[]
+    class Spawn:
+        def __init__(self,*args):pass
+        def filter_candidates(self,candidates,assets):filtered.append(assets)
+    monkeypatch.setattr(spawn_collision,'SpawnCollision',Spawn)
     replacement={k:deepcopy(e[k])for k in ('asset','scene_id','object_position','object_yaw','support_z','support_type','support_kind')}
     replacement.update(seed=123456,object_position=[3.,4.,.6],support_z=.5)
     monkeypatch.setattr(randomization,'select_and_serialize_batch',lambda *a:([replacement],{}))
@@ -103,6 +109,7 @@ def test_external_retry_uses_same_target_and_original_episode_seed(monkeypatch):
     assert result['seed']==7
     assert result['randomization_attempt_seed']!=7
     assert seen==[e['asset']]
+    assert filtered==[[e['asset']]]
     assert result['asset']==e['asset']
     assert result['external_support']['input_binding']['seed']==7
     assert result['external_support']['object_position']==[3.,4.,.6]

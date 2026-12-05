@@ -40,6 +40,9 @@ def camera_pose(direction, target):
 
 
 def native_mesh(asset):
+    if asset.get('asset_schema') == 'authored_compound_asset_v1':
+        from gr00t.rl.pick.authored_assets import visual_meshes
+        return visual_meshes(asset)
     stage = Usd.Stage.Open(asset['usd_path'])
     surface = UsdGeom.Mesh(stage.GetPrimAtPath('/Object/Scan'))
     vertices = np.asarray(surface.GetPointsAttr().Get(), dtype=float)
@@ -77,14 +80,17 @@ def render_assets(output, names=None):
     try:
         for index, name in enumerate(selected):
             asset = assets[name]; entry = classes_for_asset(asset)
-            record = admission[name]
+            record = admission.get(name, dict(object_zh=asset.get('object_zh',name),
+                admitted='False',reason='object_benchmark_missing',complete_successes=0,comfortable_attempts=0))
             folder = output/name; folder.mkdir(exist_ok=True)
             source = native_mesh(asset)
             support = np.load(Path(asset['usd_path']).with_name('collision_support.npy'))
             diameter = float(2*np.linalg.norm(support,axis=1).max())
             frame = max(.055, diameter*1.30)
-            scene = pyrender.Scene(bg_color=[1,1,1,1],ambient_light=[.60,.60,.60])
-            node = scene.add(pyrender.Mesh.from_trimesh(source, smooth=True))
+            background = [.38,.43,.50,1] if name == 'photo_product_bottle' else [1,1,1,1]
+            scene = pyrender.Scene(bg_color=background,ambient_light=[.60,.60,.60])
+            sources = source if isinstance(source, list) else [source]
+            nodes = [scene.add(pyrender.Mesh.from_trimesh(mesh, smooth=True)) for mesh in sources]
             floor = trimesh.creation.box(extents=[frame*3,frame*3,.004])
             floor.visual.vertex_colors=[150,159,168,255]
             floor_node = pyrender.Node(mesh=pyrender.Mesh.from_trimesh(floor,smooth=False),matrix=np.eye(4))
@@ -97,7 +103,8 @@ def render_assets(output, names=None):
                 rotated=support@rotation.T
                 transform=np.eye(4);transform[:3,:3]=rotation
                 if ground:transform[2,3]=-float(rotated[:,2].min())
-                scene.set_pose(node,transform)
+                for node in nodes:
+                    scene.set_pose(node,transform)
                 target=(rotated.min(0)+rotated.max(0))/2+transform[:3,3]
                 pose=camera_pose(direction,target);scene.set_pose(cam_node,pose)
                 if ground:scene.add_node(floor_node)
@@ -124,7 +131,7 @@ def render_assets(output, names=None):
                 rotation=np.array(group['rotation'])
                 draw(rotation,[1,-1,.8],path,ground=True,triad=True)
                 poses.append(dict(class_id=cid,image=str(path.relative_to(output)),rotation=group['rotation'],up_native=group['up_native']))
-            objects.append(dict(name=name,object_zh=record['object_zh'],admitted=record['admitted']=='True',reason=record['reason'],size_m=asset['size_m'],mass_kg=asset['mass_kg'],successes=int(record['complete_successes']),attempts=int(record['comfortable_attempts']),frame_height_m=frame,class_count=len(poses),source_fingerprint=entry['source_fingerprint'],catalog_id=entry['catalog_id'],views=views,poses=poses))
+            objects.append(dict(name=name,object_zh=record['object_zh'] or asset.get('object_zh',name),admitted=record['admitted']=='True',reason=record['reason'],size_m=asset['size_m'],mass_kg=asset['mass_kg'],mass_status=asset.get('mass_status'),successes=int(record['complete_successes']),attempts=int(record['comfortable_attempts']),frame_height_m=frame,class_count=len(poses),source_fingerprint=entry['source_fingerprint'],catalog_id=entry['catalog_id'],views=views,poses=poses))
             print('RENDERED',index+1,'/',len(selected),name,'poses',len(poses),flush=True)
     finally:
         renderer.delete()

@@ -26,10 +26,8 @@ def _read_region(directory, entry, width):
     return ((y+y0)*width+x+x0).astype(np.int64)
 
 
-def load_scene_semantics(record, config):
+def semantic_directory(record, config):
     from gr00t.rl.simulator.isaacsim.scene_sources import original_scene_path
-    from gr00t.rl.apps.runtime_cache import derived_cache_directory
-    from gr00t.rl.scene import architectural_support_semantics as architecture
     source = original_scene_path(record.usd_path)
     if config.assets_root:
         root = Path(config.assets_root)
@@ -39,6 +37,15 @@ def load_scene_semantics(record, config):
     directory = next((p for p in choices if (p/'semantic_index.json').is_file()), None)
     if directory is None:
         raise NoSafeRobotSpawn(f'Missing six-class scene semantic assets for {record.scene_id}; publish support_semantics beside the scene or configure assets_root')
+    return directory
+
+
+def load_scene_semantics(record, config):
+    from gr00t.rl.simulator.isaacsim.scene_sources import original_scene_path
+    from gr00t.rl.apps.runtime_cache import derived_cache_directory
+    from gr00t.rl.scene import architectural_support_semantics as architecture
+    source = original_scene_path(record.usd_path)
+    directory = semantic_directory(record, config)
     index = json.loads((directory/'semantic_index.json').read_text())
     if index['scene'] != record.scene_id:
         raise NoSafeRobotSpawn('Semantic scene identity mismatch')

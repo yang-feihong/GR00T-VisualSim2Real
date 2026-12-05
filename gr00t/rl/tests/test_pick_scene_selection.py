@@ -149,6 +149,9 @@ def test_proposal_inputs_are_cached_per_scene_and_config(monkeypatch):
 
         contains = free
 
+        def segment_clear(self,start,end):
+            return torch.ones(start.shape[:-1],device=start.device,dtype=torch.bool)
+
     class Geometry:
         device = torch.device("cpu")
 

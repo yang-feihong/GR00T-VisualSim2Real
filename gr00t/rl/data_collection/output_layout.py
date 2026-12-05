@@ -8,6 +8,8 @@ Explicit output roots retain this same internal layout. No path depends on cwd.
 """
 import argparse
 import hashlib
+import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -22,7 +24,15 @@ def output_stamp():
 def data_root(task, repository=None):
     if task not in ('door', 'pick_external', 'pick_basket'):
         raise ValueError(f'Unknown manipulation task: {task}')
-    return Path(repository or REPOSITORY_ROOT) / 'datasets' / ('auto_open' if task == 'door' else 'pick')
+    repository = Path(repository or REPOSITORY_ROOT)
+    configured = os.environ.get('GR00T_DATASETS_ROOT')
+    config = repository / '.collection-storage.json'
+    if not configured and config.is_file():
+        configured = json.loads(config.read_text())['datasets_root']
+    root = Path(configured).expanduser() if configured else repository / 'datasets'
+    if configured and not root.is_absolute():
+        raise ValueError('The configured datasets root must be an absolute path')
+    return root / ('auto_open' if task == 'door' else 'pick')
 
 
 def default_output_root(*, task='door', scene='doorman', motion='push',

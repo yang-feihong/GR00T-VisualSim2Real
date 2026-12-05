@@ -31,7 +31,7 @@ def test_missing_assets_dimensions_and_no_turkey_name_exception(monkeypatch):
     name='lightwheel_TurkeySlice004'
     registry={name:result()}
     assert target_admission({'name':name},registry=registry)['eligible']
-    assert not target_admission({'name':name,'size_m':[.01,.08,.09]},registry=registry)['eligible']
+    assert not target_admission({'name':name,'size_m':[.01,.090001,.1]},registry=registry)['eligible']
     assert not target_admission({'name':'new','size_m':[.03,.04,.05]},registry={})['eligible']
 
 

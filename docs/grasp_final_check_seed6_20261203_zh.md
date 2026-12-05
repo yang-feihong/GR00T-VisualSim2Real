@@ -62,13 +62,13 @@
 - 分别注入中途几何失败、IK 失败、闭合后重新张开及原始无效状态，确认仍被拒绝。
 - 固定终点接触及IK残差回归覆盖末段允许接入、中段穿透拒绝、新障碍拒绝、接触分离后再次出现、时间限额和不等长路径；CPU/CUDA均执行。原有起点豁免仍生效。
 
-**相关回归168项通过，耗时40.93秒。** 验证结果见[当前相关测试日志](../datasets/auto_open/analysis/grasp_final_check_seed6_20261203/terminal_boundary_focused.log)。扩大检查时另发现7个pick测试夹具缺少`hold_physical_ready`字段的既有失败；冻结源码运行同一测试文件也为7失败、11通过，见[基线日志](../datasets/auto_open/analysis/grasp_final_check_seed6_20261203/baseline_pick_boundary.log)。没有修改这些无关测试或pick执行逻辑。本次没有运行新的闭环实验。
+**相关回归168项通过，耗时40.93秒。** 验证结果见[当前相关测试日志](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/grasp_final_check_seed6_20261203/terminal_boundary_focused.log)。扩大检查时另发现7个pick测试夹具缺少`hold_physical_ready`字段的既有失败；冻结源码运行同一测试文件也为7失败、11通过，见[基线日志](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/grasp_final_check_seed6_20261203/baseline_pick_boundary.log)。没有修改这些无关测试或pick执行逻辑。本次没有运行新的闭环实验。
 
 ## 文件与材料
 
 - [目标选择与轨迹规划](../gr00t/rl/auto_open/joint_grasp.py)、[完整模型轨迹复核](../gr00t/rl/auto_open/grasp_certification.py)、[预检入口](../gr00t/rl/auto_open/joint_grasp_precheck.py)。
 - [轨迹重采样](../gr00t/rl/auto_open/grasp_routes.py)、[轨迹优化](../gr00t/rl/auto_open/ee_gradient_route.py)。
 - [终点职责与保持回归](../gr00t/rl/tests/test_grasp_endpoint_preservation.py)、[起点接触历史回归](../gr00t/rl/tests/test_grasp_routes.py)、[重建数据及其精度说明](../gr00t/rl/tests/data/doorman_seed6_contact_reconstruction.json)。
-- [推门闭合调度穷举](../datasets/auto_open/analysis/grasp_final_check_seed6_20261203/schedule_sweep.json)、[拉门闭合调度穷举](../datasets/auto_open/analysis/grasp_final_check_seed6_20261203/schedule_sweep_doorman_pull.json)。
+- [推门闭合调度穷举](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/grasp_final_check_seed6_20261203/schedule_sweep.json)、[拉门闭合调度穷举](/mnt/data2/yangfeihong/collection_data/datasets/auto_open/analysis/grasp_final_check_seed6_20261203/schedule_sweep_doorman_pull.json)。
 
 离线产物位于 `/mnt/data2/yangfeihong/auto_open_sandboxes/grasp_final_check_seed6_20261203`，通过忽略目录中的链接引用。
