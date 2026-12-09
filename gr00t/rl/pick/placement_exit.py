@@ -17,14 +17,14 @@ from gr00t.rl.pick.whole_body_reachability import validate_pick_pose_path
 
 def reset_scene(runtime, coordinator, state, owners, roots, *, body_only=False):
     """Predict translating basket/payload frames; room and placed exterior target stay put."""
-    factory = coordinator.external_geometry if runtime.to_basket else coordinator.basket_geometry
+    factory = coordinator.external_geometry if runtime.to_basket or coordinator.basket_geometry is None else coordinator.basket_geometry
     factory.update(state)
     _, target = factory.with_target(state)
     shift = roots[:, :3] - state["root_states"][owners, :3]
     parts = [factory.rooms.select(owners)]
     for prop in factory.props:
         view = prop.select(owners)
-        if not runtime.to_basket:
+        if not runtime.to_basket and coordinator.basket_geometry is not None:
             if body_only:
                 continue
             bind_rigid_frames(view, view.origins + shift, view.orientations)
@@ -49,7 +49,7 @@ def check_withdrawal_paths(runtime, coordinator, state, owners, end, orientation
     fsm, model = runtime.fsm, coordinator.controllers[0].collision
     capacity = fsm.arm_path.capacity
     geometry = runtime.scene(coordinator, state).select(owners)
-    factory = coordinator.external_geometry if runtime.to_basket else coordinator.basket_geometry
+    factory = coordinator.external_geometry if runtime.to_basket or coordinator.basket_geometry is None else coordinator.basket_geometry
     _, target = factory.with_target(state)
     target = target.select(owners)
     local = {k: state[k][owners] for k in ("root_states", "ee_pos", "ee_orn")}

@@ -266,6 +266,7 @@ def convex_grasp_quality(
     )
     values = {
         "center_local": center,
+        "contact_pair_available": has_fixed & (closed_distance <= 0),
         "inner_root_surface_checked": torch.full_like(feasible,root_geometry is not None),
         "inner_root_clearance_m": torch.full_like(center[...,0],torch.nan) if root_gap is None else root_gap,
         "depth_fraction": depth.expand_as(center[..., 0]),

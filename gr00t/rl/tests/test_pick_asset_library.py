@@ -122,6 +122,24 @@ def test_category_balanced_instance_selection_is_seed_local():
     assert len({sample_instances(assets, seed)[0]["name"] for seed in range(100)}) > 10
 
 
+def test_unreviewed_instance_cannot_poison_the_category_pool(scan, monkeypatch):
+    from gr00t.rl.pick import asset_library
+    unreviewed = {**scan, 'name': 'unreviewed_fixture', 'instance_id': 'unreviewed_fixture'}
+    monkeypatch.setattr(asset_library, 'installed_assets', lambda root: [unreviewed, scan])
+    for seed in range(10):
+        pool = episode_asset_pool(seed)
+        assert [a['name'] for a in pool] == [scan['name']]
+
+
+def test_explicit_unreviewed_instance_reports_its_missing_review(scan, monkeypatch):
+    from gr00t.rl.pick import asset_library
+    from gr00t.rl.pick.settled_poses.catalog import MissingSettledPoseCatalog
+    unreviewed = {**scan, 'name': 'unreviewed_fixture', 'instance_id': 'unreviewed_fixture'}
+    monkeypatch.setattr(asset_library, 'installed_assets', lambda root: [unreviewed, scan])
+    with pytest.raises(MissingSettledPoseCatalog, match='unreviewed_fixture'):
+        episode_asset_pool(0, names=['unreviewed_fixture'])
+
+
 def test_randomization_is_repeatable_varies_across_seeds_and_preserves_identity(scan):
     original = copy.deepcopy(scan)
     a = variant_parameters(scan, 1700)

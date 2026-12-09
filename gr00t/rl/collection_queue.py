@@ -346,7 +346,7 @@ def main():
     sub = parser.add_subparsers(dest='command', required=True)
     manager = sub.add_parser('manager')
     manager.add_argument('--root', type=Path, required=True)
-    manager.add_argument('--task', choices=['door', 'pick_basket', 'pick_external'], required=True)
+    manager.add_argument('--task', choices=['door', 'pick_basket', 'pick_external', 'place_external'], required=True)
     manager.add_argument('--start', type=int, required=True)
     manager.add_argument('--end', type=int)
     manager.add_argument('--batch-size', type=int, default=50)

@@ -61,9 +61,21 @@ def pick_acceptance_reasons(record, summary, initial_checks, *, episode=None):
     from gr00t.rl.pick.task_config import MIDDLE_PRESET, places_object
 
     placing = episode is not None and places_object(episode)
+    held = placing and episode.get("pick_operation") == "place_only"
     lift = [i for i, stage in enumerate(record["stages"]) if stage == "LIFT_OBJECT"]
     terminal = lift[-1] if placing and lift else frames - 1
-    if terminal < HOLD_FRAMES - 1 or record["stages"][terminal - HOLD_FRAMES + 1:terminal + 1] != ["LIFT_OBJECT"] * HOLD_FRAMES:
+    if held:
+        approach = [i for i, stage in enumerate(record["stages"]) if stage == "APPROACH_OBJECT"]
+        terminal = approach[-1] if approach else -1
+        if not approach or approach[0] != 0:
+            reasons.append("missing_held_approach")
+        if initial_checks.get("held_streak", 0) < HOLD_FRAMES:
+            reasons.append("missing_initial_held_window")
+        if any(stage in record["stages"] for stage in ("MOVE_TO_GRASP", "PREPARE_BASKET", "AXIAL_INSERT", "GRASP_OBJECT", "LIFT_OBJECT", "TRANSFER_PRESET")):
+            reasons.append("unexpected_pickup_during_place_only")
+        if terminal >= 0 and not bool(post.get("object_gripper_contact", torch.zeros(frames))[terminal]):
+            reasons.append("object_not_held_at_approach_arrival")
+    elif terminal < HOLD_FRAMES - 1 or record["stages"][terminal - HOLD_FRAMES + 1:terminal + 1] != ["LIFT_OBJECT"] * HOLD_FRAMES:
         reasons.append("missing_terminal_lift_hold_window")
     else:
         window = slice(terminal - HOLD_FRAMES + 1, terminal + 1)
@@ -85,7 +97,7 @@ def pick_acceptance_reasons(record, summary, initial_checks, *, episode=None):
             "GRASP_OBJECT",
             "LIFT_OBJECT",
         ]
-        for stage in pickup:
+        for stage in ([] if held else pickup):
             indices = [i for i in range(cursor, terminal + 1) if record["stages"][i] == stage]
             if not indices:
                 reasons.append("missing_pick_place_stage:" + stage)
@@ -99,10 +111,12 @@ def pick_acceptance_reasons(record, summary, initial_checks, *, episode=None):
             "CLEAR_FOR_RESET",
             "RETURN_MIDDLE",
         ]
-        if episode.get("task_type") == "pick_basket" and not summary.get("planning", {}).get(
+        if held:
+            required.remove("TRANSFER_PRESET")
+        if episode.get("task_type") in ("pick_basket", "place_external") and not summary.get("planning", {}).get(
             "place", {}
         ).get("placement_top_down", False):
-            required.insert(3, "RETRACT_AFTER_PLACE")
+            required.insert(required.index("CLOSE_AFTER_PLACE"), "RETRACT_AFTER_PLACE")
         cursor = terminal + 1
         for stage in required:
             indices = [i for i in range(cursor, frames) if record["stages"][i] == stage]
@@ -199,6 +213,8 @@ def build_episode(
     reasons = sorted(set(reasons))
     target = episode["target_semantics"]
     description = f"Pick up the {target['object_category']} from the {target['support_category']}."
+    if episode.get("pick_operation") == "place_only":
+        description = f"Place the held {target['object_category']} on the {episode['external_support']['support_type']}."
     if episode.get("pick_operation") == "pick_place":
         destination = "basket" if episode.get("task_type") == "pick_external" else episode["external_support"]["support_type"]
         description = description[:-1] + f" and place it {'in' if destination == 'basket' else 'on'} the {destination}."

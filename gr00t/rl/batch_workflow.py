@@ -155,9 +155,7 @@ def run_rank_batches(
                         "rank": rank,
                         "gpu": gpu,
                         "seeds": rank_seeds,
-                        "simultaneous_environments": min(
-                            len(rank_seeds), max_envs_per_rank or len(rank_seeds)
-                        ),
+                        "simultaneous_environments": max(map(len, waves[rank]), default=0),
                         "waves": waves[rank],
                     }
                     for rank, (gpu, rank_seeds) in enumerate(assignments)

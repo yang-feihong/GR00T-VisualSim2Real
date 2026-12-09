@@ -170,7 +170,7 @@ def sample_candidates_batch(record, assets, geometry, seeds, config=None, *, sem
         sizes.new_zeros(len(assets)),
     )
     target_xy, semantic_region, semantic_category, category_mass = semantic_catalog.sample_targets(
-        seed_tensor, random, regions, contacts, config, fixed=semantic_requests)
+        seed_tensor, random, regions, contacts, config, fixed=semantic_requests, assets=assets)
     from gr00t.rl.pick.room_spawn_sampling import sample_room_starts_batch
     start, start_yaw, heading, room_found = sample_room_starts_batch(
         record, geometry, occupancy, semantic_catalog, target_xy, semantic_region, random, config)
@@ -202,6 +202,9 @@ def sample_candidates_batch(record, assets, geometry, seeds, config=None, *, sem
     semantic_membership = semantic_catalog.contains(semantic_region,
         result['object_position'][:,:2].reshape(len(seeds),config.candidates,2),
         result['support_z'].reshape(len(seeds),config.candidates))
+    compatible = (category_mass.sum(-1) > 0)[:, None].expand(-1, config.candidates)
+    result['checks']['object_position_semantics'] = compatible.flatten()
+    result['checks']['valid'] &= compatible.flatten()
     result['checks']['semantic_region_membership'] = semantic_membership.flatten()
     result['checks']['valid'] &= semantic_membership.flatten()
     result['semantic_region_index'] = semantic_region.flatten()
@@ -216,8 +219,10 @@ def sample_candidates_batch(record, assets, geometry, seeds, config=None, *, sem
                 key: (
                     {name: mask[sl] for name, mask in value.items()}
                     if key == "checks"
+                    else value[index]
+                    if key == "semantic_category_probabilities"
                     else value[sl]
-                    if torch.is_tensor(value) and key != "semantic_category_probabilities"
+                    if torch.is_tensor(value)
                     else value
                 )
                 for key, value in result.items()
@@ -343,9 +348,14 @@ def sample_fixed_approach_batch(record, geometry, seeds, targets, config=PickRan
             if "support_semantic" in item else item["support_z"] >= .12 for item in targets],
             device=geometry.device)[:,None].expand(-1,config.candidates).flatten(),
     )
+    semantic_membership = catalog.contains(region,
+        target[:, :2].reshape(len(seeds), config.candidates, 2),
+        surface[:, 2].reshape(len(seeds), config.candidates)).flatten()
+    result['checks']['semantic_region_membership'] = semantic_membership
     result["checks"]["valid"] &= (torch.isfinite(target).all(-1)
         & torch.isfinite(surface).all(-1) & occupancy.contains(target[:, :2])
-        & (surface[:, 2] >= -.02) & (surface[:, 2] <= config.support_height_max_m))
+        & (surface[:, 2] >= -.02) & (surface[:, 2] <= config.support_height_max_m)
+        & semantic_membership)
     rows = []
     for index in range(len(seeds)):
         sl = slice(index * config.candidates, (index + 1) * config.candidates)
@@ -536,14 +546,14 @@ def select_and_serialize_batch(candidates, record, assets, seeds, supports, conf
             "checks": {key: value[rows, selected] for key, value in checks.items()},
             "counts": {key: value.sum(-1) for key, value in checks.items()},
             "initial_arm_joints": initial_arm_joints(seeds, valid.device, config),
-            "semantic_category_probabilities": (candidates[0]["semantic_category_probabilities"] if semantic else torch.empty(0,device=valid.device)),
+            "semantic_category_probabilities": (torch.stack([row["semantic_category_probabilities"] for row in candidates]) if semantic else torch.empty(0,device=valid.device)),
         }
     )
     episodes = []
     for row, (asset, seed) in enumerate(zip(assets, seeds, strict=True)):
         if semantic:
             candidates[row]['sampled_semantic'] = candidates[row]['semantic_catalog'].descriptor(
-                host['fields']['semantic_region_index'][row], host['semantic_category_probabilities'])
+                host['fields']['semantic_region_index'][row], host['semantic_category_probabilities'][row])
         if not host["valid"][row]:
             episodes.append(None)
             continue
@@ -587,6 +597,9 @@ def select_and_serialize_batch(candidates, record, assets, seeds, supports, conf
         if semantic:
             episodes[-1]['support_kind'] = 'furniture' if values['semantic_category_index'] in NON_FLOOR else 'floor'
             episodes[-1]['support_semantic'] = candidates[row]['sampled_semantic']
+            from gr00t.rl.pick.object_position_semantics import object_position_rule, position_rules
+            episodes[-1]['support_semantic'].update(object_position_rule=object_position_rule(asset),
+                object_position_rule_version=position_rules()['version'])
             episodes[-1]['support_sampling_config'] = config.semantic_sampling.serialize()
             episodes[-1]['support_request'] = config.support_request
     return episodes, host["counts"]

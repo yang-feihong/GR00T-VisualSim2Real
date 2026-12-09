@@ -25,6 +25,9 @@ from gr00t.rl.auto_open.io import (
 from gr00t.rl.data_collection.schema import B2_JOINT_NAMES, camera_streams_for_mode, transform_collection_images
 from gr00t.rl.data_collection.dataset import DatasetWriter
 from gr00t.rl.data_collection.recording import StreamingVideoEncoder, tables_equal_including_nan
+from gr00t.rl.data_collection.replay_alignment import (
+    ALIGNMENT_VERSION, replay_scene_translation, translate_replay_positions, verify_scene_position,
+)
 
 
 def _column_numpy(column) -> np.ndarray:
@@ -228,6 +231,8 @@ def _write_replayed_episode(
             "camera_mode": args.collection_camera_mode,
             "camera_mount_randomization": dict(args.camera_mount_randomizations[int(seed)]),
             "trajectory_replay": {
+                "alignment_version": ALIGNMENT_VERSION,
+                "alignment_validation": args.replay_alignment_validations[int(seed)],
                 "source_dataset": str(source_root),
                 "recorded_state_written_before_each_render": True,
                 "source_door_randomization_verified": True,
@@ -358,6 +363,9 @@ def run_trajectory_replay(args):
     audits = []
     lengths = []
     translations = []
+    args.replay_alignment_validations = {}
+    replay_origins = env.scene.env_origins.detach().cpu().numpy().astype(np.float64)
+    gripper_body_index = list(env.robot.body_names).index('gripper_link')
     for env_id, (seed, loaded_episode) in enumerate(zip(seeds, loaded)):
         _, _, tables, episode = loaded_episode
         actual_door_randomization = _assert_source_scene(env, env_id, episode, seed)
@@ -365,17 +373,15 @@ def run_trajectory_replay(args):
         audit = _table_mapping(tables["audit"])
         audits.append(audit)
         lengths.append(int(tables["audit"].num_rows))
-        current_initial = env.robot.data.root_pos_w[env_id].detach().cpu().numpy()
-        source_initial = np.asarray(audit["root_position_world"][0])
-        translations.append(
-            np.asarray(
-                [
-                    current_initial[0] - source_initial[0],
-                    current_initial[1] - source_initial[1],
-                    0.0,
-                ],
-                dtype=np.float32,
-            )
+        source_provenance = episode['provenance']
+        translation = replay_scene_translation(source_provenance, replay_origins[env_id])
+        translations.append(translation)
+        args.replay_alignment_validations[int(seed)] = dict(
+            source_scene_origin_m=source_provenance['batch_scene_origin_m'],
+            replay_scene_origin_m=replay_origins[env_id].tolist(),
+            translation_m=translation.tolist(), frames_verified=0,
+            max_root_scene_error_m=0., max_ee_scene_error_m=0.,
+            measured_state_source='SDK root_pos_w and body_pos_w after forward; independent source scene origins',
         )
     render_pool_size = min(int(args.replay_render_batch_size), len(seeds))
     slot_queues = [
@@ -464,7 +470,7 @@ def run_trajectory_replay(args):
             for env_id in active_env_ids:
                 audit = audits[env_id]
                 frame = frame_by_env[env_id]
-                position = np.asarray(audit["root_position_world"][frame]) + translations[env_id]
+                position = translate_replay_positions(audit["root_position_world"][frame], translations[env_id])
                 quaternion_xyzw = np.asarray(audit["root_quaternion_xyzw"][frame])
                 root_pose[env_id, :3] = torch.as_tensor(position, device=env.device)
                 root_pose[env_id, 3:7] = torch.as_tensor(
@@ -505,6 +511,29 @@ def run_trajectory_replay(args):
             )
             env.door.write_joint_state_to_sim(door_position, door_velocity)
             refresh_restored_scene(env, [env.door])
+
+            # Compare measured SDK poses against the original room-frame
+            # trajectory, rather than against the translated write commands.
+            measured_roots = env.robot.data.root_pos_w.detach().cpu().numpy()
+            measured_ee = env.robot.data.body_pos_w[:, gripper_body_index].detach().cpu().numpy()
+            for env_id in active_env_ids:
+                frame = frame_by_env[env_id]
+                validation = args.replay_alignment_validations[seeds[env_id]]
+                source_origin = validation['source_scene_origin_m']
+                root_error = verify_scene_position(measured_roots[env_id],
+                    audits[env_id]['root_position_world'][frame], source_origin, replay_origins[env_id])
+                ee_error = verify_scene_position(measured_ee[env_id],
+                    audits[env_id]['ee_pose_world_xyzw'][frame][:3], source_origin, replay_origins[env_id])
+                validation['frames_verified'] += 1
+                validation['max_root_scene_error_m'] = max(validation['max_root_scene_error_m'], root_error)
+                validation['max_ee_scene_error_m'] = max(validation['max_ee_scene_error_m'], ee_error)
+
+            if any(frame_by_env[row] % 50 == 0 for row in active_env_ids):
+                checkpoint = Path(args.output_dir) / 'replay_alignment_live.json'
+                temporary = checkpoint.with_suffix('.tmp')
+                temporary.write_text(json.dumps(dict(version=ALIGNMENT_VERSION,
+                    episodes=args.replay_alignment_validations), indent=2))
+                temporary.replace(checkpoint)
 
             rendered_by_env = manager.render_images_batch(
                 env_ids=active_env_ids, rig_names=source_names

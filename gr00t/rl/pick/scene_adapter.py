@@ -8,8 +8,8 @@ from gr00t.rl.scene_layout import PICK_ENV_SPACING_M
 
 
 def initial_gripper_targets(episodes, reference):
-    """Both pick tasks keep jaws closed until accepted pregrasp."""
-    return reference.new_zeros(len(episodes))
+    """Empty starts close jaws; held starts use the sampled open-hand descriptor."""
+    return reference.new_tensor([e.get("held_pose", {}).get("gripper_joint", 0.) for e in episodes])
 
 
 def basket_payload_reset_tensors(descriptor_rows, roots, origins):
@@ -57,6 +57,14 @@ def batch_reset_tensors(episodes, origins, default_joints, arm_ids, gripper_ids,
         )
         yaw = values.new_tensor([item["object_yaw"] for item in descriptors]) / 2
         values[:, 3], values[:, 6] = yaw.cos(), yaw.sin()
+        held = [i for i, item in enumerate(descriptors) if "held_pose" in item and descriptors is episodes]
+        if held:
+            from gr00t.rl.robot_control.motion_math import _quat_multiply
+            from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+            ids = torch.tensor(held, device=root.device)
+            poses = [descriptors[i]["held_pose"]["object_in_base"] for i in held]
+            values[ids, :3] = root[ids, :3] + _quat_rotate(root[ids, 3:7], root.new_tensor([p["position"] for p in poses]))
+            values[ids, 3:7] = _quat_multiply(root[ids, 3:7], root.new_tensor([p["quaternion_wxyz"] for p in poses]))
         objects.append(values)
     return root, joints, objects
 

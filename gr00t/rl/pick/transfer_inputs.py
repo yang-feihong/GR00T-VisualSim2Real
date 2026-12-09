@@ -34,11 +34,12 @@ def validate_transfer_input(episode, *, task=None):
     Never infer a missing destination from a different episode, or reinterpret
     legacy snapshots as newly generated complete tasks.
     """
-    if episode.get('pick_operation') != 'pick_place':
-        raise NoValidInitialScene('complete_transfer_input_requires_pick_place')
-    expected_task = 'pick_' + task if task else episode.get('task_type')
-    if expected_task not in ('pick_external', 'pick_basket') or episode.get('task_type') != expected_task:
+    expected_task = ('place_external' if task == 'place_external' else 'pick_' + task) if task else episode.get('task_type')
+    held = expected_task == 'place_external'
+    if expected_task not in ('pick_external', 'pick_basket', 'place_external') or episode.get('task_type') != expected_task:
         raise NoValidInitialScene('complete_transfer_input_task_mismatch')
+    if episode.get('pick_operation') != ('place_only' if held else 'pick_place'):
+        raise NoValidInitialScene('complete_transfer_input_requires_place_only' if held else 'complete_transfer_input_requires_pick_place')
     support = episode.get('external_support', {})
     binding = support.get('input_binding')
     if not binding or binding.get('version') != 1:
@@ -51,6 +52,12 @@ def validate_transfer_input(episode, *, task=None):
         raise NoValidInitialScene('transfer_support_belongs_to_another_task')
     if binding.get('target') != target_identity(episode['asset']):
         raise NoValidInitialScene('transfer_support_target_geometry_mismatch')
+    if held:
+        pose = episode.get('held_pose', {})
+        if pose.get('target') != binding['target']:
+            raise NoValidInitialScene('held_pose_target_geometry_mismatch')
+        if any(key not in pose for key in ('object_in_base', 'object_in_ee', 'gripper_joint', 'arm_joints')):
+            raise NoValidInitialScene('incomplete_held_initial_pose')
     for key in ('object_position', 'support_z'):
         if key not in support:
             raise NoValidInitialScene('incomplete_transfer_support', {'missing': key})

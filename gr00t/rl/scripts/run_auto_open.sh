@@ -92,8 +92,12 @@ if [[ "${EE_RECORDING_MODE}" != legacy && "${EE_RECORDING_MODE}" != physical ]];
     echo "EE_RECORDING_MODE must be legacy or physical." >&2
     exit 2
 fi
-if [[ "${AUTO_OPEN_TASK}" != door && "${AUTO_OPEN_TASK}" != pick_external && "${AUTO_OPEN_TASK}" != pick_basket ]]; then
-    echo "AUTO_OPEN_TASK must be door, pick_external, or pick_basket." >&2
+if [[ "${AUTO_OPEN_TASK}" != door && "${AUTO_OPEN_TASK}" != pick_external && "${AUTO_OPEN_TASK}" != pick_basket && "${AUTO_OPEN_TASK}" != place_external ]]; then
+    echo "AUTO_OPEN_TASK must be door, pick_external, pick_basket, or place_external." >&2
+    exit 2
+fi
+if [[ "${AUTO_OPEN_TASK}" == place_external && "${PICK_OPERATION:-pick_only}" != place_only || "${AUTO_OPEN_TASK}" != place_external && "${PICK_OPERATION:-pick_only}" == place_only ]]; then
+    echo "Use AUTO_OPEN_TASK=place_external with PICK_OPERATION=place_only." >&2
     exit 2
 fi
 if [[ "${AUTO_OPEN_TASK}" != door || "${DOOR_SCENE:-doorman}" == vlnverse ]]; then
@@ -139,6 +143,7 @@ source_fingerprint() {
         "${REPO_ROOT}/gr00t/rl/auto_open" \
         "${REPO_ROOT}/gr00t/rl/vlnverse_doors" \
         "${REPO_ROOT}/gr00t/rl/config/vlnverse" \
+        "${REPO_ROOT}/gr00t/rl/config/pick/object_position_rules.json" \
         "${REPO_ROOT}/gr00t/rl/envs/door/reset_sampling.py" \
         "${REPO_ROOT}/gr00t/rl/data/tasks/door/scenario_cfg/isaacsim.py" \
         "${REPO_ROOT}/gr00t/rl/task_runtime.py" \

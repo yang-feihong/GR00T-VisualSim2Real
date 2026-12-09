@@ -22,7 +22,7 @@ def output_stamp():
 
 
 def data_root(task, repository=None):
-    if task not in ('door', 'pick_external', 'pick_basket'):
+    if task not in ('door', 'pick_external', 'pick_basket', 'place_external'):
         raise ValueError(f'Unknown manipulation task: {task}')
     repository = Path(repository or REPOSITORY_ROOT)
     configured = os.environ.get('GR00T_DATASETS_ROOT')

@@ -38,6 +38,13 @@ class PickEnvironment(ManipLocoIsaacLab):
     copy_environment_source = True
     reset_policy_history_on_reset = True
 
+    def _apply_action(self):
+        super()._apply_action()
+        hand_support = getattr(self, '_pick_initial_hand_support', None)
+        if hand_support is not None:
+            hand_support.apply(self.pick_object)
+            hand_support.limit_motion(self.pick_object)
+
     def _configure_canonical_doorman_env_origins(self):
         from legged_gym.utils.episode_rng import canonical_env_origins_for_seeds
 
@@ -152,7 +159,7 @@ class PickEnvironment(ManipLocoIsaacLab):
         self.basket_support_sensors = []
         if (
             episode[0].get("task_type") == "pick_basket"
-            or episode[0].get("pick_operation") == "pick_place"
+            or episode[0].get("pick_operation") in ("pick_place", "place_only")
         ):
             for name in (
                 "PickObject",

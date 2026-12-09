@@ -5,6 +5,19 @@ import torch
 HOLD_FRAMES = 50  # One second at the shared 50 Hz control rate.
 
 
+def contact_pair_penetration(separations, counts, starts):
+    """Deepest overlap per pair, including zero-impulse points; ignore unused buffer."""
+    lengths = counts.long().flatten()
+    owners = torch.repeat_interleave(torch.arange(lengths.numel(), device=counts.device), lengths)
+    offsets = torch.arange(owners.numel(), device=counts.device) - torch.repeat_interleave(
+        lengths.cumsum(0) - lengths, lengths)
+    indices = starts.long().flatten()[owners] + offsets
+    depth = (-separations.flatten()[indices]).clamp_min(0)
+    result = separations.new_zeros(lengths.numel())
+    result.scatter_reduce_(0, owners, depth, reduce='amax', include_self=True)
+    return result.reshape(counts.shape)
+
+
 def loaded_contact_pairs(normal_forces, counts, starts):
     """Count loaded points per filter without cancelling opposing normals.
 
@@ -56,7 +69,9 @@ def support_contact_filters(stage, episodes, device):
             return_prim_paths=True,
             scene_provider=episodes[rows[0]].get('scene_provider', 'vlnverse'))
         geometry = support_geometry(static_scene_geometry(points, faces, device=device, support_ids=ids))
-        positions = torch.tensor([episodes[row]['object_position'] for row in rows],
+        supports_by_row = {row: (episodes[row]['external_support']
+                           if episodes[row].get('task_type') == 'place_external' else episodes[row]) for row in rows}
+        positions = torch.tensor([supports_by_row[row]['object_position'] for row in rows],
                                  device=device, dtype=torch.float64)
         ends = positions.clone()
         ends[:, 2] = -0.2
@@ -85,7 +100,7 @@ def support_contact_filters(stage, episodes, device):
                             break
                         actor = actor.GetParent()
                     supports.add(str(actor.GetPath() if actor and actor.IsValid() else shape.GetPath()))
-            if episodes[row]['support_type'] == 'floor':
+            if supports_by_row[row]['support_type'] == 'floor':
                 ground = stage.GetPrimAtPath('/World/ground')
                 if ground:
                     supports.update(str(p.GetPath()) for p in Usd.PrimRange(ground)
@@ -140,10 +155,14 @@ class TargetContactMonitor:
         data = self.sensor.data
         grip=torch.zeros(data.net_forces_w.shape[0],device=data.net_forces_w.device,dtype=torch.bool)
         support=torch.zeros_like(grip)
+        penetration = data.net_forces_w.new_zeros(len(grip))
         for (view, _, _), rows, jaws in zip(self.sensor.retention_views,
                 self.sensor.retention_rows,self.sensor.retention_jaws):
-            forces, _, _, _, counts, starts = view.get_contact_data(dt=self.physics_dt)
+            forces, _, _, separations, counts, starts = view.get_contact_data(dt=self.physics_dt)
             loaded = loaded_contact_pairs(forces, counts, starts) > 0
             grip[rows]=(loaded & jaws).any(-1)
             support[rows]=(loaded & ~jaws).any(-1)
-        return {'object_gripper_contact':grip,'object_support_contact':support}
+            depths = contact_pair_penetration(separations, counts, starts)
+            penetration[rows] = depths.masked_fill(~jaws, 0).amax(-1)
+        return {'object_gripper_contact':grip,'object_support_contact':support,
+                'object_gripper_penetration_m':penetration}

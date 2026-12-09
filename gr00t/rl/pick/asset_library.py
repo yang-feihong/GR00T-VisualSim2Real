@@ -232,6 +232,21 @@ def episode_asset_pool(seed, *, root=ASSET_ROOT, names=None, placement_profile=N
         assets = [asset for asset in assets if asset["name"] in names]
         if {asset["name"] for asset in assets} != set(names):
             raise ValueError(f"Pick assets are not installed/admitted: {names}")
+    from gr00t.rl.pick.settled_poses.catalog import classes_for_asset, MissingSettledPoseCatalog
+    from gr00t.rl.pick.settled_poses.sampling import sampling_for_asset
+    reviewed = []
+    for asset in assets:
+        try:
+            entry = classes_for_asset(asset)
+            sampling_for_asset(asset, entry)
+        except MissingSettledPoseCatalog:
+            if names is not None:
+                raise
+            continue
+        reviewed.append(asset)
+    if not reviewed:
+        raise MissingSettledPoseCatalog('No installed assets have current resting-pose and sampling reviews')
+    assets = reviewed
     assets = sample_instances(assets, seed)
     result = []
     for slot, asset in enumerate(assets):

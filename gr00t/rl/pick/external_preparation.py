@@ -39,6 +39,7 @@ def prepare_external_batch(
     target_placement_profile=None,
     include_distractors=True,
     sampling_config=None,
+    assets_by_seed=None,
 ):
     from gr00t.rl.pick.semantic_sampling_config import load_sampling_config
     config = PickRandomizationConfig(semantic_sampling=load_sampling_config(sampling_config), support_request=support)
@@ -61,7 +62,9 @@ def prepare_external_batch(
         raise ValueError(f"Pick asset is ineligible under dimension/4-pose/85% benchmark rules: {explicit_target['name']}")
     for seed in seeds:
         pool = (
-            [fixed_asset, *distractor_assets]
+            [assets_by_seed[seed]]
+            if assets_by_seed is not None and not include_distractors
+            else [fixed_asset, *distractor_assets]
             if fixed_asset is not None and distractor_assets is not None
             else episode_asset_pool(seed)
         )
@@ -72,7 +75,9 @@ def prepare_external_batch(
             )
             continue
         random = np.random.default_rng(np.random.SeedSequence([seed, 0x5049434B]))
-        if fixed_asset is not None:
+        if assets_by_seed is not None:
+            asset = dict(assets_by_seed[seed])
+        elif fixed_asset is not None:
             asset = dict(fixed_asset)
         else:
             source = fixed if fixed is not None else eligible[int(random.integers(len(eligible)))]

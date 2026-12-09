@@ -46,3 +46,15 @@ def test_per_environment_threshold_and_opening_despite_bilateral_contact():
     )
     torch.testing.assert_close(target, previous + torch.tensor([[0.], [.02], [-.02]]))
     assert held.tolist() == [True, False, False]
+
+
+def test_slow_handoff_scales_closure_but_keeps_contact_stop_and_opening_speed():
+    previous = torch.full((5, 1), -.6)
+    desired = torch.tensor([[-.4], [-.4], [-.4], [-.4], [-.8]])
+    target, held = advance_gripper_actuator_targets(
+        desired, previous, previous, torch.zeros(5, dtype=torch.bool),
+        torch.tensor([[0., 0.], [2., 0.], [2., 2.], [0., 0.], [2., 2.]]),
+        closing_speed_scale=torch.tensor([[.25], [.25], [.25], [1.], [.25]]),
+        dt=.02)
+    torch.testing.assert_close(target, previous + torch.tensor([[.005], [.0025], [0.], [.02], [-.02]]))
+    assert held.tolist() == [False, False, True, False, False]

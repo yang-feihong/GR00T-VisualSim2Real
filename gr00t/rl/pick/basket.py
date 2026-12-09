@@ -12,6 +12,7 @@ import torch
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M
 from gr00t.rl.pick.prepare import NoValidInitialScene, reject_preparation
+from gr00t.rl.pick.task_config import INITIAL_ARM_NOISE_RAD
 from gr00t.rl.scene.scene_geometry import SceneGeometry
 from gr00t.rl.scene.support_surfaces import support_rays
 from gr00t.rl.utils.b2z1_asset import ROBOT_USD
@@ -23,7 +24,7 @@ class BasketConfig:
     max_objects: int = 4
     object_gap_m: float = 0.006
     wall_gap_m: float = 0.006
-    arm_joint_noise_rad: float = 0.05
+    arm_joint_noise_rad: float = INITIAL_ARM_NOISE_RAD
     placement_candidates: int = 1024
     base_candidates: int = 4096
 

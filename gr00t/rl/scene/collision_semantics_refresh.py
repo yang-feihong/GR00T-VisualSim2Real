@@ -3,10 +3,9 @@
 Room/anchor definitions come from the maintained semantic assets. Their visible
 geometry was checked unchanged by the collision publisher. Every support cell
 is tested again against the new colliders with the original 9x9/6mm rule.
-Existing semantic regions retain only cells with the same physical asset owner;
-their heights, masks, polygons and fingerprints are refreshed together.
+All semantic regions are regenerated from the refreshed physical grid and the
+current source geometry. Historical masks are used only for change reporting.
 """
-import copy
 import hashlib
 import json
 import os
@@ -62,7 +61,7 @@ def _mask_polygon(mask, x0, y0, step):
     return shapely.union_all(boxes) if boxes else shapely.GeometryCollection()
 
 
-def refresh_scene(release, source_root, scene_id):
+def refresh_scene(release, source_root, scene_id, quality_reviews=None):
     from gr00t.rl.scene.scene_geometry import _flatten_scene_triangles
     import shapely
     from shapely.geometry import mapping
@@ -82,13 +81,31 @@ def refresh_scene(release, source_root, scene_id):
     digest = file_sha256(canonical)
     category_file = release / "recipe/support_semantic_categories.json"
     categories = json.loads(category_file.read_text())
-    algorithm_sha256 = hashlib.sha256((file_sha256(__file__) + file_sha256(category_file)).encode()).hexdigest()
+    from . import support_semantics_builder, base_support_semantics, semantic_obstacle_geometry
+    from . import architectural_support_semantics, window_sill_geometry, support_region_quality
+    from . import support_semantics_publication
+    from . import source_support_geometry
+    from . import semantic_support_geometry
+    from . import support_sampling_geometry, support_sampling_admission
+    from . import support_surface_exposure
+    from . import collision_grid, scene_geometry
+    from gr00t.rl.simulator.isaacsim import collision_mesh
+    dependencies = [__file__, category_file, support_semantics_builder.__file__,
+        base_support_semantics.__file__, semantic_obstacle_geometry.__file__,
+        architectural_support_semantics.__file__, window_sill_geometry.__file__, support_region_quality.__file__,
+        support_semantics_publication.__file__, source_support_geometry.__file__,
+        semantic_support_geometry.__file__,collision_grid.__file__,scene_geometry.__file__,
+        collision_mesh.__file__, support_sampling_geometry.__file__, support_sampling_admission.__file__,
+        support_surface_exposure.__file__]
+    algorithm_sha256 = hashlib.sha256(''.join(file_sha256(p) for p in dependencies).encode()).hexdigest()
+    reviews_sha256 = hashlib.sha256(json.dumps(quality_reviews, sort_keys=True).encode()).hexdigest()
     if digest != status["canonical_sha256"]:
         raise ValueError("Verified collider asset changed before semantic refresh")
     if receipt_path.exists():
         prior = json.loads(receipt_path.read_text())
         if (prior.get("canonical_sha256") == digest and prior.get("source_files") == old_hashes
                 and prior.get("algorithm_sha256") == algorithm_sha256
+                and prior.get("quality_reviews_sha256") == reviews_sha256
                 and prior.get("output_files") == tree_hashes(directory)):
             return prior
     if directory.exists():
@@ -190,74 +207,60 @@ def refresh_scene(release, source_root, scene_id):
         category_stats=category_stats,
         runtime_projection_m2={str(int(label)): float(count * grid["step_m"] ** 2)
             for label, count in zip(*np.unique(arrays["coarse"][valid], return_counts=True))})
-    entries, masks, removed = [], [], 0
-    for entry in index["semantics"]:
-        row = copy.deepcopy(entry)
-        with np.load(original / row["region_file"]) as data:
-            shape = tuple(data["shape"])
-            mask = np.unpackbits(data["mask_bits"], bitorder="little")[:np.prod(shape)].reshape(shape).astype(bool)
-        y0, x0, y1, x1 = row["bbox_grid_yx"]
-        before = int(mask.sum())
-        mask &= same_owner[y0:y1, x0:x1]
-        removed += before - int(mask.sum())
-        if not mask.any():
-            (directory / row["region_file"]).unlink()
-            continue
-        poly = _mask_polygon(mask, grid["x0"] + x0 * grid["step_m"],
-                             grid["y0"] + y0 * grid["step_m"], grid["step_m"])
-        heights = z[y0:y1, x0:x1][mask]
-        row.update(qualified_centers=int(mask.sum()), center_cell_area_m2=float(mask.sum() * grid["step_m"] ** 2),
-            height_min_m=float(heights.min()), height_max_m=float(heights.max()),
-            components=int(ndi.label(mask)[1]), geometry=mapping(poly),
-            geometry_hash=hashlib.sha256(shapely.to_wkb(poly)).hexdigest())
-        target = directory / row["region_file"]
-        temporary = target.with_name(target.stem + ".refresh.npz")
-        np.savez_compressed(temporary, mask_bits=np.packbits(mask, bitorder="little"),
-                            shape=np.array(shape), offset_yx=np.array([y0, x0]))
-        temporary.replace(target)
-        entries.append(row)
-        masks.append(mask)
-    membership = np.zeros((height, width), np.uint16)
-    for row, mask in zip(entries, masks):
-        y0, x0, y1, x1 = row["bbox_grid_yx"]
-        membership[y0:y1, x0:x1] += mask
-        row["overlapping_semantic_ids"] = []
-    for i, row in enumerate(entries):
-        a, b, c, d = row["bbox_grid_yx"]
-        row["centers_with_multiple_semantics"] = int(((membership[a:c, b:d] > 1) & masks[i]).sum())
-        for j in range(i + 1, len(entries)):
-            other = entries[j]
-            if row["room_id"] != other["room_id"]:
-                continue
-            e, f, g, h = other["bbox_grid_yx"]
-            y0, x0, y1, x1 = max(a, e), max(b, f), min(c, g), min(d, h)
-            if y0 < y1 and x0 < x1 and np.any(masks[i][y0-a:y1-a, x0-b:x1-b]
-                                               & masks[j][y0-e:y1-e, x0-f:x1-f]):
-                row["overlapping_semantic_ids"].append(other["id"])
-                other["overlapping_semantic_ids"].append(row["id"])
-    index["semantics"] = entries
-    # Geometry labels remain tied to exactly preserved original Mesh opinions.
+    # Refresh the source identities before regenerating against canonical USD.
     for metadata in (info, support, entities):
         metadata.update(source_sha256=digest, previous_source_sha256=source_hash,
             collision_simplification_release=status["release_id"],
             semantic_geometry_basis="preserved_authored_visual_meshes",
             physical_support_reprobed=True)
     support.update(qualified_center_samples=int(valid.sum()),
-                   semantic_region_cells_removed=removed)
+        geometry_reader_sha256=collision_mesh.support_reader_fingerprint(),
+        physical_orientation_version=collision_mesh.ORIENTED_SURFACE_VERSION)
     write_json_atomic(directory / "geometry" / (scene_id + ".json"), info)
     write_json_atomic(directory / "support_grids" / (scene_id + ".json"), support)
     write_json_atomic(directory / "entities_geometry.json", entities)
-    write_json_atomic(directory / "semantic_index.json", index)
-    write_json_atomic(directory / "publication.json", dict(scene=scene_id, source_sha256=digest,
-        relations=json.loads((directory / "pilot_rules.json").read_text())["relations"],
-        physical_support_reprobed=True, previous_source_sha256=source_hash))
+    from .support_semantics_builder import rebuild_semantics, review_quality
+    from .support_semantics_publication import read_mask, validate
+    quality = rebuild_semantics(directory, canonical, prepare_sampling=False)
+    if quality_reviews is not None:
+        review_quality(directory, quality_reviews)
+    fresh = json.loads((directory / "semantic_index.json").read_text())
+    entries = fresh["semantics"]
+    # Compare history for the report only. It never restricts new eligibility.
+    before = {e["id"]: e for e in index["semantics"]}
+    after = {e["id"]: e for e in entries}
+    def centers(folder, entry):
+        if entry is None:
+            return np.empty(0, np.int64)
+        yy, xx = np.nonzero(read_mask(folder, entry))
+        a, b, _, _ = entry["bbox_grid_yx"]
+        return (yy + a) * width + xx + b
+    removed = added = 0
+    for ident in before.keys() | after.keys():
+        old_cells, new_cells = centers(original, before.get(ident)), centers(directory, after.get(ident))
+        removed += len(np.setdiff1d(old_cells, new_cells, assume_unique=True))
+        added += len(np.setdiff1d(new_cells, old_cells, assume_unique=True))
+    support.update(semantic_region_cells_removed=removed, semantic_region_cells_added=added)
+    write_json_atomic(directory / "support_grids" / (scene_id + ".json"), support)
+    # The final support metadata now also contains history-only change counts.
+    from .support_semantics_builder import generation_recipe
+    publication_path = directory / 'publication.json'
+    publication = json.loads(publication_path.read_text())
+    publication['generation_recipe'] = generation_recipe(directory, scene_id)
+    write_json_atomic(publication_path, publication)
+    from .support_semantics_builder import prepare_sampling_evidence
+    prepare_sampling_evidence(directory, canonical)
+    quality_verified = not quality['flagged_regions'] or quality_reviews is not None
+    validate(directory, digest, require_review=quality_verified)
     if tree_hashes(original) != old_hashes:
         raise ValueError("Original semantics changed during refresh")
-    result = dict(scene_id=scene_id, verified=True, canonical_sha256=digest,
+    result = dict(scene_id=scene_id, verified=quality_verified, physical_support_verified=True,
+        quality_findings=quality['flagged_regions'], canonical_sha256=digest,
         algorithm_sha256=algorithm_sha256,
+        quality_reviews_sha256=reviews_sha256,
         source_files=old_hashes, output_files=tree_hashes(directory),
         semantic_regions=len(entries), prior_semantic_regions=prior_region_count,
-        removed_region_cells=removed, support_cells_tested=size,
+        removed_region_cells=removed, added_region_cells=added, support_cells_tested=size,
         qualified_support_cells=int(valid.sum()), prior_qualified_support_cells=prior_qualified,
         support_height_change_m=height_change, elapsed_s=time.time() - started)
     write_json_atomic(receipt_path, result)
@@ -270,9 +273,14 @@ if __name__ == "__main__":
     parser.add_argument("--release", type=Path, required=True)
     parser.add_argument("--asset-root", type=Path, default=Path("/datasets/vlnverse_scenes"))
     parser.add_argument("--scene", required=True)
+    parser.add_argument("--quality-reviews", type=Path)
     args = parser.parse_args()
     import fcntl
     with (args.release / args.scene / "semantic_refresh.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        result = refresh_scene(args.release, args.asset_root, args.scene)
+        result = refresh_scene(args.release, args.asset_root, args.scene,
+            json.loads(args.quality_reviews.read_text()) if args.quality_reviews else None)
     print(json.dumps({k: v for k, v in result.items() if k not in ("source_files", "output_files")}))
+
+    if not result["verified"]:
+        raise SystemExit("Support semantic quality findings require evidence review; outputs remain staged")

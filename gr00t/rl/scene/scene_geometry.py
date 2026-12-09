@@ -194,7 +194,7 @@ def read_scene_triangles(usd_path: Path, cache_root: Path, *, return_labels=Fals
     if os.environ.get('AUTO_OPEN_DERIVED_CACHE_ROOT'):
         from gr00t.rl.apps.runtime_cache import derived_cache_directory
         cache_root = derived_cache_directory('scene_geometry')
-    identity = f"{usd_path}:{usd_path.stat().st_mtime_ns}:collision-v5-enabled-indexed-labels"
+    identity = f"{usd_path}:{usd_path.stat().st_mtime_ns}:collision-v6-usd-oriented-indexed-labels"
     if return_prim_paths:
         identity += ':mesh-prim-paths-v1'
     elif return_support_ids:
@@ -234,7 +234,7 @@ def support_instance_path(prim):
 
 def _flatten_scene_triangles(usd_path, *, return_support_ids=False, return_prim_paths=False):
     from pxr import Usd, UsdGeom
-    from gr00t.rl.simulator.isaacsim.collision_mesh import enabled_collision_meshes, indexed_world_mesh
+    from gr00t.rl.simulator.isaacsim.collision_mesh import enabled_collision_meshes, oriented_world_mesh
 
     stage = Usd.Stage.Open(str(usd_path))
     transforms = UsdGeom.XformCache()
@@ -242,7 +242,7 @@ def _flatten_scene_triangles(usd_path, *, return_support_ids=False, return_prim_
     instances = {}
     offset = 0
     for prim in enabled_collision_meshes(stage):
-        points, faces = indexed_world_mesh(prim, transforms)
+        points, faces = oriented_world_mesh(prim, transforms)
         if len(faces):
             vertices.append(points.astype(np.float32))
             part_faces = faces + offset

@@ -24,7 +24,7 @@ RESET_ARRIVAL = BaseArrivalProfile(
 
 def places_object(episode):
     # Episodes without pick_operation default to pick-only.
-    return episode.get("pick_operation", "pick_only") == "pick_place"
+    return episode.get("pick_operation", "pick_only") in ("pick_place", "place_only")
 
 
 def initial_middle_joints(seeds, limits, *, noise_rad=INITIAL_ARM_NOISE_RAD):

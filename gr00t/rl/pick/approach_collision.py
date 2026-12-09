@@ -52,12 +52,12 @@ def scene_collision(geometry, ground_z):
 
 
 def plan_pick_approach(
-    env, state, geometry, ground_z, rows, start, initial_xy, target_xy, height, seeds, base_points
+    env, state, geometry, ground_z, rows, start, initial_xy, target_xy, height, seeds, base_points, *, carried_corners=None
 ):
     checker = RobotPoseCollision.from_env(
         env, state, scene_collision(geometry, ground_z), ground_z=ground_z
     )
-    carried = getattr(geometry, "carried_corners", None)
+    carried = carried_corners if carried_corners is not None else getattr(geometry, "carried_corners", None)
     if carried is not None:
         from gr00t.rl.robot_control.pose_collision import rotate_z
         carried = carried.to(checker.corners)

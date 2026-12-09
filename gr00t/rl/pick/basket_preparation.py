@@ -17,6 +17,7 @@ from gr00t.rl.pick.prepare import NoValidInitialScene
 from gr00t.rl.pick.randomization import NoSafeRobotSpawn, Occupancy, PickRandomizationConfig
 from gr00t.rl.simulator.isaacsim.vlnverse_selection import scene_selection_metadata
 from gr00t.rl.pick.scene_selection import select_pick_scene
+from gr00t.rl.pick.task_config import BACK_PRESET
 from gr00t.rl.scene.support_surfaces import support_rays, upward_support
 from gr00t.rl.simulator.isaacsim.vlnverse_scene import discover_vlnverse_scenes
 from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
@@ -104,7 +105,7 @@ def prepare_basket_batch(
         groups.setdefault(record.scene_id, (record, []))[1].append(seed)
     cache_root = data_root('pick_basket') / '.cache/geometry'
     device = basket.boxes.device
-    preset = basket.boxes.new_tensor([1.57, 1.57, -1.3, 1.1, 0, 0])
+    preset = basket.boxes.new_tensor(BACK_PRESET)
     limits = basket.boxes.new_tensor(read_arm_joint_limits(ROBOT_URDF).copy())
     from gr00t.rl.robot_control.tensor_random import episode_uniform
 

@@ -42,7 +42,7 @@ def main():
     bind_rank_parent_lifetime()
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--seeds", type=int, nargs="+", required=True)
-    parser.add_argument("--task", choices=("external", "basket"), required=True)
+    parser.add_argument("--task", choices=("external", "basket", "place_external"), required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--scenes-root", type=Path, default=Path("/datasets/vlnverse_scenes"))
     parser.add_argument("--episodes-manifest", type=Path)
@@ -50,11 +50,13 @@ def main():
     parser.add_argument("--semantic-sampling-config", type=Path)
     parser.add_argument("--scene-id")
     parser.add_argument("--asset")
-    parser.add_argument("--operation", choices=("pick_place", "pick_only"), default="pick_only")
+    parser.add_argument("--operation", choices=("pick_place", "pick_only", "place_only"), default="pick_only")
     parser.add_argument("--basket-appearance", choices=("on", "off"), default="on")
     parser.add_argument("--arm-color", choices=("on", "off"), default="on")
     parser.add_argument("--replay", action="store_true")
     args = parser.parse_args()
+    if (args.task == "place_external") != (args.operation == "place_only"):
+        parser.error("place_external requires place_only")
     print(
         f"[pick:prepare] source_root={Path(__file__).resolve().parents[3]} "
         f"task={args.task} seeds={len(args.seeds)}",
@@ -69,7 +71,7 @@ def main():
     if args.task == "external":
         options["support"] = args.support
         options["sampling_config"] = args.semantic_sampling_config
-    if args.operation == "pick_place":
+    if args.operation in ("pick_place", "place_only"):
         from gr00t.rl.pick.transfer_preparation import prepare_transfer_batch
 
         prepare = prepare_transfer_batch
@@ -115,8 +117,8 @@ def main():
                 episode = prepared[seed]
                 if isinstance(episode, NoValidInitialScene):
                     raise episode
-            if not args.replay and (args.operation == "pick_place"
-                                    or episode.get("pick_operation") == "pick_place"):
+            if not args.replay and (args.operation in ("pick_place", "place_only")
+                                    or episode.get("pick_operation") in ("pick_place", "place_only")):
                 from gr00t.rl.pick.transfer_inputs import validate_transfer_input
 
                 if episode.get("pick_operation") != args.operation:

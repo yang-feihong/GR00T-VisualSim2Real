@@ -141,3 +141,10 @@ def test_external_filters_resolve_original_furniture_and_exclude_other_furniture
     filters = support_contact_filters(stage, [episode, episode], 'cpu')
     for row, paths in filters.items():
         assert paths[2:] == [f'/World/envs/env_{row}/VlnverseScene/table_0001/top']
+
+
+def test_penetration_uses_only_valid_contact_slots_even_without_impulse():
+    from gr00t.rl.pick.retention import contact_pair_penetration
+    depths = contact_pair_penetration(torch.tensor([[-.9], [.002], [-.012], [-.004], [-.8]]),
+        torch.tensor([[2, 0], [1, 0]]), torch.tensor([[1, 0], [3, 0]]))
+    torch.testing.assert_close(depths, torch.tensor([[.012, 0.], [.004, 0.]]))

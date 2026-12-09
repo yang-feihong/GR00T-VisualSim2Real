@@ -76,6 +76,31 @@ def test_retry_preserves_identity_and_rejects_stale_or_disabled():
         cat.choose_regions(seeds[:1],SemanticSamplingConfig((0,1,1,1,1,1)),fixed=fixed)
 
 
+def test_one_fixed_position_does_not_get_half_the_class_proposals():
+    entries = [dict(id='pocket', relation='corner_floor', _fixed_center_cells=[1]),
+               dict(id='long_domain', relation='corner_floor')]
+    cat = SemanticRegionCatalog(dict(shape=[4, 400], x0=0., y0=0.,
+        step_m=.00625, support_width_m=.05), entries,
+        [np.array([1]), np.arange(16, 320)], np.zeros((4, 400)), 'cpu')
+    region, category, mass = cat.choose_regions(torch.arange(30000),
+        SemanticSamplingConfig((1.,)*6))
+    assert (category == 4).all() and mass[4] == 1
+    assert (region == 0).float().mean() < .05
+    # This weighting does not certify the pocket; it still needs independent
+    # semantic extent/admission review before entering a production catalog.
+
+
+def test_duplicate_region_labels_share_the_same_physical_sampling_mass():
+    entries = [dict(id=f'copy_{i}', relation='corner_floor') for i in range(10)]
+    entries.append(dict(id='distinct', relation='corner_floor'))
+    cells = [np.arange(80) for _ in range(10)] + [np.arange(160, 240)]
+    cat = SemanticRegionCatalog(dict(shape=[4, 400], x0=0., y0=0.,
+        step_m=.00625, support_width_m=.05), entries, cells,
+        np.zeros((4, 400)), 'cpu')
+    region, _, _ = cat.choose_regions(torch.arange(30000), SemanticSamplingConfig((1.,)*6))
+    assert abs((region == 10).float().mean().item()-.5) < .02
+
+
 @pytest.mark.parametrize('device',['cpu',pytest.param('cuda:0',marks=pytest.mark.skipif(not torch.cuda.is_available(),reason='CUDA'))])
 def test_candidate_regions_span_one_category_and_preserve_batch_determinism(device):
     cat=catalog(device)
@@ -114,7 +139,8 @@ def test_region_membership_and_nonfloor_edge_inset():
     seeds=torch.tensor([19,21]); random=episode_uniform(seeds,0x504C4143,128,12)
     contacts=torch.tensor([[[-.02,-.02,0],[.02,-.02,0],[.02,.02,0],[-.02,.02,0]]]).expand(2,-1,-1)
     xy,region,category,_=cat.sample_targets(seeds,random,boundary,contacts,cfg)
-    assert (xy[...,1]>.022).all() and (xy[...,1]<.052).all()
+    assert (xy[...,1]>.022).all() and (xy[...,1]<.075001).all()
+    assert cat.contains(region,xy).all()
     assert cat.contains(region,xy,torch.full((2,128),.6)).all()
     assert not cat.contains(region,xy,torch.zeros((2,128))).any()
     assert not cat.contains(torch.tensor([0]),torch.tensor([[2.,0.]])).any()
@@ -152,3 +178,26 @@ def test_external_destination_retains_shared_sampling_descriptor():
     assert result['support_sampling_config']==episode['support_sampling_config']
     result['support_semantic']['category']='changed'
     assert episode['support_semantic']['category']=='wall_corner'
+
+
+def test_single_accessible_edge_uses_the_allowed_setback_range():
+    from types import SimpleNamespace
+    from gr00t.rl.pick.semantic_sampling import SemanticRegionCatalog
+    from gr00t.rl.pick.semantic_sampling_config import SemanticSamplingConfig
+    from gr00t.rl.robot_control.tensor_random import episode_uniform
+    grid = dict(shape=[61, 61], x0=0., y0=0., step_m=.00625)
+    cells = np.arange(61*61)
+    cat = SemanticRegionCatalog(grid,
+        [dict(id='desk', relation='on', room_id='r', anchor_id='d')],
+        [cells], np.full((61,61), .6), 'cpu')
+    boundary = (torch.tensor([[[.15, 0., .6], [.19, 0., .6]]]),
+        torch.tensor([[0., 1.]]), torch.tensor([1.]))
+    cfg = SimpleNamespace(semantic_sampling=SemanticSamplingConfig((1,)*6),
+        support_request='any', support_min_width_m=.05, edge_setback_max_m=.16)
+    seeds = torch.tensor([0])
+    random = episode_uniform(seeds, 123, 1024, 12)
+    contacts = torch.tensor([[[-.025,-.025,0.],[.025,-.025,0.],[.025,.025,0.],[-.025,.025,0.]]])
+    xy, region, _, _ = cat.sample_targets(seeds, random, boundary, contacts, cfg)
+    assert cat.contains(region, xy).all()
+    assert float(xy[...,1].max()-xy[...,1].min()) > .10
+    assert float(xy[...,1].max()) <= .160001

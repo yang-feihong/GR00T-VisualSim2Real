@@ -26,10 +26,19 @@ def external_support_descriptor(episode):
 
 
 def prepare_transfer_batch(seeds, scenes_root, scene_cache, *, task, **options):
-    if task not in ("external", "basket"):
+    if task not in ("external", "basket", "place_external"):
         raise ValueError("Pick/place requires external or basket direction")
     if not seeds:
         return {}
+    held = task == "place_external"
+    templates = {}
+    if held:
+        from gr00t.rl.pick.held_initialization import held_assets
+        try:
+            assets, templates = held_assets(seeds, scenes_root, options.get("asset_name"))
+        except NoValidInitialScene as error:
+            return dict.fromkeys(seeds, error)
+        options["assets_by_seed"] = assets
     prepared = prepare_external_batch(
         seeds,
         scenes_root,
@@ -41,18 +50,24 @@ def prepare_transfer_batch(seeds, scenes_root, scene_cache, *, task, **options):
     if not accepted:
         return prepared
     # Keep the posture already used by shared external sampling and spawn checks.
-    device = scene_cache.geometry.device
     for seed in accepted:
         episode = prepared[seed]
         episode.update(
-            pick_operation="pick_place",
-            task_type="pick_" + task,
+            pick_operation="place_only" if held else "pick_place",
+            task_type="place_external" if held else "pick_" + task,
             external_support=external_support_descriptor(episode),
         )
+    if held:
+        from gr00t.rl.pick.held_initialization import initialize_held_episode
+        for seed in accepted:
+            initialize_held_episode(prepared[seed], templates[seed])
+            validate_transfer_input(prepared[seed], task=task)
+        return prepared
     if task == "external":
         for seed in accepted:
             validate_transfer_input(prepared[seed], task=task)
         return prepared
+    device = scene_cache.geometry.device
     basket = BasketGeometry.from_robot_usd(device=str(device))
     pools = {}
     for seed in accepted:

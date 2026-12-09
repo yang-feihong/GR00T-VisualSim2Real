@@ -31,6 +31,16 @@ def mesh_triangles(prim, cache, *, relative_to=None):
     return points[np.concatenate(faces)] if faces else np.empty((0, 3, 3))
 
 
+def oriented_mesh_triangles(prim, cache, *, relative_to=None):
+    """Collision query triangles with effective USD/frame handedness applied."""
+    from gr00t.rl.simulator.isaacsim.collision_mesh import oriented_faces, relative_transform
+    triangles = mesh_triangles(prim, cache, relative_to=relative_to)
+    transform = (cache.GetLocalToWorldTransform(prim) if relative_to is None
+                 else relative_transform(prim, cache, relative_to))
+    order = oriented_faces(prim, transform, np.array([[0, 1, 2]], dtype=np.int32))[0]
+    return triangles[:, order]
+
+
 def clip_height(poly, counts, z, above):
     out = np.zeros((len(poly), 6, 3))
     lengths = np.zeros(len(poly), dtype=int)

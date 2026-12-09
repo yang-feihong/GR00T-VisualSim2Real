@@ -679,7 +679,7 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
     def plan_approach(self, fsm, state, rows):
         if not len(rows):
             return
-        to_external_place = fsm.basket is not None and fsm.place_enabled
+        to_external_place = getattr(fsm, "start_held", False) or (fsm.basket is not None and fsm.place_enabled)
         if to_external_place:
             # Walk to the fixed placement region before reaching into the basket.
             # The carried object's current height is not an external grasp gate.
@@ -713,10 +713,20 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         factory = getattr(self, "external_geometry", None)
         if factory is not None and not to_external_place:
             geometry, _ = factory.with_target(state)
+        route_options = {}
+        if getattr(fsm, "start_held", False):
+            points, mask = fsm.transfer.points, fsm.transfer.point_mask
+            lower = points.masked_fill(~mask[..., None], torch.inf).amin(1)
+            upper = points.masked_fill(~mask[..., None], -torch.inf).amax(1)
+            signs = points.new_tensor([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)])
+            corners = lower[:, None] + signs * (upper - lower)[:, None]
+            obj = state["object_state"]
+            carried = obj[:, None, :3] + _quat_rotate(obj[:, None, 3:7], corners)
+            route_options["carried_corners"] = carried[:, None]
         destination, routes, route_valid, diagnostics = plan_pick_approach(
             fsm.env, state, geometry, fsm.command_compensation.ground_z, rows,
             start_pose, roots[:, :2], target[:, :2], support, seeds,
-            self.controllers[0].collision.base_outline_points,
+            self.controllers[0].collision.base_outline_points, **route_options,
         )
         diagnostics["approach_target_world_m"] = target.clone()
         diagnostics["approach_support_height_above_ground_m"] = support.clone()
@@ -748,6 +758,10 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         from gr00t.rl.data_collection.planning import record_trajectory
         record_trajectory(rows=rows, label="base_approach", channels={"base_pose_world_xy_yaw_rad": poses},
                           lengths=fsm.base_path.length[rows], accepted=torch.ones(len(rows), device=rows.device, dtype=torch.bool))
+        if getattr(fsm, "start_held", False):
+            fsm.approach_gaze_valid[rows] = True
+            fsm.target[rows] = state["ee_pos"][rows]
+            return  # Keep joint-mode carrying; the shared route checks arm and payload boxes.
         root_path = roots[:, None].expand(-1, count, -1).clone()
         root_path[..., :2] = poses[..., :2]
         delta = poses[..., 2] - yaw[:, None]

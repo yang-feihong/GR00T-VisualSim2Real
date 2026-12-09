@@ -583,6 +583,12 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         # Headless camera collection has sensor rigs but no GUI viewport camera.
         if self.sim.has_gui():
             self.sim.set_camera_view((4.0, 0.0, 2.0), (0.0, 0.0, 0.5))
+        else:
+            # DirectRLEnv still creates its viewport controller with RTX sensors
+            # enabled. Its set_camera_view call can access a missing default
+            # viewport camera after the scene stage is attached. Sensor camera
+            # poses are managed by the RGB rigs, independently of this GUI API.
+            self.sim.set_camera_view = lambda *args, **kwargs: None
 
     def _configure_canonical_doorman_env_origins(self):
         """Place each episode seed at the same world origin in every workflow."""

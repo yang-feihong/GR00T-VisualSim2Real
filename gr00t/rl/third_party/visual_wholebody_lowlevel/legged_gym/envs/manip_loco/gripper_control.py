@@ -13,6 +13,7 @@ def advance_gripper_actuator_targets(
     finger_forces: torch.Tensor,
     *,
     contact_force_threshold: float = 1.0,
+    closing_speed_scale: float | torch.Tensor = 1.0,
     dt: float = 0.02,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Advance physical jaw targets while preserving semantic commands.
@@ -42,6 +43,7 @@ def advance_gripper_actuator_targets(
     # Hold the actuator reference on bilateral contact; the semantic target
     # continues independently toward full closure in every task operation.
     close_speed = torch.where(bilateral[:, None], 0.0, close_speed)
+    close_speed = close_speed * closing_speed_scale
     step = torch.maximum(
         torch.minimum(delta, close_speed * dt),
         torch.full_like(delta, -GRIPPER_MAX_SPEED_RAD_S * dt),

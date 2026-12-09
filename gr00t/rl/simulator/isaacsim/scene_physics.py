@@ -1,6 +1,67 @@
 """Physics ownership and cloning for imported rooms, independent of task."""
 
 
+def disable_zero_area_triangle_colliders(stage, scene_roots):
+    """Remove empty or exactly zero-area triangle collision declarations.
+
+    CAD can author three collinear vertices as an enabled triangle collider.
+    PhysX cannot cook it. Keep the visible mesh and source assets unchanged;
+    any positive-area triangle or malformed topology is left for normal
+    physics validation. Rigid-body owners are retained, including dynamic
+    owners. No geometric tolerance is used.
+    """
+    import numpy as np
+    from pxr import Usd, UsdGeom, UsdPhysics
+
+    templates, disabled = {}, []
+    for root_path, asset_path in scene_roots:
+        root = stage.GetPrimAtPath(root_path)
+        if asset_path not in templates:
+            candidates = []
+            for prim in Usd.PrimRange(root):
+                if (not prim.IsA(UsdGeom.Mesh)
+                        or not prim.HasAPI(UsdPhysics.CollisionAPI)
+                        or not prim.HasAPI(UsdPhysics.MeshCollisionAPI)
+                        or UsdPhysics.MeshCollisionAPI(prim).GetApproximationAttr().Get() != 'none'):
+                    continue
+                mesh = UsdGeom.Mesh(prim)
+                if any(a.GetNumTimeSamples() for a in (
+                        mesh.GetPointsAttr(), mesh.GetFaceVertexCountsAttr(), mesh.GetFaceVertexIndicesAttr())):
+                    continue
+                points = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64)
+                counts = np.asarray(mesh.GetFaceVertexCountsAttr().Get())
+                indices = np.asarray(mesh.GetFaceVertexIndicesAttr().Get())
+                if points.size == 0 and counts.size == 0 and indices.size == 0:
+                    # An explicitly empty mesh has no collision surface, even
+                    # when it belongs to a rigid body. Missing attributes are
+                    # not empty arrays and remain subject to validation.
+                    candidates.append(prim.GetPath().MakeRelativePath(root.GetPath()))
+                    continue
+                if (points.ndim != 2 or points.shape[1] != 3 or not len(points)
+                        or not np.isfinite(points).all() or counts.ndim != 1 or not len(counts)
+                        or not np.all(counts == 3) or indices.ndim != 1
+                        or len(indices) != 3 * len(counts)
+                        or not np.issubdtype(indices.dtype, np.integer)
+                        or indices.min() < 0 or indices.max() >= len(points)):
+                    continue
+                triangles = points[indices.reshape(-1, 3)]
+                if not np.any(np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])):
+                    candidates.append(prim.GetPath().MakeRelativePath(root.GetPath()))
+            templates[asset_path] = candidates
+        for relative in templates[asset_path]:
+            prim = stage.GetPrimAtPath(root.GetPath().AppendPath(relative))
+            if not prim or not prim.IsActive() or prim.IsInstanceProxy():
+                continue
+            # PhysX still cooks a CollisionAPI shape when collisionEnabled is
+            # false. Remove the two declarations on this zero-surface prim so
+            # there is no invalid shape to instantiate in the first place.
+            UsdPhysics.CollisionAPI(prim).CreateCollisionEnabledAttr(False)
+            prim.RemoveAPI(UsdPhysics.MeshCollisionAPI)
+            prim.RemoveAPI(UsdPhysics.CollisionAPI)
+            disabled.append(str(prim.GetPath()))
+    return disabled
+
+
 def normalize_static_sdf_colliders(stage, scene_roots):
     """Use source triangles for static meshes before PhysX parses the room.
 

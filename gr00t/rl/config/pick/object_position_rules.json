@@ -1,0 +1,219 @@
+{
+  "version": 3,
+  "floor_regions": [
+    {
+      "rooms": [
+        "livingroom",
+        "bedroom",
+        "balcony",
+        "hallway",
+        "entrance"
+      ],
+      "relations": [
+        "beside_floor",
+        "beside_wall_floor",
+        "corner_floor",
+        "beside_door_floor"
+      ]
+    }
+  ],
+  "rules": {
+    "food": {
+      "objects": [
+        "chicken drumstick",
+        "cookie dough ball",
+        "cream cheese stick",
+        "honey dipper",
+        "hotdog bun",
+        "ice cube",
+        "juice",
+        "lemon",
+        "lemon wedge",
+        "marshmallow",
+        "mayonnaise",
+        "mustard bottle",
+        "orange",
+        "peach",
+        "pepper shaker",
+        "plum",
+        "salt shaker",
+        "shrimp",
+        "soup can",
+        "strawberry",
+        "sugar cube",
+        "apple",
+        "fig",
+        "mango",
+        "papaya",
+        "pear",
+        "persimmon",
+        "pomegranate",
+        "milk can"
+      ],
+      "regions": [
+        {
+          "rooms": [
+            "kitchen",
+            "diningroom"
+          ],
+          "anchors": [
+            "table",
+            "dining_table",
+            "cabinet",
+            "countertop"
+          ],
+          "relations": [
+            "on"
+          ]
+        }
+      ]
+    },
+    "personal_care": {
+      "objects": [
+        "cream box",
+        "foundation box",
+        "lipstick box",
+        "mascara box",
+        "soap"
+      ],
+      "regions": [
+        {
+          "rooms": [
+            "bathroom",
+            "bedroom"
+          ],
+          "anchors": [
+            "table",
+            "cabinet",
+            "washbasin",
+            "desk"
+          ],
+          "relations": [
+            "on"
+          ]
+        }
+      ]
+    },
+    "small_container": {
+      "objects": [
+        "bottle cap",
+        "medicine bottle"
+      ],
+      "regions": [
+        {
+          "rooms": [
+            "kitchen",
+            "diningroom",
+            "bedroom",
+            "studyroom",
+            "livingroom"
+          ],
+          "anchors": [
+            "cabinet",
+            "table",
+            "dining_table",
+            "desk"
+          ],
+          "relations": [
+            "on"
+          ]
+        }
+      ]
+    },
+    "bottle": {
+      "objects": [
+        "bottle"
+      ],
+      "surface_rule": "small_container",
+      "allows_floor": true
+    },
+    "desk_objects": {
+      "objects": [
+        "marker",
+        "dice",
+        "rubik cube"
+      ],
+      "regions": [
+        {
+          "rooms": [
+            "studyroom",
+            "bedroom",
+            "livingroom"
+          ],
+          "anchors": [
+            "table",
+            "desk",
+            "cabinet"
+          ],
+          "relations": [
+            "on"
+          ]
+        }
+      ]
+    },
+    "floor_and_desk_objects": {
+      "objects": [
+        "building block",
+        "foam brick",
+        "toy train",
+        "rectangular block",
+        "cylinder",
+        "semicylindrical block",
+        "isosceles right triangular prism",
+        "right triangular prism",
+        "U-shaped block",
+        "tube"
+      ],
+      "surface_rule": "desk_objects",
+      "allows_floor": true
+    },
+    "display_objects": {
+      "objects": [
+        "Mario figurine",
+        "robot figurine",
+        "toy lamp",
+        "toy dog"
+      ],
+      "regions": [
+        {
+          "rooms": [
+            "studyroom",
+            "bedroom",
+            "livingroom"
+          ],
+          "anchors": [
+            "desk",
+            "cabinet",
+            "table",
+            "shelf"
+          ],
+          "relations": [
+            "on"
+          ]
+        },
+        {
+          "rooms": [
+            "studyroom",
+            "bedroom",
+            "livingroom",
+            "balcony"
+          ],
+          "relations": [
+            "windowsill_on"
+          ]
+        }
+      ],
+      "allows_floor": true
+    },
+    "floor_toys": {
+      "objects": [
+        "baseball",
+        "dog chew toy",
+        "golf ball",
+        "racquetball",
+        "tennis ball"
+      ],
+      "allows_floor": true
+    }
+  }
+}

@@ -2,6 +2,38 @@
 import hashlib
 import numpy as np
 
+ORIENTED_SURFACE_VERSION = 'usd-effective-handedness-v1'
+
+
+def support_reader_fingerprint():
+    """Invalidate normal-dependent evidence when any shared reader changes."""
+    from pathlib import Path
+    from gr00t.rl.scene import collision_grid, scene_geometry
+    modules = (__file__, collision_grid.__file__, scene_geometry.__file__)
+    return hashlib.sha256(b''.join(Path(p).read_bytes() for p in modules)).hexdigest()
+
+
+def oriented_faces(prim, transform, faces):
+    """Return outward winding in the requested frame, respecting USD orientation.
+
+    USD's leftHanded mesh declaration and a reflecting transform each reverse
+    the cross-product normal. Two reversals cancel. Use the determinant sign,
+    not a magnitude tolerance: millimetre assets legitimately have |det|=1e-9.
+    Raw readers stay unchanged for callers that serialize into source frames.
+    """
+    from pxr import UsdGeom
+
+    reflected = np.linalg.det(np.asarray(transform)[:3, :3]) < 0
+    left = UsdGeom.Mesh(prim).GetOrientationAttr().Get() == UsdGeom.Tokens.leftHanded
+    return faces[:, [0, 2, 1]] if reflected != left else faces
+
+
+def oriented_world_mesh(prim, transforms):
+    """Query surfaces with outward normals; do not use for USD serialization."""
+    transform = transforms.GetLocalToWorldTransform(prim)
+    points, faces = _indexed_mesh(prim, transform)
+    return points, oriented_faces(prim, transform, faces)
+
 
 def enabled_collision_meshes(stage, *, omit_ground_paths=False, root=None):
     from pxr import Usd, UsdGeom, UsdPhysics

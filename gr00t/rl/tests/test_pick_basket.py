@@ -192,7 +192,8 @@ def test_prepare_basket_episode_in_vlnverse_is_stationary_and_semantic(basket, t
     assert episode["initial_admission_required"]
     preset = torch.tensor(episode["arm_preset"])
     initial = torch.tensor(episode["initial_arm_joints"])
-    assert ((initial - preset).abs() <= 0.0501).all()
+    assert episode["arm_joint_noise_rad"] == 0.25
+    assert ((initial - preset).abs() <= 0.2501).all()
     root = basket.boxes.new_tensor([*episode["base_xy"], 0.55, 1, 0, 0, 0])
     yaw = root.new_tensor(episode["base_yaw"])
     root[3], root[6] = (yaw / 2).cos(), (yaw / 2).sin()

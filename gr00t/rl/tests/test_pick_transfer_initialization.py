@@ -6,6 +6,7 @@ import math
 
 import pytest
 import torch
+import numpy as np
 
 from gr00t.rl.pick import randomization as random
 from gr00t.rl.pick import transfer_preparation as transfer
@@ -28,7 +29,11 @@ def room(monkeypatch):
     from gr00t.rl.pick import room_spawn_sampling as room_spawn
     sampler = room_spawn.RoomSpawnSampler([torch.tensor([[-1.5, 0.], [-2., 0.], [-3., 0.]])], torch.tensor([0]))
     monkeypatch.setattr(room_spawn, 'room_spawn_sampler', lambda *a: sampler)
-    monkeypatch.setattr(random, 'scene_semantic_catalog', lambda *a: SimpleNamespace(id_to_index={'floor': 0}))
+    from gr00t.rl.pick.semantic_sampling import SemanticRegionCatalog
+    catalog = SemanticRegionCatalog(dict(shape=[3,3], x0=-.1, y0=-.1, step_m=.1),
+        [dict(id='floor',relation='beside_wall_floor',room_id='room',anchor_id='wall')],
+        [np.array([4])],np.zeros((3,3)),'cpu')
+    monkeypatch.setattr(random, 'scene_semantic_catalog', lambda *a: catalog)
     def rays(geo, start, end):
         point = start.clone(); point[..., 2] = 0
         normal = torch.zeros_like(point); normal[..., 2] = 1
@@ -78,6 +83,16 @@ def test_fixed_target_and_external_sampler_share_start_predicates(room):
     # The same geometric predicates reject occluded targets in either caller.
     geo.visible = lambda start, end: torch.zeros(start.shape[:-1], dtype=torch.bool)
     assert not random.sample_fixed_approach_batch(record, geo, [3009999], [target], config)[0]['checks']['valid'].any()
+
+
+def test_fixed_target_retry_rejects_a_removed_position_in_an_existing_region(room):
+    geo, record, _, _ = room
+    config = random.PickRandomizationConfig(candidates=32)
+    target = dict(object_position=[.2,0.,.5], support_z=0.,
+        support_semantic={'region_id':'floor','room_id':'room'})
+    row = random.sample_fixed_approach_batch(record,geo,[3009999],[target],config)[0]
+    assert not row['checks']['semantic_region_membership'].any()
+    assert not row['checks']['valid'].any()
 
 
 @pytest.mark.parametrize('task', ['basket', 'external'])

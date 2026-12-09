@@ -41,7 +41,10 @@ def test_cross_task_and_same_name_geometry_substitution_are_rejected(tmp_path):
 @pytest.mark.parametrize('direction',['basket','external'])
 def test_complete_task_is_generated_from_seed_without_historical_episode(monkeypatch,direction):
     from gr00t.rl.pick import transfer_preparation as t
+    from gr00t.rl.pick.task_config import INITIAL_ARM_NOISE_RAD, MIDDLE_PRESET
     e=task();e.pop('external_support');e.pop('task_type');e.pop('pick_operation')
+    e.update(arm_preset=list(MIDDLE_PRESET), initial_arm_joints=list(MIDDLE_PRESET),
+             arm_joint_noise_rad=INITIAL_ARM_NOISE_RAD)
     e.update(base_xy=[0,0],base_yaw=0.,support_semantic=dict(category='wall_corner',region_id='corner'),
         support_sampling_config=dict(category_weights=dict(wall_corner=1)))
     original=deepcopy(e);calls=[]
@@ -61,6 +64,8 @@ def test_complete_task_is_generated_from_seed_without_historical_episode(monkeyp
     actual=prepare_transfer_batch([7],Path('/scenes'),SimpleNamespace(geometry=SimpleNamespace(device='cpu')),task=direction)[7]
     validate_transfer_input(actual,task=direction)
     assert actual['asset']==original['asset']
+    for key in ('arm_preset', 'initial_arm_joints', 'arm_joint_noise_rad'):
+        assert actual[key] == original[key]
     assert actual['external_support']['input_binding']['target']==support_binding(original)['target']
     assert actual['external_support']['object_position']==original['object_position']
     assert actual['external_support']['support_semantic']==original['support_semantic']

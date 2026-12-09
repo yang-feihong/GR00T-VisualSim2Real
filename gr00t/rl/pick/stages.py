@@ -24,14 +24,16 @@ class PickStage(IntEnum):
     CLEAR_FOR_RESET = 23
 
 
-def stage_definitions(*, basket, place=False):
+def stage_definitions(*, basket, place=False, start_held=False):
     S = PickStage
     specs = {
         S.APPROACH_OBJECT: StageSpec(
-            "follow base approach and aimed-camera EE trajectories",
-            "base reaches the approach station and is stable",
+            "follow base approach while retaining the held object" if start_held
+            else "follow base approach and aimed-camera EE trajectories",
+            "base reaches the placement station, stable with object retained" if start_held
+            else "base reaches the approach station and is stable",
             1500,
-            (S.PREPARE_BASKET if place and basket else S.MOVE_TO_GRASP,),
+            (S.MOVE_TO_PLACE if start_held else S.PREPARE_BASKET if place and basket else S.MOVE_TO_GRASP,),
         ),
         S.MOVE_TO_GRASP: StageSpec(
             "follow the pregrasp path with jaws closed",
@@ -78,7 +80,7 @@ def stage_definitions(*, basket, place=False):
             "prepare placement pose with carried-object collision checks",
             "stable at release pose with object retained",
             1500,
-            (S.RELEASE_OBJECT, S.LIFT_OBJECT),
+            (S.RELEASE_OBJECT,) if start_held else (S.RELEASE_OBJECT, S.LIFT_OBJECT),
         ),
         S.RELEASE_OBJECT: StageSpec(
             "open jaws and wait for physical support",
@@ -134,6 +136,7 @@ def stage_definitions(*, basket, place=False):
             if stage == S.FAILURE
             else ArmMode.JOINT
             if stage in (S.PREPARE_BASKET, S.TRANSFER_PRESET, S.RETURN_MIDDLE, S.CLEAR_FOR_RESET)
+            or (start_held and stage == S.APPROACH_OBJECT)
             else ArmMode.TRAJECTORY
             if stage in paths
             else ArmMode.TARGET,

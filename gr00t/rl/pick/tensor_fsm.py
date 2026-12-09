@@ -76,9 +76,15 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         if len(operations) != 1:
             raise ValueError("A pick GPU rank must use one pick_operation")
         self.place_enabled = operations.pop()
+        self.start_held = controllers[0].episode.get("pick_operation") == "place_only"
+        if len({c.episode.get("pick_operation", "pick_only") for c in controllers}) != 1:
+            raise ValueError("A pick GPU rank must use one pick_operation")
+        if self.start_held:
+            self.held_joints = torch.tensor([c.episode["initial_arm_joints"] for c in controllers], device=self.device)
         self.Stage, self.stage_specs, self.interfaces = stage_definitions(
             basket=getattr(controllers[0], "basket", None) is not None,
             place=self.place_enabled,
+            start_held=self.start_held,
         )
         self.rows = torch.arange(self.num_envs, device=self.device)
         self.stage = torch.tensor([int(c.current_stage) for c in controllers], device=self.device)
@@ -268,7 +274,7 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         grasp = (stage == 2) | (stage == 3) | (stage == 4) | (stage == 14)
         grasp |= (stage == 7) & ~torch.full_like(stage, self.place_enabled, dtype=torch.bool)
         place = (stage == 18) | (stage == 19) | (stage == 20) | (stage == 22)
-        to_basket = self.place_enabled and self.basket is None
+        to_basket = self.place_enabled and self.basket is None and not self.start_held
         return (grasp & (self.basket is not None)) | (place & to_basket)
 
     def pregrasp_tilt_offset(self, state, rows):
@@ -455,36 +461,39 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             )
             stopped = approach[~moving]
             self.stop_base(stopped, buffers)
-            p, q = self.arm_path.current(approach, advance=True)
-            blend = (
-                (self.stage_steps[approach] - self.base_path.length[approach]) * self.env.dt / 0.5
-            ).clamp(0, 1)
-            p, q = gaze_from_actual_camera(
-                p,
-                q,
-                state["ee_pos"][approach],
-                state["ee_orn"][approach],
-                self.approach_target[approach],
-                self.gaze_offsets[approach],
-                blend,
-            )
-            # Staying within the high thresholds does not require a new gaze
-            # posture; preserve the previous EE command through this hold.
-            hold_position, hold_orientation = self.ee_path_start(state, approach)
-            p = torch.where(hold[:, None], hold_position, p)
-            q = torch.where(hold[:, None], hold_orientation, q)
-            if compensation is not None:
-                disabled = torch.zeros(len(approach), device=self.device, dtype=torch.bool)
-                compensation.apply(
-                    approach,
+            if self.start_held:
+                self.arm_joint_target(approach, self.held_joints[approach], buffers)
+            else:
+                p, q = self.arm_path.current(approach, advance=True)
+                blend = (
+                    (self.stage_steps[approach] - self.base_path.length[approach]) * self.env.dt / 0.5
+                ).clamp(0, 1)
+                p, q = gaze_from_actual_camera(
                     p,
+                    q,
                     state["ee_pos"][approach],
-                    adapt=disabled,
-                    retain=disabled,
-                    reset=~disabled,
-                    dt=float(self.env.dt),
+                    state["ee_orn"][approach],
+                    self.approach_target[approach],
+                    self.gaze_offsets[approach],
+                    blend,
                 )
-            self.arm_pose_target(approach, p, q, buffers)
+                # Staying within the high thresholds does not require a new gaze
+                # posture; preserve the previous EE command through this hold.
+                hold_position, hold_orientation = self.ee_path_start(state, approach)
+                p = torch.where(hold[:, None], hold_position, p)
+                q = torch.where(hold[:, None], hold_orientation, q)
+                if compensation is not None:
+                    disabled = torch.zeros(len(approach), device=self.device, dtype=torch.bool)
+                    compensation.apply(
+                        approach,
+                        p,
+                        state["ee_pos"][approach],
+                        adapt=disabled,
+                        retain=disabled,
+                        reset=~disabled,
+                        dt=float(self.env.dt),
+                    )
+                self.arm_pose_target(approach, p, q, buffers)
         clearing = torch.where(self.mask(self.Stage.CLEAR_FOR_RESET))[0]
         if len(clearing):
             pose, velocity, complete = self.base_path.sample(clearing)
@@ -781,12 +790,13 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         detached = ~(state["object_finger_forces"].abs().amax(-1) > 0).any(-1)
         detached = torch.where(self.mask(self.Stage.LIFT_OBJECT),
                                ~state['object_gripper_contact'], detached)
+        carrying = self.mask(self.Stage.TRANSFER_PRESET) | self.mask(self.Stage.MOVE_TO_PLACE)
+        if self.start_held:
+            carrying |= self.mask(self.Stage.APPROACH_OBJECT)
         self.drop_steps = consecutive_steps(
             detached
             & (
-                self.mask(self.Stage.LIFT_OBJECT)
-                | self.mask(self.Stage.TRANSFER_PRESET)
-                | self.mask(self.Stage.MOVE_TO_PLACE)
+                self.mask(self.Stage.LIFT_OBJECT) | carrying
             ),
             self.drop_steps,
         )
@@ -836,6 +846,9 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                         1,
                     ),
                 )
+                if self.start_held:
+                    retained = state["object_gripper_contact"] & ~state["object_support_contact"]
+                    conditions["object_retained"] = (retained, retained.float(), "==", 1)
             elif stage in (2, 4, 14):
                 complete = self.arm_path.complete(self.rows)
                 conditions.update(
@@ -1011,10 +1024,13 @@ class TensorPickFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         # Placement losses also use the common lift before another attempt.
         dropped_carry = torch.where(
             self.active_mask() & (self.drop_steps >= 10)
-            & (self.mask(self.Stage.TRANSFER_PRESET) | self.mask(self.Stage.MOVE_TO_PLACE))
+            & carrying
         )[0]
-        self.transition(dropped_carry, self.Stage.LIFT_OBJECT)
-        events['lift_object_plan'] = torch.cat((events['lift_object_plan'], dropped_carry))
+        if self.start_held:
+            self.fail(dropped_carry, 3)
+        else:
+            self.transition(dropped_carry, self.Stage.LIFT_OBJECT)
+            events['lift_object_plan'] = torch.cat((events['lift_object_plan'], dropped_carry))
         self.fail(
             torch.where(self.active_mask() & (self.stage == 1) & ~self.approach_gaze_valid)[0], 7
         )

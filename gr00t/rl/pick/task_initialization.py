@@ -30,6 +30,7 @@ from gr00t.rl.pick.collision import ArmCollisionSamples
 from gr00t.rl.pick.external_initialization import ExternalAdmissionInputs, scene_object_checks_batch
 from gr00t.rl.pick.initialization import RobotOcclusionGeometryBatch, initial_visibility
 from gr00t.rl.pick.prepare import NoValidInitialScene
+from gr00t.rl.pick.retention import HOLD_FRAMES
 from gr00t.rl.pick.randomization import NoSafeRobotSpawn, sample_candidates_batch
 from gr00t.rl.pick.scene_object_geometry import SceneObjectGeometryBatch
 from gr00t.rl.pick.scene_selection import AdmissionSceneCache
@@ -47,7 +48,9 @@ def payload_pose_stability(window, state, *, reference_frame="base"):
     if reference_frame == "world":
         positions = payload[..., :3].reshape(-1, 3)
         orientations = payload[..., 3:7].reshape(-1, 4)
-    elif reference_frame == "base":
+    elif reference_frame in ("base", "gripper"):
+        if reference_frame == "gripper":
+            root = torch.cat((state["ee_pos"], state["ee_orn"]), -1)
         inverse = root[:, None, 3:7].expand_as(payload[..., 3:7]).clone()
         inverse[..., 1:] *= -1
         inverse = inverse.reshape(-1, 4)
@@ -207,7 +210,9 @@ def _resample_basket_robot_proposals(episodes, rows, geometries, attempt):
                for e,(_,number) in zip(source,group,strict=True)]
         try:
             record=discover_vlnverse_scenes(original_scene_path(path).parents[1],scene_ids=[source[0]['scene_id']])[0]
-            geometry=cache.get(record,None);config=PickRandomizationConfig()
+            # Borrow the geometry actually loaded for this episode. Discovery
+            # resolves source aliases/overlays and can return a different path.
+            geometry=cache.get(SimpleNamespace(usd_path=path),None);config=PickRandomizationConfig()
             draws=episode_uniform(torch.tensor(seeds,device=geometry.device),0x504C4143,config.candidates,3)
             if all('external_support' in e for e in source):
                 candidates=sample_fixed_approach_batch(record,geometry,seeds,[e['external_support'] for e in source],config)
@@ -252,12 +257,13 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=INITIALIZ
     if attempts < 1:
         raise ValueError("Scene admission requires at least one attempt")
     env, count = runner.env, runner.env.num_envs
+    start_held = episodes[0].get("pick_operation") == "place_only"
     basket = (
         BasketGeometry.from_robot_usd(device=env.device)
         if episodes[0].get("task_type") == "pick_basket"
         else None
     )
-    payload_reference_frame = "world" if basket is None else "base"
+    payload_reference_frame = "gripper" if start_held else "world" if basket is None else "base"
     collision = None
     state = env.get_control_state()
     limits = torch.tensor(
@@ -289,6 +295,13 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=INITIALIZ
     nonfoot = torch.tensor(
         [i for i, name in enumerate(names) if not name.lower().endswith("foot")], device=env.device
     )
+    if start_held:
+        nonfoot = torch.tensor([i for i in nonfoot.tolist() if names[i].split("/")[-1].lower() not in ("link06", "grippermover")], device=env.device)
+    held_steps = torch.zeros(count, device=env.device, dtype=torch.long)
+    hand_support = None
+    if start_held and episodes[0]['held_pose'].get('initialization') == 'random_in_hand_v1':
+        from gr00t.rl.pick.held_initialization import InHandSupport
+        hand_support = InHandSupport(episodes, env.device, dt=env.dt)
     basket_inputs = (
         BasketAdmissionInputs(episodes, state["distractor_states"].shape[1] + 1, env.device)
         if basket is not None
@@ -364,7 +377,8 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=INITIALIZ
             pending_rows = pending_host["rows"]
             try:
                 proposals = (
-                    _external_resample_proposals(
+                    _resample_basket_robot_proposals(episodes, pending_rows, geometries, pending_host["attempts"])
+                    if start_held else _external_resample_proposals(
                         episodes, pending_rows, resampling_scenes, pending_host["attempts"]
                     )
                     if basket is None
@@ -380,6 +394,13 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=INITIALIZ
                     replacement = proposals[row]
                     if isinstance(replacement, NoValidInitialScene):
                         raise replacement
+                    if start_held:
+                        from gr00t.rl.pick.held_initialization import initialize_held_episode
+                        from gr00t.rl.pick.held_initialization import sample_object_in_hand
+                        pose = copy.deepcopy(replacement["held_pose"])
+                        if pose.get('initialization') == 'random_in_hand_v1':
+                            pose['object_in_ee'] = sample_object_in_hand(replacement['seed'], pending_host['attempts'][request_index], asset=replacement['asset'], device=env.device)
+                        initialize_held_episode(replacement, pose)
                     episode.clear()
                     episode.update(replacement)
                     env.pick_initialization_proposals[row].append(copy.deepcopy(episode))
@@ -412,6 +433,9 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=INITIALIZ
             reset_task_rows(runner, reset_rows)
         robot_stability.clear(full_reset_rows)
         object_steps[reset_rows], other_steps[reset_rows] = 0, 0
+        held_steps[reset_rows] = 0
+        if hand_support is not None:
+            hand_support.clear(reset_rows, episodes)
         first_pose_stable[reset_rows], pose_stable_frames[reset_rows] = -1, 0
         if payload_window is not None and len(reset_rows):
             payload_rows = (
@@ -445,10 +469,16 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=INITIALIZ
         buffers.gripper.copy_(
             initial_gripper_targets(episodes, buffers.gripper).reshape_as(buffers.gripper)
         )
+        if start_held:
+            buffers.gripper.zero_()  # Reset at measured aperture, then maintain closing force as in carrying.
+
         state = env.get_control_state()
         for step, _ in () if settle is None else settle.ticks(stage):
+            if hand_support is not None:
+                hand_support.place(env.pick_object, state, schedule.waiting)
             settle.publish(buffers)
-            state = settle.step()["state"]
+            state = (hand_support.step(env, settle.step)
+                     if hand_support is not None else settle.step())["state"]
             if observer is not None:
                 observer(cohort, step)
             schedule.advance()
@@ -461,6 +491,13 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=INITIALIZ
                     reference_frame=payload_reference_frame,
                 )
             )
+            if start_held:
+                if hand_support is not None:
+                    hand_support.observe({**state, 'object_stable': object_steps >= 15}, schedule.waiting)
+                retained = state['object_gripper_contact'] & ~state['object_support_contact'] & stable
+                if hand_support is not None:
+                    retained &= hand_support.released & (hand_support.support_fraction == 0)
+                held_steps = torch.where(retained & (object_steps >= 15), held_steps + 1, 0)
             pose_stable_now = stable & (object_steps >= 15) & (other_steps >= 15)
             waiting_ready = pose_stable_now & schedule.waiting
             first_pose_stable = torch.where(
@@ -470,6 +507,8 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=INITIALIZ
         warmup_step_count = 0 if settle is None else settle.physics_steps
         proposed.zero_()
         ready = stable & (object_steps >= 15) & (other_steps >= 15)
+        if start_held:
+            ready &= held_steps >= HOLD_FRAMES
         due = (
             torch.where(schedule.waiting)[0]
             if schedule.tick >= schedule.max_physics_steps
@@ -489,8 +528,10 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=INITIALIZ
             | (schedule.tick >= schedule.max_physics_steps)
         )
         selected_pose_fallback_allowed = selected_pose_fallback_active | final_pose_retry
-        selected_class_accepted = selected_class_ok | selected_pose_fallback_allowed
+        selected_class_accepted = selected_class_ok | selected_pose_fallback_allowed | start_held
         changed = ~selected_class_accepted
+        if start_held:
+            changed |= held_steps < HOLD_FRAMES
         changed |= ~robot_clear | ~stable | (object_steps < 15) | (other_steps < 15) | (force >= CONTACT_LIMIT_N)
         payload_states = torch.cat((state["object_state"][:, None], state["distractor_states"]), 1)
         active_payloads = torch.cat(
@@ -615,27 +656,44 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=INITIALIZ
                 }
             )
         else:
-            external_inputs = ExternalAdmissionInputs(
-                episodes, env.scene.env_origins, state["distractor_states"].shape[1] + 1
-            )
-            external_predicates, external_metrics = scene_object_checks_batch(
-                state, external_rooms, external_inputs
-            )
+            if start_held:
+                from gr00t.rl.pick.grasp_rules import asset_rule_support
+                from gr00t.rl.pick.grasp_clearance import GRASP_CLEARANCE_M
+                points, point_mask = asset_rule_support([e['asset'] for e in episodes], env.device)
+                obj = state['object_state']
+                gap = external_rooms.rigid_surface_clearance(obj[:, None, :3], obj[:, None, 3:7],
+                    points, local_point_mask=point_mask, maximum_distance_m=GRASP_CLEARANCE_M + .0001)[:, 0]
+                external_inputs = SimpleNamespace(counts=[1] * count)
+                external_predicates = dict(stable_in_gripper=held_steps >= HOLD_FRAMES,
+                    clear_of_scene=gap >= GRASP_CLEARANCE_M)
+                external_metrics = dict(held_streak=held_steps, held_scene_clearance_m=gap)
+                if hand_support is not None:
+                    external_predicates['initial_hand_support_removed'] = hand_support.released
+                    external_metrics['initial_hand_support_steps'] = hand_support.age
+            else:
+                external_inputs = ExternalAdmissionInputs(
+                    episodes, env.scene.env_origins, state["distractor_states"].shape[1] + 1
+                )
+                external_predicates, external_metrics = scene_object_checks_batch(
+                    state, external_rooms, external_inputs
+                )
             scene_geometry = external_geometry.update(state)
-            if robot_geometry is None:
-                robot_geometry = RobotOcclusionGeometryBatch(env)
-            robot_occlusion = robot_geometry.update(env.robot.data.body_state_w)
-            eye, heading, fov, self_clear, scene_clear = initial_visibility(
-                state, scene_geometry, robot_occlusion
-            )
+            if not start_held:
+                if robot_geometry is None:
+                    robot_geometry = RobotOcclusionGeometryBatch(env)
+                robot_occlusion = robot_geometry.update(env.robot.data.body_state_w)
+                eye, heading, fov, self_clear, scene_clear = initial_visibility(
+                    state, scene_geometry, robot_occlusion
+                )
             force = state["contact_forces_w"][:, nonfoot].norm(dim=-1).amax(-1)
-            error = external_metrics["object_support_error_m"][:, 0]
+            error = torch.full((count,), torch.nan, device=env.device) if start_held else external_metrics["object_support_error_m"][:, 0]
             external_predicates["robot_supported_pose_collision_free"]=robot_clear
             external_predicates.update(physical_checks(stable, object_steps, other_steps, force))
-            external_predicates["selected_settled_pose_group_matched_or_final_pose"] = selected_class_accepted
+            if not start_held:
+                external_predicates["selected_settled_pose_group_matched_or_final_pose"] = selected_class_accepted
             external_acceptance_tensor = torch.stack(list(external_predicates.values())).all(0)
             acceptance_tensor = external_acceptance_tensor
-            external_visibility = {
+            external_visibility = {} if start_held else {
                 name: value
                 for name, value in {
                     "heading_within_60deg": heading >= 0.5,

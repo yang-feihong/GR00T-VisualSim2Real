@@ -4,6 +4,9 @@ from gr00t.rl.pick.dataset import scene_descriptor_path
 
 from gr00t.rl.pick.dataset import load_control_record
 from gr00t.rl.data_collection.replay import render_frame_batches
+from gr00t.rl.data_collection.replay_alignment import (
+    ALIGNMENT_VERSION, replay_scene_translation, translate_replay_positions, verify_scene_position,
+)
 
 import json
 import shutil
@@ -51,7 +54,9 @@ def replay_frame_batch(
                     raise ValueError("Canonical distractor state count differs from its descriptor")
                 states[row, :count] = source[:count]
                 if scene_translation is not None:
-                    states[row, :count, :3] += scene_translation[row]
+                    states[row, :count, :3] = translate_replay_positions(
+                        states[row, :count, :3], scene_translation[row]
+                    )
             pre[key] = states[None]
         else:
             pre[key] = torch.stack(
@@ -61,7 +66,9 @@ def replay_frame_batch(
                 ]
             )[None]
             if scene_translation is not None and key in ("root_states", "object_state"):
-                pre[key][0, :, :3] += scene_translation
+                pre[key][0, :, :3] = translate_replay_positions(
+                    pre[key][0, :, :3], scene_translation
+                )
     return pre
 
 
@@ -115,6 +122,23 @@ def state_restore_validation(env, pre, index):
     return dict(absolute_error=absolute, excess_error=excess, valid=excess == 0.0)
 
 
+def verify_replayed_scene(env, record, frame, row, source_origin, replay_origin, distractor_count):
+    """Compare SDK positions to untouched source states in the shared room frame."""
+    pre = record["pre"]
+    def check(actual, recorded):
+        return verify_scene_position(actual.detach().cpu().numpy(),
+                                     recorded.detach().cpu().numpy(), source_origin, replay_origin)
+    errors = [check(env.robot.data.root_state_w[row, :3], pre["root_states"][frame, :3]),
+              check(env.pick_object.data.root_state_w[row, :3], pre["object_state"][frame, :3])]
+    gripper = list(env.robot.body_names).index("gripper_link")
+    errors.append(check(env.robot.data.body_pos_w[row, gripper], pre["ee_pos"][frame]))
+    if getattr(env, "robot_basket", None) is not None:
+        errors.append(check(env.robot_basket.data.root_state_w[row, :3], pre["root_states"][frame, :3]))
+    for slot, actor in enumerate(env.pick_distractors[:distractor_count]):
+        errors.append(check(actor.data.root_state_w[row, :3], pre["distractor_states"][frame, slot, :3]))
+    return max(errors)
+
+
 def render_shared_rank(args, runner, episodes):
     env, manager = runner.env, runner.rgb_camera_manager
     sources, fingerprints, records, lengths, source_origins = [], [], [], [], []
@@ -126,7 +150,7 @@ def render_shared_rank(args, runner, episodes):
         source = matches[0]
         sources.append(source)
         descriptor = json.loads(scene_descriptor_path(source).read_text())
-        source_origins.append(descriptor.get("batch_scene_origin_m", [0.0, 0.0, 0.0]))
+        source_origins.append(descriptor["batch_scene_origin_m"])
         fingerprints.append(validate_canonical_source(source))
         record = load_control_record(source, map_location=env.device)
         records.append(record)
@@ -145,7 +169,16 @@ def render_shared_rank(args, runner, episodes):
     maximum_error = 0.0
     capture_timings = [[] for _ in episodes]
     distractor_template = env.get_control_state()["distractor_states"].clone()
-    translation = env.scene.env_origins - env.scene.env_origins.new_tensor(source_origins)
+    replay_origins = env.scene.env_origins.detach().cpu().double().numpy()
+    translation = torch.as_tensor([
+        replay_scene_translation({"batch_scene_origin_m": source}, target)
+        for source, target in zip(source_origins, replay_origins)
+    ], device=env.device, dtype=torch.float64)
+    alignments = [dict(version=ALIGNMENT_VERSION, frames_verified=0,
+                       source_scene_origin_m=source, replay_scene_origin_m=target.tolist(),
+                       translation_m=delta.tolist(), max_scene_error_m=0.)
+                  for source, target, delta in zip(source_origins, replay_origins,
+                                                  translation.detach().cpu().numpy())]
     try:
         pool_size = min(int(args.replay_render_batch_size), len(episodes))
         for frame, active_rows in completed_render_frames(lengths, pool_size, args.output_dir):
@@ -164,6 +197,12 @@ def render_shared_rank(args, runner, episodes):
                         f"Canonical replay state mismatch: frame={frame} error={error} "
                         f"excess={validation['excess_error']}"
                     )
+            for row in active_rows:
+                error = verify_replayed_scene(env, records[row], min(frame, lengths[row] - 1),
+                                              row, source_origins[row], replay_origins[row],
+                                              len(episodes[row].get("distractors", [])))
+                alignments[row]["frames_verified"] += 1
+                alignments[row]["max_scene_error_m"] = max(alignments[row]["max_scene_error_m"], error)
             frames = manager.render_images_batch(active_rows, rig_names=list(layout))
             for row in active_rows:
                 rendered = frames[row]
@@ -219,6 +258,8 @@ def render_shared_rank(args, runner, episodes):
                 images_enabled=True,
                 physics_steps_during_replay=0,
                 canonical_sha256=fingerprints[row],
+                alignment_version=ALIGNMENT_VERSION,
+                alignment_validation=alignments[row],
             )
             # Use the same calibration/pixel-transform contract as ordinary
             # shared dataset exports, while retaining canonical table bytes.

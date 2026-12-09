@@ -34,7 +34,7 @@ def _parser() -> argparse.ArgumentParser:
 
     add_dagger_arguments(parser)
     parser.add_argument(
-        "--task_kind", choices=("door", "pick_external", "pick_basket"), default="door"
+        "--task_kind", choices=("door", "pick_external", "pick_basket", "place_external"), default="door"
     )
     parser.add_argument('--door_scene', choices=('doorman','vlnverse'), default='doorman')
     parser.add_argument('--door_motion', choices=('push','pull'), default='push')
@@ -51,7 +51,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--pick_scene_id")
     parser.add_argument("--pick_asset")
     parser.add_argument(
-        "--pick_operation", choices=("pick_place", "pick_only"), default="pick_only"
+        "--pick_operation", choices=("pick_place", "pick_only", "place_only"), default="pick_only"
     )
     parser.add_argument("--pick_geometry_backend", choices=("native", "packet"), default="native")
     add_app_launcher_args(parser)
