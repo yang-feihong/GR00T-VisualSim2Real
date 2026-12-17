@@ -36,8 +36,13 @@ def chunk(sequence=1, source_step=0, length=50):
 
 
 class Worker:
-    def __init__(self, client):
+    def __init__(self, client, *, execution_clock=None):
         self.client, self.latest, self.submissions, self.closed = client, None, [], False
+        self.execution_clock = execution_clock
+        self.confirmations = []
+
+    def executed(self, sequence, index):
+        self.confirmations.append((sequence, index))
 
     def submit_latest(self, observation):
         self.submissions.append(deepcopy(observation))
@@ -50,7 +55,8 @@ class Worker:
         self.closed = True
 
 
-def setup(monkeypatch, tmp_path, mode="RTC", model_seconds=10.0, hooks=None):
+def setup(monkeypatch, tmp_path, mode="RTC", model_seconds=10.0, hooks=None,
+          session_class=DaggerSession, **session_options):
     from gr00t.rl.data_collection.schema import B2_JOINT_NAMES
 
     monkeypatch.setattr("gr00t.rl.data_collection.dagger_async.AsyncModelClient", Worker)
@@ -88,7 +94,7 @@ def setup(monkeypatch, tmp_path, mode="RTC", model_seconds=10.0, hooks=None):
         env=env,
         rgb_camera_manager=SimpleNamespace(render_images_batch=lambda *args, **kwargs: frames),
     )
-    session = DaggerSession(
+    session = session_class(
         runner,
         [7],
         output=tmp_path,
@@ -96,7 +102,8 @@ def setup(monkeypatch, tmp_path, mode="RTC", model_seconds=10.0, hooks=None):
         mode=mode,
         model_seconds=model_seconds,
         hooks=hooks,
-        client_factory=lambda *args, **kwargs: object(),
+        client_factory=lambda *args, **kwargs: SimpleNamespace(),
+        **session_options,
     )
     session.clock.advance = lambda dt: None
     buffers = SimpleNamespace(
@@ -133,13 +140,17 @@ def test_reference_new_camera_tick_and_sync_completion_cursor(monkeypatch, tmp_p
         session.clients[0].latest = chunk(length=13)
         for step in range(26):
             session.command(step, state, fsm, buffers)
+            session.after_publish(step)
             session.after_step(step + 1, state)
         submissions = session.clients[0].submissions
-        assert [item["source_step"] for item in submissions] == (
-            [0, 13, 25] if mode == "RTC" else [0, 25]
+        assert [item["source_step"] for item in submissions] == [0, 13, 25]
+        assert [item["infer"] for item in submissions] == (
+            [True, True, True] if mode == "RTC" else [True, False, True]
         )
         assert submissions[-1]["samples"][-1]["index"] == 13
         assert session.generation == 2  # 4 Hz at 50 Hz: 13/12 alternating steps.
+        assert session.clients[0].confirmations[0] == (1, 1)
+        assert submissions[-1]["samples"][-1]["command_sampled_ns"] < submissions[-1]["samples"][-1]["sampled_ns"]
     finally:
         session.close()
 
@@ -279,5 +290,39 @@ def test_height_invariant_target_uses_current_base_yaw(monkeypatch, tmp_path):
         )
         assert torch.allclose(commands[0][1], state["ee_pos"], atol=1e-6)
         assert torch.allclose(commands[0][2], root_quat, atol=1e-6)
+    finally:
+        session.close()
+
+
+def test_takeover_completion_does_not_publish_an_extra_motion_frame(monkeypatch,tmp_path):
+    session,runner,state,buffers,fsm=setup(monkeypatch,tmp_path)
+    calls=[]
+    def complete(*args):
+        fsm.stage[:]=9
+        return False
+    session.use_model=complete
+    runner.step_once=lambda:pytest.fail('Completed takeover must not step physics')
+    loop=BatchedTaskLoop(runner,[7],max_steps=10,success_stage=9,failure_stage=10)
+    timing=dict.fromkeys(('command_s','teleop_prepare_s','policy_physics_s','advance_s','planning_s'),0.)
+    assert not list(loop.run_stages(fsm,None,state,buffers,timing=timing,
+        dagger=session,prepare=lambda *args:calls.append('prepare')))
+    assert calls==[] and loop.physics_steps==0 and loop.step_counts.tolist()==[0]
+
+
+@pytest.mark.parametrize('mode', ['SYNC', 'RTC'])
+def test_result_timeout_counts_idle_wait_after_chunk_consumption(monkeypatch, tmp_path, mode):
+    session, _, state, buffers, fsm = setup(monkeypatch, tmp_path, mode)
+    now = [100.]
+    monkeypatch.setattr('gr00t.rl.data_collection.dagger.time.monotonic', lambda: now[0])
+    try:
+        session.clients[0].latest = chunk(length=2)
+        session.command(0, state, fsm, buffers)
+        now[0] += session.timeout + 1  # Slow rendering while a valid chunk executes.
+        session.command(1, state, fsm, buffers)
+        now[0] += 1
+        session.command(2, state, fsm, buffers)  # Wait for next chunk, fresh budget.
+        now[0] += session.timeout + 1
+        with pytest.raises(TimeoutError, match='stale'):
+            session.command(3, state, fsm, buffers)
     finally:
         session.close()

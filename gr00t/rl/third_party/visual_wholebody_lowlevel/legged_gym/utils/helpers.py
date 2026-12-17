@@ -276,6 +276,8 @@ def _apply_cli_basic_env_args(cfg, args):
 
 
 def _apply_cli_scene_args(cfg, args):
+    cfg.scene_brightness_replay = getattr(args, 'replay_source_dataset_dir', None) is not None
+    cfg.scene_brightness_records = getattr(args, 'scene_brightness_records', None)
     if args.enable_doorman_scene:
         cfg.enable_doorman_scene = True
         cfg.scene.replicate_physics = False

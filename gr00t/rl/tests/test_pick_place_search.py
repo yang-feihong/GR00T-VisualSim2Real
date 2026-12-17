@@ -113,7 +113,10 @@ def test_batch_hard_constraints_and_middle_only_selection(monkeypatch, block):
         if block == 'timing': valid[q[:, 0, 0] == 1] = False
         return (p, q, torch.full((len(p),), capacity)), valid
     monkeypatch.setattr(search, 'retime_grasp_approach_batch', timed)
-    def sweep(collision, scene, p, q, *a):
+    def sweep(collision, scene, p, q, *a, initial_state=None):
+        assert initial_state is not None
+        assert initial_state['contact_ee_pos'].shape == p[:,0].shape
+        assert initial_state['contact_ee_orn'].shape == q[:,0].shape
         calls['sweep'] += 1
         return q[:, 0, 0] != 1 if block == 'sweep' else torch.ones(len(p), dtype=torch.bool)
     monkeypatch.setattr(ee_planning, 'sampled_ee_contact_clear', sweep)

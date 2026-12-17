@@ -18,7 +18,6 @@ def test_native_floor_and_lighting_policy_preserves_physics_and_scene(explicit, 
     physics_before = collider.GetPrim().GetPrimStack()[0].GetAsText()
     UsdGeom.Camera.Define(stage, "/World/RGBCameras/env_0/diagnostic")
     fill = UsdLux.SphereLight.Define(stage, "/World/RGBCameras/env_0/diagnostic/FillLight")
-    dome = UsdLux.DomeLight.Define(stage, "/World/DomeLight")
     roots, floor_before, native_settings = [], {}, {}
     for row in range(2):
         environment = f"/World/envs/env_{row}"
@@ -34,6 +33,8 @@ def test_native_floor_and_lighting_policy_preserves_physics_and_scene(explicit, 
         light.CreateColorAttr(Gf.Vec3f(.7, .8, 1.))
         light.CreateWidthAttr(2.)
         light.CreateHeightAttr(1.)
+        native_dome = UsdLux.DomeLight.Define(stage, root + "/Rendering/Lights/native_dome")
+        native_dome.CreateIntensityAttr(300 + row)
         UsdGeom.Xformable(light).AddTranslateOp().Set(Gf.Vec3d(1, 2, 3))
         native_settings[row] = {
             attr.GetName(): attr.Get()
@@ -47,11 +48,11 @@ def test_native_floor_and_lighting_policy_preserves_physics_and_scene(explicit, 
         configure_vlnverse_scene_rendering(
             stage, "/World/ground", roots, explicit_renderables=explicit
         )
+        assert not stage.GetPrimAtPath("/World/DomeLight")
     assert visual.ComputeVisibility() == UsdGeom.Tokens.invisible
     assert collider.GetPrim().GetPrimStack()[0].GetAsText() == physics_before
     assert collider.GetPrim().IsActive()
     assert not fill.GetPrim().IsActive()
-    assert not dome.GetPrim().IsActive()
     assert stage.GetPrimAtPath("/World/RGBCameras/env_0/diagnostic").IsActive()
     for row, (root, _) in enumerate(roots):
         floor = stage.GetPrimAtPath(root + "/Meshes/floor/floor_0000")
@@ -61,6 +62,12 @@ def test_native_floor_and_lighting_policy_preserves_physics_and_scene(explicit, 
         assert light.GetPrim().IsActive()
         assert all(light.GetPrim().GetAttribute(name).Get() == value
                    for name, value in native_settings[row].items())
+        native_dome = UsdLux.DomeLight(stage.GetPrimAtPath(root + "/Rendering/Lights/native_dome"))
+        assert native_dome.GetPrim().IsActive()
+        assert native_dome.GetIntensityAttr().Get() == 300 + row
+        dome_query = UsdLux.LightAPI(native_dome.GetPrim()).GetLightLinkCollectionAPI().ComputeMembershipQuery()
+        assert dome_query.IsPathIncluded(f"/World/envs/env_{row}/Robot/link06/visual")
+        assert not dome_query.IsPathIncluded(f"/World/envs/env_{1-row}/Robot/link06/visual")
         for collection in (light.GetLightLinkCollectionAPI(), light.GetShadowLinkCollectionAPI()):
             query = collection.ComputeMembershipQuery()
             assert query.IsPathIncluded(root + "/Meshes/floor/floor_0000")

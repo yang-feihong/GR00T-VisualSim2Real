@@ -390,7 +390,7 @@ def route_pregrasp_bank(state, candidates, orientations, order, cost, axial,
         p,q,_,ok=plan_ee_path(local,end,turn,limits,collision,scene)
         routed,fits=retime_grasp_approach_batch(p,q,end,dt,capacity=capacity,
             transit_speed_m_s=.15,capture_speed_m_s=.15)
-        ok &= fits & sampled_ee_contact_clear(collision,scene,*routed,dt)
+        ok &= fits & sampled_ee_contact_clear(collision,scene,*routed,dt,initial_state=local)
         live=torch.where(ok)[0]
         if len(live):
             checked,_=validate_pick_pose_path(routed[0][live],routed[1][live],routed[2][live],

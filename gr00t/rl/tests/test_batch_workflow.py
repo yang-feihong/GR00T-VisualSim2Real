@@ -246,15 +246,15 @@ def test_clean_exit_without_all_seed_shards_is_a_batch_failure(tmp_path):
 
 
 @pytest.mark.parametrize("task_arguments", [("--door_scene", "vlnverse"), ("--task_kind", "pick")])
-def test_asset_affinity_launches_four_100_environment_processes_not_seed_queues(tmp_path, task_arguments):
+def test_asset_affinity_launches_four_96_environment_processes_not_seed_queues(tmp_path, task_arguments):
     calls = []
-    affinity = {str(seed): {"key": f"room_{seed % 8}", "weight": 1} for seed in range(400)}
+    affinity = {str(seed): {"key": f"room_{seed % 8}", "weight": 1} for seed in range(384)}
 
     def popen(command, **kwargs):
         begin = command.index("--episode_seeds") + 1
         end = command.index("--batched_envs")
         assigned = list(map(int, command[begin:end]))
-        assert len(assigned) == 100 and command[end + 1] == "100"
+        assert len(assigned) == 96 and command[end + 1] == "96"
         output = (Path(command[command.index("--output_dir") + 1]) / "logs"
                   / f"rank{kwargs['env']['AUTO_OPEN_RANK']}-control")
         output.mkdir()
@@ -267,13 +267,13 @@ def test_asset_affinity_launches_four_100_environment_processes_not_seed_queues(
         return SimpleNamespace(pid=1000000000 + len(calls), poll=lambda: 0, wait=lambda **kw: 0)
 
     run_rank_batches(
-        tmp_path, range(400), range(4), entry="task.py", arguments=task_arguments, affinity=affinity, popen=popen
+        tmp_path, range(384), range(4), entry="task.py", arguments=task_arguments, affinity=affinity, popen=popen
     )
     assert len(calls) == 4
-    assert sorted(seed for assigned in calls for seed in assigned) == list(range(400))
+    assert sorted(seed for assigned in calls for seed in assigned) == list(range(384))
     manifest = json.loads((tmp_path / "rank_assignment.json").read_text())
     assert manifest["strategy"] == "asset_affinity"
-    assert [rank["simultaneous_environments"] for rank in manifest["ranks"]] == [100] * 4
+    assert [rank["simultaneous_environments"] for rank in manifest["ranks"]] == [96] * 4
 
 
 @pytest.mark.parametrize("status,expected", [(17, 17), (-9, 137), (137, 137)])

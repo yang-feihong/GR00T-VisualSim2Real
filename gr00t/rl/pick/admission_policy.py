@@ -1,6 +1,8 @@
 """One physical initialization policy for external and basket picking."""
 
 from gr00t.rl.robot_control.initialization_safety import INITIALIZATION_CONTACT_LIMIT_N as CONTACT_LIMIT_N
+from gr00t.rl.robot_control.acceptance import DEFAULT_STABILITY_WINDOW_SIZE
+
 SUPPORT_TOLERANCE_M = 0.02
 
 
@@ -25,9 +27,10 @@ def same_support_instance(actual_ids, expected_ids, actual_labels, expected_labe
     )
 
 
-def physical_checks(robot_stable, object_frames, distractor_frames, contact_force):
+def physical_checks(robot_stable, object_frames, distractor_frames, contact_force, *,
+                    required_frames=DEFAULT_STABILITY_WINDOW_SIZE):
     return {
         "robot_initialization_stable": robot_stable,
-        "all_objects_stable_15_frames": (object_frames >= 15) & (distractor_frames >= 15),
+        "all_objects_pose_stable": (object_frames >= required_frames) & (distractor_frames >= required_frames),
         "no_unexpected_nonfoot_contact": contact_force < CONTACT_LIMIT_N,
     }

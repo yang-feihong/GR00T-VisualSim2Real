@@ -9,17 +9,28 @@ def state(count=2):
     return dict(root_states=root, ee_pos=torch.zeros(count, 3), ee_orn=root[:, 3:7].clone())
 
 
-def test_both_tasks_use_the_same_initialization_gate():
+def test_both_tasks_use_the_same_initialization_gate(monkeypatch):
     from gr00t.rl.auto_open import startup_settling
     from gr00t.rl.pick import task_initialization
-    assert startup_settling.InitialRobotStability is InitialRobotStability
+    from gr00t.rl.robot_control import initial_stability
+    calls = []
+    sentinel = object()
+    def shared(runner, **kwargs):
+        calls.append(kwargs)
+        return sentinel
+    monkeypatch.setattr(initial_stability, 'settle_robot_initialization', shared)
+    assert startup_settling.settle_initial_robot(object()) is sentinel
+    assert calls[0]['collision_check'] is startup_settling.supported_reset_clearance
     assert task_initialization.InitialRobotStability is InitialRobotStability
 
 
 def test_full_pose_window_then_ten_consecutive_frames_and_speed_reset():
     gate = InitialRobotStability(2, 'cpu')
     current = state()
-    for _ in range(23):
+    assert gate.pose_window.window_size == 10
+    assert gate.pose_window.max_position_span_m == .005
+    assert gate.pose_window.max_orientation_span_rad == .01
+    for _ in range(18):
         ready, _, _ = gate.update(current)
         assert not ready.any()
     assert gate.update(current)[0].all()
@@ -36,10 +47,10 @@ def test_full_pose_window_then_ten_consecutive_frames_and_speed_reset():
 def test_robot_reset_discards_only_its_pose_history():
     gate = InitialRobotStability(2, 'cpu')
     current = state()
-    for _ in range(24):
+    for _ in range(19):
         gate.update(current)
     gate.clear(torch.tensor([0]))
-    for _ in range(23):
+    for _ in range(18):
         ready, _, _ = gate.update(current)
         assert ready.tolist() == [False, True]
     assert gate.update(current)[0].all()
@@ -58,5 +69,5 @@ def test_quiet_payload_cannot_hide_robot_ee_motion():
         ready, _, objects, _, _, _ = update_pick_pose_stability(
             current, gate, torch.zeros(2, 0, dtype=torch.bool), payload,
         )
-    assert (objects == 15).all()
+    assert (objects == payload.window_size).all()
     assert ready.tolist() == [False, True]

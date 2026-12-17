@@ -272,7 +272,7 @@ def main():
                         "base" if episodes[0].get("task_type") == "pick_basket" else "world"
                     ),
                 )
-                ready_history[step] = stable & (object_steps >= 15) & (other_steps >= 15)
+                ready_history[step] = stable & (object_steps >= window.window_size) & (other_steps >= window.window_size)
                 for key, values in physical_history.items():
                     values[step] = state[key]
             if args.reset_rows and step + 1 == args.max_steps // 2:

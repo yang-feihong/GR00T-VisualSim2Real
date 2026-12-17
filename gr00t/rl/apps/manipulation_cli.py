@@ -66,8 +66,6 @@ def _parser() -> argparse.ArgumentParser:
         teleop_mode=True,
         mount_deg=90,
         clear_stage_on_close=True,
-        # Shared live/replay cameras: reduce single-sample direct-light flicker.
-        rtx_direct_lighting_spp=16,
     )
     parser.add_argument(
         "--batched_envs",
@@ -325,7 +323,10 @@ def _default_paths(args):
     from gr00t.rl.utils.b2z1_asset import set_robot_usd
 
     set_robot_usd(args.robot_usd_path)
-    if args.collection_camera_mode == "none":
+    inference_cameras = getattr(args, 'dagger', False) and args.collection_camera_mode == 'none'
+    if inference_cameras and args.disable_rgb_cameras:
+        raise SystemExit('DAgger canonical requires inference cameras; omit --disable_rgb_cameras')
+    if args.collection_camera_mode == "none" and not inference_cameras:
         if not args.disable_rgb_cameras:
             raise SystemExit("camera mode none requires --disable_rgb_cameras")
         args.rgb_camera_config = None
@@ -340,7 +341,7 @@ def _default_paths(args):
         / "scripts"
         / (
             "rgb_cameras_dataset.json"
-            if args.collection_camera_mode == "dual"
+            if args.collection_camera_mode == "dual" or inference_cameras
             else "rgb_cameras.json"
         )
     )

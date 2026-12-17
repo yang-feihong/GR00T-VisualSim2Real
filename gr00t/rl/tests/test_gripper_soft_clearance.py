@@ -159,27 +159,3 @@ def test_original_and_accelerated_handle_cost_choose_same_clear_detour(monkeypat
     for route in routes:
         torch.testing.assert_close(route[0][0,0],state['ee_pos'][0])
         torch.testing.assert_close(route[0][0,route[2][0]-1],end[0])
-
-
-@gpu
-def test_gpu_closure_ranking_still_prefers_withdrawal_before_closing():
-    from gr00t.rl.auto_open.gripper_transit_geometry import select_stow_closure
-    from gr00t.rl.robot_control.planning_geometry import _quat_rotate
-    m=cuda_model();angle=torch.tensor([-.55],device='cuda',dtype=torch.float64)
-    center=_quat_rotate(m.moving_pose(angle),torch.tensor([[.1,0.,0.]],device='cuda',dtype=torch.float64))[0]
-    center[1]=.045
-    from gr00t.rl.robot_control.scene_collision import BoxSceneCollision
-    scene=BoxSceneCollision(center[None,None],torch.eye(3,device='cuda',dtype=torch.float64)[None,None],torch.full((1,1,3),.001,device='cuda',dtype=torch.float64))
-    scene.update=lambda state:None
-    p,q=poses(101);p=p.cuda();q=q.cuda();p[0,:,1]=torch.linspace(0,.2,101,device='cuda')
-    rows=torch.tensor([0],device='cuda');lengths=torch.tensor([101],device='cuda')
-    state=dict(ee_pos=p[:,0],ee_orn=q[:,0],gripper_position=torch.tensor([[-1.]],device='cuda'),gripper_command=torch.tensor([[-1.]],device='cuda'))
-    planner=SimpleNamespace(planning_environment=SimpleNamespace(dt=.02),retract_scene=scene,joint_grasp_model=m,
-        _retract_handle_geometry=lambda state,rr,aa:GripperTransitGeometry(scene,rr,m,aa),
-        _retract_soft_region=lambda state,rr:SimpleNamespace(
-            penalty=lambda p,q,a:torch.zeros_like(a)))
-    fsm=SimpleNamespace(q_open=torch.tensor([-1.],device='cuda'),q_closed=torch.zeros(1,device='cuda'),stage=torch.tensor([1],device='cuda'),Stage=SimpleNamespace(STOW_ARM_AFTER_PULL=2,STOW_ARM_AFTER_PUSH=3))
-    okay,delay,checks=select_stow_closure(planner,fsm,state,rows,p,q,lengths)
-    assert okay.item() and checks['simultaneous_clear'].item() and checks['delayed_clear'].item()
-    assert checks['simultaneous_soft_cost'].item()>checks['delayed_soft_cost'].item()
-    assert delay.item()==101

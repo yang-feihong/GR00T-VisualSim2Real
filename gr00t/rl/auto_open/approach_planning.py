@@ -52,7 +52,7 @@ def sample_approach_goals(state, handle_center, normal_xy, hinge_xy, seeds,
                           distribution, eligible):
     """Generate complete real task targets; unavailable slots stay masked."""
     from gr00t.rl.robot_control.tensor_random import episode_uniform
-    roots=state['root_states'];n=len(roots);rows=torch.arange(n,device=roots.device)
+    roots=state['root_states'];rows=torch.arange(len(roots),device=roots.device)
     tangent=torch.stack((-normal_xy[:,1],normal_xy[:,0]),-1)
     hinge_sign=torch.where(((hinge_xy-handle_center[:,:2])*tangent).sum(-1)>=0,1.,-1.)
     start=roots[:,:2]-handle_center[:,:2]
@@ -83,13 +83,19 @@ def plan_approach(env, state, nominal_xy, normal_xy, hinge_xy, seeds, *,
     eligible=torch.ones(n,device=roots.device,dtype=torch.bool) if eligible is None else eligible.bool()
     distribution=JointStanceDistribution(handle_center[:,2]-env.scene.env_origins[:,2],motion)
     goals,metadata=sample_approach_goals(state,handle_center,normal_xy,hinge_xy,seeds,distribution,eligible)
+    from gr00t.rl.auto_open.approach_gaze import approach_gaze_task
+    task=approach_gaze_task(env,handle_center,roots)
     request=make_request(env,state,rows,approach_scene_collision(env,include_panel=True),goals,
         metadata['candidate_generated'],phase='approach',ground_z=scene_ground_heights(env),
-        goal_scene=approach_scene_collision(env))
+        goal_scene=approach_scene_collision(env),task=task)
     solution=plan_joint_routes(request)
     valid,goal=solution.valid,solution.goal
     env.approach_collision_prediction=request.checker
-    positions,orientations=ee_paths(roots,solution.timeline,solution.commands)
+    if request.ee_start is None:
+        positions,orientations=ee_paths(roots,solution.timeline,solution.commands)
+    else:
+        from gr00t.rl.auto_open.approach_reference import reference_path
+        positions,orientations,_=reference_path(request,rows,solution.timeline.poses,solution.commands,solution.timeline.length)
     env.coupled_approach_ee_positions=positions;env.coupled_approach_ee_orientations=orientations
     difference=goals.float().double()-goal[:,None].double();difference[...,2]=torch.atan2(difference[...,2].sin(),difference[...,2].cos())
     selected=difference.square().sum(-1).masked_fill(~metadata['candidate_generated'],float('inf')).argmin(-1)

@@ -322,6 +322,8 @@ class ConvexParts:
         selected = copy(self)
         selected.__dict__.pop('_query_partitions', None)
         owners = indices.tolist()
+        if hasattr(self, 'contact_part_bodies'):
+            selected.contact_part_bodies = self.contact_part_bodies[indices]
         for name in ('parts', 'source_indices', 'vertex_sizes', 'face_sizes', 'edge_sizes'):
             setattr(selected, name, [getattr(self, name)[i] for i in owners])
         for name in ('counts', 'face_counts', 'edge_counts', 'coefficients',
@@ -591,6 +593,36 @@ class OriginalMeshScene:
             self.owner_lookup[rows]=torch.arange(len(rows),device=rows.device)
         elif isinstance(scene,OriginalMeshScene) and scene.spec is spec:
             self.coefficients,self.owner_lookup=scene.coefficients,scene.owner_lookup
+    @property
+    def contact_part_bodies(self):
+        return getattr(self.spec, 'contact_part_bodies', None)
+
+    def contact_obstacle_bounds(self, rows):
+        from gr00t.rl.robot_control.contact_regions import authored_obstacle_bounds
+        return authored_obstacle_bounds(self.scene, rows)
+
+    def contact_start_corners(self, rows):
+        if hasattr(self, 'measured_corners'):
+            return self.measured_corners[self.owner_lookup[rows]]
+        model = getattr(self.spec, 'contact_model', None)
+        source = self.scene
+        visited = set()
+        while source is not None and id(source) not in visited:
+            visited.add(id(source))
+            state = getattr(source, 'contact_state', None)
+            if state is not None:
+                break
+            source = getattr(source, 'source', getattr(source, 'scene', None))
+        else:
+            state = None
+        if model is None or state is None:
+            return None
+        from gr00t.rl.auto_open.grasp_geometry import world_boxes
+        if len(model.fixed_parts)+len(model.moving_parts) != len(self.spec.parts):
+            return None
+        return world_boxes(model, state['ee_pos'][rows].double(),
+            state['ee_orn'][rows].double(), state['gripper_position'][rows, 0].double())
+
     def select_parts(self, indices):
         """Reuse a completed exact query's clear components at smaller margins."""
         from copy import copy

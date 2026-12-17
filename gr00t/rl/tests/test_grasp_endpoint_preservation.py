@@ -145,6 +145,8 @@ def test_optimizer_preserves_admitted_target_and_start(device, monkeypatch):
     class Cover:
         local_axes = [1., 0., 0., 0.]
         stats = {'cell_m': .003}
+        angle_step = .01
+        points = torch.zeros(1, 3, device=device)
 
         def select_boxes(self, angles):
             p = angles.new_zeros(*angles.shape, 1, 3)

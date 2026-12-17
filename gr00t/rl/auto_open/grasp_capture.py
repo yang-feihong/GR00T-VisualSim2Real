@@ -1,4 +1,4 @@
-"""Actual handle section contained between fully closed authored jaw pads."""
+"""Finite authored jaw-pocket geometry and closed-grasp acceptance."""
 import torch
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate as rotate
 from gr00t.rl.robot_control.motion_math import _quat_conjugate
@@ -7,6 +7,17 @@ from gr00t.rl.robot_control.precision import planning_precision
 
 @planning_precision
 def closed_handle_capture(model,lever,rows,p,q,angle,closed,*,closed_tolerance_rad=.01):
+    """Closed grasp acceptance, distinct from whether the pocket is occupied."""
+    result=torch.zeros(len(rows),device=rows.device,dtype=torch.bool)
+    active=torch.where((angle-closed).abs()<=closed_tolerance_rad)[0]
+    if len(active):
+        result[active]=handle_pocket_occupied(model,lever,rows[active],
+            p[active],q[active],angle[active])
+    return result
+
+
+@planning_precision
+def handle_pocket_occupied(model,lever,rows,p,q,angle):
     """Require an entire CAD cross-section in the finite inner jaw pocket.
 
     Slice actual triangles at the middle of the common pad span. Testing edge
@@ -14,10 +25,8 @@ def closed_handle_capture(model,lever,rows,p,q,angle,closed,*,closed_tolerance_r
     plane; a nearby handle center or a closed empty gripper cannot pass.
     """
     result=torch.zeros(len(rows),device=rows.device,dtype=torch.bool)
-    active=torch.where((angle-closed).abs()<=closed_tolerance_rad)[0]
-    if not len(active):return result
-    for begin in range(0,len(active),128):
-        oi=active[begin:begin+128];rr=rows[oi]
+    for begin in range(0,len(rows),128):
+        oi=torch.arange(begin,min(begin+128,len(rows)),device=rows.device);rr=rows[oi]
         moving=rotate(model.moving_pose(angle[oi])[:,None],model.moving_triangles.reshape(-1,3))+model.pivot
         # Use inward pad faces, not the outer hull or wrist bounds.
         fn=torch.cross(model.fixed_triangles[:,1]-model.fixed_triangles[:,0],

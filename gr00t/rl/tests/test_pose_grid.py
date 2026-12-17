@@ -56,12 +56,12 @@ def test_pose_grid_keeps_masks_body_frames_and_joint_limits_aligned(
     torch.testing.assert_close(result.exact, expected_mask)
     expected = p[None, None].expand(2, 2, -1, -1, -1)
     torch.testing.assert_close(
-        result.command_position_world[expected_mask], expected[expected_mask]
+        result.command_position_world[expected_mask], expected[expected_mask].double()
     )
     assert max(len(call[0]) for call in calls) <= 5
     expected_body = body if moving else body[..., None, :].expand(-1, -1, -1, 3, -1)
     torch.testing.assert_close(
-        torch.cat([call[1] for call in calls]), expected_body[..., :3][expected_mask]
+        torch.cat([call[1] for call in calls]), expected_body[..., :3][expected_mask].double()
     )
     if limit_mode != "shared":
         expected_limits = (
@@ -70,7 +70,7 @@ def test_pose_grid_keeps_masks_body_frames_and_joint_limits_aligned(
             else limits[..., None, :, :].expand(-1, -1, -1, 3, -1, -1)
         )
         torch.testing.assert_close(
-            torch.cat([call[2] for call in calls]), expected_limits[expected_mask]
+            torch.cat([call[2] for call in calls]), expected_limits[expected_mask].double()
         )
 
 

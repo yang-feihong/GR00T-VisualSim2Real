@@ -24,7 +24,7 @@ def atomic_json(path, value):
 class SeedAllocator:
     """Only the manager writes this journal; workers never share a database."""
 
-    def __init__(self, root, *, task, start, end=None, batch_size=50, seeds=None, reserved=()):
+    def __init__(self, root, *, task, start, end=None, batch_size=48, seeds=None, reserved=()):
         if start < 0 or batch_size < 1 or end is not None and end < start:
             raise ValueError('Invalid seed range or batch size')
         if seeds is not None and (not seeds or len(set(seeds)) != len(seeds)
@@ -349,7 +349,7 @@ def main():
     manager.add_argument('--task', choices=['door', 'pick_basket', 'pick_external', 'place_external'], required=True)
     manager.add_argument('--start', type=int, required=True)
     manager.add_argument('--end', type=int)
-    manager.add_argument('--batch-size', type=int, default=50)
+    manager.add_argument('--batch-size', type=int, default=48)
     manager.add_argument('--reserved-range', action='append', default=[], metavar='START:END',
                          help='Seeds already owned by an existing workflow, inclusive')
     manager.add_argument('--gpus', default='0')

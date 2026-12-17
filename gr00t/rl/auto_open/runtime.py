@@ -192,6 +192,7 @@ def _finish_standard_collection(
         acceptance_reasons=reasons,
         provenance={
             "seed": episode_seed,
+            "scene_brightness": runner.env.scene_brightness[controller.env_id],
             "arm_appearance": getattr(args, "arm_appearances", {}).get(int(episode_seed)),
             "basket_appearance": getattr(args, "basket_appearances", {}).get(int(episode_seed)),
             "initial_root_pose_w": initial_root_state.tolist(),
@@ -231,13 +232,22 @@ def _finish_standard_collection(
                            "acceptance": controller.last_acceptance_diagnostics,
                            "stage_exit": controller.stage_exit_diagnostics,
                            "pregrasp_pitch": getattr(controller, "pregrasp_pitch_diagnostics", ())}
+    if getattr(args, 'dagger', False):
+        episode.provenance['dagger'] = dict(task='push', stages=3,
+            control_source_file='meta/dagger_control.jsonl', scheduling=args.dagger_mode)
+        episode.diagnostics['dagger'] = controller.dagger_diagnostics
+        episode.outcome['task_success'] = success
     collector.close()
     from gr00t.rl.data_collection.dataset import DatasetWriter
 
     camera_calibration = getattr(args, "episode_camera_configs", {}).get(
         int(episode_seed), {"audit_only": True}
     )
-    from gr00t.rl.data_collection.door_acceptance import evaluate_door_episode
+    if getattr(args, 'dagger', False):
+        from gr00t.rl.auto_open.dagger_acceptance import evaluate_push_dagger_episode as evaluate_door_episode
+
+    else:
+        from gr00t.rl.data_collection.door_acceptance import evaluate_door_episode
 
     writer = DatasetWriter(
         dataset_dir,
@@ -289,9 +299,15 @@ def _run_tensor_fsm_loop(
         env.coupled_approach_ee_orientations[planned_rows],timeline.length[planned_rows])
     body_available = arm_report['body_route_available']
     from gr00t.rl.robot_control.stages import planning_failure_scope
-    with planning_failure_scope(fsm, fsm.stage.new_full(fsm.stage.shape, int(Stage.APPROACH_HANDLE))):
-        fsm.fail(torch.where(fsm.mask(Stage.APPROACH_HANDLE) & ~body_available)[0], 56)
-        fsm.fail(torch.where(fsm.mask(Stage.APPROACH_HANDLE) & body_available & ~arm_valid)[0], 57)
+    if getattr(args, 'dagger', False):
+        # The expert's initial plan is optional while the model controls. Its
+        # actual takeover replans from live state through the formal planner.
+        fsm.dagger_initial_planning_failure = torch.where(~body_available, 56,
+            torch.where(~arm_valid, 57, 0))
+    else:
+        with planning_failure_scope(fsm, fsm.stage.new_full(fsm.stage.shape, int(Stage.APPROACH_HANDLE))):
+            fsm.fail(torch.where(fsm.mask(Stage.APPROACH_HANDLE) & ~body_available)[0], 56)
+            fsm.fail(torch.where(fsm.mask(Stage.APPROACH_HANDLE) & body_available & ~arm_valid)[0], 57)
     buffers = TensorCommandBuffers.from_env(env)
     planner = approach_planner
     from gr00t.rl.data_collection.progress import CompletedPlanningWork
@@ -318,6 +334,9 @@ def _run_tensor_fsm_loop(
     )
     step_counts = batch_loop.step_counts
     max_finger_forces = torch.zeros(num_envs, dtype=torch.float32, device=env.device)
+    if getattr(args, 'dagger', False):
+        from gr00t.rl.auto_open.dagger_contacts import FingerContactKeys
+        dagger_finger_contact_keys = FingerContactKeys()
     max_hinge_speeds = torch.zeros(num_envs, dtype=torch.float32, device=env.device)
     first_actions = batch_loop.first_actions
     loop_started = time.monotonic()
@@ -327,6 +346,10 @@ def _run_tensor_fsm_loop(
     debug_event_rows = [[] for _ in range(num_envs)]
 
     capture_env_ids, capture_root_states = [], None
+    dagger_terminal = None
+    if getattr(args, 'dagger', False):
+        from gr00t.rl.auto_open.dagger_terminal import DaggerTerminalSnapshot
+        dagger_terminal = DaggerTerminalSnapshot(fsm, device_state)
 
     def prepare_tick(device_state, active):
         nonlocal max_finger_forces
@@ -344,16 +367,17 @@ def _run_tensor_fsm_loop(
         if forces is not None:
             force = fixed_norm(forces).amax(dim=-1)
             max_finger_forces = torch.maximum(max_finger_forces, force)
-            fsm.fail(torch.where(active & ~fsm.mask(Stage.RELEASE_HANDLE) & (force > 600.0))[0], 2)
+            from gr00t.rl.auto_open.dagger_force_guard import finger_force_failures
+            fsm.fail(torch.where(finger_force_failures(fsm,device_state,active))[0], 2)
         if args.debug_trace:
             fsm.begin_acceptance_frame()
 
     def scene_geometry(device_state):
         panel_rows = torch.where(
-            (fsm.stage == int(Stage.MOVE_TO_PANEL_STANDOFF))
-            | (fsm.stage == int(Stage.PUSH_PANEL_OPEN))
-            | (fsm.stage == int(Stage.STOW_ARM_AFTER_PUSH))
-            | (fsm.stage == int(Stage.ADVANCE_TO_NEXT_PUSH_STATION))
+            fsm.mask(Stage.MOVE_TO_PANEL_STANDOFF)
+            | fsm.mask(Stage.PUSH_PANEL_OPEN)
+            | fsm.mask(Stage.STOW_ARM_AFTER_PUSH)
+            | fsm.mask(Stage.ADVANCE_TO_NEXT_PUSH_STATION)
         )[0]
         clearance = torch.full((num_envs,), torch.nan, dtype=torch.float32, device=env.device)
         if len(panel_rows):
@@ -405,6 +429,13 @@ def _run_tensor_fsm_loop(
             .numpy()
         )
         stages_before_step = fsm.stage.detach().cpu().numpy()
+        rendered_by_env = None
+        if args.collection_camera_mode == "dual":
+            # Share replay's batch renderer; per-episode writers only encode
+            # their own row and must not render the entire scene again.
+            rendered_by_env = runner.rgb_camera_manager.render_images_batch(
+                capture_env_ids, rig_names=tuple(standard_collectors[0].camera_streams)
+            )
         standard_collectors[0].contact_audit.begin_tick()
         for env_id, door_gap in zip(capture_env_ids, door_gaps):
             standard_collectors[env_id].capture_before_step(
@@ -413,6 +444,7 @@ def _run_tensor_fsm_loop(
                 stage_name=Stage(int(stages_before_step[env_id])).name,
                 door_gap_m=float(door_gap),
                 begin_contact_tick=False,
+                rendered_images=None if rendered_by_env is None else rendered_by_env[env_id],
             )
         timing["standard_capture_s"] += time.perf_counter() - standard_capture_start
 
@@ -475,6 +507,14 @@ def _run_tensor_fsm_loop(
         device_state = result["state"]
         hinge_speed = device_state["door_joint_velocity"][:, fsm.hinge_idx].abs()
         max_hinge_speeds = torch.maximum(max_hinge_speeds, hinge_speed)
+        if getattr(args,'dagger',False):
+            result['state']['dagger_finger_contact_keys'] = dagger_finger_contact_keys.encode(
+                contacts_by_env, env.device)
+            dagger_terminal.observe(fsm, device_state, active, step + 1)
+            from gr00t.rl.auto_open.dagger_contacts import unexpected_contact_rows
+            result['state']['dagger_unexpected_contact_mask']=unexpected_contact_rows(
+                contacts_by_env,fsm._doorway_open(device_state,torch.arange(num_envs,device=env.device)),
+                standard_door_asset_snapshots,getattr(env,'vlnverse_doorways',None))
 
     def report_tick(step, debug_stage_before, events):
         nonlocal last_progress_stages
@@ -785,6 +825,21 @@ def _run_tensor_fsm_loop(
         for row, values in completion_geometry(env, fsm, approach_command_targets[2]).items():
             controllers[row].completion_geometry = values
     standard_finalize_start = time.perf_counter()
+    if getattr(args, 'dagger', False):
+        control_log = Path(args.output_dir)/'dagger_control.jsonl'
+        control_records = [json.loads(line) for line in control_log.read_text().splitlines()]
+        terminal_clearance = dagger_terminal.clearance.detach().cpu().tolist()
+        terminal_open = dagger_terminal.opened.detach().cpu().tolist()
+        terminal_frames = dagger_terminal.state_frame.detach().cpu().tolist()
+        from gr00t.rl.data_collection.dagger_batch_io import environment_records
+        for row, controller in enumerate(controllers):
+            local_records=environment_records(control_records,row)
+            controller.dagger_diagnostics = dict(
+                control_sources=[record['source'] for record in local_records if record['event']=='control'],
+                terminal=dict(tail_clearance_m=terminal_clearance[row], door_open=terminal_open[row],
+                              state_frame_index=terminal_frames[row]),
+                switches=[record for record in local_records if record['event'] in
+                          ('stage_control', 'expert_reentry', 'panel_takeover', 'ee_handoff')])
     for env_id, collector in enumerate(standard_collectors):
         episode_seed = int(episode_seeds[env_id])
         controllers[env_id].diagnostic_trace = {"acceptance": debug_acceptance_rows[env_id],
@@ -936,14 +991,20 @@ def _run_batched(args, *, controller_cls, stage_enum):
     )
 
     configure_door_arm_appearances(args, episode_seeds)
+    if getattr(args, 'dagger', False):
+        # Reuse replay's pooled cameras for inference over large vector batches.
+        args.rgb_camera_shared_sidecar = True
+        args.rgb_camera_sidecar_pool_size = min(num_envs, int(args.replay_render_batch_size))
     runner = ManipLoco_Policy(args)
     apply_door_arm_appearances(args, runner, episode_seeds)
     env = runner.env
-    if args.collection_camera_mode != "none":
+    configs = getattr(args, "episode_camera_configs", {})
+    env.approach_camera_configs = {row: configs.get(int(seed))
+                                   for row, seed in enumerate(episode_seeds)}
+    if args.collection_camera_mode != "none" or getattr(args, 'dagger', False):
         manager = runner.rgb_camera_manager
         if manager is None or not manager.enabled:
             raise RuntimeError("configured collection cameras were not initialized")
-        configs = getattr(args, "episode_camera_configs", {})
         manager.set_episode_camera_configs(
             {env_id: configs[int(seed)] for env_id, seed in enumerate(episode_seeds)}
         )
@@ -1118,8 +1179,10 @@ def _run_batched(args, *, controller_cls, stage_enum):
     from gr00t.rl.data_collection.planning import PlanningJournal, record_trajectory
     env.planning_journal = PlanningJournal()
     # Build the FSM and planner once for approach and subsequent execution stages.
+    from gr00t.rl.robot_control.vwb_execution import make_vwb_cartesian_execution
     approach_fsm = TensorDoorFSM(
         stage_enum=Stage, controllers=controllers, env=env,
+        cartesian_execution=make_vwb_cartesian_execution(env, len(controllers)),
         terminal_stage=Stage[args.terminal_stage],
         pull_door=args.door_motion == "pull")
     for row, collector in enumerate(standard_collectors):

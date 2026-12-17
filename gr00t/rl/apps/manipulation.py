@@ -22,6 +22,8 @@ def main():
 
     bind_rank_parent_lifetime()
     args = _parser().parse_args()
+    from gr00t.rl.data_collection.dagger import validate_dagger_task
+    validate_dagger_task(args)
     try:
         args.target_noise_config = SemanticTargetNoiseConfig.from_assignments(args.target_noise)
     except ValueError as exc:

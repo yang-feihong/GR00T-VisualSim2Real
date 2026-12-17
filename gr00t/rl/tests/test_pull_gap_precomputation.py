@@ -137,7 +137,8 @@ def test_stage_uses_precomputed_targets_and_keeps_route_failure_separate(monkeyp
     reference=(torch.zeros(1,3),torch.tensor([[1.,0.,0.,0.]]),torch.zeros(1,3))
     fsm=SimpleNamespace(panel_body_idx=0,pull_cycle_pose_grid=torch.tensor([[1.,.04]]),hinge_idx=0,
         hinge_axis_sign=torch.ones(1),pull_hardware_z=torch.tensor([[.8,.9]]),
-        pull_panel_config=object(),pull_frame_edge=torch.zeros(1),pull_wall_front=torch.zeros(1),dt=.02)
+        pull_panel_config=object(),pull_frame_edge=torch.zeros(1),pull_wall_front=torch.zeros(1),
+        push_goal_hinge_angle=torch.tensor([.3]),dt=.02)
     coordinator=SimpleNamespace(retract_scene=scene,_gap_prediction_model=lambda _:(None,[]),
         pull_geometry=object(),pull_arm_wall=object(),joint_limits=torch.zeros(6,2),arm_joint_ids=torch.arange(6))
     result=TensorPlanningCoordinator._plan_gap_insert(coordinator,fsm,

@@ -22,7 +22,6 @@ class PoseResult:
 @pytest.mark.parametrize("ik_error", [0., .002, .005])
 def test_fixed_targets_after_publication_rounding(monkeypatch,ik_error):
     import gr00t.rl.auto_open.joint_grasp as planner
-    import gr00t.rl.auto_open.joint_grasp_endpoint as endpoint
     from gr00t.rl.tests.joint_grasp_test_support import install_endpoint_bank
     checked_endpoints=install_endpoint_bank(monkeypatch,torch.tensor([[[2048.2,0.,.9],[2048.25,0.,.9]]],dtype=torch.float64))
     import gr00t.rl.robot_control.pose_planning as shared
@@ -54,7 +53,8 @@ def test_fixed_targets_after_publication_rounding(monkeypatch,ik_error):
     assert len(checked_endpoints)==1
     assert grid_queries[0][0].shape[1]==1  # endpoint admission precedes paths
     if ik_error>.004:
-        assert len(grid_queries)==1  # rejected endpoints generate no IK paths
+        assert len(grid_queries)==2  # primary and fallback branch searches only
+        assert all(request.shape[1]==1 for request,_ in grid_queries)
     else:
         # A rejected route may lead to another proposal for the same endpoint.
         # Every path must reuse the endpoint IK, regardless of proposal count.

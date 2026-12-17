@@ -326,6 +326,8 @@ def test_handle_opening_initialization_uses_cached_sections_and_seed_noise(pull,
     fsm=SimpleNamespace(device=backend.device,pull_door=pull,gap_clearance=backend,
                         hinge_axis_sign=torch.full((2,), -1., device=backend.device))
     initialize_turn_gap_targets(fsm,controllers)
+    torch.testing.assert_close(fsm.turn_gap_minimum_clearance,
+        torch.full((2,),base-.02,device=backend.device))
     original=fsm.turn_gap_angle.clone()
     for i,c in enumerate(controllers):
         extra=c.target_noise.positive_margin('turn_gap_extra_clearance_m',random_bound)

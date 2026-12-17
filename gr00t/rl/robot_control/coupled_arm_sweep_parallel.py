@@ -29,6 +29,6 @@ class ParallelDepartureSweep(CoupledArmSweep):
             result,pairs,strict,any_clear,_=self._certify(
                 *(value[selected] for value in inputs),inherited)
             accepted[selected]=result
-            self.departure.record(rr,samples[selected],pairs,strict)
+            self.departure.record(rr,samples[selected],pairs,strict,separations=any_clear & pairs)
             if departure_window:self.separated[rr]|=any_clear
         return accepted

@@ -32,10 +32,8 @@ def reference_object_checks(episode, state, geometry):
     pairs = category_ids[None] * len(SURFACE_NAMES) + labels
     duplicate = pairs[..., :, None] == pairs[..., None, :]
     duplicate &= ~torch.eye(len(descriptors), device=poses.device, dtype=torch.bool)[None]
-    initial = positions.new_tensor([item["object_position"] for item in descriptors])
     half_height = positions.new_tensor([item["asset"]["size_m"][2] / 2 for item in descriptors])
     error = positions[..., 2] - half_height - hits[..., 2]
-    stable = (poses[..., 7:10].norm(dim=-1) < 0.03) & (poses[..., 10:13].norm(dim=-1) < 0.15)
     return {
         "object_support_labels_match": (labels == expected).all(-1),
         "all_objects_supported": (error.abs() < 0.02).all(-1),
@@ -164,12 +162,12 @@ def test_shared_physical_contact_limit_and_stability():
 
     checks = physical_checks(
         torch.tensor([True, True, True, True]),
-        torch.tensor([15, 15, 15, 14]),
-        torch.tensor([15, 15, 15, 15]),
+        torch.tensor([10, 10, 10, 9]),
+        torch.tensor([10, 10, 10, 10]),
         torch.tensor([5.0, 19.9, 20.0, 0.0]),
     )
     assert checks["no_unexpected_nonfoot_contact"].tolist() == [True, True, False, True]
-    assert checks["all_objects_stable_15_frames"].tolist() == [True, True, True, False]
+    assert checks["all_objects_pose_stable"].tolist() == [True, True, True, False]
 
 
 @pytest.mark.parametrize("backend", ["native", "packet"])
@@ -207,7 +205,6 @@ def test_original_support_instance_accepts_toppling_but_rejects_other_table_and_
 
 @pytest.mark.parametrize('actual_type,actual_height,expected',[('floor',0.001,True),('floor',-0.05,False),('table',0.0,False)])
 def test_same_floor_level_accepts_scene_ground_alias_but_not_furniture_or_other_level(actual_type,actual_height,expected):
-    state_points=torch.zeros(1,8,3,device='cuda')
     origins=torch.zeros(1,3,device='cuda')
     episodes=[dict(asset={'name':'cube','size_m':[.06]*3},support_type='floor',object_position=[0,0,.03])]
     metadata=ExternalAdmissionInputs(episodes,origins,1)

@@ -107,10 +107,8 @@ class AutoOpenStandardEpisodeCollector:
         self.last_root_state = None
         self.last_root_state_frame_index = None
         self.last_root_state_source = None
-        self._previous_stage = None
         self._previous_arm_position = None
         self._middle_preset_interval = False
-        self._middle_preset_reset_active = False
         self._middle_preset_reset_complete = False
         self._middle_preset_stable_frames = 0
 
@@ -139,9 +137,10 @@ class AutoOpenStandardEpisodeCollector:
             encoder.close()
 
     def capture_before_step(
-        self, state, high_level_action, *, door_gap_m, stage_name=None, begin_contact_tick=True
+        self, state, high_level_action, *, door_gap_m, stage_name=None, begin_contact_tick=True,
+        rendered_images=None,
     ):
-        """Latch observation/image at t[k] immediately before executing action[k]."""
+        """Latch t[k]; optional rendered_images comes from the shared batch renderer."""
         if not np.isfinite(door_gap_m) or door_gap_m < 0:
             raise ValueError("Missing or invalid shared GPU door-gap measurement")
         if self._pending is not None:
@@ -151,7 +150,8 @@ class AutoOpenStandardEpisodeCollector:
         sim_time_ns = int(round(frame_index * 20_000_000))
         if self.capture_images:
             phase_start = time.perf_counter()
-            rgb_frames = self._read_current_images()
+            rgb_frames = (self._read_current_images() if rendered_images is None
+                          else self._read_current_images(rendered_images))
             from .timing import camera_frame_timing
             if not hasattr(self, "camera_timing"):
                 self.camera_timing = []
@@ -210,7 +210,7 @@ class AutoOpenStandardEpisodeCollector:
             result[name] = self._fisheye_borders[name].apply(_numpy(image))
         return result
 
-    def _read_current_images(self):
+    def _read_current_images(self, rendered_images=None):
         """Read both 50 Hz sensors once per integer control tick.
 
         The generic preview publisher uses floating-point period comparisons,
@@ -222,11 +222,13 @@ class AutoOpenStandardEpisodeCollector:
         if manager is None or not manager.enabled:
             raise RuntimeError("standard data collection requires an RGB camera manager")
         source_names = tuple(self.camera_streams)
-        images_by_name = manager.render_images(
-            env_id=self.env_id,
-            rig_names=source_names,
-            update=True,
-        )
+        images_by_name = rendered_images
+        if images_by_name is None:
+            images_by_name = manager.render_images(
+                env_id=self.env_id,
+                rig_names=source_names,
+                update=True,
+            )
         frames = {}
         for name in source_names:
             images = images_by_name.get(name, ())
@@ -690,7 +692,6 @@ class AutoOpenStandardEpisodeCollector:
         )
         if not self._middle_preset_interval:
             self._middle_preset_interval = True
-            self._middle_preset_reset_active = not middle_reached
             self._middle_preset_reset_complete = middle_reached
             self._middle_preset_stable_frames = 0
 
@@ -701,14 +702,12 @@ class AutoOpenStandardEpisodeCollector:
             self._middle_preset_stable_frames + 1 if middle_reached else 0
         )
         if self._middle_preset_stable_frames >= MIDDLE_PRESET_STABLE_FRAMES:
-            self._middle_preset_reset_active = False
             self._middle_preset_reset_complete = True
             return True, False
         return False, True
 
     def _clear_middle_preset_mode(self):
         self._middle_preset_interval = False
-        self._middle_preset_reset_active = False
         self._middle_preset_reset_complete = False
         self._middle_preset_stable_frames = 0
 

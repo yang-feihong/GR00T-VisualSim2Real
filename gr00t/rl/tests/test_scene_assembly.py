@@ -67,6 +67,7 @@ def test_scene_and_task_assets_compose_independently(tmp_path, monkeypatch, prov
         SimpleNamespace(UsdFileCfg=config, get_current_stage=lambda: stage),
         SimpleNamespace(filter_collisions=filter_collisions), "/World/ground",
         install_task_assets=install_assets, explicit_renderables=True,
+        episode_seeds=[100, 101],
     )
     assert events == (["assets", "filter", "reuse"] if provider == "vlnverse" else
                       ["assets", "filter"])
@@ -77,6 +78,7 @@ def test_scene_and_task_assets_compose_independently(tmp_path, monkeypatch, prov
         assert not stage.GetPrimAtPath(scene + "/PhysicsScene").IsActive()
         light = UsdLux.LightAPI(stage.GetPrimAtPath(scene + "/native_light"))
         assert light.GetIntensityAttr().Get() == 1234.
+        assert light.GetExposureAttr().Get() == pytest.approx(assembly.brightness[row]['delta_ev'])
         for collection in (light.GetLightLinkCollectionAPI(), light.GetShadowLinkCollectionAPI()):
             membership = collection.ComputeMembershipQuery()
             assert membership.IsPathIncluded(f"/World/envs/env_{row}/{task_asset}")
@@ -232,7 +234,7 @@ def test_scene_layer_selects_physics_before_task_assets_and_reuse(tmp_path, monk
     from gr00t.rl.scene.mechanism_assets import author_mechanism_reference, export_mechanism_definition
     from gr00t.rl.simulator.isaacsim import scene_replication
     definition = Usd.Stage.CreateInMemory()
-    root = UsdGeom.Xform.Define(definition, '/Door').GetPrim()
+    UsdGeom.Xform.Define(definition, '/Door')
     panel = UsdGeom.Cube.Define(definition, '/Door/panel').GetPrim()
     UsdPhysics.RigidBodyAPI.Apply(panel)
     UsdPhysics.CollisionAPI.Apply(panel)

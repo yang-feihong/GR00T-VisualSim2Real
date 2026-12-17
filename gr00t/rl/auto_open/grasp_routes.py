@@ -8,6 +8,9 @@ from gr00t.rl.robot_control.planning_geometry import _slerp, _quat_rotate
 from gr00t.rl.robot_control.execution import GRIPPER_COMMAND_MAX_SPEED_RAD_S
 from gr00t.rl.robot_control.precision import published_tensor
 
+EE_TRANSLATION_SPEED_M_S = .10
+EE_ROTATION_STEP_RAD = .025
+
 # Direct, tangent capture, then two lateral, two vertical and four diagonal corridors.
 # Offsets are in the final TCP frame; there is no required pregrasp waypoint.
 ROUTE_OFFSETS = ((0., 0.), (0., 0.), (.06, 0.), (-.06, 0.), (0., .06),
@@ -61,7 +64,7 @@ def sample_grasp_route(start, start_q, end, end_q, initial, opened, closed,
     return retime_grasp_knots(p,q,initial,opened,closed,dt=dt,capacity=capacity)
 
 
-def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,aperture_knots=None):
+def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,aperture_knots=None,joint_knots=None):
     """Retime an existing EE route and couple opening to its remaining arc."""
     start=points[:,0];n,width=points.shape[:2]
     ds=(points[:,1:]-points[:,:-1]).norm(dim=-1)
@@ -83,6 +86,8 @@ def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,a
         return value.gather(1,index[...,None].expand(-1,-1,value.shape[-1]))
     p=gather(points,coarse_seg)*(1-fraction[...,None])+gather(points,coarse_seg+1)*fraction[...,None]
     q=_slerp(gather(orientations,coarse_seg),gather(orientations,coarse_seg+1),fraction)
+    joint = None if joint_knots is None else torch.lerp(
+        gather(joint_knots,coarse_seg),gather(joint_knots,coarse_seg+1),fraction[...,None])
     travelled=arc.gather(1,coarse_seg)+fraction*ds.gather(1,coarse_seg)
     remaining=(arc[:,-1:]-travelled).clamp_min(0)
     opening = ((onset-remaining)/(onset-full).clamp_min(1e-9)).clamp(0, 1)
@@ -104,11 +109,19 @@ def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,a
     a[:, 0], a[:, -1] = initial, closed
     distance = (p[:,1:]-p[:,:-1]).norm(dim=-1)
     rotation = 2*(q[:, 1:]*q[:, :-1]).sum(-1).abs().clamp_max(1).acos()
-    ticks = torch.maximum(distance/.0015, rotation/.025)
+    ticks = torch.maximum(distance/(EE_TRANSLATION_SPEED_M_S*dt), rotation/EE_ROTATION_STEP_RAD)
     ticks = torch.maximum(ticks, (a[:, 1:]-a[:, :-1]).abs()/(min(.5, GRIPPER_COMMAND_MAX_SPEED_RAD_S)*dt))
+    if joint is not None:
+        # A near-singular wrist can move substantially while the TCP barely
+        # moves. Bound the FK proposal's joint guide too, before sampling it.
+        ticks = torch.maximum(ticks,(joint[:,1:]-joint[:,:-1]).abs().amax(-1)/dt)
     ticks = ticks.ceil().long()
     clock = torch.cat((ticks[:, :1]*0, ticks.cumsum(-1)), -1)
     lengths = clock[:, -1]+1
+    if capacity is None:
+        # Continuations may need more storage than a nominal expert route.
+        # Preserve every timed sample; never speed up or truncate the path.
+        capacity = max(1,int(lengths.max()))
     t = torch.arange(capacity, device=start.device)[None].expand(n, -1)
     t = torch.minimum(t, clock[:, -1:]).contiguous()
     segment = torch.searchsorted(clock.contiguous(), t, right=True).sub(1).clamp(0,p.shape[1]-2)
@@ -128,4 +141,8 @@ def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,a
     qq = torch.where(terminal[..., None], orientations[:, -1:], qq)
     aa = torch.where(terminal, closed[:, None], aa)
     # Do not smooth or resample after admission: these are exact float32 commands.
-    return published_tensor(pp), published_tensor(qq), published_tensor(aa), lengths
+    result = (published_tensor(pp), published_tensor(qq), published_tensor(aa), lengths)
+    if joint is not None:
+        seeds = torch.lerp(gather(joint,segment),gather(joint,segment+1),f[...,None])
+        return (*result,seeds)
+    return result

@@ -5,6 +5,34 @@ from gr00t.rl.robot_control.motion_math import _quat_conjugate
 from gr00t.rl.robot_control.precision import planning_precision
 
 HANDLE_CONTACT_TOLERANCE_M = .0005
+HANDLE_CONTACT_MIN_FORCE_N = 1.
+
+
+def handle_contact_bearing(forces):
+    """Handle-filtered load is unresolved contact, even without a valid clamp.
+
+    Do not require a pair or an averaged contact point: a single jaw can still
+    depress/hook the handle. This is a cleanup signal, not grasp acceptance.
+    """
+    return torch.isfinite(forces).all(-1) & (forces.norm(dim=-1) >= HANDLE_CONTACT_MIN_FORCE_N)
+
+
+def measured_handle_clamp(points, forces):
+    """Recognize opposed bearing from handle-filtered normal contact forces.
+
+    PhysX's contact force matrix sums normal forces on each robot finger;
+    friction is reported separately. Its contact positions are averaged, so
+    they establish the pair's separation, not a triangle to query for normals.
+    Accept oblique/edge grasps without requiring the nominal inward pad faces.
+    """
+    norms = forces.norm(dim=-1)
+    present = torch.isfinite(points).all(-1) & handle_contact_bearing(forces)
+    separation = points[..., 1, :] - points[..., 0, :]
+    clamped = (present.all(-1)
+               & ((forces[..., 0, :] * separation).sum(-1) < 0)
+               & ((forces[..., 1, :] * separation).sum(-1) > 0)
+               & ((forces[..., 0, :] * forces[..., 1, :]).sum(-1) < 0))
+    return clamped, present.all(-1), torch.where(present, norms, 0.)
 
 
 def contact_pair_geometry(points, fixed_normal, moving_normal):
@@ -62,6 +90,8 @@ def reduced_grasp_model(model):
     from gr00t.rl.robot_control.convex_proxy import outer_parts
     proxy=copy(model)
     proxy.original_mesh_spec,_=outer_parts(model.fixed_parts+model.moving_parts)
+    proxy.original_mesh_spec.contact_part_bodies = model.original_mesh_spec.contact_part_bodies
+    proxy.original_mesh_spec.contact_model = proxy
     return proxy
 
 

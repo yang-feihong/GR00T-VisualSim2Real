@@ -25,7 +25,7 @@ def test_pick_stage_publication_preserves_continuous_start_rule(monkeypatch, lab
         command_compensation=SimpleNamespace(ground_z=p.new_zeros(1)),
         arm_path=SimpleNamespace(install_tensor=lambda *args: installed.append(args)),
         hold_physical_ready=torch.zeros(1, dtype=torch.bool),
-        clear_command_calibration=lambda rows: None,
+        restart_motion_observation=lambda rows: None,
         fail=lambda rows, code: None,
     )
     planner = object.__new__(tensor_planning.TensorPickPlanningCoordinator)

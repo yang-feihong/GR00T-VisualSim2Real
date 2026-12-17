@@ -396,9 +396,10 @@ def test_basket_closure_uses_shared_lateral_feedback_and_no_low_target_bias(monk
     monkeypatch.setattr(fsm.closing_feedback, "update", lambda *a, **kw: (delta, {}))
     buffers = TensorCommandBuffers.from_env(env)
     fsm.command(state, buffers)
-    torch.testing.assert_close(fsm.last_ee_command_world, fsm.arm_path.positions[:, 0] + delta)
-    assert not fsm.command_compensation.bias.any()
-    torch.testing.assert_close(fsm.command_compensation.intended, fsm.last_ee_command_world)
+    physical = fsm.arm_path.positions[:, 0] + delta
+    torch.testing.assert_close(fsm.last_ee_physical_native, physical)
+    torch.testing.assert_close(fsm.last_ee_command_world, physical + fsm.motion_feedback.offset)
+    torch.testing.assert_close(fsm.command_compensation.intended, physical)
     torch.testing.assert_close(buffers.gripper, torch.full_like(buffers.gripper, -0.5))
 
 

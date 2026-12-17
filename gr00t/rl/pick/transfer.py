@@ -2,7 +2,7 @@
 
 import torch
 
-from gr00t.rl.robot_control.precision import planning_precision
+from gr00t.rl.robot_control.precision import COMMAND_DTYPE, planning_precision
 
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.basket import BasketGeometry
@@ -147,14 +147,14 @@ class TransferRuntime:
             ]
             == 0
         )
-        self.joint_paths = ref.new_zeros(fsm.num_envs, fsm.arm_path.capacity, 6)
+        self.joint_paths = ref.new_zeros(fsm.num_envs, fsm.arm_path.capacity, 6, dtype=COMMAND_DTYPE)
         from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
         from gr00t.rl.utils.b2z1_asset import ROBOT_URDF
 
         self.physical_limits = ref.new_tensor(
             read_arm_joint_limits(ROBOT_URDF, margin_rad=0).copy()
         )
-        self.joint_goal = ref.new_zeros(fsm.num_envs, 6)
+        self.joint_goal = ref.new_zeros(fsm.num_envs, 6, dtype=COMMAND_DTYPE)
         self.place_goal = self.external.clone()
         self.basket_view = BatchedSceneGeometry(
             [self.basket.geometry],
@@ -162,7 +162,7 @@ class TransferRuntime:
             ref.new_zeros(fsm.num_envs, 3),
         )
         self.geometry = None
-        self.reset_joints = ref.new_zeros(fsm.num_envs, 6)
+        self.reset_joints = ref.new_zeros(fsm.num_envs, 6, dtype=COMMAND_DTYPE)
 
     def scene(self, coordinator, state, *, include_target=False):
         base = coordinator._external_scene_geometry(state)

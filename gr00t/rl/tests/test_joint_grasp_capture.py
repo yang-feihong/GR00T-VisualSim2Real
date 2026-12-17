@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 import pytest
 import torch
-from gr00t.rl.auto_open.grasp_capture import closed_handle_capture,closure_is_monotone
+from gr00t.rl.auto_open.grasp_capture import closed_handle_capture,handle_pocket_occupied,closure_is_monotone
 
 
 def fixture():
@@ -36,6 +36,46 @@ def test_section_outside_pad_height_or_span_is_rejected():
     assert not closed_handle_capture(model,lever,torch.tensor([0]),p,q,p[:,0],p[:,0]).item()
     lever.capture_triangle_mask[:]=False
     assert not closed_handle_capture(model,lever,torch.tensor([0]),p,q,p[:,0],p[:,0]).item()
+
+
+def test_occupied_open_pocket_is_unreleased_but_not_a_valid_closed_capture():
+    model,lever,p,q=fixture()
+    angle=torch.tensor([-.01415629405528307],dtype=p.dtype)
+    rows=torch.tensor([0])
+    assert not closed_handle_capture(model,lever,rows,p,q,angle,angle*0).item()
+    assert handle_pocket_occupied(model,lever,rows,p,q,angle).item()
+    p[:,0]=.2
+    assert not handle_pocket_occupied(model,lever,rows,p,q,angle).item()
+
+
+def test_cleanup_keeps_single_jaw_bearing_even_with_unavailable_average_point():
+    from gr00t.rl.auto_open.joint_grasp_execution import handle_cleanup_state
+    model,lever,p,q=fixture();lever.update=lambda state:None;p[:,0]=.2
+    fsm=SimpleNamespace(joint_grasp_model=model,joint_grasp_lever=lever)
+    state=dict(ee_pos=p,ee_orn=q,gripper_position=torch.tensor([[-.0141563]]),
+        handle_finger_contact_forces_w=torch.tensor([[[0.,0.,0.],[-42.55115,52.297287,-90.343666]]]),
+        handle_finger_contact_points_w=torch.full((1,2,3),torch.nan))
+    bearing,occupied=handle_cleanup_state(fsm,state,torch.tensor([0]))
+    assert bearing.item() and not occupied.item()
+
+
+@pytest.mark.parametrize('device',['cpu','cuda'])
+def test_capture_selection_preserves_shuffled_scene_owners(device):
+    if device=='cuda' and not torch.cuda.is_available():pytest.skip('CUDA unavailable')
+    model,lever,p,q=fixture()
+    for owner in (model,lever):
+        for name,value in vars(owner).items():
+            if isinstance(value,torch.Tensor):setattr(owner,name,value.to(device))
+    lever.root_target_indices=torch.arange(3,device=device)
+    lever.capture_triangles=lever.capture_triangles.repeat(3,1,1,1)
+    lever.capture_triangles[1,...,0]+=.2
+    lever.capture_triangle_mask=lever.capture_triangle_mask.repeat(3,1)
+    lever.pose=lever.pose.repeat(3,1)
+    p=p.to(device).repeat(3,1);q=q.to(device).repeat(3,1)
+    rows=torch.tensor([2,0,1],device=device)
+    angle=torch.tensor([-.0141563,0.,0.],device=device)
+    assert closed_handle_capture(model,lever,rows,p,q,angle,angle*0).tolist()==[False,True,False]
+    assert handle_pocket_occupied(model,lever,rows,p,q,angle).tolist()==[True,True,False]
 
 
 def test_open_once_close_without_reopening():

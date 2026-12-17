@@ -10,12 +10,12 @@ def test_groups_are_independent_of_launch_batch_boundaries():
     for start in range(0, 200, 7):
         chunked.extend(grouped_doorway_records(candidates, range(start, min(start + 7, 200))))
     assert full == chunked
-    for start in range(0, 200, 20):
-        group = full[start:start + 20]
+    for start in range(0, 200, 16):
+        group = full[start:start + 16]
         assert len({r['scene_id'] for r in group}) == 1
         assert len({r['id'] for r in group}) > 1
-        assert all(r['scene_selection']['scene_seed'] == start // 20 for r in group)
-        assert all(r['scene_selection']['episodes_per_scene'] == 20 for r in group)
+        assert all(r['scene_selection']['scene_seed'] == start // 16 for r in group)
+        assert all(r['scene_selection']['episodes_per_scene'] == 16 for r in group)
     full[0]['scene_selection']['scene_seed'] = -1
     assert full[1]['scene_selection']['scene_seed'] == 0
     assert all('scene_selection' not in r for r in candidates)

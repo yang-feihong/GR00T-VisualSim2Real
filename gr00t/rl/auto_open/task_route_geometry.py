@@ -14,6 +14,9 @@ def reduced_hand_geometry(original):
     result.original_parts=tuple(vertices[:,i,:size] for i,size in enumerate(spec.vertex_sizes))
     result.mesh_spec=spec
     result.mesh_coefficients=spec.coefficients_for_parts(result.original_parts)
+    spec.contact_part_bodies = original.mesh_spec.contact_part_bodies
+    if hasattr(original, 'measured_pose'):
+        result.measured_pose = original.measured_pose
     result.depth_local=original.depth_local
     return result
 
@@ -33,11 +36,13 @@ class _ExactSlots:
         # Analytic slots keep body-local bounds; the shared walk needs the
         # measured body poses to place them in the world.
         self.body=scene.body
+        self.contact_state=getattr(scene,"contact_state",None)
 
 
 class TaskRouteGeometry:
     supports_query_mask=True
-    def __init__(self,spec,vertices,scene,rows,panel_index):
+    def __init__(self,spec,vertices,scene,rows,panel_index,measured_pose=None):
+        self.measured_pose = measured_pose
         self.spec,self.vertices=spec,vertices
         self.scene,self.rows,self.panel_index=scene,rows,panel_index
         # Score against the door's own authored shapes: panel, handle and
@@ -49,10 +54,49 @@ class TaskRouteGeometry:
 
     def select(self,owners):
         return type(self)(self.spec,self.vertices[owners],
-            self.scene,self.rows[owners],self.panel_index)
+            self.scene,self.rows[owners],self.panel_index,
+            None if self.measured_pose is None else tuple(v[owners] for v in self.measured_pose))
 
     def gripper_clearance(self,geometry,positions,orientations,maximum_distance_m,query_mask=None):
         return geometry.clearance(positions,orientations,maximum_distance_m,query_mask)
+
+    @property
+    def contact_part_bodies(self):
+        return getattr(self.spec, 'contact_part_bodies', None)
+
+    def contact_obstacle_bounds(self, rows):
+        from gr00t.rl.robot_control.contact_regions import authored_obstacle_bounds
+        return authored_obstacle_bounds(self.obstacles, rows)
+
+    def contact_start_corners(self, rows):
+        if self.measured_pose is None:
+            return None
+        # Histories use scene row ids; geometry owners can be a selected batch.
+        lookup = torch.full((int(self.rows.max())+1,), -1, device=self.rows.device, dtype=torch.long)
+        lookup[self.rows] = torch.arange(len(self.rows), device=self.rows.device)
+        owner = lookup[rows]
+        p,q = (v[owner] for v in self.measured_pose)
+        return p[:,None,None]+quat_rotate(q[:,None,None],self.vertices[owner])
+
+    def clear_pairs(self,rows,vertices,margin):
+        """Preserve authored identities for the exact task hull query."""
+        return scene_mesh_pairs(self.obstacles,rows,vertices,self.spec,margin,
+                                affine_topology=True)
+
+    def contact_clear(self,p,q,lengths,dt):
+        """Certify real-start departure; binary -inf gaps cannot encode grace."""
+        from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
+        def world(owner,sample):
+            return p[owner,sample,None,None]+quat_rotate(q[owner,sample,None,None],self.vertices[owner])
+        owners=torch.arange(len(p),device=p.device)
+        margin=.003-1e-7
+        history=SceneContactDeparture(self,self.rows,world(owners,torch.zeros_like(owners)),
+                                      margin,p.shape[1])
+        owner,sample=torch.where(torch.arange(p.shape[1],device=p.device)[None]<lengths[:,None])
+        for begin in range(0,len(owner),128):
+            oi,ss=owner[begin:begin+128],sample[begin:begin+128]
+            history.observe(oi,ss,world(oi,ss),margin,dt)
+        return history.finish(lengths,dt)
 
     def clearance(self,p,q,maximum_distance,query_mask=None):
         result=p.new_full(p.shape[:-1],maximum_distance)
@@ -77,4 +121,6 @@ def insertion_search_geometry(original,scene,endq,panel_index):
     # The shared hull keeps the fixed 26-direction support frame; exact scene
     # triangle queries need no obstacle-derived axes.
     spec,vertices=outer_parts(groups,support_directions(endq))
-    return TaskRouteGeometry(spec,vertices,scene,original.rows,panel_index)
+    spec.contact_part_bodies=vertices.new_tensor([0,0,0,1,1],dtype=torch.long)
+    return TaskRouteGeometry(spec,vertices,scene,original.rows,panel_index,
+                             getattr(original,'measured_pose',None))

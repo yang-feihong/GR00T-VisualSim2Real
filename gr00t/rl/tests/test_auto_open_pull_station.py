@@ -4,7 +4,6 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from gr00t.rl.auto_open.control import APPROACH_ARRIVAL
 from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
 from gr00t.rl.auto_open.pull_station import (
     PullStationConfig,
@@ -386,7 +385,8 @@ def test_restore_routes_pull_to_clear_sweep_without_another_arm_inverse():
     fsm.release_endpoint_world = torch.zeros(1, 3)
     fsm.release_endpoint_quat = torch.tensor([[1.0, 0.0, 0.0, 0.0]])
     fsm.release_stable_steps = torch.tensor([9], dtype=torch.int32)
-    fsm.release_restore_closure_delay = torch.zeros(1, dtype=torch.long)
+    fsm.release_restore_path = SimpleNamespace(length=torch.zeros(1, dtype=torch.long))
+    fsm.release_handoff=torch.zeros(1,dtype=torch.long)
     fsm.arm_stability = SimpleNamespace(
         update=lambda state, rows: (
             torch.ones(len(rows), dtype=torch.bool),

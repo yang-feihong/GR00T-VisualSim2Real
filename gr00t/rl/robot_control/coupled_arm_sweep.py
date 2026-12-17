@@ -40,13 +40,14 @@ def interval_boxes(first, last, padding):
 _PAIR_ELEMENT_BUDGET = 4 * 1024 * 1024
 
 
-def interval_recontact(pairs):
+def interval_recontact(pairs, separation=None):
     """Same boolean prefix predicate as cummax, without its int64 indices."""
-    separated = pairs[:, 0].clone()
+    separation=pairs if separation is None else separation
+    separated = separation[:, 0].clone()
     recontact = torch.zeros_like(separated)
     for index in range(1, pairs.shape[1]):
         recontact |= separated & ~pairs[:, index]
-        separated |= pairs[:, index]
+        separated |= separation[:, index]
     return recontact
 
 
@@ -117,7 +118,8 @@ class CoupledArmSweep:
                     qq = torch.lerp(joint0[take,None], joint1[take,None], fractions[None,:,None])
                     oo = rr[:,None].expand(-1,3).flatten()
                     world = self.world(oo, qq.flatten(0,1), pp.flatten(0,1))
-                    exact_pairs, exact_strict = self.departure._query(oo, world, self.margin)
+                    exact_pairs, exact_strict, exact_separation = self.departure._query_with_separation(oo, world, self.margin)
+                    exact_separation=exact_separation.reshape(len(take),3,-1)
                     exact_pairs = exact_pairs.reshape(len(take),3,-1)
                     exact_strict = exact_strict.reshape(len(take),3)
                     sample_times = times_s[take,None]+fractions[None]*self.dt
@@ -128,8 +130,8 @@ class CoupledArmSweep:
                         bad = take[unsafe]
                         pairs_out[bad] = exact_pairs[unsafe].all(1)
                         strict_out[bad] = exact_strict[unsafe].all(1)
-                        any_clear[bad] = exact_pairs[unsafe].any(1)
-                        local_recontact[bad] = interval_recontact(exact_pairs[unsafe])
+                        any_clear[bad] = exact_separation[unsafe].any(1)
+                        local_recontact[bad] = interval_recontact(exact_pairs[unsafe],exact_separation[unsafe])
                 pending = torch.where(~accepted & ~rejected_at_pose)[0]
                 if not len(pending):
                     break
@@ -155,18 +157,19 @@ class CoupledArmSweep:
                                          self.radii, radius[take,None])
                 boxes = interval_boxes(world[:,:-1].flatten(0,1), world[:,1:].flatten(0,1), pad.flatten())
                 oo = rr[:,None].expand(-1,factor).flatten()
-                pairs, strict = self.departure._query(oo, boxes, self.margin)
+                pairs, strict, separation = self.departure._query_with_separation(oo, boxes, self.margin)
+                separation=separation.reshape(len(take),factor,-1)
                 pairs = pairs.reshape(len(take), factor, -1)
                 strict = strict.reshape(len(take), factor)
                 times = times_s[take,None]+fraction[None,:-1]*self.dt
                 inherited = (inherited_pairs[take,None]
                              & (times[:,:,None] < INITIAL_CONTACT_GRACE_S-1e-9))
-                recontact = interval_recontact(pairs)
+                recontact = interval_recontact(pairs,separation)
                 clear = (strict & (pairs|inherited).all(-1)).all(-1) & ~recontact.any(-1)
                 accepted[take] = clear
                 if retain_history:
                     pairs_out[take] = pairs.all(1); strict_out[take] = strict.all(1)
-                    any_clear[take] = pairs.any(1)
+                    any_clear[take] = separation.any(1)
                     local_recontact[take] = recontact
         return accepted, pairs_out, strict_out, any_clear, local_recontact
 
@@ -200,7 +203,7 @@ class CoupledArmSweep:
                 *(value[selected] for value in inputs),inherited)
             accepted[selected] = result
             tt = samples[selected]
-            self.departure.record(rr,tt,pairs,strict)
+            self.departure.record(rr,tt,pairs,strict,separations=any_clear & pairs)
             # Rows repeat only after the departure window, where all accepted
             # pairs are strictly clear and no further exemption can be granted.
             if block_start*self.dt < INITIAL_CONTACT_GRACE_S:

@@ -116,3 +116,13 @@ def test_unconditioned_joint_field_reuses_runtime_margin_without_eroding_rates()
     torch.testing.assert_close(distribution.rates,original)
     rows=torch.tensor([0,1]);values,_,_=distribution.sample(rows,torch.tensor([.5,.5]))
     torch.testing.assert_close(values[:,0],torch.tensor([.15,.05]))
+
+
+def test_continuous_query_uses_joint_field_and_rejects_outside_table(monkeypatch):
+    rate=np.zeros((2,2,2,2,2));rate[:,:,0,0,1]=1.;rate[:,:,1,1,0]=1.
+    table=dict(heights=np.array([1.,1.1]),motions=np.array(['push','pull']),
+               x=np.array([.5,.8]),y=np.array([-.2,.2]),yaw=np.array([-30.,30.]),rates=rate)
+    monkeypatch.setattr(s,'_distribution_data',lambda:table)
+    sampler=s.JointStanceDistribution(torch.full((4,),1.05),'push')
+    points=torch.tensor([[.5,-.2,30.],[.5,.2,-30.],[.65,0.,0.],[.49,-.2,30.]])
+    assert sampler.contains(points).tolist()==[True,False,False,False]

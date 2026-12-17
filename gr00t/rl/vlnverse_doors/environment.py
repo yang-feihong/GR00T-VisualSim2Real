@@ -48,7 +48,8 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
                 + record.get('runtime_removed_prims', []))) for record in self.vlnverse_doorways],
             dynamic_mechanisms=([[record['scene_mechanism_path']] for record in self.vlnverse_doorways]
                                 if compiled else None),
-            episode_seeds=self.cfg.vlnverse_episode_seeds if compiled else None,
+            episode_seeds=self.cfg.vlnverse_episode_seeds,
+            brightness_records=getattr(self.cfg, 'scene_brightness_records', None),
             install_task_assets=self._attach_existing_doors if compiled else None,
             explicit_renderables=bool(self._rgb_camera_rigs),
         )

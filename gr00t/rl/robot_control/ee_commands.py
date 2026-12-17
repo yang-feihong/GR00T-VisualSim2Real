@@ -1,13 +1,33 @@
-"""Explicit EE command continuation, separate from measured collision/IK state."""
+"""Physical EE reference continuation, separate from dispatched commands."""
 import torch
+
+
+def inherit_ee_path_start(p,q,start,start_q,active):
+    """Carry the physical command through an FK guide's numerical residual.
+
+    This corrects the FK realization of the command-owned inverse seed; it
+    does not add a waypoint at measurement or reset an executing reference.
+    """
+    from gr00t.rl.robot_control.path_acceptance import prefix_weight
+    from gr00t.rl.robot_control.motion_math import _quat_conjugate,_quat_multiply
+    from gr00t.rl.robot_control.planning_geometry import _nlerp
+    weight=prefix_weight(p.double(),q.double(),.05)*active[:,None]
+    positions=(p.double()+weight[...,None]*(start.double()-p[:,0].double())[:,None]).to(p)
+    correction=_quat_multiply(start_q.double(),_quat_conjugate(q[:,0].double()))
+    identity=correction.new_tensor([1.,0.,0.,0.]).expand_as(correction)
+    turn=_nlerp(identity[:,None],correction[:,None],weight)
+    orientations=_quat_multiply(turn,q.double()).to(q)
+    positions[:,0]=torch.where(active[:,None],start.to(p),p[:,0])
+    orientations[:,0]=torch.where(active[:,None],start_q.to(q),q[:,0])
+    return positions,orientations
 
 
 def prepare_ee_command_path(positions, orientations, lengths, start, start_q, *, capacity,
                             position_step_m=.003, rotation_step_rad=.025):
-    """Publish a continuous command path, independently of any IK solution.
+    """Sample a continuous physical reference independently of any IK solution.
 
-    Retain every original waypoint and hold tick. An inherited command which
-    differs from reference zero gets a sampled connecting segment, not a reset.
+    Retain every original waypoint and hold tick. A supplied physical start
+    differing from reference zero gets the existing sampled connecting segment.
     IK residual/contact departure allowances apply to this final path at the
     caller's existing acceptance boundary. Capacity overflow is explicit.
     """
@@ -15,7 +35,7 @@ def prepare_ee_command_path(positions, orientations, lengths, start, start_q, *,
     from gr00t.rl.robot_control.precision import command_tensor
 
     # All interpolation is local differences in double precision; quantize only
-    # the final references. The first reference remains the exact old command.
+    # the final references. The first reference remains the supplied start.
     p = torch.cat((start[:, None].double(), positions.double()), 1)
     q = torch.cat((start_q[:, None].double(), orientations.double()), 1)
     q = q / q.norm(dim=-1, keepdim=True).clamp_min(1e-12)
@@ -57,8 +77,9 @@ def prepare_ee_command_path(positions, orientations, lengths, start, start_q, *,
 
 
 def ee_command_start(state, rows, env=None):
-    """Only a joint-to-Cartesian handoff may seed a path from measurement.
+    """Continue physical intent; middleware retains its own command correction.
 
+    Only a joint-to-Cartesian handoff may seed a path from measurement.
     A missing Cartesian command is an error, never permission to silently
     re-anchor a running Cartesian trajectory to measured feedback.
     """
@@ -77,10 +98,41 @@ def ee_command_start(state, rows, env=None):
         return measured_p, measured_q
     p = torch.as_tensor(p, device=rows.device)[rows]
     q = torch.as_tensor(q, device=rows.device)[rows]
+    physical = state.get('ee_reference_cart_world')
+    valid = state.get('ee_reference_valid')
+    if valid is not None:
+        valid = torch.as_tensor(valid, device=rows.device)[rows].bool()
+        if physical is None:
+            if bool(valid.any()):
+                raise ValueError('Valid EE reference requires ee_reference_cart_world')
+        else:
+            physical = torch.as_tensor(physical, device=rows.device)[rows].to(p)
+            p = torch.where(valid[:, None], physical, p)
+            reference_q = state.get('ee_reference_orn_quat_world')
+            if reference_q is not None:
+                reference_q = torch.as_tensor(reference_q, device=rows.device)[rows].to(q)
+                q = torch.where(valid[:, None], reference_q, q)
+    elif physical is not None:
+        raise ValueError('Physical EE reference requires ee_reference_valid')
+    elif (execution := getattr(env, 'cartesian_execution', None)) is not None:
+        # Compatibility for callers outside the common task loop. Explicit
+        # state always takes priority, including an explicitly invalid row.
+        physical = (execution.origin[rows] + execution.reference[rows]).to(p)
+        valid = execution.available[rows].to(p.device)
+        p = torch.where(valid[:, None], physical, p)
     return (torch.where(joint[:, None], measured_p, p),
             torch.where(joint[:, None], measured_q, q))
 
 
+def ee_contact_origin(state, rows):
+    """Measured geometry metadata; never a replacement motion waypoint."""
+    result=dict(contact_ee_pos=state['ee_pos'][rows],contact_ee_orn=state['ee_orn'][rows])
+    if 'gripper_aperture' in state:
+        result['contact_gripper_aperture']=state['gripper_aperture'][rows]
+    return result
+
+
 def ee_command_route_state(state, rows, env=None):
     p, q = ee_command_start(state, rows, env)
-    return dict(ee_pos=p, ee_orn=q, root_states=state['root_states'][rows])
+    return dict(ee_pos=p, ee_orn=q, root_states=state['root_states'][rows],
+                **ee_contact_origin(state,rows))

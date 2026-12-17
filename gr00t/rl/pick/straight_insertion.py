@@ -1,10 +1,8 @@
 """A fixed insertion line, followed by Cartesian feedback; no feasibility gate."""
-import math
 import torch
 from gr00t.rl.scene.prism_clearance import prism_clearance
 
 from gr00t.rl.robot_control.precision import planning_precision
-from gr00t.rl.robot_control.motion_math import _quat_distance
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.pick.insertion import nominal_insertion_direction
 from gr00t.rl.pick.root_clearance import root_axial_clearance
@@ -251,106 +249,3 @@ def retime_straight_insertion(start, goal, orientation, dt, *, capacity=4096, ca
     positions=torch.where((index>=length[:,None]-1)[...,None],goal[:,None],positions)
     positions[:,0]=start
     return positions,orientation[:,None].expand(-1,capacity,-1).clone(),length
-
-
-BLOCKED_INSERTION_WINDOW_S = 1.5
-BLOCKED_INSERTION_MIN_PROGRESS_M = .003
-
-
-class StraightInsertionFeedback:
-    """Correct axial and transverse error; stalled tracking completes insertion."""
-    def __init__(self,count,device):
-        self.offset=torch.zeros(count,3,device=device)
-        self.anchor=torch.zeros_like(self.offset)
-        self.axis=torch.zeros_like(self.offset);self.axis[:,2]=-1
-        self.top=torch.zeros(count,device=device,dtype=torch.bool)
-        self.orientation_anchor=torch.zeros(count,4,device=device);self.orientation_anchor[:,0]=1
-        self.still_time=torch.zeros(count,device=device)
-        self.correction_time=torch.zeros(count,device=device)
-        self.still_steps=torch.zeros(count,device=device,dtype=torch.int32)
-        self.correction_steps=torch.zeros_like(self.still_steps)
-        self.stalled=torch.zeros(count,device=device,dtype=torch.bool)
-        self.progress_origin=torch.zeros_like(self.offset)
-        self.progress_steps=torch.zeros_like(self.still_steps)
-        self.axial_correction_steps=torch.zeros_like(self.still_steps)
-        self.axial_window_progress=torch.zeros_like(self.still_time)
-        self.axial_blocked=torch.zeros_like(self.stalled)
-        self.progress_samples=None
-
-    def begin(self,rows,actual,orientation=None,*,axis=None):
-        self.offset[rows]=0;self.anchor[rows]=actual
-        if orientation is not None:
-            self.orientation_anchor[rows]=orientation
-            self.axis[rows]=nominal_insertion_direction(orientation)
-        if axis is not None:
-            self.axis[rows]=axis/axis.norm(dim=-1,keepdim=True).clamp_min(1e-8)
-        if orientation is not None or axis is not None:
-            self.top[rows]=self.axis[rows,2]<-.7
-        self.still_time[rows]=0;self.correction_time[rows]=0;self.stalled[rows]=False
-        self.still_steps[rows]=0;self.correction_steps[rows]=0
-        self.progress_origin[rows]=actual
-        self.progress_steps[rows]=0;self.axial_correction_steps[rows]=0
-        self.axial_window_progress[rows]=0;self.axial_blocked[rows]=False
-        if self.progress_samples is not None:
-            self.progress_samples[rows]=0
-
-    def command(self,rows,reference,actual,dt):
-        error=reference-actual
-        error=torch.where(error.abs()<=.0005,0.,error)
-        delta=(1.5*dt*error).clamp(-.02*dt,.02*dt)
-        # Restrict only large transverse integral accumulation during top
-        # insertion. Axial slew and small-error integral gain stay unchanged.
-        axis=self.axis[rows]
-        axial=(delta*axis).sum(-1,keepdim=True)*axis
-        transverse=delta-axial
-        limited=transverse*(.010*dt/transverse.norm(dim=-1,keepdim=True).clamp_min(.010*dt))
-        delta=torch.where(self.top[rows,None],axial+limited,delta)
-        self.offset[rows]+=delta
-        return reference+self.offset[rows]
-
-    def observe(self,rows,actual,reference,dt,actual_orientation=None,reference_orientation=None):
-        moved=(actual-self.anchor[rows]).norm(dim=-1)>=.001
-        if actual_orientation is not None:
-            moved |= _quat_distance(actual_orientation,self.orientation_anchor[rows])>=.01
-            self.orientation_anchor[rows]=torch.where(moved[:,None],actual_orientation,self.orientation_anchor[rows])
-        self.anchor[rows]=torch.where(moved[:,None],actual,self.anchor[rows])
-        correcting=(reference-actual).norm(dim=-1)>.004
-        if actual_orientation is not None:
-            correcting |= _quat_distance(actual_orientation,reference_orientation)>.06
-        # Count constant-rate control ticks: float32 accumulation of 75 * .02
-        # produces 1.4999991655 and otherwise misses the 1.5 s boundary.
-        self.still_steps[rows]=torch.where(moved|~correcting,0,self.still_steps[rows]+1)
-        self.correction_steps[rows]=torch.where(correcting,self.correction_steps[rows]+1,0)
-        self.still_time[rows]=self.still_steps[rows]*dt
-        self.correction_time[rows]=self.correction_steps[rows]*dt
-        required_steps=math.ceil(BLOCKED_INSERTION_WINDOW_S/dt)
-        no_motion=(self.still_steps[rows]>=required_steps)&(self.correction_steps[rows]>=required_steps)
-        # Sideways rocking and wrist rotation are not insertion progress. A
-        # rolling axial window also catches slow creep that repeatedly resets
-        # the old 1mm instantaneous anchor, without treating contact as blockage.
-        capacity=required_steps+1
-        if self.progress_samples is None or self.progress_samples.shape[1]!=capacity:
-            self.progress_samples=self.offset.new_zeros(len(self.offset),capacity)
-            self.progress_steps.zero_()
-        steps=self.progress_steps[rows]+1
-        self.progress_steps[rows]=steps
-        index=(steps%capacity).long()
-        progress=((actual-self.progress_origin[rows])*self.axis[rows]).sum(-1)
-        self.progress_samples[rows,index]=progress
-        previous=((steps-required_steps).clamp_min(0)%capacity).long()
-        window_progress=progress-self.progress_samples[rows,previous]
-        self.axial_window_progress[rows]=window_progress
-        # Arrival is a full-position gate. The axial component may already
-        # be within tolerance while lateral error keeps this stage active.
-        # Use the actual advancing command, including accumulated correction,
-        # rather than requiring another 4mm of nominal insertion depth.
-        remaining=(reference-actual).norm(dim=-1)>.004
-        axial_command_error=((reference+self.offset[rows]-actual)*self.axis[rows]).sum(-1)
-        pushing=remaining&(axial_command_error>.004)
-        self.axial_correction_steps[rows]=torch.where(
-            pushing,self.axial_correction_steps[rows]+1,0)
-        blocked=(steps>=required_steps)&(self.axial_correction_steps[rows]>=required_steps)
-        blocked &= window_progress<BLOCKED_INSERTION_MIN_PROGRESS_M
-        self.axial_blocked[rows]=blocked
-        self.stalled[rows]=no_motion|blocked
-        return self.stalled[rows]

@@ -132,7 +132,7 @@ def test_shard_aggregation_refuses_to_mix_old_and_new_action_meanings(tmp_path):
         folder.mkdir(parents=True)
         (folder/'acceptance_report.json').write_text(json.dumps({
             'schema_version': SCHEMA_VERSION, 'action_semantics_version': version,
-            'episodes': [{'seed': seed, 'accepted': False, 'frames': 0, 'reasons': ['test']}],
+            'episodes': [{'seed': seed, 'accepted': False, 'frames': 1, 'reasons': ['test']}],
         }))
     with pytest.raises(ValueError, match='mixed action_semantics_version'):
         aggregate_standard_shards(tmp_path, [1, 2], camera_mount_position_noise_m=0,

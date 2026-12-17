@@ -2,8 +2,10 @@
 
 ``PullEntryGPU.from_controllers`` is an initialization boundary: it reads static
 body-local collider vertices. ``plan`` accepts device state, device row indices,
-and externally sampled candidate tensors; it never samples RNG or reads device
-values on the host. Quaternions are wxyz throughout. No inverse solve is done.
+and externally sampled candidate tensors; it never samples RNG. Sparse contact
+region sizing and graph convergence synchronize metadata; geometric queries
+and path checks run on the device. Quaternions are wxyz throughout. No inverse
+solve is done.
 
 Routes use a continuous visibility graph of exact convex configuration-space
 obstacles, with 1 mm panel/frame routing
@@ -86,10 +88,10 @@ def _plane_projection(points, obstacles):
     )
 
 
-def _visible(start, end, obstacles, *, epsilon=1e-8):
+def _visible(start, end, obstacles, *, epsilon=1e-8, allow_start_contacts=False):
     """Batch all obstacle slabs in one tensor operation, not 153 dispatch loops."""
     obstacles = _pack_obstacles(obstacles)
-    if start.is_cuda:
+    if start.is_cuda and not allow_start_contacts:
         from gr00t.rl.auto_open.pull_entry_kernels import visible
 
         return visible(start.double(), end.double(), obstacles, epsilon=epsilon)
@@ -101,7 +103,13 @@ def _visible(start, end, obstacles, *, epsilon=1e-8):
     crossing = (-epsilon - d) / torch.where(parallel, torch.ones_like(slope), slope)
     lower = torch.where(valid & (slope < -1e-12), crossing, 0.0).amax(-1).clamp_min(0.0)
     upper = torch.where(valid & (slope > 1e-12), crossing, 1.0).amin(-1).clamp_max(1.0)
-    return (outside | (lower >= upper - 1e-8)).all(-1)
+    clear=outside | (lower >= upper - 1e-8)
+    if allow_start_contacts:
+        from gr00t.rl.robot_control.contact_regions import INITIAL_CONTACT_NEIGHBORHOOD_M
+        # Only proposals leaving the real start may inherit this neighborhood;
+        # final timed 3D certification still owns deadline and recontact checks.
+        clear |= ((d <= INITIAL_CONTACT_NEIGHBORHOOD_M) | ~valid).all(-1)
+    return clear.all(-1)
 
 
 def _free(points, obstacles):
@@ -181,6 +189,12 @@ def _solve_visibility(points, available, obstacles, max_nodes, query_chunk):
         left, right = ids // count, ids % count
         a, b = points[:, left], points[:, right]
         safe = _visible(a, b, obstacles) & available[:, left] & available[:, right]
+        leaving=torch.where(left==0)[0]
+        departure_chunk=max(1,4_000_000//max(1,batch*obstacles.plane_count))
+        for first in range(0,len(leaving),departure_chunk):
+            selected=leaving[first:first+departure_chunk]
+            safe[:,selected]=(_visible(a[:,selected],b[:,selected],obstacles,allow_start_contacts=True)
+                & available[:,left[selected]] & available[:,right[selected]])
         edges[:, begin : begin + len(ids)] = torch.where(
             safe, torch.linalg.vector_norm(b - a, dim=-1), torch.inf
         )
@@ -225,7 +239,7 @@ def _route_polygons(
     obstacles = _pack_obstacles(obstacles)
     endpoint_free = _free(torch.stack((start, end), 1), obstacles)
     endpoints_safe = endpoint_free[:, 1]
-    direct = _visible(start[:, None], end[:, None], obstacles).squeeze(1)
+    direct = _visible(start[:, None], end[:, None], obstacles,allow_start_contacts=True).squeeze(1)
     if diagnostics is not None:
         diagnostics.update(
             start_free=endpoint_free[:, 0], end_free=endpoint_free[:, 1], direct=direct
@@ -791,6 +805,7 @@ class PullEntryGPU:
             base_tangent,
             edge,
             front,
+            part_bodies=repeat(torch.stack([part.body_ids[rows] for part in self.parts],-1)),
         )
         finite = torch.isfinite(endpoint).all(-1) & torch.isfinite(orientation).all(-1)
         feasible = geometry_safe & route_safe & ~overflow & collision_safe & finite
@@ -904,13 +919,14 @@ class PullEntryGPU:
         base_tangent,
         edge,
         front,
+        *, part_bodies=None,
     ):
         owner, sample = torch.where(
             torch.arange(positions.shape[1], device=positions.device)[None] < lengths[:, None]
         )
-        from gr00t.rl.robot_control.path_acceptance import contact_departure
+        from gr00t.rl.robot_control.contact_regions import regional_contact_departure
 
-        # Each rigid part/obstacle retains its own initial-contact history.
+        # Adjacent convex pieces share a local physical-contact history.
         gaps = positions.new_full((*positions.shape[:2], len(self.parts)*3), torch.inf)
         sample_chunk = min(4096, max(1, 1_000_000 // max(x.edges.shape[0] for x in self.parts)))
         for begin in range(0, len(owner), sample_chunk):
@@ -967,6 +983,12 @@ class PullEntryGPU:
                                               (points.amin(1)-high).amax(-1))
                     gaps[ids, times, part_index*3+obstacle_index] = torch.maximum(edge_gap, axis_gap)
         active = torch.arange(positions.shape[1], device=positions.device)[None] < lengths[:, None]
-        per_pair = gaps.permute(0, 2, 1).flatten(0, 1)
-        return contact_departure(per_pair, active[:, None].expand_as(gaps.permute(0,2,1)).flatten(0,1),
-                                 self.dt, endpoint_clearance_m=0.).reshape(len(positions), -1).all(-1)
+        low=torch.stack([p.amin(1) for p in parts],1)
+        high=torch.stack([p.amax(1) for p in parts],1)
+        signs=positions.new_tensor([[x,y,z]for x in(-1,1)for y in(-1,1)for z in(-1,1)])
+        local=(low+high)[:,:,None]/2+signs[None,None]*(high-low)[:,:,None]/2
+        initial=positions[:,0,None,None]+quat_rotate(quats[:,0,None,None],local)
+        if part_bodies is None:
+            part_bodies=torch.arange(len(parts),device=positions.device)
+        return regional_contact_departure(gaps.reshape(*positions.shape[:2],len(parts),3),
+            initial,part_bodies,active,self.dt,endpoint_clearance_m=0.)

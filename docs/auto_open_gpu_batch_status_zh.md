@@ -1,5 +1,7 @@
 # AutoOpen 当前版本概览
 
+当前入口默认：VLNVerse 每 16 seed 共享场景；普通采集每卡 48 env（两卡 96），online 每卡 8 env。`online` 同步执行和记录双相机，`debug` 保留六相机。以下历史实验的 seed 数及结果保留原值。
+
 推门与拉门默认启用机械臂（含夹爪）颜色随机化，每个episode有20%概率保留原始外观；参数随canonical保存并由补图复现。配置见[共享说明](auto_open_standard_interfaces_zh.md#机械臂与夹爪颜色)。
 本文汇总当前推门、拉门的能力、成功率、主要问题和运行入口。详细实验数据见[400 seed验证报告](auto_open_canonical_400_signed_p_validation_zh.md)，正式采集配置及首批结果见[采集说明](auto_open_canonical_400_signed_p_validation_zh.md#official-collection)。
 
@@ -47,6 +49,7 @@ FSM完成表示流程走完，仍可能因异常接触或指令不连续被严�
 | official，默认 | 无相机采集、严格筛选，通过轨迹补双鱼眼，复验后发布 |
 | canonical | 无相机采集及严格验收 |
 | debug | 六相机采集及严格验收，输出六视角拼接视频 |
+| online | 在线执行并同步记录双鱼眼；默认专家决策，推门可用 `DAGGER_ENABLED=1` 启用 DAgger |
 
 推门200 seed示例：
 

@@ -86,3 +86,23 @@ class JointStanceDistribution:
         values = self.points[index].clone()
         values[~self.valid[rows]] = torch.nan
         return values, index, self.rates[rows, index]
+
+    def contains(self, coordinates, *, minimum_rate=.95, rows=None):
+        """Query the joint rate field at continuous x/y/yaw (metres/degrees).
+
+        Use the same trilinear field interpolation as forward-margin sampling;
+        all coordinates belong to one tuple. Outside-table queries are invalid.
+        """
+        from torch.nn.functional import grid_sample
+        if self.grid_axes is None or self.margin_rates is None:
+            raise ValueError('Continuous stance queries require the joint rate field')
+        lower, upper = (torch.stack([a[i] for a in self.grid_axes]) for i in (0, -1))
+        grid = (2*(coordinates-lower)/(upper-lower)-1).flip(-1)
+        finite = torch.isfinite(grid).all(-1)
+        rates = self.margin_rates if rows is None else self.margin_rates[rows]
+        valid = self.valid if rows is None else self.valid[rows]
+        field = rates.reshape(len(coordinates), 1,
+                                          *(len(a) for a in self.grid_axes))
+        rate = grid_sample(field, torch.nan_to_num(grid).clamp(-1, 1)[:, None, None, None],
+                           align_corners=True, mode='bilinear')[:, 0, 0, 0, 0]
+        return finite & (grid.abs() <= 1+1e-6).all(-1) & valid & (rate >= minimum_rate-1e-7)

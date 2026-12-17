@@ -63,6 +63,7 @@ def solve_pose_grid(
     max_requests=65536,
     solver=None,
     deduplicate_requests=False,
+    sample_seeds=None,
 ):
     """Solve shared paths over a hypothesis grid, bounding GPU workspace by requests.
 
@@ -76,6 +77,8 @@ def solve_pose_grid(
     if orientations.shape != (count, length, 4) or initial_joints.shape[-2:] != (count, 6):
         raise ValueError("Pose grid path and joint-seed dimensions disagree")
     leading = initial_joints.shape[:-1]
+    if sample_seeds is not None and sample_seeds.shape != (*leading,length,6):
+        raise ValueError('Per-sample inverse seeds must match the pose grid')
     moving = roots.shape == (*leading, length, 13)
     if not moving and roots.shape != (*leading, 13):
         raise ValueError("Pose grid body poses must match the seed/path dimensions")
@@ -115,7 +118,8 @@ def solve_pose_grid(
             orientations[owner, time],
             base_position_world=body[:, :3],
             base_orientation_world_xyzw=body[:, [4, 5, 6, 3]],
-            initial_arm_joint_positions=flat_joints[block // length],
+            initial_arm_joint_positions=(flat_joints[block // length] if sample_seeds is None
+                else sample_seeds.reshape(-1,6)[block]),
             joint_limits=joint_limits,
             **({"deduplicate_requests": True} if deduplicate_requests and solver is None else {}),
         )
@@ -167,11 +171,12 @@ def pose_target_admissible(position_error, orientation_error, positions, *, grou
 
 @planning_precision
 def validate_pose_path(positions, orientations, lengths, roots, joints, limits,
-                       *, inherited_until_z=None, feedback_ground_z=None, deduplicate_requests=False, checked_mask=None, start_residual_fade_m=None, terminal_residual_fade_m=None):
+                       *, inherited_until_z=None, feedback_ground_z=None, deduplicate_requests=False, checked_mask=None, start_residual_fade_m=None, terminal_residual_fade_m=None, sample_seeds=None, max_joint_step_rad=None, inverse_result=None):
     """Check task paths with the shared inverse and 4mm position tolerance.
 
     Validate the original references, without replacing commands by achieved poses.
     Moving-base paths must provide one predicted root pose per trajectory sample.
+    An inverse_result may reuse the solve of this exact grid for CAD sweeps.
     """
     count, width = positions.shape[:2]
     active = torch.arange(width, device=positions.device)[None] < lengths[:, None]
@@ -190,10 +195,15 @@ def validate_pose_path(positions, orientations, lengths, roots, joints, limits,
         boundary = (lengths-1).clamp(0,width-1)
         solve_query[torch.arange(count,device=positions.device),boundary] = True
     feedback = low_target_feedback_mask(positions, feedback_ground_z) & active
-    result = solve_pose_grid(
+    result = inverse_result if inverse_result is not None else solve_pose_grid(
         positions, orientations, roots, joints,
         limits, query_mask=solve_query, deduplicate_requests=deduplicate_requests,
+        **({} if sample_seeds is None else {'sample_seeds':sample_seeds}),
     )
+    if result is not None and (result.position_error.shape != (*positions.shape[:2],3)
+                              or result.orientation_error.shape != (*positions.shape[:2],3)
+                              or result.arm_joint_positions.shape != (*positions.shape[:2],6)):
+        raise ValueError('Cached inverse result must match the exact pose grid')
     owner, sample = torch.where(query)
     if result is None:
         position_error = positions.new_full((count,), torch.inf)
@@ -275,6 +285,18 @@ def validate_pose_path(positions, orientations, lengths, roots, joints, limits,
             | ~torch.isfinite(result.orientation_error[owner, sample]).all(-1)
             | ~torch.isfinite(margin) | (margin < 0)
         )
+        if sample_seeds is not None:
+            # A different endpoint branch is not permission to teleport to it.
+            # The witness must start at the actual arm configuration, and the
+            # dense solved configurations must follow a bounded joint path.
+            starts_here=(sample_seeds[:,0]-joints).abs().amax(-1)<=1e-7
+            bad[:,0] |= ~starts_here
+            if max_joint_step_rad is not None:
+                adjacent=solve_query[:,1:] & solve_query[:,:-1]
+                step=(result.arm_joint_positions[:,1:]-result.arm_joint_positions[:,:-1]).abs().amax(-1)
+                guide_step=(sample_seeds[:,1:]-sample_seeds[:,:-1]).abs().amax(-1)
+                bad[:,1:] |= adjacent & ((step>max_joint_step_rad+1e-7)
+                                           | (guide_step>max_joint_step_rad+1e-7))
     valid = (~bad.any(-1) & (lengths > 0) & (lengths <= width)
              & torch.isfinite(position_error) & torch.isfinite(rotation_error)
              & torch.isfinite(joint_margin) & (joint_margin >= 0))

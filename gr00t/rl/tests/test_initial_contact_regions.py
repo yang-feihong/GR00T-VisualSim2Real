@@ -1,0 +1,168 @@
+"""Physical start neighborhoods must survive convex-piece contact migration."""
+import pytest
+import torch
+from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
+
+
+def corners(gaps, y=None):
+    gaps=torch.as_tensor(gaps,dtype=torch.float64)
+    signs=gaps.new_tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)])
+    center=torch.zeros((*gaps.shape,3),dtype=gaps.dtype)
+    center[...,0]=gaps+.001
+    if y is not None:center[...,1]=torch.as_tensor(y)
+    return center[...,None,:]+.001*signs
+
+
+class Planes:
+    contact_part_bodies=torch.tensor([0,0])
+    def __init__(self, actual=None):self.actual=actual
+    def contact_start_corners(self, rows):
+        return None if self.actual is None else self.actual[rows]
+    def clear_pairs(self, rows, boxes, margin):
+        near=boxes[...,0].amin(-1)>torch.as_tensor(margin)
+        far=boxes[...,1].amax(-1)<1.-torch.as_tensor(margin)
+        pairs=torch.stack((near,far),-1)
+        return pairs,torch.isfinite(boxes).all((-1,-2))
+
+
+def run(scene, poses, *, dt=.02, margin=0.):
+    rows=torch.tensor([0]);history=SceneContactDeparture(scene,rows,poses[:,0],margin,poses.shape[1])
+    for t in range(poses.shape[1]):history.observe(rows,torch.tensor([t]),poses[:,t],margin,dt)
+    return history.sample_acceptance(torch.tensor([poses.shape[1]]),dt)
+
+
+def test_adjacent_fixed_parts_can_transfer_contact_before_region_separates():
+    # First part clears, then contacts again while its adjacent part still
+    # carries the ORIGINAL local contact. This is not region recontact.
+    path=torch.stack([corners([[-.002,.0006]]),corners([[.006,-.001]]),
+                      corners([[-.00002,-.0005]]),corners([[.010,.010]])],1)
+    assert run(Planes(),path).all()
+
+
+def test_region_recontact_after_whole_region_separation_is_rejected():
+    path=torch.stack([corners([[-.002,.0006]]),corners([[.010,.010]]),
+                      corners([[-.00002,-.0005]]),corners([[.010,.010]])],1)
+    assert not run(Planes(),path).all()
+
+
+def test_measured_aperture_contact_not_lost_at_commanded_start():
+    actual=corners([[-.002,.001963]])
+    path=torch.stack([corners([[-.001,.003307]]),corners([[-.0005,.002991]]),
+                      corners([[.010,.010]])],1)
+    assert run(Planes(actual),path,margin=.003).all()
+
+
+def test_new_obstacle_cannot_inherit_existing_plane_contact():
+    path=torch.stack([corners([[-.002,.0006]]),corners([[-.001,-.001]],y=[1.1,1.1]),
+                      corners([[.010,.010]])],1)
+    assert not run(Planes(),path).all()
+
+
+def test_far_component_of_same_rigid_body_does_not_join_local_region():
+    path=torch.stack([corners([[-.002,.0006]],y=[0.,.1]),
+                      corners([[-.001,.010]],y=[0.,.1]),
+                      corners([[-.001,-.001]],y=[0.,.1]),
+                      corners([[.010,.010]],y=[0.,.1])],1)
+    assert not run(Planes(),path).all()
+
+
+def test_one_second_deadline_is_not_renewed_by_part_transfer():
+    path=torch.stack([corners([[-.002,.0006]]),corners([[.006,-.001]]),
+                      corners([[-.00002,-.0005]]),corners([[.010,.010]])],1)
+    assert not run(Planes(),path,dt=.5).all()
+
+
+def test_distinct_physical_bodies_keep_separate_separation_histories():
+    scene=Planes();scene.contact_part_bodies=torch.tensor([0,1])
+    path=torch.stack([corners([[-.002,.0006]]),corners([[.010,-.001]]),
+                      corners([[-.001,-.001]]),corners([[.010,.010]])],1)
+    assert not run(scene,path).all()
+
+
+def test_measured_scalar_contact_is_not_ended_by_virtual_first_reference():
+    from gr00t.rl.robot_control.path_acceptance import contact_departure
+    gap=torch.tensor([[.001,-.0001,.007]])
+    mask=torch.ones_like(gap,dtype=torch.bool)
+    assert not contact_departure(gap,mask,.02,endpoint_clearance_m=.006).item()
+    assert contact_departure(gap,mask,.02,endpoint_clearance_m=.006,
+                             initial_gaps=torch.tensor([-.002])).item()
+
+
+def test_scalar_separation_tolerance_avoids_one_small_clearance_blip():
+    from gr00t.rl.robot_control.path_acceptance import contact_departure
+    gap=torch.tensor([[-.002,.0001,-.0001,.007]])
+    assert contact_departure(gap,torch.ones_like(gap,dtype=torch.bool),.02,
+                             endpoint_clearance_m=.006).item()
+
+
+def test_analytic_parts_share_regions_without_borrowing_from_new_obstacle():
+    from gr00t.rl.robot_control.contact_regions import regional_contact_departure
+    gap=torch.tensor([[[[-.002,.1],[.0006,.1]],[[.006,.1],[-.001,.1]],
+                       [[-.00002,.1],[-.0005,.1]],[[.010,.1],[.010,.1]]]])
+    mask=torch.ones(1,4,dtype=torch.bool)
+    start=corners([[-.002,.0006]])
+    assert regional_contact_departure(gap,start,torch.tensor([0,0]),mask,.02).item()
+    gap[0,1,0,1]=-.0001
+    assert not regional_contact_departure(gap,start,torch.tensor([0,0]),mask,.02).item()
+
+
+def test_original_plane_id_does_not_exempt_contact_elsewhere_on_large_plane():
+    path=torch.stack([corners([[-.002,.0006]]),
+                      corners([[-.002,-.001]],y=[.1,.1]),
+                      corners([[.010,.010]],y=[.1,.1])],1)
+    assert not run(Planes(),path).all()
+
+
+def test_explicit_arrival_contact_keeps_its_existing_reverse_time_rule():
+    scene=Planes()
+    path=torch.stack([corners([[-.002,.0006]]),corners([[.01,.01]],y=[.1,.1]),
+                      corners([[.01,.01]],y=[.99,.99]),corners([[.01,.01]],y=[1.,1.])],1)
+    rows=torch.tensor([0]);h=SceneContactDeparture(scene,rows,path[:,0],0.,4,
+                                                  terminal_corners=path[:,-1])
+    for t in range(4):h.observe(rows,torch.tensor([t]),path[:,t],0.,.02)
+    assert h.finish(torch.tensor([4]),.02).item()
+
+
+@pytest.mark.parametrize('device',['cpu','cuda'])
+def test_batched_regions_keep_owner_masks_and_spatial_histories_independent(device):
+    if device=='cuda' and not torch.cuda.is_available():pytest.skip('CUDA unavailable')
+    valid=torch.stack([corners([[-.002,.0006]]),corners([[.006,-.001]]),
+                       corners([[-.00002,-.0005]]),corners([[.010,.010]])],1)
+    paths=valid.expand(4,-1,-1,-1,-1).clone().to(device)
+    paths[1,1:,:, :,1]+=.1
+    paths[3,1]=corners([[.010,.010]]).to(device)[0]
+    scene=Planes();rows=torch.arange(4,device=device)
+    h=SceneContactDeparture(scene,rows,paths[:,0],0.,4,
+                            allow_escape=torch.tensor([True,True,False,True],device=device))
+    for t in range(4):h.observe(rows,torch.full_like(rows,t),paths[:,t],0.,.02)
+    assert h.finish(torch.full_like(rows,4),.02).tolist()==[True,False,False,False]
+
+
+@pytest.mark.parametrize('device',['cpu','cuda'])
+def test_pull_visibility_proposal_can_leave_real_start_but_not_cross_new_obstacle(device):
+    if device=='cuda' and not torch.cuda.is_available():pytest.skip('CUDA unavailable')
+    from gr00t.rl.auto_open.pull_entry_gpu import _polygon_halfspaces,_visible
+    def box(x0,x1):
+        return torch.tensor([[[x0,-.1],[x1,-.1],[x1,.1],[x0,.1]]],device=device,dtype=torch.float64)
+    start=torch.tensor([[[0.,0.]]],device=device,dtype=torch.float64)
+    end=torch.tensor([[[.5,0.]]],device=device,dtype=torch.float64)
+    initial=[_polygon_halfspaces(box(-.05,.05))]
+    assert not _visible(start,end,initial).item()
+    assert _visible(start,end,initial,allow_start_contacts=True).item()
+    extra=initial+[_polygon_halfspaces(box(.2,.3))]
+    assert not _visible(start,end,extra,allow_start_contacts=True).item()
+
+
+def test_separation_hysteresis_does_not_turn_clear_neighborhood_into_collision():
+    # Confirm separation, then return near the surface without contacting it.
+    # Hysteresis controls grace termination, never the collision predicate.
+    path=torch.stack([corners([[-.002,.0006]]),corners([[.010,.010]]),
+                      corners([[.0008,.0010]]),corners([[.010,.010]])],1)
+    assert run(Planes(),path).all()
+
+
+def test_actual_contact_alone_seeds_grace_when_command_first_sample_is_clear():
+    actual=corners([[.010,.001963]])
+    path=torch.stack([corners([[.010,.003307]]),corners([[.012,.002991]]),
+                      corners([[.020,.010]])],1)
+    assert run(Planes(actual),path,margin=.003).all()

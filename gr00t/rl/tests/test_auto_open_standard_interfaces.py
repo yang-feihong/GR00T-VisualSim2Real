@@ -156,7 +156,10 @@ def test_stability_profile_and_task_windows_are_independent():
         done, steps, stable = update_robot_stability(roots, steps, profile=profile)
     assert done.tolist() == [True, False]
     assert consecutive_steps(torch.tensor([False, True]), steps).tolist() == [0, 1]
-    assert TensorStabilityWindow(2, "cpu").max_position_span_m == 0.001
+    window = TensorStabilityWindow(2, "cpu")
+    assert window.window_size == 10
+    assert window.max_position_span_m == 0.005
+    assert window.max_orientation_span_rad == 0.01
 
 
 def test_one_solver_submission_for_ragged_candidate_and_trajectory_bank(monkeypatch):

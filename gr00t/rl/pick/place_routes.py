@@ -100,13 +100,15 @@ def plan_release_search(runtime, coordinator, state, rows, orientation, destinat
         owner = rows[parents]
         end, q = endpoints[parents, candidate], quaternions[parents, candidate]
         local = {key: state[key][owner] for key in ("root_states", "ee_pos", "ee_orn", "object_state")}
+        from gr00t.rl.robot_control.ee_commands import ee_contact_origin
+        local.update(ee_contact_origin(state,owner))
         local["ee_pos"], local["ee_orn"] = fsm.ee_path_start(state, owner)
         local["arm_joint_positions"] = state["dof_pos"][owner][:, env.arm_joint_ids]
         carried_scene = CarriedScene(geometry.select(owner), held[owner], runtime.point_mask[owner], aperture[owner])
         carried = CarriedCollision(model, held[owner], runtime.point_mask[owner], aperture[owner])
         nodes, node_q, _, connected = plan_ee_path(local, end, q, limits, carried, carried_scene, dt=float(env.dt))
         path, timed = retime_grasp_approach_batch(nodes, node_q, end, float(env.dt), capacity=capacity)
-        connected &= sampled_ee_contact_clear(carried, carried_scene, *path, float(env.dt))
+        connected &= sampled_ee_contact_clear(carried, carried_scene, *path, float(env.dt),initial_state=local)
         reachable, _ = validate_pick_pose_path(*path, local["root_states"], local["arm_joint_positions"], limits,
             feedback_ground_z=ground[owner], descent_target_z=end[:, 2], start_residual_fade_m=0.05)
         path_valid[parents, candidate] = connected & timed & reachable

@@ -3,6 +3,9 @@
 from functools import lru_cache
 
 import torch
+from gr00t.rl.robot_control.contact_regions import (
+    CONTACT_SEPARATION_TOLERANCE_M, InitialContactRegions, contact_seed_margin,
+)
 
 
 # Simulator stops are compliant. This covers numerical stop overshoot (including
@@ -11,7 +14,7 @@ PHYSICAL_JOINT_TOLERANCE_RAD = 1e-4
 INITIAL_CONTACT_GRACE_S = 1.0
 
 
-def contact_departure_mask(gaps, active, dt, *, sample_times_s=None, allow_escape=None):
+def contact_departure_mask(gaps, active, dt, *, sample_times_s=None, allow_escape=None, initial_gaps=None, separation_mask=None):
     """Measured initial contact may last <1s; separation permanently ends it.
 
     No depth-monotonicity requirement. Unknown/padded samples cannot establish
@@ -19,9 +22,19 @@ def contact_departure_mask(gaps, active, dt, *, sample_times_s=None, allow_escap
     Callers retain their normal endpoint-clearance checks.
     """
     initial = active[:, :1] & (gaps[:, :1] <= 0)
+    if initial_gaps is not None:
+        source = torch.as_tensor(initial_gaps,device=gaps.device,dtype=gaps.dtype).reshape(-1,1)
+        if len(source) != len(gaps):
+            raise ValueError('Measured contact origins must match the trajectory owners')
+        initial |= active[:,:1] & torch.isfinite(source) & (source <= 0)
     if allow_escape is not None:
         initial &= allow_escape[:, None]
-    separated = ((gaps > 0) & active).cummax(1).values
+    separation = ((gaps > CONTACT_SEPARATION_TOLERANCE_M) if separation_mask is None else separation_mask) & active
+    if initial_gaps is not None:
+        # A virtual command at reference zero cannot prove that the measured
+        # start has already separated. Subsequent samples retain normal history.
+        separation[:,0] &= ~(torch.isfinite(source[:,0]) & (source[:,0]<=0))
+    separated = separation.cummax(1).values
     if sample_times_s is None:
         sample_times_s = torch.arange(gaps.shape[1], device=gaps.device,
                                       dtype=gaps.dtype)[None] * dt
@@ -31,9 +44,9 @@ def contact_departure_mask(gaps, active, dt, *, sample_times_s=None, allow_escap
 
 
 def contact_departure(gaps, active, dt, *, sample_times_s=None, allow_escape=None,
-                      endpoint_clearance_m=None):
+                      endpoint_clearance_m=None, initial_gaps=None):
     valid = contact_departure_mask(gaps, active, dt, sample_times_s=sample_times_s,
-                                   allow_escape=allow_escape).all(1)
+                                   allow_escape=allow_escape,initial_gaps=initial_gaps).all(1)
     if endpoint_clearance_m is None:
         return valid
     last = (torch.arange(gaps.shape[1], device=gaps.device)[None]
@@ -50,13 +63,54 @@ class SceneContactDeparture:
     Anonymous mesh queries remain strict rather than inheriting other pairs.
     """
 
-    def __init__(self, scene, rows, corners, margin, capacity, *, allow_escape=None, terminal_corners=None, allow_arrival=None):
+    def __init__(self, scene, rows, corners, margin, capacity, *, allow_escape=None, terminal_corners=None, allow_arrival=None, initial_corners=(), part_bodies=None):
+        self.regions = None
         self.scene, self.rows = scene, rows
         self.initial_pairs, self.initial_strict = self._query(
             torch.arange(len(rows), device=rows.device), corners, margin)
-        self.initial_clear = self.initial_strict & self.initial_pairs.all(-1)
+        # Geometry inheritance and command continuity have different origins.
+        # The previous command remains the trajectory start; measured contact
+        # geometry additionally seeds the bounded initial neighborhood.
+        if part_bodies is None:
+            part_bodies = getattr(scene, 'contact_part_bodies', None)
+        if part_bodies is not None:
+            if callable(part_bodies):
+                part_bodies = part_bodies(rows)
+            starts = list(initial_corners)
+            source = getattr(scene, 'contact_start_corners', None)
+            if source is not None:
+                actual = source(rows)
+                if actual is not None:
+                    starts.append(actual)
+            seed_margin = contact_seed_margin(margin).to(corners)
+            owners = torch.arange(len(rows), device=rows.device)
+            near, _ = self._query(owners, corners, seed_margin)
+            for actual in starts:
+                more, finite = self._query(owners, actual, seed_margin)
+                self.initial_strict &= finite
+                near &= more
+            world=getattr(scene,'contact_region_corners',lambda r,c:c)
+            region_corners=world(rows,starts[-1] if starts else corners)
+            parts=region_corners.shape[1]
+            if near.shape[-1] % parts:
+                raise ValueError('Contact identities must preserve moving-part ownership')
+            shape = (len(rows), parts, near.shape[-1]//parts)
+            allowed = ~near.reshape(shape)
+            if allow_escape is not None:
+                allowed &= allow_escape[:, None, None]
+            # The measured start establishes part adjacency when available.
+            bounds = getattr(scene, 'contact_obstacle_bounds', None)
+            bounds = None if bounds is None else bounds(rows)
+            if bounds is not None and bounds.shape[:2] != (len(rows),shape[-1]):
+                raise ValueError('Contact obstacle metadata must follow authored pair order')
+            self.regions = InitialContactRegions(allowed, region_corners, part_bodies, bounds,
+                additional_corners=tuple(world(rows,v) for v in [corners]+starts[:-1]),
+                patch_margin=seed_margin)
+            self.initial_pairs = ~self.regions.allowed
+            self.region_margin = seed_margin + CONTACT_SEPARATION_TOLERANCE_M
         if allow_escape is not None:
             self.initial_pairs = self.initial_pairs | ~allow_escape[:,None]
+        self.initial_clear = self.initial_strict & self.initial_pairs.all(-1)
         self.start_pairs = self.initial_pairs
         self.terminal_pairs = None
         if terminal_corners is not None:
@@ -79,11 +133,38 @@ class SceneContactDeparture:
         self.contact_indices[owner,slot] = pair
         shape = (len(rows), capacity)
         self.pairs = self.initial_pairs.new_ones((*shape, width))
+        self.separations = self.pairs.clone()
         self.strict = self.initial_strict.new_ones(shape)
         self.observed = self.initial_strict.new_zeros(shape)
         self.pair_clear = self.initial_strict.new_ones(shape)
 
     def _query(self, owners, corners, margin):
+        pairs,strict,_=self._query_with_separation(owners,corners,margin)
+        return pairs,strict
+
+    def _query_with_separation(self, owners, corners, margin):
+        pairs, strict = self._query_pairs(owners, corners, margin)
+        separation=pairs
+        if self.regions is not None and self.regions.count:
+            farther,finite=self._query_pairs(owners,corners,self.region_margin)
+            world=getattr(self.scene,'contact_region_corners',lambda r,c:c)(self.rows[owners],corners)
+            local=self.regions.local_pairs(owners,world)
+            eligible=self.regions.allowed[owners]
+            terminal=getattr(self,'terminal_pairs',None)
+            arrival=torch.zeros_like(local) if terminal is None else ~terminal[owners] & ~local
+            strict &= (pairs | local | ~eligible | arrival).all(-1)
+            nominal=self.regions.clear(owners,pairs | ~local)
+            confirmed=self.regions.clear(owners,farther | ~local)
+            separation=torch.where(eligible,confirmed,pairs)
+            grouped=torch.where(eligible,nominal,pairs)
+            separation=torch.where(arrival,pairs,separation)
+            pairs=torch.where(arrival,pairs,grouped)
+            strict &= finite
+        if self.regions is not None:
+            strict &= self.initial_strict[owners]
+        return pairs,strict,separation
+
+    def _query_pairs(self, owners, corners, margin):
         rows = self.rows[owners]
         if (getattr(self,'boolean_when_no_contacts',False)
                 and bool(self.initial_pairs[owners].all())):
@@ -107,18 +188,20 @@ class SceneContactDeparture:
         inherited = ~self.initial_pairs[owners] & (times_s[:, None] < INITIAL_CONTACT_GRACE_S-1e-9)
         return strict & (pairs | inherited).all(-1)
 
-    def record(self, owners, samples, pairs, strict):
+    def record(self, owners, samples, pairs, strict, *, separations=None):
         """Store exactly the full predicate, factoring out non-inherited pairs."""
         required = (pairs | ~self.initial_pairs[owners]).all(-1)
         contacts = pairs.gather(1,self.contact_indices[owners]) | ~self.contact_present[owners]
         self.pairs[owners,samples] = contacts
+        separation=pairs if separations is None else separations
+        self.separations[owners,samples]=separation.gather(1,self.contact_indices[owners]) | ~self.contact_present[owners]
         self.strict[owners,samples] = strict & required
         self.observed[owners,samples] = True
         self.pair_clear[owners,samples] = pairs.all(-1)
 
     def observe(self, owners, samples, corners, margin, dt, *, sample_times_s=None):
-        pairs, strict = self._query(owners, corners, margin)
-        self.record(owners,samples,pairs,strict)
+        pairs, strict, separation = self._query_with_separation(owners, corners, margin)
+        self.record(owners,samples,pairs,strict,separations=separation)
         times = samples*dt if sample_times_s is None else sample_times_s
         inherited = ~self.initial_pairs[owners] & (times[:, None] < INITIAL_CONTACT_GRACE_S-1e-9)
         return strict & (pairs | inherited).all(-1)
@@ -144,7 +227,9 @@ class SceneContactDeparture:
                 gaps = torch.where(pairs, 1., -1.)
                 okay = contact_departure_mask(gaps, active[owner], dt,
                     allow_escape=self.contact_present[owner,pair] & ~self.start_pairs[owner,self.contact_indices[owner,pair]],
-                    sample_times_s=None if sample_times_s is None else sample_times_s[owner])
+                    sample_times_s=None if sample_times_s is None else sample_times_s[owner],
+                    separation_mask=self.separations[owner,:,pair],
+                    initial_gaps=None if self.regions is None else gaps.new_full((len(owner),),-1.))
                 if self.terminal_pairs is not None:
                     reverse = (lengths[owner,None]-1-times).clamp(0, pairs.shape[1]-1)
                     reverse_gaps = gaps.gather(1, reverse)

@@ -47,6 +47,39 @@ GRASP_ROUTE_EVALUATIONS = 10
 GRASP_ROUTE_FAMILIES = ((0, 0), (1, 0), (0, -1), (0, 1), (1, -1), (1, 1))
 
 
+def configuration_grasp_route(start,start_q,end,end_q,roots,joints,goal_joints,
+                              initial,opened,closed,*,dt,capacity,aperture_context=None):
+    """An FK proposal connecting the inherited command branch to the grasp.
+
+    This remains an EE/aperture route. Its bounded joint guide is an inverse
+    seed witness only; scene and dense inverse checks still certify the exact
+    published commands, including the inherited command at reference zero.
+    """
+    from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
+    from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
+    u=torch.linspace(0,1,65,device=start.device,dtype=start.dtype)
+    guide=torch.lerp(joints[:,None],goal_joints[:,None],u[None,:,None])
+    body=roots[:,None].expand(-1,len(u),-1).reshape(-1,13)
+    p,r,_=b2z1_gripper_pose_and_jacobian(body[:,:3],body[:,[4,5,6,3]],guide.reshape(-1,6))
+    p=p.reshape(len(start),len(u),3)
+    q=_matrix_to_quaternion_wxyz(r).reshape(len(start),len(u),4)
+    from gr00t.rl.robot_control.ee_commands import inherit_ee_path_start
+    p,q=inherit_ee_path_start(p,q,start,start_q,torch.ones(len(start),device=start.device,dtype=torch.bool))
+    p[:,-1],q[:,-1]=end,end_q
+    apertures = None
+    if aperture_context is not None:
+        from .ee_aperture import aperture_comfort
+        model, lever, rows = aperture_context
+        # Keep the existing branch guide and its joint-speed certificate. Only
+        # initialize useful jaw clearance; never impose the old full-open ramp.
+        t=torch.linspace(0,1,len(u),device=p.device,dtype=p.dtype)[None]
+        baseline=initial[:,None]+torch.sin(torch.pi*t)*(opened-initial)[:,None]
+        baseline[:,-1]=closed
+        apertures,_=aperture_comfort(p,q,baseline,rows,model,lever,opened,closed,grasp=True)
+    return retime_grasp_knots(p,q,initial,opened,closed,dt=dt,capacity=capacity,
+                              joint_knots=guide,aperture_knots=apertures)
+
+
 def initial_grasp_route_bank(start,start_q,end,end_q,initial,opened,closed,*,dt,capacity,candidate_count):
     """Batch task-aligned capture and coordinated transit corridors.
 

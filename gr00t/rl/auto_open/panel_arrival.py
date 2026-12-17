@@ -99,9 +99,8 @@ def validate_panel_arrivals(
         coordinator._panel_arrival_envelope = FirstPullArmWallGPU(device=fsm.device)
     capacity = fsm.panel_arrival_path.capacity
     available = candidate_valid & ~bank.get('joint_arrival_mask',torch.zeros_like(candidate_valid))
-    preferred = (
-        panel_standing_height_preference(coordinator, fsm, state, rows, bank) & candidate_valid
-    )
+    preferred = (candidate_valid.clone() if bank.get('prefer_longest', False) else
+                 panel_standing_height_preference(coordinator, fsm, state, rows, bank) & candidate_valid)
     _, has_arc, _, _ = select_panel_arc(
         valid.flatten(0, 1)[:, None],
         lengths.flatten()[:, None],
@@ -110,6 +109,8 @@ def validate_panel_arrivals(
         minimum_progress_rad=minimum_progress,
     )
     preferred &= has_arc.reshape_as(preferred)
+    if bank.get("prefer_longest", False):
+        preferred = candidate_valid & has_arc.reshape_as(preferred)
     from gr00t.rl.auto_open.panel_joint_arrival import select_joint_arrivals
     chosen, accepted, selected_stop, selected_complete, joint_attempts = select_joint_arrivals(
         coordinator,fsm,state,rows,bank,valid,lengths,angles,candidate_valid,preferred)
@@ -145,7 +146,7 @@ def validate_panel_arrivals(
                 angles[pending],
                 priority,
                 minimum_progress_rad=minimum_progress,
-                prefer_longest=False,
+                prefer_longest=bank.get("prefer_longest", False),
             )
             order.append(selected)
             eligibility.append(eligible)

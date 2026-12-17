@@ -69,6 +69,7 @@ def _turn_gap_endpoint_x(hinge_axis_sign: float) -> tuple[float, float]:
     fsm.device = torch.device("cpu")
     fsm.stage_steps = torch.zeros(1, dtype=torch.int32)
     fsm.hinge_idx = 0
+    fsm.turn_start_handle_angle = torch.zeros(1)
     fsm.turn_start_hinge_angle = torch.zeros(1)
     fsm.turn_target_hinge_angle = torch.tensor([hinge_axis_sign * math.radians(6.0)])
     fsm.hinge_axis_sign = torch.tensor([hinge_axis_sign])
@@ -114,7 +115,8 @@ def test_restore_completion_can_be_the_terminal_stage():
     fsm.release_endpoint_world = torch.zeros((1, 3))
     fsm.release_endpoint_quat = torch.tensor([[1.0, 0.0, 0.0, 0.0]])
     fsm.release_stable_steps = torch.tensor([9], dtype=torch.int32)
-    fsm.release_restore_closure_delay = torch.zeros(1, dtype=torch.int32)
+    fsm.release_restore_path = SimpleNamespace(length=torch.zeros(1, dtype=torch.int32))
+    fsm.release_handoff=torch.zeros(1,dtype=torch.long)
     fsm.arm_stability = SimpleNamespace(
         update=lambda state, rows: (
             torch.ones(len(rows), dtype=torch.bool),

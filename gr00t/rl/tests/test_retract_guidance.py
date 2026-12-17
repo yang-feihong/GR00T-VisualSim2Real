@@ -16,16 +16,19 @@ def test_af_normal_uses_actual_asymmetric_tips_and_rotates_with_tool():
     torch.testing.assert_close((direction * af).sum(-1), torch.zeros(2, dtype=torch.float64))
 
 
-def test_prior_is_soft_and_disappears_after_departure():
+def test_af_nodes_augment_general_routes_without_replacing_them(monkeypatch):
+    import gr00t.rl.auto_open.retract_guidance as module
     guide = RetractGuidance.__new__(RetractGuidance)
-    guide.start = torch.zeros(1, 3, dtype=torch.float64)
-    guide.orientation = torch.tensor([[1., 0., 0., 0.]], dtype=torch.float64)
-    guide.axis = torch.tensor([[-1., 0., 0.]], dtype=torch.float64)
-    p = torch.tensor([[[-.02, 0., 0.], [0., .02, 0.], [0., .02, 0.],
-                        [0., .20, 0.], [0., 0., 0.]]], dtype=torch.float64)
-    q = guide.orientation[:, None].expand(1, 5, 4)
-    penalty = guide.penalty(torch.tensor([0]), p, q,
-                            torch.tensor([[0., 0., .031, 0., 0.]], dtype=torch.float64))
-    assert torch.isfinite(penalty).all()
-    assert penalty[0, 0] == 0 and penalty[0, 1] > 0
-    assert torch.equal(penalty[0, 2:], torch.zeros(3, dtype=torch.float64))
+    guide.start = torch.zeros(1,3,dtype=torch.float64)
+    guide.orientation = torch.tensor([[1.,0.,0.,0.]],dtype=torch.float64)
+    guide.axis = torch.tensor([[-1.,0.,0.]],dtype=torch.float64)
+    guide.transverse = torch.tensor([[0.,0.,1.]],dtype=torch.float64)
+    guide.side = torch.tensor([[0.,1.,0.]],dtype=torch.float64)
+    original=torch.ones(1,4,3,dtype=torch.float64)
+    orientations=guide.orientation[:,None].expand(-1,4,-1)
+    monkeypatch.setattr(module,'sample_pose_nodes',lambda *args:(original,orientations))
+    positions,quats=guide.sample_nodes({},guide.start,guide.orientation,None)
+    torch.testing.assert_close(positions[:,:4],original)
+    torch.testing.assert_close(quats[:,:4],orientations)
+    assert (positions[:,4:,0]<0).all()
+    torch.testing.assert_close(quats.norm(dim=-1),torch.ones_like(quats[...,0]))

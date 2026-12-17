@@ -124,8 +124,87 @@ def test_certified_preparation_budget_is_bounded_and_visit_local():
     fsm.panel_joint_arrival_visit=torch.tensor([1,1,1,-1,1])
     fsm.stage_visit=torch.zeros(5,8,dtype=torch.int32);fsm.stage_visit[:,1]=torch.tensor([1,1,1,1,2])
     fsm.release_restore_path=SimpleNamespace(length=torch.zeros(5,dtype=torch.int32))
-    fsm.release_restore_closure_delay=torch.zeros(5,dtype=torch.int32)
     failed=[]
     fsm.fail=lambda rows,code:failed.append((rows.tolist(),code))
     assert fsm.apply_timeouts().tolist()==[2,3,4]
     assert failed==[([2,3,4],101)]
+
+
+def _arrival_contact_fixture(monkeypatch, obstacles=(0.,), *, goal=.15):
+    from gr00t.rl.robot_control.scene_collision import BoxSceneCollision
+    from gr00t.rl.auto_open import panel_joint_arrival as module
+    from gr00t.rl.tests.test_gripper_transit_geometry import model as hand_model
+    dtype=torch.float64
+    def fk(position,orientation,joints):
+        p=position.clone();p[:,0]+=joints[:,0]
+        return p,torch.eye(3,dtype=dtype)[None].expand(len(joints),-1,-1),None
+    monkeypatch.setattr(module,'b2z1_gripper_pose_and_jacobian',fk)
+    def boxes(joints):
+        center=torch.zeros(len(joints),1,3,dtype=dtype);center[:,0,0]=joints[:,0]
+        return center,torch.eye(3,dtype=dtype)[None,None].expand(len(joints),1,-1,-1)
+    robot=SimpleNamespace(gripper_parts=torch.tensor([False]),
+        half=torch.full((1,3),.005,dtype=dtype),local_boxes=boxes,
+        joint_motion_radii=torch.full((6,),.1,dtype=dtype))
+    start=torch.zeros(1,6);start[:,0]=.005
+    env=SimpleNamespace(_shared_robot_collision_model=robot,
+        arm_joint_safety_targets=start.clone(),teleop_arm_joint_limited_targets=start.clone(),
+        teleop_arm_joint_speed_limits=torch.ones(6),arm_joint_target_speed_limit=1.,
+        get_invariant_goal_reference_origin=lambda:torch.zeros(1,3))
+    centers=torch.zeros(1,len(obstacles),3,dtype=dtype);centers[0,:,0]=torch.tensor(obstacles)
+    room=BoxSceneCollision(centers,torch.eye(3,dtype=dtype)[None,None].expand(1,len(obstacles),-1,-1),
+        torch.full_like(centers,.001))
+    scene=SimpleNamespace(room=room,mesh_groups=[],box_groups=[],
+        moving_with_panel=torch.zeros(1,1,dtype=torch.bool),update=lambda state:None)
+    planner=SimpleNamespace(retract_scene=scene,joint_grasp_model=hand_model(),
+        joint_limits=torch.tensor([[-3.,3.]]*6,dtype=dtype),arm_joint_ids=torch.arange(6))
+    fsm=SimpleNamespace(env=env,panel_arrival_path=SimpleNamespace(capacity=200),dt=.02,
+        q_closed=torch.zeros(1),middle_arm_joint_target=start.clone())
+    state=dict(dof_pos=start.clone(),root_states=torch.tensor([[0.,0.,0.,1.,0.,0.,0.]],dtype=dtype))
+    goals=torch.zeros(1,6,dtype=dtype);goals[:,0]=goal
+    return module,planner,fsm,state,torch.tensor([0]),goals
+
+
+def test_joint_arrival_from_panel_contact_uses_shared_departure_without_dagger(monkeypatch):
+    module,planner,fsm,state,rows,goals=_arrival_contact_fixture(monkeypatch)
+    result=module.certify_joint_arrivals(planner,fsm,state,rows,goals)
+    assert result[4].item()
+
+
+def test_joint_arrival_start_exemption_does_not_waive_new_obstacle(monkeypatch):
+    module,planner,fsm,state,rows,goals=_arrival_contact_fixture(monkeypatch,(0.,.08))
+    assert not module.certify_joint_arrivals(planner,fsm,state,rows,goals)[4].item()
+
+
+def test_joint_arrival_start_exemption_requires_clear_endpoint(monkeypatch):
+    module,planner,fsm,state,rows,goals=_arrival_contact_fixture(monkeypatch,goal=.04)
+    assert not module.certify_joint_arrivals(planner,fsm,state,rows,goals)[4].item()
+
+
+def test_joint_arrival_start_exemption_never_renews_after_separation(monkeypatch):
+    module,planner,fsm,state,rows,goals=_arrival_contact_fixture(monkeypatch)
+    vertices=goals.new_zeros(1,1,4,6)
+    vertices[0,0,:,0]=goals.new_tensor([.005,.15,.005,.15])
+    assert not module.certify_joint_arrivals(planner,fsm,state,rows,goals,waypoints=vertices)[4].item()
+
+
+def test_joint_arrival_contact_grace_has_a_physical_time_limit(monkeypatch):
+    module,planner,fsm,state,rows,goals=_arrival_contact_fixture(monkeypatch)
+    fsm.env.teleop_arm_joint_speed_limits.fill_(.05)
+    assert not module.certify_joint_arrivals(planner,fsm,state,rows,goals)[4].item()
+
+
+def test_joint_arrival_distance_pairs_preserve_existing_obstacle_filters():
+    from gr00t.rl.auto_open.joint_arrival_scene import JointArrivalScene
+    from gr00t.rl.tests.test_gripper_transit_geometry import model
+    m=model();corners=m.fixed_box_corners[None].expand(2,-1,-1,-1)
+    roots=torch.zeros(2,1,13,dtype=torch.float64);roots[:,:,3]=1
+    centers=torch.zeros(2,1,3,dtype=torch.float64)
+    axes=torch.eye(3,dtype=torch.float64)[None,None].expand(2,1,-1,-1)
+    half=torch.full_like(centers,.001)
+    source=SimpleNamespace(room=None,mesh_groups=[],box_groups=[(0,centers,axes,half)],
+        moving_with_panel=torch.tensor([[True],[False]]),body=roots)
+    scene=JointArrivalScene(source);rows=torch.tensor([0,1]);margin=torch.full((3,),.003)
+    pairs,strict=scene.clear_pairs(rows,corners,margin)
+    expected=scene.clear(rows,corners,margin)
+    torch.testing.assert_close(strict & pairs.all(-1),expected)
+    assert expected[:,0].tolist()==[True,False]

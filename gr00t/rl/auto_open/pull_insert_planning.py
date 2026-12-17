@@ -54,9 +54,16 @@ def closed_geometry(cache, state, rows, scene):
     if not hasattr(cache,'_original_mesh_spec'):
         cache._original_mesh_spec=ConvexParts(parts)
     spec=cache._original_mesh_spec
+    spec.contact_part_bodies = torch.stack([part.body_ids[rows[0]] for part in cache.parts])
     coefficients=spec.coefficients_for_parts(parts)
     source=None if scene is None else OriginalMeshScene(scene,spec,coefficients,rows)
     geometry = GripperRouteGeometry(source, rows, (low+high)/2, axes, (high-low)/2)
+    geometry.measured_pose = (state['ee_pos'][rows].double(), state['ee_orn'][rows].double())
+    if source is not None:
+        signs=low.new_tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)])
+        local=(low+high)[:,:,None]/2+signs[None,None]*(high-low)[:,:,None]/2
+        source.measured_corners=geometry.measured_pose[0][:,None,None]+quat_rotate(
+            geometry.measured_pose[1][:,None,None],local)
     geometry.original_parts=tuple(parts)
     geometry.mesh_spec=spec
     geometry.mesh_coefficients=coefficients

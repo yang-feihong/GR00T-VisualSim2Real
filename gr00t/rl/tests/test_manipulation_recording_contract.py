@@ -8,6 +8,45 @@ from gr00t.rl.apps.manipulation_cli import _default_paths, _parser
 from gr00t.rl.batch_workflow import configure_output_paths, rank_command
 
 
+def test_dagger_canonical_keeps_inference_cameras_without_recording_images(tmp_path, monkeypatch):
+    monkeypatch.delenv('AUTO_OPEN_RANK', raising=False)
+    args=_parser().parse_args(['--dagger','--output_dir',str(tmp_path),
+        '--collection_camera_mode','none','--episode_seeds','0','1'])
+    configure_output_paths(args)
+    _default_paths(args)
+    assert args.collection_camera_mode=='none' and not args.disable_rgb_cameras
+    assert set(args.episode_camera_configs)=={0,1}
+    names={c['name'] for c in args.episode_camera_configs[0]['cameras']}
+    assert names=={'base_0_rgb','left_wrist_0_rgb'}
+    assert args.dataset_dir.is_dir()
+
+
+def test_dagger_canonical_rejects_disabled_inference_cameras(tmp_path):
+    args=_parser().parse_args(['--dagger','--output_dir',str(tmp_path),
+        '--collection_camera_mode','none','--disable_rgb_cameras'])
+    with pytest.raises(SystemExit,match='inference cameras'):
+        _default_paths(args)
+
+
+def test_dagger_inference_and_replay_resolve_identical_randomized_cameras(tmp_path, monkeypatch):
+    monkeypatch.delenv('AUTO_OPEN_RANK', raising=False)
+    common = ['--camera_mount_position_noise_m', '.02',
+              '--camera_mount_rotation_noise_deg', '15',
+              '--camera_focal_scale_noise_fraction', '.08',
+              '--camera_principal_point_noise_px', '5',
+              '--camera_distortion_noise_fraction', '.10']
+    configs = []
+    for mode, extra, seeds in [('none', ['--dagger'], list(range(50))),
+                               ('dual', [], [17, 23])]:
+        args = _parser().parse_args([
+            '--output_dir', str(tmp_path/mode), '--collection_camera_mode', mode,
+            '--seed', str(seeds[0]), '--episode_seeds', *map(str, seeds), *extra, *common])
+        configure_output_paths(args)
+        _default_paths(args)
+        configs.append({seed: args.episode_camera_configs[seed] for seed in (17, 23)})
+    assert configs[0] == configs[1]
+
+
 @pytest.mark.parametrize("task", ["door", "pick_external", "pick_basket"])
 def test_physics_only_run_always_has_dataset_output(tmp_path, monkeypatch, task):
     monkeypatch.delenv("AUTO_OPEN_RANK", raising=False)

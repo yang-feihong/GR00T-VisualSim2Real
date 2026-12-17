@@ -1,6 +1,6 @@
-"""AF opening-normal proposals and a soft departure prior for shared stow.
+"""AF opening-normal proposals for the withdrawal initial corridor.
 
-The prior never certifies motion. Original mesh, IK, timing and closing gates
+The proposals never certify motion. Original mesh, IK and timing gates
 remain in the EE planner and final publication path.
 """
 import math
@@ -62,15 +62,3 @@ class RetractGuidance:
         pp = self.start[:, None] + .07 * self.axis[:, None].expand(-1, 2, -1)
         return (torch.cat((positions, proposed, pp), 1),
                 torch.cat((orientations, quats, tilted), 1))
-
-    def penalty(self, owners, positions, orientations, gap):
-        """Prefer rearward departure and quiet wrist only while near the handle."""
-        delta = positions - self.start[owners, None]
-        distance = delta.norm(dim=-1)
-        cosine = (delta * self.axis[owners, None]).sum(-1) / distance.clamp_min(1e-9)
-        cosine = torch.where(distance > 1e-7, cosine.clamp(-1, 1), 1.)
-        angle = 2 * (orientations * self.orientation[owners, None]).sum(-1).abs().clamp_max(1).acos()
-        proximity = ((.03 - gap.clamp_min(0)).clamp_min(0) / .03).square()
-        neighborhood = (1 - distance / .12).clamp_min(0)
-        return proximity * neighborhood * (24 * (1 - cosine).square() +
-                                           4 * (angle / .35).square().clamp_max(4))

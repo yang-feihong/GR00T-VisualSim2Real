@@ -8,6 +8,7 @@ import base64
 import json
 import math
 import time
+import threading
 from collections import deque
 from dataclasses import dataclass
 
@@ -24,6 +25,7 @@ class DaggerHooks:
     instruction: object = None  # (row, state) -> str
     should_takeover: object = None  # (step, state) -> bool, whole rank in v1
     on_takeover: object = None  # (fsm, planner, state, buffers) -> None
+    instruction_batch: object = None  # (rows, state) -> str or sequence[str]
 
 
 def add_dagger_arguments(parser):
@@ -31,18 +33,28 @@ def add_dagger_arguments(parser):
     parser.add_argument("--dagger_endpoint", default="tcp://172.23.63.45:54322")
     parser.add_argument("--dagger_model_seconds", type=float, default=10.0)
     parser.add_argument("--dagger_timeout_seconds", type=float, default=30.0)
-    parser.add_argument("--dagger_mode", choices=("SYNC", "RTC"), default="RTC")
+    parser.add_argument("--dagger_mode", choices=("SYNC", "RTC"), default="SYNC")
     parser.add_argument("--dagger_image_hz", type=float, default=4.0)
     parser.add_argument("--dagger_instruction", default="")
     parser.add_argument("--dagger_target_realtime_factor", type=float, default=1.0)
+    parser.add_argument('--dagger_start_mode', choices=('model', 'expert', 'random'), default='random')
+    parser.add_argument('--dagger_expert_min_seconds', type=float, default=0.)
+    parser.add_argument('--dagger_expert_max_seconds', type=float, default=3.)
+    parser.add_argument('--dagger_model_min_seconds', type=float, default=None)
+    parser.add_argument('--dagger_keep_progress_deg', type=float, default=5.)
+    parser.add_argument('--dagger_adjust_progress_deg', type=float, default=15.)
+    parser.add_argument('--dagger_admission_seconds', type=float, default=.5)
+    parser.add_argument('--dagger_max_model_envs', type=int, default=0, help='Concurrent model envs; 0 uses all local envs')
 
 
 def create_dagger(args, runner, seeds):
     if not getattr(args, "dagger", False):
         return None
-    if args.collection_camera_mode != "dual":
-        raise ValueError("DAgger v1 requires live dual cameras")
-    return DaggerSession(
+    validate_dagger_task(args)
+    if args.collection_camera_mode not in ('none', 'dual') or getattr(args, 'disable_rgb_cameras', False):
+        raise ValueError('DAgger requires live dual inference cameras; recording mode may be none or dual')
+    from gr00t.rl.auto_open.dagger_session import PushDaggerSession
+    return PushDaggerSession(
         runner,
         seeds,
         output=args.output_dir,
@@ -55,7 +67,22 @@ def create_dagger(args, runner, seeds):
         hooks=getattr(args, "dagger_hooks", None),
         target_factor=args.dagger_target_realtime_factor,
         dataset_root=args.dataset_dir,
+        start_mode=getattr(args, 'dagger_start_mode', 'random'),
+        expert_seconds=(getattr(args, 'dagger_expert_min_seconds', 0.),
+                        getattr(args, 'dagger_expert_max_seconds', 3.)),
+        model_min_seconds=getattr(args, 'dagger_model_min_seconds', None),
+        keep_progress=math.radians(getattr(args, 'dagger_keep_progress_deg', 5.)),
+        adjust_progress=math.radians(getattr(args, 'dagger_adjust_progress_deg', 15.)),
+        admission_seconds=getattr(args,'dagger_admission_seconds',.5),
+        max_model_envs=getattr(args,'dagger_max_model_envs',0),
     )
+
+
+def validate_dagger_task(args):
+    if getattr(args, 'dagger', False) and (
+            getattr(args, 'task_kind', 'door') != 'door'
+            or getattr(args, 'door_motion', 'push') != 'push'):
+        raise ValueError('DAgger currently supports push-door collection only')
 
 
 def finite_vector(value, size):
@@ -179,15 +206,15 @@ class DaggerSession:
         endpoint,
         model_seconds=10.0,
         timeout=30.0,
-        mode="RTC",
+        mode="SYNC",
         image_hz=4.0,
         target_factor=1.0,
         instruction="",
         hooks=None,
         client_factory=WholebodyJSONClient,
         dataset_root=None,
+        start_clients=True,
     ):
-        from .dagger_async import AsyncModelClient
         from .vla_reference.chunk_scheduling import ChunkSchedulingMode
         from .vla_reference.simulation_timing import (
             SimulationClock,
@@ -195,14 +222,13 @@ class DaggerSession:
             validate_image_hz,
         )
         from .vla_reference.trajectory_control import SE2TrajectoryController
+        from .vla_reference.execution_clock import PublishedClock
 
         self.runner, self.env = runner, runner.env
         self.dataset_root = dataset_root
         self.seeds = tuple(seeds)
-        if len(self.seeds) != 1:
-            raise ValueError(
-                "This VLA endpoint leases one robot session; DAgger requires one seed per run"
-            )
+        if not self.seeds or len(self.seeds)!=self.env.num_envs:
+            raise ValueError("DAgger requires one seed for each simulator environment")
         self.hooks = hooks or DaggerHooks()
         self.instruction = instruction
         self.dt = float(self.env.dt)
@@ -218,6 +244,11 @@ class DaggerSession:
             SimulationClock(target_factor),
             SimulationImageClock(1 / self.dt),
         )
+        self.execution_clock = PublishedClock()
+        self.execution_clock.publish(1, 0, self.image_clock.timestamp(0))
+        self.execution_clocks = [self.execution_clock] + [PublishedClock() for _ in seeds[1:]]
+        for clock in self.execution_clocks[1:]:
+            clock.publish(1, 0, self.image_clock.timestamp(0))
         self.model_steps = math.ceil(model_seconds / self.dt)
         self.timeout = timeout
         self.started = time.monotonic()
@@ -233,17 +264,19 @@ class DaggerSession:
         self.sync_wait = [None] * len(seeds)
         self.completed = [False] * len(seeds)
         self.last_targets = [None] * len(seeds)
+        self.command_sampled_ns = [0] * len(seeds)
         self.waiting = [True] * len(seeds)
         self.expert = False
         self.closed = False
         output.mkdir(parents=True, exist_ok=True)
         self.log = (output / "dagger_control.jsonl").open("w")
+        self.log_lock = threading.RLock()
         self.clients = []
+        self.client_factory, self.endpoint = client_factory, endpoint
+        self.initial_observation_rows = [True]*len(seeds)
         try:
-            for _ in seeds:
-                self.clients.append(
-                    AsyncModelClient(client_factory(endpoint, timeout, mode=self.mode.value))
-                )
+            if start_clients:
+                self.open_clients()
         except BaseException:
             self.close()
             raise
@@ -261,9 +294,22 @@ class DaggerSession:
             )
         )
 
+    def open_clients(self, predecessors=(), rows=None):
+        from .dagger_async import AsyncModelClient
+        rows = range(len(self.seeds)) if rows is None else rows
+        if not self.clients:
+            self.clients = [None]*len(self.seeds)
+        for row in rows:
+            client = self.client_factory(self.endpoint, self.timeout, mode=self.mode.value)
+            client.required_sessions = getattr(self, 'max_model_envs', min(len(self.seeds), 32))
+            if row < len(predecessors) and predecessors[row] is not None:
+                client.predecessor = predecessors[row].client
+            self.clients[row] = AsyncModelClient(client, execution_clock=self.execution_clocks[row])
+
     def write(self, value):
-        self.log.write(json.dumps(value, allow_nan=False) + "\n")
-        self.log.flush()
+        with self.log_lock:
+            self.log.write(json.dumps(value, allow_nan=False) + "\n")
+            self.log.flush()
 
     def use_model(self, step, state, fsm, planner, buffers):
         if self.expert:
@@ -280,7 +326,8 @@ class DaggerSession:
         self.expert = True
         self.chunks = [None] * len(self.seeds)
         for client in self.clients:
-            client.close()
+            if client is not None:
+                client.close()
         self.write(
             dict(event="takeover", step=step, simulation_seconds=step * self.dt, reason=reason)
         )
@@ -288,7 +335,10 @@ class DaggerSession:
             self.hooks.on_takeover(fsm, planner, state, buffers)
         return False
 
-    def observe(self, step, state):
+    def command_expert(self, step, state, fsm, buffers):
+        return False
+
+    def observe(self, step, state, rows=None):
         from .ee_commands import command_height_invariant_poses
 
         executed = (
@@ -302,7 +352,7 @@ class DaggerSession:
             .cpu()
             .tolist()
         )
-        for row in range(len(self.seeds)):
+        for row in (range(len(self.seeds)) if rows is None else rows):
             physical = physical_state(self.env, state, row)
             self.history[row].append(
                 dict(
@@ -313,6 +363,9 @@ class DaggerSession:
                     executed_base_velocity=state["base_command"][row].detach().cpu().tolist(),
                     executed_ee_pose=executed[row],
                     executed_command=self.execution_metadata(row, state),
+                    sampled_ns=self.image_clock.timestamp(step),
+                    command_sampled_ns=self.command_sampled_ns[row],
+                    state_valid=True,
                 )
             )
 
@@ -336,16 +389,19 @@ class DaggerSession:
             reset_joint_target=reset_joints,
         )
 
-    def capture_images(self, step):
+    def capture_images(self, step, rows=None):
         import cv2
 
         from gr00t.rl.data_collection.schema import transform_dataset_images
 
+        rows = list(range(len(self.seeds))) if rows is None else list(rows)
+        if not rows:
+            return
         rendered = self.runner.rgb_camera_manager.render_images_batch(
-            list(range(len(self.seeds))), rig_names=["base_0_rgb", "left_wrist_0_rgb"]
+            rows, rig_names=["base_0_rgb", "left_wrist_0_rgb"]
         )
         timestamp = self.image_clock.timestamp(step)
-        for row in range(len(self.seeds)):
+        for row in rows:
             images = transform_dataset_images(
                 {key: value[0] for key, value in rendered[row].items()}
             )
@@ -365,22 +421,20 @@ class DaggerSession:
                 )
             )
 
-    def submit(self, row, step, state):
+    def submit(self, row, step, state, *, infer=True, pending=None):
         instruction = (
             self.hooks.instruction(row, state) if self.hooks.instruction else self.instruction
         )
         if not isinstance(instruction, str):
             raise ValueError("DAgger instruction hook must return str")
-        self.clients[row].submit_latest(
-            dict(
-                epoch=1,
-                source_step=step,
-                instruction=instruction,
-                samples=list(self.history[row]),
-                frames=list(self.images[row]),
-                observed_wall_time_ns=time.monotonic_ns(),
-            )
-        )
+        observation = dict(
+            epoch=1, source_step=step, instruction=instruction,
+            samples=list(self.history[row]), frames=list(self.images[row]),
+            observed_wall_time_ns=time.monotonic_ns(), infer=infer, execution_enabled=True)
+        if pending is None:
+            self.clients[row].submit_latest(observation)
+        else:
+            pending[row] = observation
         self.write(dict(event="observation_queued", row=row, step=step, generation=self.generation))
 
     def install(self, row, step):
@@ -388,7 +442,9 @@ class DaggerSession:
 
         chunk = self.clients[row].pop_latest()
         if chunk is None:
-            if time.monotonic() - self.last_received[row] > self.timeout:
+            current = self.chunks[row]
+            executing = current is not None and self.index[row] < len(current['targets'])
+            if not executing and time.monotonic() - self.last_received[row] > self.timeout:
                 raise TimeoutError("DAgger model result became stale")
             return
         if (
@@ -422,22 +478,35 @@ class DaggerSession:
         if skip < len(chunk["targets"]):
             self.chunks[row], self.index[row] = chunk, skip
 
-    def command(self, step, state, fsm, buffers):
+    def command(self, step, state, fsm, buffers, *, rows=None, manage_cartesian=True):
         from .vla_reference.chunk_scheduling import may_install_chunk
         from .vla_reference.trajectory_control import trajectory_reference
 
-        if step == 0:
-            self.observe(step, state)
-            self.capture_images(step)
-            for row in range(len(self.seeds)):
-                self.submit(row, step, state)
-        for row in range(len(self.seeds)):
+        rows = list(range(len(self.seeds))) if rows is None else list(rows)
+        if manage_cartesian and hasattr(fsm, 'prepare_cartesian_feedback'):
+            fsm.prepare_cartesian_feedback(state)
+        initial = [row for row in rows if self.initial_observation_rows[row]]
+        if initial:
+            self.observe(step, state, initial)
+            self.capture_images(step, initial)
+            pending = {}
+            for row in initial:
+                self.initial_observation_rows[row] = False
+                self.submit(row, step, state, pending=pending)
+            self.publish_observations(pending)
+        for row in rows:
             chunk = self.chunks[row]
             exhausted = chunk is None or self.index[row] >= len(chunk["targets"])
             if may_install_chunk(
                 self.mode, execution_enabled=True, current_chunk_exhausted=exhausted
             ):
-                self.install(row, step)
+                try:
+                    self.install(row, step)
+                except (RuntimeError, TimeoutError, ValueError, OSError) as exc:
+                    if not self.model_error(row, step, exc):
+                        raise
+                    buffers.base[row] = 0.
+                    continue
             chunk = self.chunks[row]
             target = (
                 None
@@ -471,23 +540,49 @@ class DaggerSession:
                 self.env, fsm, state, buffers, row, target, chunk.get("reset_preset_catalog")
             )
             self.last_targets[row] = target
+            # Rendering may take longer than a network timeout to consume a
+            # healthy SYNC chunk. Start the idle-result budget after progress.
+            self.last_received[row] = time.monotonic()
             self.index[row] += 1
             self.completed[row] = self.index[row] >= len(chunk["targets"])
+        if manage_cartesian and hasattr(fsm, 'complete_cartesian_feedback'):
+            fsm.complete_cartesian_feedback(buffers)
 
-    def after_step(self, step, state):
+    def model_error(self, row, step, error):
+        return False
+
+    def publish_observations(self, pending):
+        from .dagger_async import publish_observations
+        publish_observations(self.clients, pending)
+
+    def after_publish(self, step, rows=None):
+        """Confirm adoption at publication, before pacing, recording or physics."""
+        for row in (range(len(self.seeds)) if rows is None else rows):
+            client = self.clients[row]
+            if client is None:
+                continue
+            current = self.chunks[row]
+            client.executed(-1 if current is None else current["sequence"], self.index[row])
+            self.command_sampled_ns[row] = self.image_clock.timestamp(step)
+
+    def after_step(self, step, state, rows=None):
         from .vla_reference.chunk_scheduling import (
             observation_due,
             should_submit_camera_observation,
         )
 
         self.clock.advance(self.dt)
-        self.observe(step, state)
+        rows = list(range(len(self.seeds))) if rows is None else list(rows)
+        for row in rows:
+            self.execution_clocks[row].publish(1, step, self.image_clock.timestamp(step))
+        self.observe(step, state, rows)
         if step >= self.model_steps:
             return
         if observation_due(step, self.image_hz, 1 / self.dt):
             self.generation += 1
-            self.capture_images(step)
-        for row in range(len(self.seeds)):
+            self.capture_images(step, rows)
+        pending = {}
+        for row in rows:
             submit, self.sync_wait[row] = should_submit_camera_observation(
                 self.mode,
                 image_generation=self.generation,
@@ -496,10 +591,13 @@ class DaggerSession:
                 completed_chunk=self.completed[row],
                 sync_wait_after_generation=self.sync_wait[row],
             )
+            if observation_due(step, self.image_hz, 1 / self.dt):
+                # Keep image/state history flowing during SYNC execution;
+                # infer=False caches input without requesting another chunk.
+                self.submit(row, step, state, infer=submit, pending=pending)
             if submit:
-                # Submit telemetry at the camera tick, as in the reference loop.
-                self.submit(row, step, state)
                 self.last_submitted[row] = self.generation
+        self.publish_observations(pending)
 
     def record(self, step, active, source):
         self.write(
@@ -513,15 +611,20 @@ class DaggerSession:
                 else None,
                 action_index=[max(0, i - 1) for i in self.index] if source == "model" else None,
                 waiting=list(self.waiting) if source == "model" else None,
+                **self.control_metadata(),
             )
         )
+
+    def control_metadata(self):
+        return {}
 
     def close(self):
         if self.closed:
             return
         self.closed = True
         for client in self.clients:
-            client.close()
+            if client is not None:
+                client.close()
         self.log.close()
         if self.dataset_root is not None:
             import shutil
@@ -530,4 +633,10 @@ class DaggerSession:
             for seed in self.seeds:
                 metadata = Path(self.dataset_root) / f"episode-seed{seed}" / "meta"
                 metadata.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(self.log.name, metadata / "dagger_control.jsonl")
+                if not hasattr(self,'actions') and len(self.seeds)==1:
+                    shutil.copyfile(self.log.name,metadata/'dagger_control.jsonl')
+                    continue
+                from .dagger_batch_io import environment_records
+                records=[json.loads(line) for line in Path(self.log.name).read_text().splitlines()]
+                local=environment_records(records,self.seeds.index(seed))
+                (metadata/'dagger_control.jsonl').write_text(''.join(json.dumps(row,allow_nan=False)+'\n' for row in local))

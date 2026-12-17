@@ -1,4 +1,4 @@
-"""Twenty independently randomized episodes share one deterministic static scene."""
+"""Sixteen independently randomized episodes share one deterministic static scene."""
 
 from types import SimpleNamespace
 
@@ -22,13 +22,13 @@ def records(count=12):
     ]
 
 
-@pytest.mark.parametrize("start", [0, 1700, 1000000, 2000000])
-def test_consecutive_hundred_seeds_use_five_group_scenes(start):
+@pytest.mark.parametrize("start", [0, 1696, 1000000, 2000000])
+def test_aligned_ninety_six_seeds_use_six_group_scenes(start):
     catalog = records()
-    selected = [select_pick_scene(catalog, seed).scene_id for seed in range(start, start + 100)]
-    for group in range(5):
-        assert len(set(selected[group * 20 : (group + 1) * 20])) == 1
-    assert len(set(selected)) == 5
+    selected = [select_pick_scene(catalog, seed).scene_id for seed in range(start, start + 96)]
+    for group in range(6):
+        assert len(set(selected[group * 16 : (group + 1) * 16])) == 1
+    assert len({scene_selection_metadata(seed)["scene_seed"] for seed in range(start, start + 96)}) == 6
 
 
 def test_selection_is_independent_of_rank_order_catalog_order_and_task_rng():
@@ -41,12 +41,12 @@ def test_selection_is_independent_of_rank_order_catalog_order_and_task_rng():
     reference = np.random.default_rng(123)
     select_pick_scene(catalog, 45)
     assert random.random() == reference.random()
-    assert scene_selection_metadata(39) == {
+    assert scene_selection_metadata(31) == {
         "policy": "seed_group",
         "scene_seed": 1,
-        "episodes_per_scene": 20,
+        "episodes_per_scene": 16,
     }
-    assert scene_selection_metadata(40)["scene_seed"] == 2
+    assert scene_selection_metadata(32)["scene_seed"] == 2
     assert select_pick_scene(catalog[:1], 123456).scene_id == catalog[0].scene_id
 
 
@@ -69,12 +69,12 @@ def test_preparation_reuses_gpu_geometry_without_unbounded_room_storage(monkeypa
     monkeypatch.setattr(scene_geometry, "read_scene_triangles", read)
     monkeypatch.setattr(scene_geometry, "static_scene_geometry", build)
     cache = PreparationSceneCache()
-    for seed in range(100):
+    for seed in range(96):
         record = select_pick_scene(records(), seed)
         geometry = cache.get(record, "unused")
         assert geometry.path == record.usd_path
         assert cache.get(record, "unused") is geometry
-    assert len(reads) == len(builds) == 5
+    assert len(reads) == len(builds) == 6
     assert cache.geometry is builds[-1]
 
 
@@ -130,7 +130,7 @@ def test_admission_borrows_scene_local_geometry_without_rebuild():
         cache.get(SimpleNamespace(usd_path="other.usd"), "unused")
 
 
-def test_proposal_inputs_are_cached_per_scene_and_config(monkeypatch):
+def test_proposal_inputs_are_cached_per_scene_and_config(monkeypatch, tmp_path):
     import torch
 
     from gr00t.rl.pick import randomization
@@ -178,7 +178,14 @@ def test_proposal_inputs_are_cached_per_scene_and_config(monkeypatch):
         [dict(id='floor',relation='beside_wall_floor',room_id='r',anchor_id='wall')],
         [np.arange(81*81)],np.zeros((81,81)),torch.device('cpu'))
     monkeypatch.setattr(randomization, 'scene_semantic_catalog', lambda *args: semantic)
-    record, geometry = SimpleNamespace(usd_path="room.usd"), Geometry()
+    # Keep the same-room sampler on its real cached path with maintained assets.
+    import json
+    from gr00t.rl.pick import semantic_assets
+    (tmp_path / 'rooms.json').write_text(json.dumps({'rooms': [dict(id='r', geometry={
+        'type': 'Polygon', 'coordinates': [[[-3,-3],[3,-3],[3,3],[-3,3],[-3,-3]]],
+    })]}))
+    monkeypatch.setattr(semantic_assets, 'semantic_directory', lambda *args: tmp_path)
+    record, geometry = SimpleNamespace(usd_path="room.usd", scene_id='r'), Geometry()
     config = randomization.PickRandomizationConfig(candidates=16)
     asset = {"size_m": [0.04, 0.04, 0.04]}
     first = randomization.sample_candidates_batch(record, [asset], geometry, [19], config)[0]

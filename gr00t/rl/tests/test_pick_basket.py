@@ -36,7 +36,7 @@ def assets():
     return [json.loads((ASSET_ROOT / name / "asset.json").read_text()) for name in OBJECTS]
 
 
-def test_deployed_basket_support_accounts_for_trunk_surface(basket):
+def test_deployed_basket_support_is_floor_surface(basket):
     assert len([name for name in basket.names if name.startswith("back_box_")]) == 63
     assert 0.38 < float(basket.floor_upper[0] - basket.floor_lower[0]) < 0.40
     assert 0.24 < float(basket.floor_upper[1] - basket.floor_lower[1]) < 0.26
@@ -44,8 +44,8 @@ def test_deployed_basket_support_accounts_for_trunk_surface(basket):
     xy = ((basket.floor_lower[:2] + basket.floor_upper[:2]) / 2)[None]
     height, normal = basket.support(xy)
     assert height.device.type == "cuda"
-    assert float(height[0]) == pytest.approx(0.102, abs=1e-5)
-    assert height[0] > basket.floor_upper[2] + 0.005
+    assert float(height[0]) == pytest.approx(0.096012939, abs=1e-5)
+    assert float(height[0]) == pytest.approx(float(basket.floor_upper[2]), abs=1e-5)
     assert normal[0] > 0.99
 
 

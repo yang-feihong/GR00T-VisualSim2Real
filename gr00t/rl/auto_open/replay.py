@@ -255,7 +255,14 @@ def _write_replayed_episode(
         }
     )
     shard = Path(args.dataset_dir) / f"episode-seed{seed}"
-    from gr00t.rl.data_collection.door_acceptance import evaluate_door_episode
+
+    diagnostics = {}
+    if provenance.get('dagger'):
+        from gr00t.rl.auto_open.dagger_acceptance import evaluate_push_dagger_episode as evaluate_door_episode
+        from gr00t.rl.auto_open.dagger_replay import load_dagger_diagnostics
+        diagnostics = load_dagger_diagnostics(source_root)
+    else:
+        from gr00t.rl.data_collection.door_acceptance import evaluate_door_episode
 
     writer = DatasetWriter(
         shard,
@@ -281,11 +288,15 @@ def _write_replayed_episode(
             event_frames=dict(source_episode.get("events", {})),
             acceptance_reasons=(),
             provenance=provenance,
+            diagnostics=diagnostics,
         )
     )
     writer.finalize()
     if not accepted:
         raise RuntimeError(f"replayed seed {seed} failed strict dataset acceptance")
+    if provenance.get('dagger'):
+        from gr00t.rl.auto_open.dagger_replay import copy_dagger_control_log
+        copy_dagger_control_log(source_root, shard)
 
     output_paths = {
         "data": shard / "data/chunk-000/episode_000000.parquet",
@@ -313,6 +324,9 @@ def run_trajectory_replay(args):
     np.random.seed(int(args.seed))
 
     loaded = [_load_source_episode(source_root, seed) for seed in seeds]
+    args.scene_brightness_records = [
+        episode.get('provenance', {}).get('scene_brightness') for _, _, _, episode in loaded
+    ]
     args.doorman_source_asset_snapshots = [
         episode["provenance"]["door_asset"] for _, _, _, episode in loaded
     ]

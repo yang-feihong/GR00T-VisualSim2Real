@@ -137,8 +137,17 @@ def plan_reachable_lift(state, command, physical, orientation, ground_z, dt, *,
             # initial overlap allowance. Query the complete contact prefix.
             safe = torch.ones(len(selected), device=command.device, dtype=torch.bool)
             last_sample = (routes[2][selected] - 1)[:, None]
-            for distances in (gripper, obj):
-                safe &= _lift_contact_departure(distances, active, dt)
+            actual_p=state.get('contact_ee_pos',state['ee_pos'])[owner,None]
+            actual_q=state.get('contact_ee_orn',state['ee_orn'])[owner,None]
+            actual_mask=torch.ones(actual_p.shape[:2],device=actual_p.device,dtype=torch.bool)
+            actual_gripper=collision.gripper_pose_clearance(scene,actual_p,actual_q,
+                state['gripper_aperture'][owner,None],query_mask=actual_mask,
+                maximum_distance_m=GRASP_CLEARANCE_M+.0001)[:,0]
+            actual_object=scene.rigid_surface_clearance(actual_p,actual_q,held[owner],
+                local_point_mask=object_mask[owner],query_mask=actual_mask,
+                maximum_distance_m=GRASP_CLEARANCE_M+.0001)[:,0]
+            for distances,initial in ((gripper,actual_gripper),(obj,actual_object)):
+                safe &= _lift_contact_departure(distances, active, dt,initial_gaps=initial)
                 safe &= distances.gather(1, last_sample)[:, 0] >= GRASP_CLEARANCE_M
             collision_free[selected] = safe
         last = routes[2] - 1

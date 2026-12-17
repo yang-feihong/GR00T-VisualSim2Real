@@ -17,8 +17,9 @@ def test_mixed_stow_vector_thresholds_keep_owner_and_stage(device,initial_count,
     fsm.stage[selected[:initial_count]]=int(Stage.STOW_ARM_AND_CLOSE_GRIPPER)
     fsm.stage[selected[initial_count:]]=int(Stage.STOW_ARM_AFTER_PULL)
     original_stage=fsm.stage.clone()
-    fsm.release_restore_closure_delay=torch.arange(9,device=device,dtype=torch.int64)*7
-    thresholds=fsm.release_restore_closure_delay+50
+    fsm.release_restore_path=SimpleNamespace(length=torch.arange(9,device=device,dtype=torch.int32)*7+50)
+    fsm.release_handoff=torch.arange(9,device=device,dtype=torch.long)
+    thresholds=(fsm.release_restore_path.length-fsm.release_handoff).clamp_min(50).long()
     fsm.stage_steps=thresholds.clone().to(torch.int32)
     fsm.stage_steps[selected[0]]-=1  # A row below its own threshold must not complete.
     original_steps=fsm.stage_steps.clone()

@@ -170,3 +170,44 @@ def test_seed37_reachable_endpoints_do_not_admit_its_infeasible_middle():
     assert endpoint_ok.all() and not path_ok.any()
     assert details['max_position_error_m'][0]>.04
     assert details['first_unreachable_sample'][0]>0
+
+
+def _task_contact_geometry(obstacles=(0.,)):
+    from gr00t.rl.auto_open.task_route_geometry import TaskRouteGeometry
+    from gr00t.rl.robot_control.convex_mesh_collision import ConvexParts
+    signs=torch.tensor([[x,y,z]for x in(-1,1)for y in(-1,1)for z in(-1,1)],dtype=torch.float64)
+    vertices=(signs*.005)[None,None]
+    center=torch.zeros(1,len(obstacles),3,dtype=torch.float64)
+    center[0,:,0]=torch.tensor(obstacles);center[:,:,2]=1
+    axes=torch.eye(3,dtype=torch.float64)[None,None].expand(1,len(obstacles),-1,-1)
+    body=torch.zeros(1,1,13,dtype=torch.float64);body[:,:,3]=1
+    scene=SimpleNamespace(body=body,mesh_groups=[],box_groups=[(0,center,axes,torch.full_like(center,.001))])
+    return TaskRouteGeometry(ConvexParts([vertices[0,0]]),vertices,scene,torch.tensor([0]),0)
+
+
+@pytest.mark.parametrize('change',['none','recontact','new_pair','uncleared','too_slow'])
+def test_task_hull_departure_inherits_only_initial_pairs_and_requires_exit(change):
+    geometry=_task_contact_geometry((0.,.04) if change=='new_pair' else (0.,))
+    p=torch.zeros(1,6,3,dtype=torch.float64);p[:,:,2]=1
+    p[0,:,0]=torch.tensor([.005,.006,.025,.04,.06,.08])
+    q=p.new_tensor([1.,0.,0.,0.])[None,None].expand(1,6,4)
+    if change=='recontact':p[0,4,0]=.005
+    if change=='uncleared':p[0,-1,0]=.005
+    dt=1.1 if change=='too_slow' else .02
+    # The old binary distance representation rejects this real contact start.
+    assert not torch.isfinite(geometry.clearance(p,q,.0031)[0,0])
+    assert geometry.contact_clear(p,q,torch.tensor([6]),dt).item()==(change=='none')
+
+
+def test_insertion_templates_and_dense_admission_use_task_pair_departure(monkeypatch):
+    local,end,q,limits=inputs('cpu',count=1)
+    geometry=_task_contact_geometry()
+    monkeypatch.setattr(module,'validate_pose_path',lambda p,q,*a,**k:
+        (torch.ones(len(p),dtype=torch.bool),{}))
+    p,qq,order,valid=module.insertion_templates(local,end,q,limits,geometry)
+    assert valid.any()
+    monkeypatch.setattr('gr00t.rl.auto_open.task_route_geometry.insertion_search_geometry',lambda *a:geometry)
+    cache=SimpleNamespace(max_samples=128)
+    cache._sample=lambda *a:PullEntryGPU._sample(cache,*a)
+    result,selected,accepted=module.best_scored_insertion_path(cache,local,end,q,limits,geometry,None,.02,0)
+    assert accepted.item() and selected.item()>=0

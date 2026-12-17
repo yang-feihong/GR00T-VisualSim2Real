@@ -1,37 +1,9 @@
-"""Static depth support, lateral relief and physical-height feedback contracts."""
-
-from types import SimpleNamespace
+"""Contact closure keeps the timed reference separate from measured jaw travel."""
 
 import pytest
 import torch
 
-from gr00t.rl.pick import insertion
 from gr00t.rl.pick.closing import BilateralClosingFeedback
-from gr00t.rl.pick.command_compensation import LowTargetCommandCompensation
-from gr00t.rl.pick.pocket import ContactProfiles
-from gr00t.rl.tests.test_pick_grasp_rules import boxes
-
-
-def planar_profiles(monkeypatch, device="cpu"):
-    profiles = ContactProfiles.__new__(ContactProfiles)
-    profiles.maps = {}
-    x = torch.linspace(-0.1, 0.12, 441, device=device)
-    y = torch.linspace(-0.05, 0.05, 201, device=device)
-    yy, xx = torch.meshgrid(y, x, indexing="ij")
-    for name, z in [("fixed", -0.01), ("moving", 0.01)]:
-        field = torch.zeros(1, 5, 201, 441, device=device)
-        field[:, 0] = z
-        field[:, 3] = 1 if name == "fixed" else -1
-        field[:, 4] = ((xx >= 0.045) & (xx <= 0.10) & (yy.abs() <= 0.04)).float()
-        profiles.maps[name] = field
-    monkeypatch.setattr(insertion, "gripper_contact_profiles", lambda *a: profiles)
-    return profiles
-
-
-
-
-
-
 
 
 def test_first_contact_relief_keeps_far_finger_closing(monkeypatch):
@@ -53,23 +25,12 @@ def test_first_contact_relief_keeps_far_finger_closing(monkeypatch):
     offset, command = f.update(
         rows, s, None, None, torch.tensor([0.5, 0.5]), 0.02
     )
-    assert offset[0, 2].abs() < 1e-7 and offset[1, 2] > 0
+    assert not offset.any()  # A stationary jaw must not translate the wrist.
+    offset, command = f.update(
+        rows, s, None, None, torch.tensor([0.49, 0.49]), 0.02
+    )
+    assert offset[0].norm() < 1e-7 and offset[1].norm() > 0
     assert (command > -.5).all()
-
-
-def test_below_30cm_feedback_accepts_persistent_height_error_and_translated_ground():
-    f = LowTargetCommandCompensation(3, "cpu")
-    f.ground_z[:] = torch.tensor([0, 3, 0.0])
-    ref = torch.tensor([[0, 0, 0.25], [0, 0, 3.25], [0, 0, 0.31]])
-    actual = ref + torch.tensor([0, 0, 0.065])
-    rows = torch.arange(3)
-    yes = torch.ones(3, dtype=torch.bool)
-    for _ in range(350):
-        command = f.apply(rows, ref, actual, adapt=yes, retain=yes, reset=~yes, dt=0.02)
-        actual = command + torch.tensor([0, 0, 0.065])
-    assert (actual[:2, 2] - ref[:2, 2]).abs().max() < 0.003
-    assert f.bias[2] == 0
-    torch.testing.assert_close(ref, torch.tensor([[0, 0, 0.25], [0, 0, 3.25], [0, 0, 0.31]]))
 
 
 def test_debug_grasp_terminal_keeps_normal_lift_graph_outside_debug(monkeypatch):
@@ -103,17 +64,17 @@ def test_measured_position_limits_lateral_command_lead(monkeypatch):
         "object_state": torch.zeros(1, 13),
         "object_finger_forces": torch.zeros(1, 2, 3),
     }
-    for _ in range(100):
+    for tick in range(100):
         offset, command = feedback.update(
             rows,
             state,
             None,
             None,
-            torch.tensor([0.5]),
+            torch.tensor([0.5 - .0036 * tick]),
             0.02,
             reference_position=state["ee_pos"],
         )
-    assert 0 < offset[0, 2] <= 0.012001
+    assert 0 < offset[0].norm() <= 0.012001
     # A delayed arm must not accumulate a large shift or close unbalanced jaws.
     assert command[0] >= -0.512001
 
@@ -136,9 +97,9 @@ def test_bilateral_1N_touch_holds_without_mass_dependent_force_target(monkeypatc
     _, first = feedback.update(
         rows, state, None, None, torch.tensor([0.5]), 0.02
     )
-    torch.testing.assert_close(first, torch.tensor([-0.5]))
+    torch.testing.assert_close(first, torch.tensor([-.5 + .18 * .02]))
     state["object_finger_forces"][..., 2] = 7.5
     _, second = feedback.update(
         rows, state, None, None, torch.tensor([0.5]), 0.02
     )
-    torch.testing.assert_close(second, first)
+    torch.testing.assert_close(second, first + .18 * .02)

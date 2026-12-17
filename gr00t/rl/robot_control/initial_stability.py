@@ -23,10 +23,7 @@ class InitialRobotStability:
     def __init__(self, num_envs, device):
         self.rows = torch.arange(num_envs, device=device)
         self.streak = torch.zeros(num_envs, device=device, dtype=torch.long)
-        self.pose_window = TensorStabilityWindow(
-            num_envs, device, window_size=15,
-            max_position_span_m=0.005, max_orientation_span_rad=0.003,
-        )
+        self.pose_window = TensorStabilityWindow(num_envs, device)
 
     def clear(self, rows):
         """Forget the robot's history only when that robot is reset."""

@@ -44,7 +44,6 @@ def test_stage_timeout_is_hard_at_budget_even_with_long_approach_path():
     fsm.stage_limits = torch.tensor([0, 1000, 500, 0, 0])
     fsm.stage_steps = torch.tensor([999, 1000, 500, 9999, 9999])
     fsm.release_restore_path = SimpleNamespace(length=torch.zeros(5,dtype=torch.int32))
-    fsm.release_restore_closure_delay = torch.zeros(5,dtype=torch.int32)
     fsm.approach_trajectory = SimpleNamespace(length=torch.full((5,), 2000))
     failed = []
 
@@ -80,7 +79,7 @@ def test_press_handle_waits_for_random_latch_threshold(device):
 
     # Same ongoing press: the old threshold passes, the raised threshold waits.
     assert fsm.advance_press_handle(state).tolist() == [0]
-    torch.testing.assert_close(recorded["latch_release_m"][3], fsm.press_handle_latch_threshold_m)
+    assert recorded["door_unlocked"][0].tolist() == [True, False]
     state["door_joint_position"][1, 0] = .0271
     assert fsm.advance_press_handle(state).tolist() == [0, 1]
 
@@ -240,6 +239,9 @@ def test_open_gripper_release_ignores_contact_and_height(blocking):
     fsm.Stage = IntEnum("Stage", {"RELEASE_HANDLE": 1})
     fsm.mask = lambda stage: torch.tensor([True])
     fsm.q_open = torch.tensor([-1.0])
+    fsm.release_restore_aperture_path = torch.tensor([[-1.]])
+    fsm.release_handoff = torch.zeros(1,dtype=torch.long)
+    fsm.release_restore_path = SimpleNamespace(index=torch.zeros(1,dtype=torch.long))
     fsm.stage_steps = torch.ones(1, dtype=torch.int32)
     fsm._release_blocking_handle_contacts = lambda *_: pytest.fail('release must not inspect contacts')
     recorded = []
@@ -361,6 +363,7 @@ def test_turn_gap_path_is_only_a_rigid_rotation_about_the_door_hinge():
     fsm.device = torch.device("cpu")
     fsm.stage_steps = torch.zeros(1, dtype=torch.int32)
     fsm.hinge_idx = 0
+    fsm.turn_start_handle_angle = torch.zeros(1)
     fsm.turn_start_hinge_angle = torch.zeros(1)
     fsm.turn_target_hinge_angle = torch.tensor([math.pi / 2.0])
     fsm.hinge_axis_sign = torch.ones(1)
@@ -372,7 +375,7 @@ def test_turn_gap_path_is_only_a_rigid_rotation_about_the_door_hinge():
     start = torch.tensor([[1.0, 0.0, 0.25]])
     start_q = _axis_angle_quat(torch.tensor([[0.0, 1.0, 0.0]]), torch.tensor([0.61]))
     state = {
-        "ee_pos": torch.tensor([[9.0, 9.0, 9.0]]),
+        "ee_pos": torch.tensor([[1.0, 0.0, 0.25]]),
         "ee_orn": torch.tensor([[1.0, 0.0, 0.0, 0.0]]),
         "ee_goal_cart_world": start,
         "ee_goal_orn_quat_world": start_q,
@@ -398,6 +401,65 @@ def test_turn_gap_path_is_only_a_rigid_rotation_about_the_door_hinge():
     assert _quat_distance(orientations[-1:], expected_end_q[None]).item() < 1e-6
 
 
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_turn_gap_accounts_for_reference_lag_without_reanchoring_commands(device):
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    # Mixed push/pull directions, references behind, aligned and ahead of
+    # feedback, nonzero initial hinges, and a noncontiguous selected batch.
+    fsm = TensorDoorFSM.__new__(TensorDoorFSM)
+    fsm.device = torch.device(device)
+    rows = torch.tensor([0, 2, 3, 5], device=device)
+    fsm.stage_steps = torch.zeros(6, dtype=torch.int32, device=device)
+    fsm.hinge_idx = 0
+    fsm.hinge_axis_sign = torch.tensor([1., 1., -1., 1., 1., -1.], device=device)
+    fsm.hinge_world = torch.tensor([[2., -3., 0.]] * 6, device=device)
+    fsm.turn_start_handle_angle = torch.zeros(6, device=device)
+    fsm.turn_start_hinge_angle = torch.full((6,), .02, device=device)
+    fsm.turn_target_hinge_angle = fsm.hinge_axis_sign * .16
+    fsm.turn_handle_axis_world = torch.tensor([[0., 1., 0.]] * 6, device=device)
+    fsm.turn_grasp_orientation = torch.tensor([[1., 0., 0., 0.]] * 6, device=device)
+    fsm.turn_gap_gripper_angle = torch.zeros(6, device=device)
+    fsm.turn_path = PaddedPathBank(6, 512, device)
+    hinge = fsm.turn_start_hinge_angle + .05
+    actual_yaw = fsm.hinge_axis_sign * .05
+    lag = torch.tensor([.05, 0., -.05, 0., 0., .03], device=device)
+    reference_yaw = actual_yaw - lag
+    start = fsm.hinge_world + torch.stack((
+        torch.cos(reference_yaw), torch.sin(reference_yaw),
+        torch.full_like(reference_yaw, .25)), dim=-1)
+    # A different measured radius/height must not replace commanded geometry.
+    measured = fsm.hinge_world + torch.stack((
+        1.01 * torch.cos(actual_yaw), 1.01 * torch.sin(actual_yaw),
+        torch.full_like(actual_yaw, .28)), dim=-1)
+    state = {
+        "ee_pos": measured, "ee_orn": fsm.turn_grasp_orientation,
+        "ee_goal_cart_world": start + .1,
+        "ee_goal_orn_quat_world": fsm.turn_grasp_orientation,
+        "ee_reference_cart_world": start,
+        "ee_reference_orn_quat_world": fsm.turn_grasp_orientation,
+        "ee_reference_valid": torch.ones(6, dtype=torch.bool, device=device),
+        "door_joint_position": hinge[:, None],
+    }
+    fsm._build_turn_gap_path(state, rows)
+    length = fsm.turn_path.length[rows].long()
+    end = fsm.turn_path.positions[rows, length - 1]
+    target_yaw = fsm.hinge_axis_sign[rows] * .16
+    expected = fsm.hinge_world[rows] + torch.stack((
+        torch.cos(target_yaw), torch.sin(target_yaw),
+        torch.full_like(target_yaw, .25)), dim=-1)
+    torch.testing.assert_close(end, expected)
+    torch.testing.assert_close(fsm.turn_path.positions[rows, 0], start[rows])
+    torch.testing.assert_close(
+        fsm.turn_path.orientations[rows, 0], fsm.turn_grasp_orientation[rows])
+    # The final orientation uses the same corrected sweep as the positions.
+    sweep = target_yaw - reference_yaw[rows]
+    expected_q = _axis_angle_quat(
+        torch.tensor([[0., 0., 1.]] * len(rows), device=device), sweep)
+    torch.testing.assert_close(fsm.turn_path.orientations[rows, length - 1], expected_q)
+    assert not fsm.turn_path.length[torch.tensor([1, 4], device=device)].any()
+
+
 def test_return_rotation_uses_gripper_orientation_not_handle_angle():
     axis = torch.tensor([[0.0, 1.0, 0.0]])
     horizontal = torch.tensor([[1.0, 0.0, 0.0, 0.0]])
@@ -406,6 +468,46 @@ def test_return_rotation_uses_gripper_orientation_not_handle_angle():
     return_angle = _signed_quat_rotation_about_axis(gripper_pressed, horizontal, axis)
 
     assert return_angle.item() == pytest.approx(math.radians(-35.0), abs=1e-6)
+
+
+def test_press_handle_keeps_non_nominal_grasp_position_and_orientation():
+    fsm = TensorDoorFSM.__new__(TensorDoorFSM)
+    fsm.device = torch.device('cpu')
+    fsm.Stage = SimpleNamespace(PRESS_HANDLE=1)
+    fsm.transition = lambda rows, stage: None
+    fsm.hinge_idx, fsm.handle_joint_idx = 0, 1
+    fsm.handle_body_idx, fsm.panel_body_idx = 1, 0
+    fsm.stage_steps = torch.zeros(1, dtype=torch.int32)
+    for name in ('turn_start_handle_angle', 'turn_start_hinge_angle',
+                 'turn_target_handle_angle', 'turn_target_hinge_angle',
+                 'turn_gap_gripper_angle'):
+        setattr(fsm, name, torch.zeros(1))
+    fsm.turn_handle_axis_world = torch.zeros(1, 3)
+    fsm.turn_axle_world = torch.zeros(1, 3)
+    fsm.turn_grasp_offset_world = torch.zeros(1, 3)
+    fsm.turn_grasp_orientation = torch.zeros(1, 4)
+    fsm.hinge_axis_sign = torch.ones(1)
+    fsm.turn_gap_angle = torch.tensor([.16])
+    fsm.handle_joint_axis_panel_local = torch.tensor([[1., 0., 0.]])
+    fsm.turn_path = PaddedPathBank(1, 512, 'cpu')
+    start = torch.tensor([[.2, -.12, .8]])
+    q = _axis_angle_quat(torch.tensor([[0., 0., 1.]]), torch.tensor([.8]))
+    body = torch.tensor([[[0., 0., 0., 1., 0., 0., 0.],
+                          [.2, 0., .8, 1., 0., 0., 0.]]])
+    state = dict(door_joint_position=torch.tensor([[0., .1]]), door_body_state_w=body,
+        ee_pos=start + .02, ee_orn=torch.tensor([[1., 0., 0., 0.]]),
+        ee_goal_cart_world=start, ee_goal_orn_quat_world=q)
+    fsm.begin_press_handle(state, torch.tensor([0]))
+    length = int(fsm.turn_path.length[0])
+    positions = fsm.turn_path.positions[:, :length]
+    torch.testing.assert_close(positions[:, 0], start)
+    torch.testing.assert_close(fsm.turn_path.orientations[:, 0], q)
+    # Depress around the real handle axle from this grasp, preserving its
+    # lever arm, rather than snapping to an expert's nominal grasp pose.
+    radius = (positions - body[:, 1, None, :3]).norm(dim=-1)
+    torch.testing.assert_close(radius, torch.full_like(radius, .12))
+    assert positions[0, -1, 2] < start[0, 2]
+    assert _quat_distance(fsm.turn_path.orientations[:, length - 1], q).item() > .1
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is unavailable")
@@ -603,8 +705,6 @@ def test_push_retract_executes_installed_obstacle_avoiding_path():
     fsm.arm_induced_pitch = torch.zeros(1)
     fsm.q_closed = torch.zeros(1)
     fsm.q_open = -torch.ones(1)
-    fsm.release_restore_closure_delay = torch.zeros(1,dtype=torch.long)
-    fsm.release_restore_gripper_hold = torch.zeros(1)
     fsm._base_hold_command = lambda state, rows, buffers=None: (
         torch.zeros((len(rows), 3)),
         torch.zeros(len(rows)),
@@ -623,7 +723,8 @@ def test_push_retract_executes_installed_obstacle_avoiding_path():
 
     target = torch.tensor([[.32, .08, .35]])
     turn = torch.tensor([[math.cos(.1), 0., 0., math.sin(.1)]])
-    fsm.release_restore_path = SimpleNamespace(current=lambda rows, advance=True: (target, turn))
+    fsm.release_restore_path = SimpleNamespace(current=lambda rows, advance=True: (target, turn), index=torch.zeros(1,dtype=torch.long), length=torch.ones(1,dtype=torch.long))
+    fsm.release_restore_aperture_path = torch.zeros(1,1)
     def publish(rows, position, orientation, output):
         output.ee_cart[rows] = position
         output.ee_quat[rows] = orientation
@@ -852,6 +953,9 @@ def test_release_interval_contact_cannot_block_open_gripper_before_stow():
     fsm.Stage=IntEnum('Stage',{'RELEASE_HANDLE':1})
     fsm.mask=lambda stage:torch.tensor([True])
     fsm.q_open=torch.tensor([-1.])
+    fsm.release_restore_aperture_path=torch.tensor([[-1.]])
+    fsm.release_handoff=torch.zeros(1,dtype=torch.long)
+    fsm.release_restore_path=SimpleNamespace(index=torch.zeros(1,dtype=torch.long))
     fsm.stage_steps=torch.ones(1,dtype=torch.int32)
     fsm.record_acceptance=lambda *a,**k:None
     state=dict(gripper_position=torch.tensor([[-1.]]),

@@ -69,8 +69,12 @@ def insertion_templates(local, end, eq, limits, g, *, dt=.02):
     p = torch.lerp(knots[:, :, segment], knots[:, :, segment + 1], fraction[..., None]).flatten(0, 1)
     q = _nlerp(orientations[:, :, segment], orientations[:, :, segment + 1], fraction).flatten(0, 1)
     owner = torch.arange(n, device=device).repeat(count)
-    gap = g.select(owner).clearance(p, q, .0031)
-    feasible = contact_departure(gap, torch.ones_like(gap, dtype=torch.bool), dt, endpoint_clearance_m=.003)
+    geometry = g.select(owner)
+    if hasattr(geometry,'contact_clear'):
+        feasible = geometry.contact_clear(p,q,torch.full_like(owner,p.shape[1]),dt)
+    else:
+        gap = geometry.clearance(p, q, .0031)
+        feasible = contact_departure(gap, torch.ones_like(gap, dtype=torch.bool), dt, endpoint_clearance_m=.003)
     checked = torch.where(feasible)[0]
     if len(checked):
         ik, _ = validate_pose_path(p[checked], q[checked], torch.full_like(checked, 33),
@@ -112,8 +116,12 @@ def best_scored_insertion_path(cache,local,end,endq,limits,geometry,cad_scene,dt
         # Quantize before admission, including all newly interpolated samples.
         pp,qq=published_tensor(pp),published_tensor(qq)
         active=(torch.arange(capacity,device=end.device)[None]<ll[:,None]) & ~overflow[:,None]
-        gaps=proxy.select(owners).clearance(pp,qq,.0031,active)
-        clear=contact_departure(gaps,active,dt,endpoint_clearance_m=.003) & ~overflow
+        geometry=proxy.select(owners)
+        if hasattr(geometry,'contact_clear'):
+            clear=geometry.contact_clear(pp,qq,ll.clamp(1,capacity),dt) & ~overflow
+        else:
+            gaps=geometry.clearance(pp,qq,.0031,active)
+            clear=contact_departure(gaps,active,dt,endpoint_clearance_m=.003) & ~overflow
         checked=torch.where(clear)[0]
         if len(checked):
             ik,_=validate_pose_path(pp[checked],qq[checked],ll[checked],

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from gr00t.rl.robot_control.precision import planning_tensor, command_tensor
+from gr00t.rl.robot_control.precision import planning_tensor
 
 from gr00t.rl.robot_control.execution import TensorCommandBuffers
 from gr00t.rl.robot_control.motion_math import _euler_xyz_quat, _quat_rotate
@@ -109,17 +109,21 @@ def setup_lift(monkeypatch, count=1, basket=False):
 
 
 
-def test_lift_does_not_apply_height_feedback_or_jump_to_measured_state(monkeypatch):
+def test_lift_keeps_planned_reference_and_clock_despite_tracking_error(monkeypatch):
     env, _, state, fsm, _ = setup_lift(monkeypatch)
+    reference = fsm.lift_physical_path.positions.clone()
+    command_path = fsm.arm_path.positions.clone()
+    index = fsm.arm_path.index.clone()
     command = fsm.last_ee_command_world.clone()
-
-    def forbidden(*a, **k):
-        pytest.fail("Lift must execute the precomputed command without feedback")
-
-    monkeypatch.setattr(fsm.command_compensation, "apply", forbidden)
+    # The shared Cartesian executor may compensate tracking error; the lift
+    # planner must retain its timed reference rather than jump to measurement.
     buffers = TensorCommandBuffers.from_env(env)
     fsm.command(state, buffers)
-    torch.testing.assert_close(fsm.last_ee_command_world, command)
+    torch.testing.assert_close(fsm.lift_physical_path.positions, reference)
+    torch.testing.assert_close(fsm.arm_path.positions, command_path)
+    torch.testing.assert_close(fsm.arm_path.index, torch.minimum(index + 1, fsm.arm_path.length - 1))
+    assert (fsm.last_ee_command_world-command).norm(dim=-1).max() <= (3**.5)*.02*env.dt+1e-6
+    assert (fsm.last_ee_command_world-state["ee_pos"]).norm(dim=-1).min() > .02
     assert not buffers.arm_joint_mode.any()
 
 

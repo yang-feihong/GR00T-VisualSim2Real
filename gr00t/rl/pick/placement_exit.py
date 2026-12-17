@@ -359,7 +359,7 @@ def install_reset_clearance(runtime, coordinator, state, rows):
     target = torch.cat((goal[:, :2], yaw[:, None]), -1)
     fsm.base_path.install(accepted, start, target[:, None], float(fsm.env.dt))
     fsm.hold_xy[accepted], fsm.hold_yaw[accepted] = target[:, :2], yaw
-    runtime.reset_joints[accepted] = state["dof_pos"][accepted][:, fsm.env.arm_joint_ids]
+    runtime.reset_joints[accepted] = state["dof_pos"][accepted][:, fsm.env.arm_joint_ids].to(runtime.reset_joints)
     fsm.reset_base_arrival(accepted, RESET_ARRIVAL)
     coordinator.carry_diagnostics.append(
         (

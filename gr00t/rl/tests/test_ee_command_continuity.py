@@ -75,39 +75,18 @@ def test_soft_handle_distance_cost_prefers_detour_even_when_direct_path_is_clear
     torch.testing.assert_close(p[0, lengths[0]-1], end[0].to(p))
 
 
-def test_stow_soft_cost_queries_only_handle_while_hard_checks_keep_entire_scene(monkeypatch):
+def test_general_transit_keeps_full_geometry_and_inherited_command(monkeypatch):
     from gr00t.rl.auto_open.tensor_stage_planning import GPUStagePlanningMixin
     from gr00t.rl.robot_control import ee_planning
-    scene = SimpleNamespace(room=object(), mesh_groups=[(0, 'panel'), (1, 'handle'), (2, 'frame')],
-                            box_groups=[(i, None, None, None) for i in range(3)])
-    seen = []
-    class Geometry:
-        def __init__(self, scene, rows, model, angles): self.scene = scene
-        def select(self, owners): return self
-        def positive_clearance(self, p, q, maximum, active):
-            seen.append(self.scene)
-            return torch.full(p.shape[:2], .01)
-    from types import MethodType
-    from gr00t.rl.auto_open import gripper_transit_geometry
-    monkeypatch.setattr(gripper_transit_geometry, 'GripperTransitGeometry', Geometry)
-    full = Geometry(scene, None, None, None)
-    def search(local, end, end_q, limits, collision, geometry, *, clearance_cost, **kwargs):
-        assert collision is full and geometry is full
-        assert collision.scene.room is not None and len(collision.scene.mesh_groups) == 3
-        penalty = clearance_cost(torch.tensor([0]), end[:, None], end_q[:, None], torch.ones(1, 1, dtype=torch.bool))
-        assert penalty.item() > 0
+    geometry=object()
+    state=dict(ee_pos=torch.zeros(1,3),ee_orn=torch.tensor([[1.,0.,0.,0.]]),
+        ee_goal_cart_world=torch.ones(1,3),ee_goal_orn_quat_world=torch.tensor([[1.,0.,0.,0.]]),
+        root_states=torch.zeros(1,13),dof_pos=torch.zeros(1,6))
+    def search(local,end,end_q,limits,collision,scene,**kwargs):
+        assert collision is geometry and scene is geometry
+        torch.testing.assert_close(local['ee_pos'],state['ee_goal_cart_world'])
         return 'route'
-    monkeypatch.setattr(ee_planning, 'plan_ee_path', search)
-    planner = SimpleNamespace(_retract_geometry=lambda *args: full, retract_scene=scene,
-        planning_environment=SimpleNamespace(dt=.02), arm_joint_ids=torch.arange(6),
-        joint_limits=torch.zeros(6, 2), joint_grasp_model=object(),
-        gpu_stage_constants={'geometry': {'handle_body_idx': 1}})
-    planner._retract_handle_geometry = MethodType(GPUStagePlanningMixin._retract_handle_geometry, planner)
-    state = dict(ee_pos=torch.zeros(1, 3), ee_orn=torch.tensor([[1., 0., 0., 0.]]),
-        ee_goal_cart_world=torch.ones(1, 3), ee_goal_orn_quat_world=torch.tensor([[1., 0., 0., 0.]]),
-        root_states=torch.zeros(1, 13), dof_pos=torch.zeros(1, 6), gripper_position=torch.zeros(1, 1))
-    assert GPUStagePlanningMixin._retract_route(planner, state, torch.tensor([0]),
-        torch.zeros(1, 3), state['ee_orn'], handle_cost=True) == 'route'
-    assert seen[0].room is None
-    assert seen[0].mesh_groups == [(1, 'handle')]
-    assert [x[0] for x in seen[0].box_groups] == [1]
+    monkeypatch.setattr(ee_planning,'plan_ee_path',search)
+    planner=SimpleNamespace(_retract_geometry=lambda *a:geometry,planning_environment=SimpleNamespace(dt=.02),
+        arm_joint_ids=torch.arange(6),joint_limits=torch.zeros(6,2))
+    assert GPUStagePlanningMixin._retract_route(planner,state,torch.tensor([0]),torch.zeros(1,3),state['ee_orn'])=='route'

@@ -54,7 +54,8 @@ def test_acceptance_checks_post_physics_pose(monkeypatch):
         joint_grasp_scene=scene,grasp_scene_clear=torch.ones(1,dtype=torch.bool),
         record_acceptance=lambda *args,**kwargs:None,grasp_settle_steps=torch.tensor([9]),
         grasp_bilateral_contact_seen=torch.zeros(1,dtype=torch.bool))
-    state=dict(ee_pos=torch.tensor([[1.,0.,0.]]),ee_orn=torch.tensor([[1.,0.,0.,0.]]),gripper_position=torch.zeros(1,1))
+    state=dict(ee_pos=torch.tensor([[1.,0.,0.]]),ee_orn=torch.tensor([[1.,0.,0.,0.]]),gripper_position=torch.zeros(1,1),
+        handle_finger_contact_forces_w=torch.tensor([[[0.,0.,-2.],[0.,0.,2.]]]))
     # A clear previous command frame must not admit a colliding post-physics frame.
     assert not len(execution.advance(fsm,state))
     assert fsm.grasp_settle_steps.item()==0
@@ -63,9 +64,11 @@ def test_acceptance_checks_post_physics_pose(monkeypatch):
 
     # A contact from the preceding frame cannot complete a stable-contact streak.
     fsm.grasp_settle_steps[:]=9
+    state['handle_finger_contact_forces_w'][0,0]=0
     fsm._handle_contacts=lambda state,rows:(torch.tensor([[True,False]]),torch.tensor([[2.,0.]]),torch.tensor([[[0.,0.,-.01],[0.,0.,.01]]]))
     assert not len(execution.advance(fsm,state))
     assert fsm.grasp_settle_steps.item()==0
+    state['handle_finger_contact_forces_w'][0,0,2]=-2.
     fsm._handle_contacts=lambda state,rows:(torch.ones(1,2,dtype=torch.bool),torch.full((1,2),2.),torch.tensor([[[0.,0.,-.01],[0.,0.,.01]]]))
     for step in range(9):
         assert not len(execution.advance(fsm,state))

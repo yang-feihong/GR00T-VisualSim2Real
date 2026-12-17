@@ -57,6 +57,8 @@ class RobotPoseCollision:
             q[:, None, None].expand(*corners.shape[:-1], 4).reshape(-1, 4), corners.reshape(-1, 3)
         ).reshape_as(corners)
         self.corners = rotate_z(world, -yaw[:, None, None])
+        self.contact_part_bodies = getattr(model, "body_indices",
+            torch.arange(len(model.half),device=roots.device))
         self.nonfoot = model.nonfoot
         self.radius = self.corners[..., :2].norm(dim=-1).amax((1, 2))
 
@@ -117,6 +119,51 @@ def rotate_z(points, yaw):
     return torch.stack((c * x - s * y, s * x + c * y, z), -1)
 
 
+class _PoseContactScene:
+    """Use the common contact-region history for base-pose departures."""
+    def __init__(self, checker):
+        self.checker = checker
+        self.contact_part_bodies = checker.contact_part_bodies
+
+    def contact_obstacle_bounds(self, rows):
+        from gr00t.rl.robot_control.contact_regions import authored_obstacle_bounds
+        return authored_obstacle_bounds(self.checker.obstacles,rows)
+
+    def contact_region_corners(self, rows, poses):
+        c = self.checker
+        world = rotate_z(c.corners[rows], poses[:,None,None,2])
+        return world + torch.cat((poses[:,:2],c.height[rows,None]),-1)[:,None,None]
+
+    def clear_pairs(self, rows, poses, margin):
+        from gr00t.rl.robot_control.scene_collision import paired_scene_clear
+        c = self.checker
+        world = self.contact_region_corners(rows, poses)
+        pairs, strict = paired_scene_clear(c.obstacles,rows,world,margin)
+        if c.ground_z is not None:
+            strict &= ~((world[...,2].amin(-1)<c.ground_z[rows,None]-.005)&c.nonfoot)
+        strict &= torch.isfinite(poses).all(-1)[:,None]
+        return pairs, strict
+
+
+def _regional_pose_departure(checker, rows, poses, times, inherited, resolution):
+    from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
+    margin = checker.margin.to(poses)+poses.new_tensor([resolution/2,resolution/2,0.])
+    history = SceneContactDeparture(_PoseContactScene(checker), rows, poses[:,0],
+        margin,poses.shape[1],allow_escape=inherited)
+    count,width = poses.shape[:2]
+    pair_count=max(1,history.initial_pairs.shape[-1])
+    chunk=max(1,min(64,4194304//max(1,count*pair_count)))
+    owners=torch.arange(count,device=poses.device)
+    for begin in range(0,width,chunk):
+        sample=torch.arange(begin,min(width,begin+chunk),device=poses.device)
+        oo=owners[:,None].expand(-1,len(sample)).flatten()
+        ss=sample[None].expand(count,-1).flatten()
+        history.observe(oo,ss,poses[oo,ss],margin,checker.departure_dt,
+                        sample_times_s=times[oo,ss])
+    lengths=torch.full_like(rows,width)
+    return history.finish(lengths,checker.departure_dt,sample_times_s=times)
+
+
 def _departure_route_clear(checker, rows, start, waypoints, resolution):
     """Certify only real-start departures, with one clock across all segments."""
     from gr00t.rl.robot_control.base_trajectory import BaseTrajectoryConfig
@@ -157,6 +204,9 @@ def _departure_route_clear(checker, rows, start, waypoints, resolution):
         times.append(elapsed[:, None]+fraction*duration[:, None])
         elapsed += duration
     poses, times = torch.cat(poses, 1), torch.cat(times, 1)
+    if hasattr(checker, 'contact_part_bodies'):
+        return valid & _regional_pose_departure(checker,rows,poses,times,inherited,resolution)
+
     # Evaluate the same pair-wise departure predicate in time order. Only
     # initial contacts and permanent separation bits need to survive a sample;
     # a dense [route,pair,time] float history/cummax index is redundant.

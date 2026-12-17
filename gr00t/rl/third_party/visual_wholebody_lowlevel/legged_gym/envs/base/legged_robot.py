@@ -64,6 +64,20 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         self.reset_init_ee_sphere = None
         super().__init__(cfg, render_mode, **kwargs)
 
+        assembly = getattr(self, 'scene_assembly', None)
+        self.scene_brightness = [] if assembly is None else assembly.brightness
+        if assembly is None and cfg.enable_doorman_scene:
+            from gr00t.rl.simulator.isaacsim.scene_brightness import randomize_scene_brightness
+
+            seeds = cfg.doorman_episode_seeds
+            if seeds is None:
+                seeds = [int(cfg.seed or 0) + row for row in range(self.num_envs)]
+            self.scene_brightness = randomize_scene_brightness(
+                self.sim.stage,
+                [(f'/World/envs/env_{row}', '') for row in range(self.num_envs)], seeds,
+                recorded=getattr(cfg, 'scene_brightness_records', None),
+            )
+
         from legged_gym.utils.isaaclab_app import apply_renderer_feature_settings
         apply_renderer_feature_settings()
         self._rgb_camera_requires_reset_sync = bool(self._rgb_camera_rigs)
@@ -1212,17 +1226,8 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             for _ in range(8):
                 self.sim.render()
                 metadata = [(params.get_data(), expected) for params, expected in pending]
-                if all(
-                    name in data
-                    and np.allclose(
-                        np.asarray(data[name]).reshape(np.shape(value)),
-                        value,
-                        rtol=0.0,
-                        atol=1e-5,
-                    )
-                    for data, expected in metadata
-                    for name, value in expected.items()
-                ):
+                from gr00t.rl.simulator.isaacsim.camera_sync import renderer_camera_parameters_match
+                if renderer_camera_parameters_match(metadata):
                     break
             else:
                 raise RuntimeError("RGB render did not synchronize to the requested camera poses")

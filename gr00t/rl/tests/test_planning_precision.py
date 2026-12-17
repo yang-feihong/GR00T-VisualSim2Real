@@ -87,7 +87,7 @@ def test_pick_checks_exact_quantized_path_before_installing(monkeypatch):
              fail=lambda rows, code: None)
     state = dict(root_states=torch.zeros(1, 13), dof_pos=torch.zeros(1, 6))
     fsm.hold_physical_ready=torch.zeros(1,dtype=torch.bool)
-    fsm.clear_command_calibration=lambda rows:None
+    fsm.restart_motion_observation=lambda rows:None
     accepted = planner._install_arm_path(fsm, state, torch.tensor([0]), p, q, torch.tensor([2]), label='pregrasp')
     assert accepted.all() and len(checked) == 1
     assert torch.equal(fsm.arm_path.positions, checked[0][0])

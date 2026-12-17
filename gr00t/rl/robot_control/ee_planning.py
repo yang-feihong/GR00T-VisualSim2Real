@@ -19,14 +19,54 @@ from gr00t.rl.robot_control.path_acceptance import contact_departure
 EDGE_QUERY_BATCH_SIZE = 128
 
 
+def _contact_path_clear(collision, geometry, p, q, gap, active, dt,
+                        *, clearance_m, allow_escape=None, initial_gap=None):
+    """Signed distance saturation must not veto an identifiable real contact.
+
+    Keep custom/anonymous predicates strict. Geometry with a pair certificate
+    can distinguish a saturated penetration bound from invalid geometry, and
+    must still certify the whole timed departure and the normal endpoint gap.
+    """
+    valid = contact_departure(gap, active, dt, allow_escape=allow_escape,
+                              endpoint_clearance_m=clearance_m,initial_gaps=initial_gap)
+    if collision is not geometry or not hasattr(geometry, 'departure_clear'):
+        return valid
+    initial = active[:,0].clone()
+    if allow_escape is not None:
+        initial &= allow_escape
+    rows = torch.where(initial)[0]
+    if len(rows):
+        last = torch.arange(active.shape[1],device=p.device)[None].expand_as(active).masked_fill(~active,-1).amax(-1)
+        lengths = last[rows]+1
+        pair_clear = geometry.select(rows).departure_clear(p[rows],q[rows],lengths,dt,
+            torch.ones_like(rows,dtype=torch.bool),margin=0.)
+        valid[rows] = pair_clear & (gap[rows,last[rows]] >= clearance_m)
+    return valid
+
+
+def _measured_start_gap(collision,geometry,state,clearance_m):
+    if state is None or 'contact_ee_pos' not in state:
+        return None
+    if collision is geometry and hasattr(geometry,'departure_clear'):
+        return None  # Original geometry inherits the actual pair/region bank.
+    p,q=state['contact_ee_pos'][:,None],state['contact_ee_orn'][:,None]
+    options=dict(maximum_distance_m=clearance_m+.0001)
+    aperture=state.get('contact_gripper_aperture')
+    if aperture is not None and hasattr(collision,'gripper_pose_clearance'):
+        return collision.gripper_pose_clearance(geometry,p,q,aperture.reshape(-1,1),**options)[:,0]
+    return collision.gripper_clearance(geometry,p,q,**options)[:,0]
+
+
 def sampled_ee_contact_clear(collision, geometry, positions, orientations, lengths, dt,
-                             *, clearance_m=.006):
+                             *, clearance_m=.006, initial_state=None):
     """Certify contact grace on the final control-rate references after retiming."""
     active = torch.arange(positions.shape[1], device=positions.device)[None] < lengths[:, None]
     options = {'query_mask': active} if getattr(geometry, 'supports_query_mask', False) else {}
     gap = collision.gripper_clearance(geometry, positions, orientations,
         maximum_distance_m=clearance_m+.0001, **options)
-    return contact_departure(gap, active, dt, endpoint_clearance_m=clearance_m)
+    return _contact_path_clear(collision,geometry,positions,orientations,gap,active,dt,
+                               clearance_m=clearance_m,
+                               initial_gap=_measured_start_gap(collision,geometry,initial_state,clearance_m))
 
 
 def select_geometry(geometry, rows):
@@ -107,8 +147,10 @@ def check_edges(
         # Unknown gaps contribute neither a clearance claim nor a gained prefix.
         gap = gap.new_full(active.shape, -torch.inf).scatter_(1, probes, gap)
         gap = torch.where(collision_mask,gap,-torch.inf)
-    valid = (steps < max_samples) & contact_departure(
-        gap, collision_mask, dt, allow_escape=original_start, endpoint_clearance_m=clearance_m
+    valid = (steps < max_samples) & _contact_path_clear(
+        collision,geometry,p,q,gap,collision_mask,dt,
+        allow_escape=original_start & (steps < max_samples),clearance_m=clearance_m,
+        initial_gap=_measured_start_gap(collision,geometry,state,clearance_m)
     )
     if screen_only:
         return valid

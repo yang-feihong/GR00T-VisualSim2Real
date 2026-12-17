@@ -5,10 +5,12 @@ Each rollout owns a session; the server resolves model-specific action decoding.
 """
 
 import json
+from contextlib import nullcontext
 import socket
 import struct
 import threading
 import uuid
+import time
 from urllib.parse import urlparse
 
 MAX_FRAME_BYTES = 16 * 1024 * 1024
@@ -25,7 +27,7 @@ def receive_exact(stream, count):
 
 
 class WholebodyJSONClient:
-    def __init__(self, endpoint, timeout=30.0, *, mode="RTC"):
+    def __init__(self, endpoint, timeout=30.0, *, mode="SYNC"):
         parsed = urlparse(endpoint)
         if parsed.scheme != "tcp" or not parsed.hostname or not parsed.port:
             raise ValueError("DAgger endpoint must be tcp://host:port")
@@ -34,12 +36,17 @@ class WholebodyJSONClient:
         self._route_token = None
         self._negotiated = False
         self._negotiation_lock = threading.Lock()
+        self.capabilities = {}
+        self.result_wait_ms = 0
         self.timeout = timeout
         self.session = uuid.uuid4().hex
         self.closed = False
         self.mode = mode
         self.lock = threading.Lock()
         self.streams = set()
+        self.release_complete = threading.Event()
+        self.predecessor = None
+        self._channels = {key:[threading.Lock(),None,0.] for key in ("actions","clock","admission","upload")}
 
     def negotiate(self):
         """Follow reference SDK discovery, with fallback only before observations.
@@ -50,6 +57,14 @@ class WholebodyJSONClient:
         with self._negotiation_lock:
             if self._negotiated:
                 return
+            if self.predecessor is not None:
+                deadline = time.monotonic()+self.timeout+2
+                while not self.predecessor.release_complete.wait(.02):
+                    if self.closed:
+                        raise RuntimeError('DAgger model session is closed')
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError('Previous model session release did not finish')
+                self.predecessor = None
             result = self._exchange(
                 self.discovery_address,
                 dict(version=2, session=self.session, op="capabilities"),
@@ -81,12 +96,24 @@ class WholebodyJSONClient:
                 if self.closed:
                     raise RuntimeError("DAgger model session is closed")
                 self.address, self._route_token = address, token
+                self.capabilities = result if result.get("ok") else {}
+                required = getattr(self, 'required_sessions', 1)
+                if required > 1 and (result.get('multi_session') is not True
+                        or (result.get('max_sessions') is not None and result.get('max_sessions',0) < required)):
+                    raise RuntimeError('Model worker does not advertise enough independent batch sessions')
+                if result.get("result_wait_ms") == 20 and self.timeout > 0.1:
+                    self.result_wait_ms = 20
                 self._negotiated = True
 
     def call(self, op, **values):
         if self.closed:
             raise RuntimeError("DAgger model session is closed")
         self.negotiate()
+        if op == "poll":
+            if self.result_wait_ms:
+                values.setdefault("wait_ms", self.result_wait_ms)
+            if self.capabilities.get("inference_timing_format") == "host-boundaries-v1":
+                values["timing_format"] = "host-boundaries-v1"
         message = dict(
             version=2,
             session=self.session,
@@ -97,27 +124,51 @@ class WholebodyJSONClient:
         )
         if self._route_token is not None:
             message["route"] = self._route_token
-        return self._exchange(self.address, message)
+        result = self._exchange(self.address, message)
+        if op == "poll" and result.get("result_wait_supported") is False:
+            self.result_wait_ms = 0
+        return result
 
     def _exchange(self, address, message, *, check_ok=True):
         payload = json.dumps(message, allow_nan=False, separators=(",", ":")).encode()
         if not 0 < len(payload) <= MAX_FRAME_BYTES:
             raise ValueError("Wholebody request exceeds frame limit")
-        with socket.create_connection(address, timeout=self.timeout) as stream:
-            with self.lock:
-                if self.closed:
-                    raise RuntimeError("DAgger model session is closed")
-                self.streams.add(stream)
-            try:
+        persistent=self.capabilities.get('persistent_tcp') is True and message['op']!='capabilities'
+        operation=message.get('batch_op') if message['op']=='batch' else message['op']
+        name=('actions' if operation=='poll' else 'clock' if operation in ('clock','clock_status')
+              else 'admission' if operation in ('select_input','commit_input','cancel_input') else 'upload')
+        channel=self._channels[name]
+        with channel[0] if persistent else nullcontext():
+            stream=channel[1] if persistent else None
+            if stream is not None and time.monotonic()-channel[2]>10.:
+                with self.lock:self.streams.discard(stream)
+                stream.close();channel[1]=stream=None
+            if stream is None:
+                stream=socket.create_connection(address,timeout=self.timeout)
                 stream.settimeout(self.timeout)
-                stream.sendall(struct.pack("!Q", len(payload)) + payload)
-                size = struct.unpack("!Q", receive_exact(stream, 8))[0]
-                if not 0 < size <= MAX_FRAME_BYTES:
-                    raise ValueError("Wholebody response exceeds frame limit")
-                result = json.loads(receive_exact(stream, size))
-            finally:
+                stream.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
                 with self.lock:
-                    self.streams.discard(stream)
+                    if self.closed:
+                        stream.close()
+                        raise RuntimeError('DAgger model session is closed')
+                    self.streams.add(stream)
+                    if persistent:channel[1]=stream
+            try:
+                stream.sendall(struct.pack('!Q',len(payload))+payload)
+                size=struct.unpack('!Q',receive_exact(stream,8))[0]
+                if not 0<size<=MAX_FRAME_BYTES:
+                    raise ValueError('Wholebody response exceeds frame limit')
+                result=json.loads(receive_exact(stream,size))
+                channel[2]=time.monotonic()
+            except BaseException:
+                channel[1]=None
+                with self.lock:self.streams.discard(stream)
+                stream.close()
+                raise
+            finally:
+                if not persistent:
+                    with self.lock:self.streams.discard(stream)
+                    stream.close()
         if self.closed:
             raise RuntimeError("Discarded response from cancelled session")
         if (
@@ -161,3 +212,5 @@ class WholebodyJSONClient:
                 receive_exact(stream, 8)
         except (OSError, ValueError):
             pass
+        finally:
+            self.release_complete.set()

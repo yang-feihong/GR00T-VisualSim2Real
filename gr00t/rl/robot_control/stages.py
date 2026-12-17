@@ -131,6 +131,7 @@ class StagePlanningEvents:
                              "object_state", "distractor_states", "door_joint_position",
                              "door_body_state_w", "door_root_pose_w",
                              "ee_goal_cart_world", "ee_goal_orn_quat_world", "arm_joint_control_mask",
+                             "ee_reference_cart_world", "ee_reference_orn_quat_world", "ee_reference_valid",
                              "gripper_command", "gripper_position")}
         # Exact query poses and limiter origins are decision inputs too. Joint
         # angles alone cannot reconstruct measured door-body drift or the

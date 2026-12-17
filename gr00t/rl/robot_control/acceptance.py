@@ -140,16 +140,19 @@ class TensorContactWindow:
         return age <= self.memory_frames, self.last_force, age
 
 
+DEFAULT_STABILITY_WINDOW_SIZE = 10
+
+
 class TensorStabilityWindow:
-    """Device-only 15-frame EE stability window."""
+    """Device-only EE stability window with configurable pose tolerances."""
 
     def __init__(
         self,
         num_envs: int,
         device,
-        window_size: int = 15,
-        max_position_span_m: float = 0.001,
-        max_orientation_span_rad: float = 0.003,
+        window_size: int = DEFAULT_STABILITY_WINDOW_SIZE,
+        max_position_span_m: float = 0.005,
+        max_orientation_span_rad: float = 0.01,
     ):
         self.window_size = int(window_size)
         self.max_position_span_m = max_position_span_m

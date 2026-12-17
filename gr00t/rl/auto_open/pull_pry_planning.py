@@ -9,12 +9,12 @@ from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
 
 class PanelArcDeparture(SceneContactDeparture):
     """Use the shared pair history while querying hardware at future hinge angles."""
-    def __init__(self,scene,rows,corners,margin,capacity,hinge,panel_index):
+    def __init__(self,scene,rows,corners,margin,capacity,hinge,panel_index,*,initial_corners=()):
         self.hinge,self.panel_index=hinge,panel_index
         self.query_delta=hinge.new_zeros(len(rows))
-        super().__init__(scene,rows,corners,margin,capacity)
+        super().__init__(scene,rows,corners,margin,capacity,initial_corners=initial_corners)
 
-    def _query(self,owners,corners,margin):
+    def _query_pairs(self,owners,corners,margin):
         if hasattr(self.scene,'clear_pairs_at_panel_angle'):
             pairs,strict=self.scene.clear_pairs_at_panel_angle(
                 self.rows[owners],corners,margin,self.hinge[owners],self.query_delta,self.panel_index)
@@ -74,18 +74,35 @@ def certify_linear_arc(state, rows, arc, geometry, scene, hinge, panel_index,
     boxes_local = geometry.centers[:,:,None]+torch.einsum('njac,njka->njkc',
         geometry.axes, signs[None,None]*geometry.halves[:,:,None])
     initial = p[:,:1,None]+quat_rotate(q[:,:1,None],boxes_local)
-    departure = PanelArcDeparture(scene, rows, initial, p.new_full((3,),.003), t, hinge, panel_index)
+    measured_pose=getattr(geometry,'measured_pose',None)
+    if measured_pose is None:
+        if 'ee_pos' in state and 'ee_orn' in state:
+            measured_pose=(state['ee_pos'][rows],state['ee_orn'][rows])
+        else:
+            # Offline joint-state callers still have a real geometric origin.
+            # FK seeds contact inheritance only, never the EE command path.
+            from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
+            from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
+            root=state['root_states'][rows].double()
+            arm=state['dof_pos'][rows][:,joint_ids].double()
+            mp,mr,_=b2z1_gripper_pose_and_jacobian(root[:,:3],root[:,[4,5,6,3]],arm)
+            measured_pose=(mp,_matrix_to_quaternion_wxyz(mr))
+    mp,mq=measured_pose
+    measured_start=mp[:,None,None]+quat_rotate(mq[:,None,None],boxes_local)
+    departure = PanelArcDeparture(scene, rows, initial, p.new_full((3,),.003), t, hinge, panel_index,
+                                  initial_corners=(measured_start,))
     clock = arc_reference_clock(delta,angular_speed.to(p))
     clear = arc['valid'][:,None].expand(n,t).clone()
+    panel_strict=clear.clone()
     owners, samples = torch.where(clear)
     for begin in range(0,len(owners),1024):
         oi,ss = owners[begin:begin+1024],samples[begin:begin+1024]
         boxes = p[oi,ss,None,None]+quat_rotate(q[oi,ss,None,None],boxes_local[oi])
         # Match candidate separation and insertion: one local 3mm OBB padding.
         measured = hinge[oi,None,None]+_yaw_rotate(-delta[oi,ss,None,None].expand(boxes.shape[:-1]), boxes-hinge[oi,None,None])
-        clear[oi,ss] &= scene.panel_clear(rows[oi],measured,p.new_full((3,),.003-1e-7),panel_index).all(-1)
+        panel_strict[oi,ss] &= scene.panel_clear(rows[oi],measured,p.new_full((3,),.003-1e-7),panel_index).all(-1)
         departure.observe_at(oi,ss,boxes,p.new_full((3,),.003),delta[oi,ss],clock[oi,ss],dt)
-    diagnostics = dict(panel_clear_samples=clear.sum(-1))
+    diagnostics = dict(panel_clear_samples=panel_strict.sum(-1))
     clear &= departure.sample_acceptance(torch.full((n,),t,device=rows.device,dtype=torch.long),dt,sample_times_s=clock)
     diagnostics['scene_clear_samples'] = clear.sum(-1)
     origin, ref, offset = reference

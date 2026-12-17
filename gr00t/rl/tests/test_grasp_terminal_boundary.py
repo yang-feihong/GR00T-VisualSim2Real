@@ -99,6 +99,7 @@ def test_optimizer_cannot_disqualify_all_iterates_due_to_goal(device,monkeypatch
     from gr00t.rl.robot_control import pose_planning
     class Cover:
         local_axes=[1.,0.,0.,0.];stats={'cell_m':.003}
+        angle_step=.01;points=torch.zeros(1,1,3)
         def select_boxes(self,angles):
             local=angles.new_zeros(*angles.shape,1,3)
             return local,angles.new_ones(*angles.shape,1),torch.full_like(local,.001)
@@ -124,7 +125,7 @@ def test_optimizer_cannot_disqualify_all_iterates_due_to_goal(device,monkeypatch
     monkeypatch.setattr(pose_planning,'solve_pose_grid',inverse)
     p,q,length=poses(device,65);a=p.new_full(p.shape[:2],-1.)
     scene=NS()
-    result=module.optimize_route(p,q,a,length,torch.tensor([0],device=device),None,scene,a[:,0],a[:,-1],
+    result=module.optimize_route(p,q,a,length,torch.tensor([0],device=device),NS(moving_pose=lambda a:torch.stack((torch.ones_like(a),a*0,a*0,a*0),-1),axis=p.new_tensor([0.,1.,0.]),pivot=p.new_zeros(3)),scene,a[:,0],a[:,-1],
         dt=.02,capacity=1024,panel_index=1,lever=Lever(),iterations=0,
         roots=p.new_zeros(1,13),joints=p.new_zeros(1,6),joint_limits=p.new_tensor([[-3.,3.]]*6))
     assert scene._ee_gradient_last_metrics[0]['sampled_route_feasible'] is (not bad_middle)
@@ -175,3 +176,24 @@ def test_grasp_scene_gate_connects_to_fixed_colliding_goal(device,monkeypatch,ne
         lever=None,query_mask=mask)
     assert good.all().item() is (not new_obstacle)
     assert good[0,-1]  # Its collision is a boundary reference, never a veto.
+
+
+@pytest.mark.parametrize('bad', ['none', 'recontact', 'other_jaw', 'overstay'])
+def test_initial_handle_contact_gets_departure_grace_without_hiding_new_contact(device,monkeypatch,bad):
+    from gr00t.rl.auto_open import joint_grasp as module
+    p,q,length=poses(device,7);a=p.new_zeros(1,7);rows=torch.tensor([0],device=device)
+    fixed=p.new_tensor([[-.004,-.003,-.002,0.,0.,0.,0.]])
+    moving=torch.zeros_like(fixed)
+    if bad=='recontact':fixed[0,4]=-.003
+    if bad=='other_jaw':moving[0,1]=-.003
+    if bad=='overstay':fixed[0,:6]=-.003
+    def raw(model,scene,rows,pp,qq,aa,*args,query_mask,**kwargs):
+        contact=(fixed>=-.0005)&(moving>=-.0005)
+        return contact|~query_mask,dict(scene_clear=torch.ones_like(query_mask),
+            fixed_gap=fixed,moving_gap=moving)
+    monkeypatch.setattr(module,'trajectory_geometry',raw)
+    mask=torch.arange(7,device=device)[None]<6
+    good,_=module.grasp_route_geometry(None,NS(),rows,p,q,a,p[:,0],p[:,0],p.new_ones(1),
+        p.new_ones(1),length,.2,lever=None,query_mask=mask)
+    assert good[0,0]  # Even a deeply penetrating starting contact is admitted.
+    assert good.all().item() is (bad=='none')

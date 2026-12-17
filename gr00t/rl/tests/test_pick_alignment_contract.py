@@ -9,7 +9,7 @@ from gr00t.rl.pick.tensor_planning import TensorPickPlanningCoordinator
 from gr00t.rl.pick import pregrasp_search as search
 
 @pytest.mark.parametrize('basket',[False,True])
-def test_alignment_publishes_unchanged_timeline_despite_error_and_stale_bias(monkeypatch,basket):
+def test_alignment_publishes_unchanged_timeline_despite_tracking_error(monkeypatch,basket):
  env,controllers,state=batch(monkeypatch)
  if basket:
   for c in controllers:
@@ -18,14 +18,12 @@ def test_alignment_publishes_unchanged_timeline_despite_error_and_stale_bias(mon
  p=state['ee_pos'][:,None]+state['ee_pos'].new_tensor([[[0,0,.03],[.03,0,.04],[.04,.02,.05]]])
  q=state['ee_orn'][:,None].expand(-1,3,-1).clone()
  fsm.arm_path.install_tensor(fsm.rows,p,q,torch.full((2,),3,dtype=torch.long))
- fsm.target_tracking.offset[:]=.04;fsm.command_compensation.bias[:]=-.20
- def forbidden(*args,**kwargs):raise AssertionError('Alignment must never call Cartesian feedback')
- monkeypatch.setattr(fsm.target_tracking,'apply',forbidden)
- monkeypatch.setattr(fsm.command_compensation,'apply',forbidden)
+ fsm.motion_feedback.offset[:]=.04
  state['ee_pos'][:]=10
  for tick in range(6):
   fsm.command(state,TensorCommandBuffers.from_env(env))
-  torch.testing.assert_close(fsm.last_ee_command_world,p[:,min(tick,2)])
+  torch.testing.assert_close(fsm.ee_path_start(state,fsm.rows)[0],p[:,min(tick,2)])
+  torch.testing.assert_close(fsm.last_ee_command_world,p[:,min(tick,2)]+fsm.motion_feedback.offset)
   torch.testing.assert_close(fsm.last_ee_command_orientation,q[:,min(tick,2)])
 
 

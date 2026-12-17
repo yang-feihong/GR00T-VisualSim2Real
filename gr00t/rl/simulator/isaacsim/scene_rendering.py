@@ -38,14 +38,9 @@ def configure_vlnverse_scene_rendering(
     stage, terrain_prim_path, scene_roots, *, explicit_renderables=False
 ):
     """Use native room floors and lights for every VLNVerse task and replay."""
-    from pxr import UsdLux
-
     from .scene_lighting import scope_scene_lights
 
     hide_auxiliary_ground_mesh(stage, terrain_prim_path)
     disable_task_camera_lights(stage)
-    dome = stage.GetPrimAtPath("/World/DomeLight")
-    if dome.IsValid() and dome.HasAPI(UsdLux.LightAPI):
-        dome.SetActive(False)
     # Resolve links after robots, objects, doors and cameras have been created.
     scope_scene_lights(stage, scene_roots, explicit_renderables=explicit_renderables)

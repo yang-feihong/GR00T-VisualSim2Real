@@ -24,16 +24,34 @@ class GripperRouteGeometry:
 
     def select(self, rows):
         result=type(self)(self.obstacles, self.rows[rows], self.centers[rows],self.axes[rows], self.halves[rows])
-        for name in ('depth_local','original_parts','mesh_spec','mesh_coefficients'):
+        for name in ('depth_local','original_parts','mesh_spec','mesh_coefficients','measured_pose'):
             if hasattr(self,name):
                 value=getattr(self,name)
-                setattr(result,name,tuple(v[rows] for v in value) if name=='original_parts' else value if name=='mesh_spec' else value[rows])
+                setattr(result,name,tuple(v[rows] for v in value) if name in ('original_parts','measured_pose') else value if name=='mesh_spec' else value[rows])
         return result
 
     def gripper_clearance(self, geometry, positions, orientations, *, maximum_distance_m,
                           query_mask=None):
         # The roadmap passes its selected geometry explicitly through this adapter.
         return geometry.clearance(positions, orientations, maximum_distance_m, query_mask)
+
+    def departure_clear(self,p,q,lengths,dt,allow_escape,*,margin=0.):
+        """Use the same original scene with pair history when distance saturates."""
+        from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
+        signs=p.new_tensor([[x,y,z]for x in(-1,1)for y in(-1,1)for z in(-1,1)])
+        def world(owner,sample):
+            center=p[owner,sample,None]+_quat_rotate(q[owner,sample,None],self.centers[owner])
+            axes=_quat_rotate(q[owner,sample,None,None],self.axes[owner])
+            return center[:,:,None]+torch.einsum('njac,njka->njkc',axes,
+                signs[None,None]*self.halves[owner,:,None])
+        owners=torch.arange(len(p),device=p.device)
+        history=SceneContactDeparture(self.obstacles,self.rows,world(owners,torch.zeros_like(owners)),
+                                      p.new_full((3,),margin),p.shape[1],allow_escape=allow_escape)
+        owner,sample=torch.where(torch.arange(p.shape[1],device=p.device)[None]<lengths[:,None])
+        for begin in range(0,len(owner),512):
+            oi,ss=owner[begin:begin+512],sample[begin:begin+512]
+            history.observe(oi,ss,world(oi,ss),p.new_full((3,),margin),dt)
+        return history.finish(lengths,dt)
 
     @planning_precision
     def clearance(self, positions, orientations, maximum_distance, query_mask):

@@ -27,7 +27,7 @@ def test_atomic_claims_are_disjoint_and_survive_restart(tmp_path, task):
         jobs = [a['job'] for a in allocations]
         seeds = [s for job in jobs for s in job['seeds']]
         assert sorted(seeds) == list(range(1000, 1417))
-        assert sorted(len(job['seeds']) for job in jobs) == [17] + [50] * 8
+        assert sorted(len(job['seeds']) for job in jobs) == [33] + [48] * 8
         assert request(url, 'claim', worker='another_gpu')['state'] == 'drained'
         assert request(url, 'claim', worker=jobs[0]['worker'])['state'] == 'unacknowledged'
         with pytest.raises(ValueError, match='another worker'):
@@ -52,9 +52,9 @@ def test_continuous_allocation_failure_and_stop_do_not_lose_seeds(tmp_path):
         b = queue.claim('fast')['job']
         queue.finish('fast', b['id'], 1, 'failed.log')
         c = queue.claim('healthy')['job']
-        assert a['seeds'] == list(range(3000000, 3000050))
-        assert b['seeds'] == list(range(3000050, 3000100))
-        assert c['seeds'] == list(range(3000100, 3000150))
+        assert a['seeds'] == list(range(3000000, 3000048))
+        assert b['seeds'] == list(range(3000048, 3000096))
+        assert c['seeds'] == list(range(3000096, 3000144))
         assert queue.state['jobs'][b['id']]['state'] == 'failed'
         (tmp_path / 'STOP').touch()
         assert queue.claim('another')['state'] == 'stopped'
@@ -74,7 +74,7 @@ def test_sparse_explicit_seeds_remain_exact(tmp_path):
 
 
 def test_migration_respects_existing_jobs_without_leaving_unclaimed_holes(tmp_path):
-    queue = SeedAllocator(tmp_path, task='pick_basket', start=3000200,
+    queue = SeedAllocator(tmp_path, task='pick_basket', start=3000200, batch_size=50,
                           reserved=[(3000350, 3000399)])
     try:
         jobs = [queue.claim(f'gpu{i}')['job'] for i in range(4)]
@@ -86,7 +86,7 @@ def test_migration_respects_existing_jobs_without_leaving_unclaimed_holes(tmp_pa
 
 
 @pytest.mark.parametrize('task', ['door', 'pick_basket', 'pick_external'])
-def test_fast_gpu_takes_next_fifty_before_slow_workflow_finishes(tmp_path, task):
+def test_fast_gpu_takes_next_forty_eight_before_slow_workflow_finishes(tmp_path, task):
     launcher = tmp_path / 'workflow.sh'
     launcher.write_text('''#!/bin/bash
 set -eu
@@ -111,15 +111,15 @@ echo "$AUTO_OPEN_TASK $GPU_IDS $SEED_START $SEED_END $MAX_ENVS_PER_RANK" >> "$ST
         environment.pop(key, None)
     result = subprocess.run([
         sys.executable, '-m', 'gr00t.rl.collection_queue', 'manager',
-        '--root', str(tmp_path / 'queue'), '--task', task, '--start', '0', '--end', '149',
+        '--root', str(tmp_path / 'queue'), '--task', task, '--start', '0', '--end', '143',
         '--gpus', '0,1', '--launcher', str(launcher),
     ], env=environment, capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
     assert len((tmp_path / 'fast_before_slow_finished').read_text().splitlines()) == 2
     jobs = json.loads((tmp_path / 'queue/queue.json').read_text())['jobs']
     assert len(jobs) == 3 and all(j['state'] == 'complete' for j in jobs)
-    assert sorted(s for j in jobs for s in j['seeds']) == list(range(150))
-    assert all(len(j['seeds']) == 50 and j['task'] == task for j in jobs)
+    assert sorted(s for j in jobs for s in j['seeds']) == list(range(144))
+    assert all(len(j['seeds']) == 48 and j['task'] == task for j in jobs)
 
 
 def test_failed_gpu_does_not_cancel_healthy_worker(tmp_path):
@@ -139,13 +139,13 @@ exit 2
         environment.pop(key, None)
     result = subprocess.run([
         sys.executable, '-m', 'gr00t.rl.collection_queue', 'manager', '--root', str(tmp_path / 'queue'),
-        '--task', 'door', '--start', '0', '--end', '149', '--gpus', '0,1', '--launcher', str(launcher),
+        '--task', 'door', '--start', '0', '--end', '143', '--gpus', '0,1', '--launcher', str(launcher),
     ], env=environment, capture_output=True, text=True, timeout=20)
     assert result.returncode == 1, result.stdout + result.stderr
     jobs = json.loads((tmp_path / 'queue/queue.json').read_text())['jobs']
     assert any(j['worker'] == 'gpu0' and j['state'] == 'failed' for j in jobs)
     assert any(j['worker'] == 'gpu1' and j['state'] == 'complete' for j in jobs)
-    assert sorted(s for j in jobs for s in j['seeds']) == list(range(150))
+    assert sorted(s for j in jobs for s in j['seeds']) == list(range(144))
 
 
 @pytest.mark.parametrize('task', ['door', 'pick_basket', 'pick_external'])
@@ -167,7 +167,7 @@ def test_shared_shell_entry_routes_official_tasks_through_allocator(tmp_path, ta
     python.chmod(0o755)
     environment = dict(os.environ, PATH=str(bin_dir) + ':' + os.environ['PATH'],
                        AUTO_OPEN_MODE='official', AUTO_OPEN_TASK=task, GPU_IDS='0,1',
-                       SEED_START='1000', SEED_END='1149', AUTO_OPEN_QUEUE_ROOT=str(tmp_path / 'queue'))
+                       SEED_START='1000', SEED_END='1143', AUTO_OPEN_QUEUE_ROOT=str(tmp_path / 'queue'))
     for key in ['EPISODE_SEEDS', 'DEBUG_SEEDS', 'REUSE_CANONICAL_ROOT', 'AUTO_OPEN_QUEUE_WORKER',
                 'AUTO_OPEN_LAUNCH_LEASE', 'STOP_AFTER_STAGE', 'AUTO_OPEN_CONTINUOUS', 'AUTO_OPEN_QUEUE_MANAGER_PID']:
         environment.pop(key, None)
@@ -178,5 +178,5 @@ def test_shared_shell_entry_routes_official_tasks_through_allocator(tmp_path, ta
     assert result.returncode == 0, result.stdout + result.stderr
     state = json.loads((tmp_path / 'queue/queue.json').read_text())
     assert state['config']['task'] == task
-    assert sorted(s for j in state['jobs'] for s in j['seeds']) == list(range(1000, 1150))
-    assert all(len(j['seeds']) == 50 and j['state'] == 'complete' for j in state['jobs'])
+    assert sorted(s for j in state['jobs'] for s in j['seeds']) == list(range(1000, 1144))
+    assert all(len(j['seeds']) == 48 and j['state'] == 'complete' for j in state['jobs'])

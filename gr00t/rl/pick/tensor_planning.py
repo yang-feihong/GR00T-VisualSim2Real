@@ -228,7 +228,7 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         fsm.hold_physical_ready[selected[valid]] = False
         accepted[live] = valid
         if label in ('pregrasp', 'place', 'place_withdrawal', 'approach_gaze'):
-            fsm.clear_command_calibration(selected[valid])
+            fsm.restart_motion_observation(selected[valid])
         self.carry_diagnostics.append(
             (selected.clone(), "trajectory_reachability." + label, valid, diagnostics)
         )
@@ -300,6 +300,8 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         from gr00t.rl.pick.placement_exit import plan_withdrawal
 
         reference_state = dict(state)
+        from gr00t.rl.robot_control.ee_commands import ee_contact_origin
+        reference_state.update(ee_contact_origin(state,fsm.rows))
         reference_state['ee_pos'], reference_state['ee_orn'] = fsm.ee_path_start(state, fsm.rows)
         path, valid, report = plan_withdrawal(fsm.transfer, self, reference_state, rows)
         fsm.fail(rows[~valid], 22)
@@ -348,6 +350,8 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         )[rows]
         previous_end = (fsm.arm_path.length[rows] - 1).clamp_min(0).long()
         previous_error = (local["ee_pos"] - fsm.arm_path.world_at(rows, previous_end)[0]).norm(dim=-1)
+        from gr00t.rl.robot_control.ee_commands import ee_contact_origin
+        local.update(ee_contact_origin(state,rows))
         local['ee_pos'], local['ee_orn'] = fsm.ee_path_start(state, rows)
         transit_geometry = None
         target_geometry = None
@@ -423,9 +427,7 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         fsm.arm_stability.clear(rows)
         # Clear old tracking/low-height biases inherited from a prior attempt.
         # Basket pregrasp tilt compensation above uses separate anchor buffers.
-        fsm.target_tracking.offset[rows] = 0
-        fsm.command_compensation.bias[rows] = 0
-        fsm.command_compensation.applied[rows] = 0
+        fsm.restart_motion_observation(rows)
         self.carry_diagnostics.append((rows.clone(), "grasp", published, diagnostics))
 
     def begin_axial_insert(self, fsm, state, rows):
@@ -468,6 +470,8 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             for key in ("root_states", "ee_pos", "ee_orn", "object_state", "dof_pos")
         }
         # Feedback must recover the chosen ideal line, never redefine it from drift.
+        from gr00t.rl.robot_control.ee_commands import ee_contact_origin
+        local.update(ee_contact_origin(state,rows))
         local['ee_pos'], local['ee_orn'] = fsm.ee_path_start(state, rows)
         ready = fsm.axial_reference_ready[rows]
         local['ee_pos'] = torch.where(ready[:,None],fsm.motion_frame.point(rows, fsm.axial_start[rows], to_world=True),local['ee_pos'])
@@ -505,10 +509,7 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         fsm.axial_orientation[rows] = command_tensor(fsm.motion_frame.orientation(rows, diagnostics['grasp_orientation_world_wxyz']))
         fsm.axial_phase[rows] = 2
         fsm.axial_motion_started[rows] = True
-        fsm.insertion_feedback.begin(
-            rows, fsm.motion_frame.point(rows, state['ee_pos'][rows]),
-            fsm.motion_frame.orientation(rows, state['ee_orn'][rows]),
-            axis=fsm.axial_translation_axis[rows])
+        fsm.cartesian_execution.restart(rows)
         # Plan geometry on the inherited physical line. The independently
         # published command retains its full starting correction and releases
         # it over the existing continuation prefix, never redefining the line.
@@ -760,7 +761,7 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
                           lengths=fsm.base_path.length[rows], accepted=torch.ones(len(rows), device=rows.device, dtype=torch.bool))
         if getattr(fsm, "start_held", False):
             fsm.approach_gaze_valid[rows] = True
-            fsm.target[rows] = state["ee_pos"][rows]
+            fsm.target[rows] = state["ee_pos"][rows].to(fsm.target)
             return  # Keep joint-mode carrying; the shared route checks arm and payload boxes.
         root_path = roots[:, None].expand(-1, count, -1).clone()
         root_path[..., :2] = poses[..., :2]

@@ -29,6 +29,7 @@ class JointRequest:
     limited: torch.Tensor = None
     task: dict = None
     capacity: int = 4096
+    ee_start: tuple | None = None
 
     @property
     def model(self):
@@ -246,6 +247,20 @@ def optimize_joint(f, active, *, iterations, recovery=False):
     n=e*h;owner=torch.arange(e,device=device).repeat_interleave(h)
     st=start[owner];root=f.state['root_states'][active][owner];initial=f.state['dof_pos'][active][owner]
     qstart=q0[owner];qtarget=target[owner];g=g.flatten(0,1);base=base.flatten(0,1);initialq=initialq.flatten(0,1)
+    gaze = f.phase == 'approach' and f.task is not None and 'gaze_target_world' in f.task
+    if gaze:
+        from gr00t.rl.auto_open.approach_gaze import seed_gaze, gaze_cost, posture_cost, collision_prioritized_gradients
+        # All six original seeds remain available; six aimed seeds join this ONE solve.
+        aimed = seed_gaze(f, active[owner], base, initialq, proxy.anchor[owner])
+        base = base.repeat_interleave(2, 0)
+        initialq = torch.stack((initialq, aimed), 1).flatten(0, 1)
+        owner = owner.repeat_interleave(2); st = st.repeat_interleave(2, 0)
+        root = root.repeat_interleave(2, 0); initial = initial.repeat_interleave(2, 0)
+        qstart = qstart.repeat_interleave(2, 0); qtarget = qtarget.repeat_interleave(2, 0)
+        g = g.repeat_interleave(2, 0); valid_hyp = valid_hyp.repeat_interleave(2, 1)
+        h *= 2; n = e*h; gaze_owners = active[owner]
+        initial_base, initial_commands = base.clone(), initialq.clone()
+    optimized_hypotheses=h
     continuous=f.phase=='traversal'
     bvar=torch.nn.Parameter((base[:,1:] if continuous else base[:,1:-1]).clone());qvar=torch.nn.Parameter(initialq[:,1:].clone())
     optimizer=torch.optim.Adam([{'params':[bvar],'lr':.03},{'params':[qvar],'lr':.025}]) if iterations else None
@@ -286,22 +301,57 @@ def optimize_joint(f, active, *, iterations, recovery=False):
         for _ in range(iterations):
             optimizer.zero_grad(set_to_none=True);b,q=paths();col=collision(b,q)
             bv=b[:,1:]-b[:,:-1];qv=q[:,1:]-q[:,:-1]
-            loss=col*600+bv[...,:2].square().sum((1,2))*.5+(bv[:,1:]-bv[:,:-1]).square().sum((1,2))*2+qv.square().sum((1,2))*.08+(q[:,-1]-qtarget).square().sum(1)*.08
+            loss=col*600+bv[...,:2].square().sum((1,2))*.5+(bv[:,1:]-bv[:,:-1]).square().sum((1,2))*2+qv.square().sum((1,2))*.08+(q[:,-1]-qtarget).square().sum(1)*(.008 if gaze else .08)
             turn=wrapped_angle(bv[...,2]);duration=torch.maximum(bv[...,:2].norm(dim=-1)/.25,turn.abs()/.4)
             duration=torch.maximum(duration,qv.abs().amax(-1));loss+=turn.square().sum(-1)*.25+duration.sum(-1)*.03
             if continuous:
                 diff=b[:,-1]-g;diff=torch.cat((diff[:,:2],wrapped_angle(diff[:,2:3])),1);loss+=diff.square().sum(-1)*.2
-            (loss*valid_hyp.flatten()).sum().backward();optimizer.step()
+            if gaze:
+                main = torch.autograd.grad((loss*valid_hyp.flatten()).sum(), (bvar,qvar), retain_graph=True)
+                collision_gradient = torch.autograd.grad((col*valid_hyp.flatten()).sum(), (bvar,qvar), retain_graph=True)
+                aim = gaze_cost(f, gaze_owners, b, q, proxy.anchor[owner])
+                comfort = posture_cost(f, q)
+                secondary = torch.autograd.grad(((aim*4. + comfort*.4)*valid_hyp.flatten()).sum(), (bvar,qvar))
+                gradients = collision_prioritized_gradients(main, secondary, collision_gradient)
+                for variable, gradient in zip((bvar,qvar), gradients):
+                    variable.grad = gradient
+            else:
+                (loss*valid_hyp.flatten()).sum().backward()
+            optimizer.step()
             with torch.no_grad():qvar.clamp_(limits[:,0],limits[:,1])
     with torch.no_grad():
-        b,q=paths();cost=collision(b,q);delta=b[:,1:]-b[:,:-1];turn=wrapped_angle(delta[...,2]).abs();dq=(q[:,1:]-q[:,:-1]).abs().amax(-1)
+        b,q=paths();cost=collision(b,q)
+        if gaze:
+            raw_cost = collision(initial_base, initial_commands)
+            b = torch.stack((b,initial_base),1).flatten(0,1)
+            q = torch.stack((q,initial_commands),1).flatten(0,1)
+            cost = torch.stack((cost,raw_cost),1).flatten()
+            owner = owner.repeat_interleave(2); gaze_owners = gaze_owners.repeat_interleave(2)
+            valid_hyp = valid_hyp.repeat_interleave(2,1); h *= 2
+        delta=b[:,1:]-b[:,:-1];turn=wrapped_angle(delta[...,2]).abs();dq=(q[:,1:]-q[:,:-1]).abs().amax(-1)
         duration=torch.maximum(torch.maximum(delta[...,:2].norm(dim=-1)/.25,turn/.4),dq).sum(-1);distance=delta[...,:2].norm(dim=-1).sum(-1)
         quality=duration+.5*turn.sum(-1)+.5*distance
-        score=torch.where(cost<=1e-4,quality,1000.+cost*1000.+quality).reshape(e,h).masked_fill(~valid_hyp,float('inf'))
-        order=score.argsort(1);flat=(order+rr[:,None]*h).flatten();b=b.double();b[...,:2]+=proxy.anchor[owner,None];b,q=b[flat],q[flat]
+        if gaze:
+            aim_score = gaze_cost(f, gaze_owners, b, q, proxy.anchor[owner])
+            # Rank proxy-feasible aiming paths without a hard duration cutoff.
+            score=torch.where(cost<=1e-4, aim_score*10.+posture_cost(f, q)+quality*.02,
+                              1000.+cost*1000.+quality)
+        else:
+            score=torch.where(cost<=1e-4,quality,1000.+cost*1000.+quality)
+        score=score.reshape(e,h).masked_fill(~valid_hyp,float('inf'))
+        order=score.argsort(1)
+        if gaze:
+            # Reserve three original seeds; rank remaining candidates by aiming and motion.
+            original = (torch.arange(h,device=device)%4==1)[None].expand(e,-1)
+            motion_score=torch.where(cost<=1e-4,quality,1000.+cost*1000.+quality).reshape(e,h)
+            raw_order=motion_score.masked_fill(~original|~valid_hyp,float('inf')).argsort(1)
+            reserve=raw_order[:,:min(3,int(original.sum(1).min()))]
+            remaining=~(order[:,:,None]==reserve[:,None]).any(-1)
+            order=torch.cat((reserve,order[remaining].reshape(e,h-reserve.shape[1])),1)
+        flat=(order+rr[:,None]*h).flatten();b=b.double();b[...,:2]+=proxy.anchor[owner,None];b,q=b[flat],q[flat]
         poses,commands,length=dense_joint_clock(b,q.double(),float(f.env.dt),capacity=f.capacity-(64 if continuous else 0))
     synchronize(device)
-    return poses.reshape(e,h,-1,3),commands.reshape(e,h,-1,6),length.reshape(e,h),valid_hyp.gather(1,order),cost.reshape(e,h).gather(1,order),dict(optimization_s=time.perf_counter()-started,hypotheses_per_environment=h,iterations=iterations,environments=e)
+    return poses.reshape(e,h,-1,3),commands.reshape(e,h,-1,6),length.reshape(e,h),valid_hyp.gather(1,order),cost.reshape(e,h).gather(1,order),dict(optimization_s=time.perf_counter()-started,hypotheses_per_environment=optimized_hypotheses,candidate_paths_per_environment=h,iterations=iterations,environments=e)
 
 def make_request(env,state,rows,scene,goals,goal_mask,*,phase,ground_z,target=None,
                  goal_scene=None,task=None,capacity=4096):
@@ -328,8 +378,12 @@ def make_request(env,state,rows,scene,goals,goal_mask,*,phase,ground_z,target=No
             limited_targets=actuator['teleop_arm_joint_limited_targets'];previous=actuator['_arm_pos_targets_for_step']
         limited=torch.where(mode[rows,None],limited_targets[rows],previous[rows])
     goal_mask=goal_mask&torch.isfinite(goals).all(-1)
-    return JointRequest(env,local,fullscene,checker,goals,goal_mask,phase,ground_z,
-                        q0,q0 if target is None else target,limited,task,capacity)
+    request=JointRequest(env,local,fullscene,checker,goals,goal_mask,phase,ground_z,
+                         q0,q0 if target is None else target,limited,task,capacity)
+    if phase=='approach':
+        from gr00t.rl.auto_open.approach_reference import inherit_start
+        inherit_start(request,state,rows)
+    return request
 
 
 @dataclass
@@ -364,7 +418,7 @@ def plan_joint_routes(f,*,environment_batch_size=4):
     with torch.enable_grad():
         prepare(f)
         report['endpoint_available']=f.bank_mask.any(1)
-        rounds=((0,False),(60,False),(0,True),(60,True)) if f.phase=='traversal' else ((0,False),(60,False))
+        rounds=((0,False),(60,False),(0,True),(60,True)) if f.phase=='traversal' else ((60,False),)
         for iterations,recovery in rounds:
             pending=torch.where(~valid&f.bank_mask.any(1))[0]
             if recovery:pending=pending[(f.selected_mask[pending].sum(1)>1)]
@@ -375,12 +429,11 @@ def plan_joint_routes(f,*,environment_batch_size=4):
                 report['optimizer_batches'].append(detail)
                 attempts[active]+=1
                 if iterations==0:
-                    threshold=.003 if f.phase=='approach' else 1e-6
-                    candidate_mask&=(cost.masked_fill(~candidate_mask,float('inf')).amin(1)<=threshold)[:,None]
+                    candidate_mask&=(cost.masked_fill(~candidate_mask,float('inf')).amin(1)<=1e-6)[:,None]
                 limit=min(7,p.shape[1])
-                # Batch doubling gives early candidates priority without checking
-                # every long trajectory while a good short one is already ready.
-                for first,last in ((0,1),(1,3),(3,limit)):
+                # Approach compares its certified bank once; traversal keeps
+                # bounded, progressively larger checks for its recovery rounds.
+                for first,last in (((0,limit),) if f.phase=='approach' else ((0,1),(1,3),(3,limit))):
                     last=min(last,limit)
                     if first>=last:continue
                     local,hyp=torch.where(candidate_mask[:,first:last]&~valid[active,None])
@@ -397,6 +450,17 @@ def plan_joint_routes(f,*,environment_batch_size=4):
                     checks.scatter_add_(0,owners,(~accepted).long())
                     picked=torch.full((e,),len(owners),device=device,dtype=torch.long)
                     cert_indices=torch.arange(len(owners),device=device)
+                    if f.phase=='approach' and f.task is not None and 'gaze_target_world' in f.task:
+                        from gr00t.rl.auto_open.approach_gaze import select_certified_gaze
+                        candidate_report = {}
+                        accepted = select_certified_gaze(
+                            f, owners, accepted, output, diagnostics=candidate_report)
+                        candidate_report.update(
+                            owners=owners.cpu().tolist(), candidate_indices=hyp.cpu().tolist(),
+                            certificate=[dict(stage=c['stage'], valid=c['valid'].cpu().tolist(),
+                                first_failed_sample=c['first_failed_sample'].cpu().tolist())
+                                for c in certificate['stages']])
+                        report.setdefault('gaze_candidates', []).append(candidate_report)
                     picked.scatter_reduce_(0,owners[accepted],cert_indices[accepted],reduce='amin')
                     selected=torch.where(picked<len(owners))[0];idx=picked[selected]
                     if not len(selected):continue
@@ -417,24 +481,32 @@ def plan_joint_routes(f,*,environment_batch_size=4):
     return JointPlan(timeline,commands,valid,goal,report)
 
 
+def trajectory_roots(roots, poses):
+    """The same predicted moving body frame for FK and inverse certification."""
+    from gr00t.rl.robot_control.motion_math import _quat_multiply, _yaw_quat
+    result=roots[:,None].expand(-1,poses.shape[1],-1).clone()
+    result[:,:,:2]=poses[:,:,:2]
+    yaw=_yaw_from_wxyz(roots[:,3:7])
+    result[:,:,3:7]=_quat_multiply(_yaw_quat(poses[:,:,2]-yaw[:,None]),roots[:,None,3:7])
+    return result
+
+
 def ee_paths(roots, timeline, commands):
     """Convert certified joint realizations to the existing Cartesian interface."""
-    from gr00t.rl.robot_control.motion_math import _quat_multiply, _yaw_quat
     from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
     n = len(roots)
     rows = torch.arange(n,device=roots.device)
     length = timeline.length
     times = torch.arange(timeline.capacity,device=roots.device)
-    yaw = _yaw_from_wxyz(roots[:,3:7])
+    body=trajectory_roots(roots,timeline.poses)
     from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
     positions = roots.new_zeros(n,timeline.capacity,3)
     orientations = roots.new_zeros(n,timeline.capacity,4); orientations[:,:,0] = 1.
     owner,time = torch.where(times[None]<length[:,None])
     for begin in range(0,len(owner),4096):
         rr,tt = owner[begin:begin+4096],time[begin:begin+4096]
-        base = torch.cat((timeline.poses[rr,tt,:2],roots[rr,2:3]),-1)
-        quat = _quat_multiply(_yaw_quat(timeline.poses[rr,tt,2]-yaw[rr]),roots[rr,3:7])
-        p,r,_ = b2z1_gripper_pose_and_jacobian(base.double(),quat[:,[1,2,3,0]].double(),commands[rr,tt].double())
+        root=body[rr,tt]
+        p,r,_ = b2z1_gripper_pose_and_jacobian(root[:,:3].double(),root[:,[4,5,6,3]].double(),commands[rr,tt].double())
         positions[rr,tt] = p.to(roots)
         orientations[rr,tt] = _matrix_to_quaternion_wxyz(r).to(roots)
     active = times[None]<length[:,None]

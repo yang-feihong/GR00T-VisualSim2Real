@@ -68,6 +68,36 @@ def test_empty_approach_does_not_read_geometry(monkeypatch):
     planner.plan_approach(None,None,torch.empty(0,dtype=torch.long))
 
 
+@pytest.mark.parametrize('target_dtype', [torch.float32, torch.float64])
+def test_held_place_promotes_measured_pose_without_changing_values_or_unselected_rows(monkeypatch, target_dtype):
+    _, controls, state, fsm, planner = setup(monkeypatch, count=3)
+    fsm.start_held = True
+    points = boxes([[.06, .06, .06]] * 3, 'cpu')
+    fsm.transfer = SimpleNamespace(points=points, point_mask=torch.ones(points.shape[:2], dtype=torch.bool))
+    for c in controls:
+        c.episode['external_support'] = {'object_position': [1., 0., .45], 'support_z': .42}
+    state['ee_pos'] = torch.tensor([[.36, .02, .42], [.41, .03, .51], [.55, -.01, .62]])
+    fsm.target = fsm.target.to(target_dtype)
+    assert state['ee_pos'].dtype == torch.float32
+    original = fsm.target.clone()
+    rows = torch.tensor([2, 0])
+
+    def route(env, live, geometry, ground, selected, start, *args, **kwargs):
+        assert kwargs['carried_corners'].shape == (3, 1, 8, 3)
+        end = start + start.new_tensor([.4, 0, 0])
+        return end, end[:, None], torch.ones(len(selected), dtype=torch.bool), {}
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('Held placement must retain joint carrying rather than plan a gaze motion')
+
+    monkeypatch.setattr(tensor_planning, 'plan_pick_approach', route)
+    monkeypatch.setattr(tensor_planning, 'plan_approach_gaze_batch', forbidden)
+    planner.plan_approach(fsm, state, rows)
+    assert torch.equal(fsm.target[rows], state['ee_pos'][rows].to(target_dtype))
+    assert torch.equal(fsm.target[1], original[1])
+    assert fsm.approach_gaze_valid[rows].all()
+
+
 def test_basket_place_approaches_external_support_and_keeps_filtered_gaze_target(monkeypatch):
     _, controls, state, fsm, planner = setup(monkeypatch, count=3)
     fsm.basket = object()

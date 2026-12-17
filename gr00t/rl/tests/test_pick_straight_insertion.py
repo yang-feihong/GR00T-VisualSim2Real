@@ -5,6 +5,7 @@ import torch
 
 from gr00t.rl.robot_control.precision import planning_tensor
 from gr00t.rl.pick import straight_insertion as line
+from gr00t.rl.robot_control.cartesian_motion import CartesianMotionFeedback
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
 @pytest.fixture(params=['cpu','cuda'])
@@ -34,7 +35,7 @@ def state(device,top=False,count=1):
 
 @pytest.mark.parametrize('dt', [.01, .02, .03])
 def test_stall_qualifies_at_exact_control_tick_boundary_and_resets(device, dt):
-    f = line.StraightInsertionFeedback(1, device)
+    f = CartesianMotionFeedback(1, device)
     rows = torch.tensor([0], device=device)
     actual = torch.zeros(1, 3, device=device)
     orientation = torch.tensor([[1., 0, 0, 0]], device=device)
@@ -106,7 +107,7 @@ def test_wall_changes_start_only_and_accepts_intersecting_ideal_line(monkeypatch
 
 
 def test_feedback_corrects_all_three_axes_without_changing_reference(device):
-    f=line.StraightInsertionFeedback(2,device);rows=torch.arange(2,device=device)
+    f=CartesianMotionFeedback(2,device);rows=torch.arange(2,device=device)
     reference=torch.tensor([[.1,.02,-.03],[-.1,-.02,.03]],device=device);original=reference.clone();actual=torch.zeros_like(reference)
     f.begin(rows,actual)
     for _ in range(150):
@@ -119,7 +120,7 @@ def test_feedback_corrects_all_three_axes_without_changing_reference(device):
 
 
 def test_persistent_blockage_completes_but_moving_rows_keep_tracking(device):
-    f=line.StraightInsertionFeedback(2,device);rows=torch.arange(2,device=device)
+    f=CartesianMotionFeedback(2,device);rows=torch.arange(2,device=device)
     actual=torch.zeros(2,3,device=device);reference=actual.clone();reference[:,0]=.2
     f.begin(rows,actual)
     for _ in range(100):
@@ -141,27 +142,27 @@ def test_fsm_contact_and_joint_errors_do_not_reject_blocked_insertion(monkeypatc
     goal=s['ee_pos']+s['ee_pos'].new_tensor([.1,0,0])
     fsm.axial_translation_axis[:,0]=1
     fsm.arm_path.install_tensor(fsm.rows,goal[:,None],s['ee_orn'][:,None],torch.ones(2,dtype=torch.long))
-    fsm.insertion_feedback.begin(fsm.rows,s['ee_pos']);fsm.axial_motion_started.fill_(True)
+    fsm.motion_feedback.begin(fsm.rows,s['ee_pos']);fsm.axial_motion_started.fill_(True)
     # Exercise blocked-line completion within the 700-step hard budget.
     fsm.stage_steps.fill_(100)
     s['object_finger_forces'].fill_(100)
     # The first row is blocked. The second row is already at its endpoint.
     s['ee_pos'][1]=goal[1]
     buffers=TensorCommandBuffers.from_env(env)
-    last_insert_command=s['ee_pos'].clone()
+    last_insert_reference=s['ee_pos'].clone()
     for _ in range(100):
         # The close stage is intentionally not commanded by this insertion test.
         if fsm.stage.eq(int(fsm.Stage.GRASP_OBJECT)).all():break
         inserting=fsm.stage.eq(int(fsm.Stage.AXIAL_INSERT))
         fsm.command(s,buffers)
-        last_insert_command[inserting]=fsm.last_command_in_world(fsm.rows)[0][inserting]
+        last_insert_reference[inserting]=fsm.physical_path_start(s,fsm.rows)[inserting]
         fsm.advance(s)
         # Do not qualify a grip before the caller has actually closed it.
         s['object_finger_forces'].zero_()
     assert fsm.failure_code.eq(0).all()
     assert fsm.stage.eq(int(fsm.Stage.GRASP_OBJECT)).all()
     p0,_=fsm.arm_path.current(fsm.rows,advance=False)
-    torch.testing.assert_close(p0,last_insert_command)
+    torch.testing.assert_close(p0,last_insert_reference)
 
 
 def test_closing_force_acceptance_does_not_depend_on_pose_or_friction_prediction(monkeypatch):
@@ -184,7 +185,7 @@ def test_pregrasp_stall_does_not_bypass_old_timeout(monkeypatch):
     fsm=TensorPickFSM(env,controllers);fsm.stage.fill_(int(fsm.Stage.MOVE_TO_GRASP))
     goal=s['ee_pos']+s['ee_pos'].new_tensor([.15,0,0])
     fsm.arm_path.install_tensor(fsm.rows,goal[:,None],s['ee_orn'][:,None],torch.ones(1,dtype=torch.long))
-    fsm.insertion_feedback.stalled.fill_(True)
+    fsm.motion_feedback.stalled.fill_(True)
     fsm.stage_steps.fill_(5000)
     fsm.advance(s)
     assert fsm.stage.eq(int(fsm.Stage.FAILURE)).all()
@@ -224,25 +225,66 @@ def test_actual_drift_cannot_redefine_the_chosen_straight_reference(monkeypatch)
     assert fsm.failure_code.eq(0).all()
 
 
-def test_pregrasp_does_not_accumulate_insertion_feedback(monkeypatch):
+def test_pregrasp_uses_shared_feedback_without_modifying_the_path(monkeypatch):
     from gr00t.rl.pick.tensor_fsm import TensorPickFSM
     from gr00t.rl.tests.test_pick_tensor_fsm import batch
     from gr00t.rl.robot_control.execution import TensorCommandBuffers
     env, controllers, state = batch(monkeypatch, count=2)
     fsm = TensorPickFSM(env, controllers)
     fsm.stage.fill_(int(fsm.Stage.MOVE_TO_GRASP))
-    fsm.insertion_feedback.offset.fill_(0.5)
-    def forbidden(*args, **kwargs):
-        raise AssertionError('Insertion command correction used during pregrasp')
-    monkeypatch.setattr(fsm.insertion_feedback, 'command', forbidden)
+    target = state['ee_pos'] + torch.tensor([.03, -.01, .02])
+    fsm.arm_path.install_tensor(fsm.rows, target[:,None], state['ee_orn'][:,None], torch.ones(2,dtype=torch.long))
+    original = fsm.arm_path.positions.clone()
     buffers = TensorCommandBuffers.from_env(env)
     fsm.command(state, buffers)
-    torch.testing.assert_close(fsm.insertion_feedback.offset, torch.full((2,3),0.5))
+    assert fsm.motion_feedback.offset.abs().max() > 0
+    expected = target + fsm.motion_feedback.offset
+    torch.testing.assert_close(fsm.last_command_in_world(fsm.rows)[0], expected)
+    torch.testing.assert_close(fsm.arm_path.positions, original)
+
+
+@pytest.mark.parametrize("stage_name", ["MOVE_TO_GRASP", "AXIAL_INSERT"])
+@pytest.mark.parametrize("following", [False, True])
+def test_trajectory_clock_and_orientation_are_owned_by_upper_layer(monkeypatch, stage_name, following):
+    from gr00t.rl.pick.tensor_fsm import TensorPickFSM
+    from gr00t.rl.tests.test_pick_tensor_fsm import batch
+    from gr00t.rl.robot_control.execution import TensorCommandBuffers
+    env, controllers, state = batch(monkeypatch, count=2)
+    fsm = TensorPickFSM(env, controllers)
+    fsm.stage.fill_(int(getattr(fsm.Stage, stage_name)))
+    fsm.height_invariant_rows = lambda rows: torch.full_like(rows, following, dtype=torch.bool)
+    fsm.motion_frame.following = fsm.height_invariant_rows
+    fsm.axial_phase.fill_(2)
+    fsm.motion_feedback.begin(fsm.rows, state["ee_pos"])
+    # Different tracking errors and an original planner dwell must not alter
+    # publication times. Include changing orientations, which are uncorrected.
+    points = state["ee_pos"][:, None].repeat(1, 7, 1)
+    points[:, :, 0] += torch.tensor([0., .001, .002, .002, .002, .003, .004])
+    points[1, :, 0] += .10
+    angle = torch.linspace(0, .2, 7)
+    q = torch.stack((torch.cos(angle / 2), torch.zeros_like(angle),
+                     torch.zeros_like(angle), torch.sin(angle / 2)), -1)[None].repeat(2, 1, 1)
+    lengths = torch.full((2,), 7)
+    fsm.arm_path.install_tensor(fsm.rows, points, q, lengths)
+    fsm.axial_physical_path.install_tensor(fsm.rows, points, q, lengths)
+    original = fsm.arm_path.positions.clone()
+    orientation = fsm.arm_path.orientations.clone()
+    buffers = TensorCommandBuffers.from_env(env)
+    for tick in range(12):
+        sample = min(tick, 6)
+        fsm.command(state, buffers)
+        assert fsm.arm_path.index.tolist() == [min(tick + 1, 6)] * 2
+        torch.testing.assert_close(fsm.last_ee_physical_native, original[:, sample].float())
+        torch.testing.assert_close(fsm.last_ee_native_orientation, orientation[:, sample].float())
+        expected = original[:, sample] + fsm.motion_feedback.offset
+        torch.testing.assert_close(fsm.last_ee_native_position, expected.float())
+    torch.testing.assert_close(fsm.arm_path.positions, original, rtol=0, atol=0)
+    torch.testing.assert_close(fsm.arm_path.orientations, orientation, rtol=0, atol=0)
 
 
 @pytest.mark.parametrize('following', [False, True])
 @pytest.mark.parametrize('finish', ['arrival', 'blocked', 'outside_corridor'])
-def test_insertion_to_close_preserves_last_dispatched_pose(monkeypatch, following, finish):
+def test_insertion_to_close_preserves_reference_and_compensation_separately(monkeypatch, following, finish):
     from gr00t.rl.pick.tensor_fsm import TensorPickFSM
     from gr00t.rl.pick.tensor_planning import TensorPickPlanningCoordinator
     from gr00t.rl.robot_control.execution import TensorCommandBuffers
@@ -263,29 +305,28 @@ def test_insertion_to_close_preserves_last_dispatched_pose(monkeypatch, followin
     orientation[:,0]+=.01;orientation/=orientation.norm(dim=-1,keepdim=True)
     fsm.axial_translation_axis[:]=torch.tensor([0.,0.,-1.])
     fsm.arm_path.install_tensor(rows,goal[:,None],orientation[:,None],torch.ones(2,dtype=torch.long))
-    fsm.insertion_feedback.begin(rows,fsm.motion_frame.point(rows,s['ee_pos']),axis=fsm.axial_translation_axis)
-    fsm.insertion_feedback.offset[:,2]=-.0200573
-    # These dormant calibrations were bypassed during insertion and must not
-    # become an extra offset when closing adopts its complete held command.
-    fsm.command_compensation.bias[:]=-.008
-    fsm.command_compensation.capture_height[:]=.2
-    fsm.target_tracking.offset[:]=torch.tensor([.006,-.007,-.009])
     buffers=TensorCommandBuffers.from_env(env)
     fsm.command(s,buffers)
+    fsm.motion_feedback.offset[:,2]=-.0200573
+    fsm.motion_feedback.integral[:,2]=-.0200573
+    # Retired diagnostic data must not become a second controller on handoff.
+    fsm.command(s,buffers)
     expected_position,expected_orientation=fsm.last_command_in_world(rows)
-    expected_native=fsm.last_ee_native_position.clone()
+    expected_reference=fsm.physical_path_start(s,rows)
+    expected_native=fsm.last_ee_physical_native.clone()
     if following:
         origin[:,0]+=.03  # Advance the body-task frame before the transition.
         expected_position,expected_orientation=fsm.last_command_in_world(rows)
-    monkeypatch.setattr(fsm.insertion_feedback,'observe',lambda *a,**k: None)
-    fsm.insertion_feedback.stalled.fill_(finish=='blocked')
+        expected_reference=fsm.physical_path_start(s,rows)
+    monkeypatch.setattr(fsm.motion_feedback,'observe',lambda *a,**k: None)
+    fsm.motion_feedback.stalled.fill_(finish=='blocked')
     fsm.preclose_recovery.ready.fill_(finish=='outside_corridor')
     monkeypatch.setattr(fsm.preclose_recovery,'observe',lambda rows,*a: torch.ones(len(rows),dtype=torch.bool))
     events=fsm.advance(s)
     assert events['grasp_object_plan'].tolist()==[0,1]
     assert not len(events.get('lift_object_plan',[]))
     p,q=fsm.arm_path.current(rows,advance=False)
-    torch.testing.assert_close(p,expected_position)
+    torch.testing.assert_close(p,expected_reference)
     torch.testing.assert_close(q,expected_orientation)
     assert not torch.allclose(p,s['ee_pos'])
     if following:
@@ -297,10 +338,16 @@ def test_insertion_to_close_preserves_last_dispatched_pose(monkeypatch, followin
     planner.begin_external_close(fsm,s,rows)
     lateral=torch.tensor([[0.,.00008,0.]]).expand(2,-1)
     monkeypatch.setattr(fsm.closing_feedback,'update',lambda *a,**k:(lateral,torch.zeros(2)))
+    previous_offset=fsm.motion_feedback.offset.clone()
     fsm.command(s,buffers)
-    expected=fsm.motion_frame.point(rows,expected_position)+lateral
+    expected=fsm.motion_frame.point(rows,expected_reference)+lateral
     expected=fsm.motion_frame.point(rows,expected,to_world=True)
-    torch.testing.assert_close(fsm.last_ee_command_world,expected,atol=2e-7,rtol=0)
+    torch.testing.assert_close(
+        fsm.last_ee_command_world, expected + fsm.motion_feedback.offset, atol=2e-7, rtol=0)
     torch.testing.assert_close(fsm.last_ee_command_orientation,expected_orientation)
-    assert not fsm.command_compensation.bias.any()
-    assert not fsm.target_tracking.offset.any()
+    assert (fsm.motion_feedback.offset-previous_offset).abs().max() <= .02 * float(env.dt) + 1e-8
+    # The only command step is the caller's semantic centering reference plus
+    # one ordinary compensation tick. Phase changes add no reset/double bias.
+    semantic_step=fsm.motion_frame.vector(rows,lateral,to_world=True)
+    torch.testing.assert_close(fsm.last_ee_command_world-expected_position,
+        semantic_step+fsm.motion_feedback.offset-previous_offset,atol=2e-7,rtol=0)

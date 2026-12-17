@@ -132,6 +132,7 @@ class GraspScene:
         self.update(state)
 
     def update(self,state):
+        self.contact_state = state
         self.body=state['door_body_state_w'].double()
         if hasattr(self, 'static_body_index'):
             # Runtime rigid-body states also carry linear/angular velocity.

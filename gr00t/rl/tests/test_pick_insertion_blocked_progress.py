@@ -4,12 +4,12 @@ import math
 import pytest
 import torch
 
-from gr00t.rl.pick.straight_insertion import StraightInsertionFeedback
+from gr00t.rl.robot_control.cartesian_motion import CartesianMotionFeedback
 
 
 @pytest.mark.parametrize('dt',[.01,.02,.03])
 def test_rocking_creep_and_retreat_do_not_count_as_forward_progress(dt):
-    f=StraightInsertionFeedback(7,'cpu');rows=torch.arange(7)
+    f=CartesianMotionFeedback(7,'cpu');rows=torch.arange(7)
     q=torch.tensor([[1.,0,0,0]]).expand(7,-1)
     actual=torch.zeros(7,3);reference=actual.clone();reference[:,0]=.2
     reference[4,0]=.002  # Within endpoint tolerance; do not diagnose blockage.
@@ -32,7 +32,7 @@ def test_rocking_creep_and_retreat_do_not_count_as_forward_progress(dt):
 
 
 def test_slow_normal_progress_can_continue_until_inside_endpoint_tolerance():
-    f=StraightInsertionFeedback(1,'cpu');rows=torch.tensor([0])
+    f=CartesianMotionFeedback(1,'cpu');rows=torch.tensor([0])
     q=torch.tensor([[1.,0,0,0]]);actual=torch.zeros(1,3)
     f.begin(rows,actual,q)
     for k in range(1,151):
@@ -46,7 +46,7 @@ def test_slow_normal_progress_can_continue_until_inside_endpoint_tolerance():
 
 
 def test_new_attempt_resets_only_its_own_window():
-    f=StraightInsertionFeedback(2,'cpu');rows=torch.arange(2)
+    f=CartesianMotionFeedback(2,'cpu');rows=torch.arange(2)
     q=torch.tensor([[1.,0,0,0]]).expand(2,-1);actual=torch.zeros(2,3)
     reference=actual+torch.tensor([.05,0,0]);f.begin(rows,actual,q)
     for _ in range(75):f.observe(rows,actual,reference,.02,q,q)
@@ -58,7 +58,7 @@ def test_new_attempt_resets_only_its_own_window():
 
 
 def test_rolling_window_detects_blockage_after_real_motion_without_extra_full_window():
-    f=StraightInsertionFeedback(1,'cpu');rows=torch.tensor([0])
+    f=CartesianMotionFeedback(1,'cpu');rows=torch.tensor([0])
     q=torch.tensor([[1.,0,0,0]]);actual=torch.zeros(1,3);reference=actual+torch.tensor([.2,0,0])
     f.begin(rows,actual,q)
     for k in range(1,101):
@@ -81,7 +81,7 @@ def test_fsm_blocked_rocking_insertion_enters_close_at_actual_pose(monkeypatch):
     q=torch.tensor([[2**-.5,0,2**-.5,0]]).expand(2,-1).clone()
     s['ee_orn']=q.clone();start=s['ee_pos'].clone();goal=start-torch.tensor([0,0,.05])
     fsm.arm_path.install_tensor(fsm.rows,goal[:,None],q[:,None],torch.ones(2,dtype=torch.long))
-    fsm.insertion_feedback.begin(fsm.rows,start,q)
+    fsm.motion_feedback.begin(fsm.rows,start,q)
     for k in range(1,76):
         s['ee_pos']=start.clone()
         s['ee_pos'][0,0]+=.01*math.sin(k*.4)
@@ -95,7 +95,7 @@ def test_fsm_blocked_rocking_insertion_enters_close_at_actual_pose(monkeypatch):
 
 
 def test_planned_axis_defines_progress_even_when_measured_wrist_is_tilted():
-    f=StraightInsertionFeedback(2,'cpu');rows=torch.arange(2)
+    f=CartesianMotionFeedback(2,'cpu');rows=torch.arange(2)
     actual=torch.zeros(2,3);q=torch.tensor([[1.,0,0,0]]).expand(2,-1)
     axis=torch.tensor([[0.,1,0],[0,0,-1.]])
     f.begin(rows,actual,q,axis=axis)
@@ -108,7 +108,7 @@ def test_planned_axis_defines_progress_even_when_measured_wrist_is_tilted():
 
 
 def test_axial_height_within_tolerance_does_not_hide_blocked_lateral_error():
-    f=StraightInsertionFeedback(2,'cpu');rows=torch.arange(2)
+    f=CartesianMotionFeedback(2,'cpu');rows=torch.arange(2)
     q=torch.tensor([[2**-.5,0,2**-.5,0]]).expand(2,-1)
     actual=torch.tensor([[.012,0,.001],[.001,0,.001]])
     reference=torch.zeros_like(actual)
@@ -136,6 +136,7 @@ def test_axial_arrival_closes_despite_lateral_error_and_unfinished_reference(mon
     if basket:
         # Exercise the same arrival gate in a translated, yawed native frame.
         fsm.height_invariant_rows=lambda rows:torch.ones_like(rows,dtype=torch.bool)
+        fsm.motion_frame.following=fsm.height_invariant_rows
         env.get_goal_reference_origin=lambda:torch.tensor([[1.,2.,0.]]).expand(5,-1)
         yaw=.7
         env.get_goal_reference_quat=lambda:torch.tensor([[math.cos(yaw/2),0,0,math.sin(yaw/2)]]).expand(5,-1)
@@ -148,12 +149,13 @@ def test_axial_arrival_closes_despite_lateral_error_and_unfinished_reference(mon
     remaining=torch.tensor([0.,-.006,.003,.006,-.006])
     actual=goal-direction*remaining[:,None]+lateral*.009
     s['ee_pos']=fsm.motion_frame.point(fsm.rows,actual,to_world=True)
-    q=fsm.motion_frame.orientation(fsm.rows,s['ee_orn'])
     fsm.arm_path.install_tensor(
-        fsm.rows,goal[:,None].expand(-1,1000,-1),q[:,None].expand(-1,1000,-1),
+        fsm.rows,fsm.motion_frame.point(fsm.rows,goal,to_world=True)[:,None].expand(-1,1000,-1),
+        s['ee_orn'][:,None].expand(-1,1000,-1),
         torch.full((5,),1000,dtype=torch.long))
     fsm.axial_translation_axis[:]=direction
     fsm.axial_phase[4]=1
+    fsm.remember_world_command(fsm.rows, s['ee_pos'], s['ee_orn'])
     events=fsm.advance(s)
     assert fsm.stage.tolist()==[int(PickStage.GRASP_OBJECT)]*3+[int(PickStage.AXIAL_INSERT)]*2
     assert events['grasp_object_plan'].tolist()==[0,1,2]

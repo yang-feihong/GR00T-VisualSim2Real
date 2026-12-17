@@ -269,7 +269,9 @@ def test_only_unpublished_candidates_are_checked_even_when_current_target_is_blo
     reference, velocity, holding, safe = panel_limited_sample(fsm, state, rows)
     assert bank.index.item() == 1 and holding.item() and safe.item()
     assert reference[0, 0].item() == pytest.approx(.6) and not velocity.any()
-    assert checked == pytest.approx([.6, .7])
+    # Nominal clearance and confirmed region separation query the same new
+    # candidate with different margins; neither queries the published target.
+    assert checked == pytest.approx([.6, .6, .7, .7])
 
     bank.index[:] = 2  # No new candidate remains at the route endpoint.
     frozen.clear_pairs = lambda *args: pytest.fail('published endpoint must not be rechecked')

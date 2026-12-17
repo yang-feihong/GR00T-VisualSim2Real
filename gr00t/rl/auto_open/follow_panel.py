@@ -16,6 +16,15 @@ class PanelScene:
     def clear(self, rows, corners, margin):
         return self.scene.panel_clear(rows, corners, margin, self.panel_index, distance_margin=True)
 
+    def contact_obstacle_bounds(self, rows):
+        from types import SimpleNamespace
+        from gr00t.rl.robot_control.contact_regions import authored_obstacle_bounds
+        source = self.scene
+        panel = SimpleNamespace(room=None, body=source.body,
+            mesh_groups=[(i,g) for i,g in source.mesh_groups if i == self.panel_index],
+            box_groups=[v for v in source.box_groups if v[0] == self.panel_index])
+        return authored_obstacle_bounds(panel, rows)
+
     def clear_pairs(self, rows, corners, margin):
         """Same distance predicate, retaining authored initial-contact identities."""
         from gr00t.rl.robot_control.scene_collision import MeshSceneCollision
@@ -72,15 +81,34 @@ def freeze_panel_geometry(fsm, checker, rows):
         for name in ('corners', 'height', 'radius', 'departure_start', 'departure_yaw_command'):
             getattr(frozen, name)[rows] = getattr(checker, name)[rows]
     frozen.margin = frozen.margin.new_tensor(PANEL_TARGET_MARGIN)
+    from gr00t.rl.robot_control.contact_regions import InitialContactRegions, contact_seed_margin
+    from gr00t.rl.robot_control.pose_collision import _PoseContactScene
+    adapter = _PoseContactScene(frozen)
+    corners = adapter.contact_region_corners(rows, frozen.departure_start[rows])
     pairs, _ = frozen.clear_pairs(rows, frozen.departure_start[rows])
     if not hasattr(fsm, 'pull_follow_panel_initial_bad'):
         count = len(fsm.pull_base_trajectory.length)
         fsm.pull_follow_panel_initial_bad = pairs.new_zeros((count, pairs.shape[-1]))
         fsm.pull_follow_panel_separated = torch.zeros_like(fsm.pull_follow_panel_initial_bad)
         fsm.pull_follow_panel_elapsed = frozen.margin.new_zeros(count)
+        fsm.pull_follow_panel_start_corners = corners.new_zeros((count,*corners.shape[1:]))
+        bounds = frozen.obstacles.contact_obstacle_bounds(rows)
+        fsm.pull_follow_panel_start_bounds = (None if bounds is None else
+            bounds.new_full((count,*bounds.shape[1:]),torch.nan))
     fsm.pull_follow_panel_initial_bad[rows] = ~pairs
     fsm.pull_follow_panel_separated[rows] = False
     fsm.pull_follow_panel_elapsed[rows] = 0.
+    fsm.pull_follow_panel_start_corners[rows] = corners
+    bounds = fsm.pull_follow_panel_start_bounds
+    if bounds is not None:
+        bounds[rows] = frozen.obstacles.contact_obstacle_bounds(rows)
+    # Rebuild only from stored entry snapshots. A later row entry must not
+    # move another row's initial spatial patch with the live door panel.
+    allowed = fsm.pull_follow_panel_initial_bad.reshape(
+        len(fsm.pull_base_trajectory.length),corners.shape[1],-1)
+    fsm.pull_follow_panel_regions = InitialContactRegions(allowed,
+        fsm.pull_follow_panel_start_corners, frozen.contact_part_bodies, bounds,
+        patch_margin=contact_seed_margin(frozen.margin))
 
 
 def panel_limited_sample(fsm, state, rows):
@@ -101,6 +129,7 @@ def panel_limited_sample(fsm, state, rows):
     ahead = torch.minimum(index+1, bank.length[rows]-1)
     # Target selection reserves10cm horizontally; actual acceptance stays5cm.
     actual_clear = actual.clear(rows, actual.departure_start[rows])
+    regions = fsm.pull_follow_panel_regions
     inherited = (fsm.pull_follow_panel_initial_bad[rows]
                  & ~fsm.pull_follow_panel_separated[rows]
                  & (fsm.pull_follow_panel_elapsed[rows, None] < INITIAL_CONTACT_GRACE_S-1e-9))
@@ -108,10 +137,24 @@ def panel_limited_sample(fsm, state, rows):
     # revalidated, including when holding the route's final sample.
     candidate_pairs = torch.ones_like(inherited)
     candidate_strict = torch.ones(len(rows), device=rows.device, dtype=torch.bool)
+    separation = torch.zeros_like(inherited)
     pending = torch.where(ahead > index)[0]
     if len(pending):
-        pairs, strict = checker.clear_pairs(rows[pending], bank.poses[rows[pending], ahead[pending]])
-        candidate_pairs[pending], candidate_strict[pending] = pairs, strict
+        owners = rows[pending]
+        poses = bank.poses[owners, ahead[pending]]
+        pairs, strict = checker.clear_pairs(owners, poses)
+        from gr00t.rl.robot_control.pose_collision import _PoseContactScene
+        from gr00t.rl.robot_control.contact_regions import CONTACT_SEPARATION_TOLERANCE_M
+        world = _PoseContactScene(checker).contact_region_corners(owners, poses)
+        local = regions.local_pairs(owners, world)
+        # Named contacts outside the entry patch are new collisions even if
+        # another convex piece in this region is still carrying initial load.
+        candidate_strict[pending] = strict & (pairs | local).all(-1)
+        candidate_pairs[pending] = regions.clear(owners,pairs)
+        farther = copy(checker)
+        farther.margin = checker.margin+CONTACT_SEPARATION_TOLERANCE_M
+        clear, _ = farther.clear_pairs(owners,poses)
+        separation[pending] = regions.clear(owners,clear)
     next_allowed = candidate_strict & (candidate_pairs | inherited).all(-1)
     advance = (ahead > index) & next_allowed
     selected = torch.where(advance, ahead, index)
@@ -119,7 +162,7 @@ def panel_limited_sample(fsm, state, rows):
     bank.index[rows] = selected
     reference = bank.poses[rows, selected].clone()
     # Only a newly published target can end its inherited-contact exemption.
-    fsm.pull_follow_panel_separated[rows] |= candidate_pairs & advance[:, None]
+    fsm.pull_follow_panel_separated[rows] |= separation & advance[:, None]
     fsm.pull_follow_panel_elapsed[rows] += fsm.dt
     holding = ~advance | (selected >= bank.length[rows]-1)
     velocity = torch.where(holding[:, None], 0., bank.velocities[rows, selected])

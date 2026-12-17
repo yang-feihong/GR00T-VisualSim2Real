@@ -23,6 +23,46 @@ def moving_reference(env, count):
     return origin, rotation
 
 
+def test_body_command_provenance_uses_total_correction_not_integrator(monkeypatch):
+    from gr00t.rl.robot_control.motion_math import _quat_rotate_inverse
+
+    env, controllers, state = batch(monkeypatch)
+    origin, rotation = moving_reference(env, 2)
+    origin[:, :2] = torch.tensor([[.3, -.2], [-.4, .1]])
+    yaw = torch.tensor([torch.pi / 3, -torch.pi / 2])
+    rotation[:, 0], rotation[:, 3] = (yaw / 2).cos(), (yaw / 2).sin()
+    move_state(state, origin, rotation)
+    fsm = TensorPickFSM(env, controllers)
+    fsm.basket = SimpleNamespace()
+    fsm.stage.fill_(int(PickStage.MOVE_TO_GRASP))
+    physical = state['ee_pos'].clone()
+    fsm.arm_path.install_tensor(fsm.rows, physical[:, None],
+        state['ee_orn'][:, None], torch.ones(2, dtype=torch.long))
+    stored = fsm.arm_path.positions.clone()
+    extra = torch.tensor([[.006, -.004, .003], [-.002, .005, -.001]])
+    execution = fsm.cartesian_execution
+    original_publish = execution.publish
+
+    def conditioned_publish(rows, position, orientation, env, *, physical=None):
+        requested = original_publish(rows, position, orientation, env, physical=physical)
+        # A conditioner contributes to the command without entering residual PI.
+        local = _quat_rotate_inverse(execution.input_quaternion[rows], extra[rows].double())
+        output = requested + local.to(requested)
+        execution.command[rows] += extra[rows].double()
+        execution.requested_local[rows] = output.double()
+        return output
+
+    monkeypatch.setattr(execution, 'publish', conditioned_publish)
+    fsm.command(state, TensorCommandBuffers.from_env(env))
+    torch.testing.assert_close(execution.feedback.offset, torch.zeros_like(extra))
+    torch.testing.assert_close(fsm.last_ee_command_world, physical + extra, atol=2e-7, rtol=0)
+    torch.testing.assert_close(fsm.last_command_in_world(fsm.rows)[0], physical + extra,
+                               atol=2e-7, rtol=0)
+    torch.testing.assert_close(fsm.ee_path_start(state, fsm.rows)[0], physical,
+                               atol=2e-7, rtol=0)
+    torch.testing.assert_close(fsm.arm_path.positions, stored, atol=0, rtol=0)
+
+
 def move_state(state, origin, rotation):
     state['ee_pos'] = _quat_rotate(rotation, state['ee_pos']) + origin
     state['ee_orn'] = _quat_multiply(rotation, state['ee_orn'])
@@ -48,7 +88,7 @@ def test_body_tasks_publish_same_native_position_after_translation_and_yaw(monke
     fsm.arm_path.install_tensor(fsm.rows, *path)
     fsm.lift_physical_path.install_tensor(fsm.rows, *path)
     stored = fsm.arm_path.positions.clone()
-    fsm.insertion_feedback.begin(fsm.rows, state['ee_pos'], state['ee_orn'])
+    fsm.motion_feedback.begin(fsm.rows, state['ee_pos'], state['ee_orn'])
     monkeypatch.setattr(fsm.closing_feedback, 'update',
                         lambda rows, *a, **kw: (torch.zeros(len(rows), 3), None))
     fsm.closing_hulls = torch.zeros(2, 1, 3)
@@ -63,7 +103,7 @@ def test_body_tasks_publish_same_native_position_after_translation_and_yaw(monke
     fsm.command(state, buffers)
     torch.testing.assert_close(buffers.ee_cart, before, atol=2e-7, rtol=0)
     torch.testing.assert_close(fsm.arm_path.positions, stored)
-    torch.testing.assert_close(fsm.insertion_feedback.offset, torch.zeros(2, 3), atol=1e-8, rtol=0)
+    torch.testing.assert_close(fsm.motion_feedback.offset, torch.zeros(2, 3), atol=1e-8, rtol=0)
     expected = _quat_rotate(rotation, path[0][:, 0]) + origin
     torch.testing.assert_close(fsm.last_ee_command_world, expected)
     position, _ = fsm.last_command_in_world(fsm.rows)
@@ -148,22 +188,28 @@ def test_body_drift_does_not_reset_blocked_insertion_clock(monkeypatch):
     fsm.basket = SimpleNamespace()
     fsm.stage.fill_(int(PickStage.AXIAL_INSERT))
     fsm.axial_phase.fill_(2)
+    fsm.axial_translation_axis[:, 2] = -1
     goal = state['ee_pos'] - torch.tensor([0,0,.02])
     fsm.arm_path.install_tensor(fsm.rows, goal[:,None], state['ee_orn'][:,None],torch.ones(2,dtype=torch.long))
-    fsm.insertion_feedback.begin(fsm.rows,state['ee_pos'],state['ee_orn'])
     original = {k:v.clone() for k,v in state.items()}
     fsm.remember_world_command(fsm.rows,state['ee_pos'],state['ee_orn'])
+    buffers = TensorCommandBuffers.from_env(env)
     for step in range(75):
         origin[:,0]=step*.002
         yaw = torch.tensor(step*.004)
         rotation[:,0],rotation[:,3]=(yaw/2).cos(),(yaw/2).sin()
         state = {k:v.clone() for k,v in original.items()}
         move_state(state,origin,rotation)
+        fsm.command(state, buffers)
+        prior_offset = fsm.motion_feedback.offset.clone()
         events=fsm.advance(state)
     assert fsm.stage.tolist() == [int(PickStage.GRASP_OBJECT)]*2
     assert events['grasp_object_plan'].tolist() == [0,1]
-    torch.testing.assert_close(fsm.arm_path.positions[:,0],original['ee_pos'])
-    torch.testing.assert_close(fsm.insertion_feedback.offset,torch.zeros(2,3))
+    # A blocked handoff retains physical intent, including the unresolved
+    # error, rather than re-anchoring the next EE phase to the measurement.
+    torch.testing.assert_close(fsm.arm_path.positions[:,0],goal)
+    torch.testing.assert_close(fsm.motion_feedback.offset,prior_offset,atol=0,rtol=0)
+    assert (prior_offset[:, 2] < -.01).all()
 
 
 def test_pregrasp_to_insertion_keeps_frozen_reference_in_moving_frame(monkeypatch):
@@ -208,7 +254,14 @@ def test_pregrasp_to_insertion_keeps_frozen_reference_in_moving_frame(monkeypatc
         _quat_rotate(rotation,frozen_object[:,:3])+origin)
     torch.testing.assert_close(seen['ee_pos'],_quat_rotate(rotation,frozen_start)+origin)
     torch.testing.assert_close(fsm.arm_path.positions[:,0],frozen_start,atol=1e-7,rtol=0)
-    torch.testing.assert_close(fsm.insertion_feedback.anchor,frozen_start,atol=1e-7,rtol=0)
+    # Planning schedules observation restart; publication initializes the shared
+    # world frame. Verify the physical reference at that public boundary.
+    assert fsm.cartesian_execution.observation_pending.all()
+    fsm.command(state, TensorCommandBuffers.from_env(env))
+    torch.testing.assert_close(
+        fsm.cartesian_execution.origin + fsm.cartesian_execution.reference,
+        _quat_rotate(rotation, frozen_start).double() + origin.double(),
+        atol=2e-7, rtol=0)
 
 
 @pytest.mark.parametrize('device',['cpu','cuda'])
@@ -274,7 +327,9 @@ def test_pregrasp_tilt_changes_basket_command_and_acceptance_together(monkeypatc
     buffers=TensorCommandBuffers.from_env(env)
     # Apply at the first trajectory point, before reaching the endpoint.
     fsm.command(state,buffers)
-    torch.testing.assert_close(fsm.last_ee_command_world,start+expected,atol=2e-7,rtol=0)
+    torch.testing.assert_close(fsm.last_ee_command_world,
+        start+expected+fsm.motion_frame.vector(fsm.rows, fsm.motion_feedback.offset, to_world=True),
+        atol=2e-7,rtol=0)
     torch.testing.assert_close(fsm.arm_path.positions,stored)
     torch.testing.assert_close(fsm.last_ee_command_orientation,state['ee_orn'])
     monkeypatch.setattr(fsm.arm_stability,'update',lambda *a:(torch.ones(1,dtype=torch.bool),None,None))

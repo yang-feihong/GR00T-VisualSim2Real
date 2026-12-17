@@ -15,6 +15,7 @@ def test_only_joint_control_allows_measurement_to_initialize_reference(monkeypat
     command=state['ee_pos']+torch.tensor([.02,-.03,-.024055])
     orientation=state['ee_orn'].clone();orientation[:,0]+=.03
     orientation/=orientation.norm(dim=-1,keepdim=True)
+    fsm.prepare_cartesian_feedback(state)
     fsm.arm_pose_target(rows,command,orientation,buffers)
     for stage in fsm.Stage:
         # Changing task stage alone never invalidates a Cartesian command.
@@ -59,7 +60,8 @@ def test_native_hold_keeps_submillimeter_reference_at_large_world_coordinates(mo
     fsm.stage.fill_(int(fsm.Stage.AXIAL_INSERT))
     env.get_goal_reference_origin=lambda:torch.tensor([[1854.,384.,0.]])
     native=torch.tensor([[.0123456,-.0234567,.4101234]])
-    fsm.last_ee_native_position[:]=native
+    fsm.last_ee_native_position[:]=native+.007
+    fsm.last_ee_physical_native[:]=native
     fsm.last_ee_native_orientation[:]=state['ee_orn']
     fsm.last_ee_native_following[:]=True;fsm.ee_command_valid[:]=True
     fsm.hold_ee_target(state,fsm.rows)
@@ -135,14 +137,17 @@ def test_closing_preserves_command_without_reusing_correction_as_physical_goal(m
     fsm.arm_path.install_tensor(rows, physical[:, None], q[:, None], torch.ones(1, dtype=torch.long))
     buffers = TensorCommandBuffers.from_env(env)
     correction = physical.new_tensor([[0., 0., -.048]])
-    fsm.arm_trajectory(rows, fsm.arm_path, buffers, advance=False,
-                       command_offset_native=correction)
+    fsm.prepare_cartesian_feedback(state)
+    fsm.arm_trajectory(rows, fsm.arm_path, buffers, advance=False)
+    fsm.motion_feedback.offset[rows] = correction
+    fsm.motion_feedback.integral[rows] = correction
+    fsm.arm_trajectory(rows, fsm.arm_path, buffers, advance=False)
     previous = fsm.last_ee_command_world.clone()
     fsm.hold_ee_target(state, rows)
     fsm.closing_reference_native[rows] = fsm.hold_physical_native[rows]
     held, _ = fsm.arm_path.native_current(rows, advance=False)
     fsm.closing_inherited_offset[rows] = held - fsm.closing_reference_native[rows]
-    fsm.clear_command_calibration(rows)
+    fsm.restart_motion_observation(rows)
     fsm.transition(rows, fsm.Stage.GRASP_OBJECT)
     fsm.closing_hulls=torch.zeros(1, 1, 3);fsm.closing_hull_mask=torch.ones(1, 1,dtype=torch.bool)
     monkeypatch.setattr(fsm.closing_feedback,'update',lambda *a,**kw:(torch.zeros(1,3),None))
@@ -151,7 +156,6 @@ def test_closing_preserves_command_without_reusing_correction_as_physical_goal(m
         fsm.command(state,buffers)
         torch.testing.assert_close(fsm.last_ee_command_world,previous)
         torch.testing.assert_close(fsm.physical_path_start(state,rows),physical)
-    assert not fsm.command_compensation.bias.any()
     # Only the joint-to-EE boundary permits measurement initialization.
     fsm.arm_joint_target(rows,state['dof_pos'][:,:6],buffers)
     state['ee_pos'][:,2] += .03

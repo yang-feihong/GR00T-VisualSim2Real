@@ -29,6 +29,7 @@ class SceneAssembly:
         self._resolved_assets = ()
         self.initialization_trace = []
         self._door_physics = None
+        self.brightness = []
 
     def bind_door_articulations(self, assets, *, stage=None, physics_type=None):
         """Reuse existing SDK views; scene physics must not duplicate task views."""
@@ -62,7 +63,8 @@ class SceneAssembly:
 
     def initialize(self, sim_utils, scene, terrain_prim_path, *,
                    replaced_prims=None, install_task_assets=None,
-                   explicit_renderables=False, dynamic_mechanisms=None, episode_seeds=None):
+                   explicit_renderables=False, dynamic_mechanisms=None, episode_seeds=None,
+                   brightness_records=None):
         """The task-independent room lifecycle used by all manipulation tasks.
 
         Replacement paths are relative to each room root. They are also the
@@ -132,6 +134,11 @@ class SceneAssembly:
             record("physics_reuse")
             self._finalize_rendering(stage, terrain_prim_path,
                                     explicit_renderables=explicit_renderables)
+            if episode_seeds is not None:
+                from .scene_brightness import randomize_scene_brightness
+
+                self.brightness = randomize_scene_brightness(
+                    stage, self.roots, seeds, recorded=brightness_records)
             record("scene_rendering")
             groups = [] if self._static_room_replication is None else self._static_room_replication.groups
             copies = sum(len(targets) for _, targets in groups)

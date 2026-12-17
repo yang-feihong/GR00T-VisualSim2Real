@@ -47,8 +47,8 @@ if [[ ! -d /workspace/isaaclab ]]; then
     ) &
     HEARTBEAT_PID="$!"
     docker_args=(exec -e "AUTO_OPEN_LAUNCH_LEASE=${CONTAINER_LEASE}")
-    for name in DAGGER_ENDPOINT DAGGER_MODE DAGGER_MODEL_SECONDS DAGGER_INSTRUCTION DAGGER_TIMEOUT_SECONDS DAGGER_IMAGE_HZ DAGGER_TARGET_REALTIME_FACTOR SEED_START SEED_END DEBUG_SEEDS EPISODE_SEEDS AUTO_OPEN_MODE AUTO_OPEN_TASK AUTO_OPEN_ENTRY_STARTED_NS DOOR_MOTION GPU_IDS EE_RECORDING_MODE \
-        STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE AUTO_OPEN_CONTINUOUS AUTO_OPEN_QUEUE_ROOT AUTO_OPEN_QUEUE_BATCH_SIZE AUTO_OPEN_QUEUE_WORKER \
+    for name in DAGGER_ADMISSION_SECONDS DAGGER_MAX_MODEL_ENVS DAGGER_START_MODE DAGGER_EXPERT_MIN_SECONDS DAGGER_EXPERT_MAX_SECONDS DAGGER_MODEL_MIN_SECONDS DAGGER_KEEP_PROGRESS_DEG DAGGER_ADJUST_PROGRESS_DEG DAGGER_ENDPOINT DAGGER_MODE DAGGER_MODEL_SECONDS DAGGER_INSTRUCTION DAGGER_TIMEOUT_SECONDS DAGGER_IMAGE_HZ DAGGER_TARGET_REALTIME_FACTOR SEED_START SEED_END DEBUG_SEEDS EPISODE_SEEDS AUTO_OPEN_MODE DAGGER_ENABLED AUTO_OPEN_TASK AUTO_OPEN_ENTRY_STARTED_NS DOOR_MOTION GPU_IDS EE_RECORDING_MODE \
+        STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE DAGGER_RENDER_BATCH_SIZE AUTO_OPEN_CONTINUOUS AUTO_OPEN_QUEUE_ROOT AUTO_OPEN_QUEUE_BATCH_SIZE AUTO_OPEN_QUEUE_WORKER \
         AUTO_OPEN_INIT_TIMEOUT_S AUTO_OPEN_PROGRESS_TIMEOUT_S AUTO_OPEN_CLEANUP_TIMEOUT_S \
         DOOR_SCENE DOORWAY_CATALOG DOORWAY_ID DOOR_SCENE_ID VLNVERSE_SCENES_ROOT \
         RANK_AFFINITY_MANIFEST MAX_ENVS_PER_RANK PICK_EPISODE_MANIFEST PICK_OPERATION PICK_SEMANTIC_SAMPLING_CONFIG REUSE_CANONICAL_ROOT \
@@ -85,7 +85,17 @@ if [[ "${1:-}" == --pick-tool ]]; then
 fi
 GPU_IDS_CSV="${GPU_IDS:-0,1,2,3}"
 REPLAY_RENDER_BATCH_SIZE="${REPLAY_RENDER_BATCH_SIZE:-8}"
+DAGGER_RENDER_BATCH_SIZE="${DAGGER_RENDER_BATCH_SIZE:-${REPLAY_RENDER_BATCH_SIZE}}"
 AUTO_OPEN_MODE="${AUTO_OPEN_MODE:-official}"
+DAGGER_ENABLED="${DAGGER_ENABLED:-0}"
+if [[ "${DAGGER_ENABLED}" != 0 && "${DAGGER_ENABLED}" != 1 ]]; then
+    echo 'DAGGER_ENABLED must be 0 or 1.' >&2
+    exit 2
+fi
+if [[ "${DAGGER_ENABLED}" == 1 && "${AUTO_OPEN_MODE}" != online && "${AUTO_OPEN_MODE}" != dagger ]]; then
+    echo 'DAGGER_ENABLED=1 requires online or dagger mode.' >&2
+    exit 2
+fi
 DOOR_MOTION="${DOOR_MOTION:-push}"
 EE_RECORDING_MODE="${EE_RECORDING_MODE:-physical}"
 if [[ "${EE_RECORDING_MODE}" != legacy && "${EE_RECORDING_MODE}" != physical ]]; then
@@ -105,9 +115,12 @@ if [[ "${AUTO_OPEN_TASK}" != door || "${DOOR_SCENE:-doorman}" == vlnverse ]]; th
     export USDC_USE_PREAD="${USDC_USE_PREAD:-1}"
     echo "[workflow] USD asset I/O: USDC_USE_PREAD=${USDC_USE_PREAD}"
 fi
-if [[ "${AUTO_OPEN_TASK}" == door && "${DOOR_SCENE:-doorman}" == vlnverse ]]; then
-    # Per-GPU experiment concurrency is independent of the 20-seed scene reuse.
-    MAX_ENVS_PER_RANK="${MAX_ENVS_PER_RANK:-50}"
+# All manipulation tasks share the same allocation widths.
+# Online allocates eight environments; canonical ranks default to 48 (96 on two GPUs).
+if [[ "${AUTO_OPEN_MODE}" == online ]]; then
+    MAX_ENVS_PER_RANK="${MAX_ENVS_PER_RANK:-8}"
+else
+    MAX_ENVS_PER_RANK="${MAX_ENVS_PER_RANK:-48}"
 fi
 FULL_TERMINAL_STAGE=PASS_THROUGH_DOORWAY
 TASK_LABEL="${DOOR_MOTION}"
@@ -200,9 +213,13 @@ if [[ ! "${REPLAY_RENDER_BATCH_SIZE}" =~ ^[1-9][0-9]*$ ]]; then
     echo "REPLAY_RENDER_BATCH_SIZE must be a positive integer." >&2
     exit 2
 fi
+if [[ ! "${DAGGER_RENDER_BATCH_SIZE}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "DAGGER_RENDER_BATCH_SIZE must be a positive integer." >&2
+    exit 2
+fi
 if [[ "${AUTO_OPEN_MODE}" != official && "${AUTO_OPEN_MODE}" != canonical \
-      && "${AUTO_OPEN_MODE}" != debug && "${AUTO_OPEN_MODE}" != dagger ]]; then
-    echo "AUTO_OPEN_MODE must be official, canonical, debug, or dagger." >&2
+      && "${AUTO_OPEN_MODE}" != debug && "${AUTO_OPEN_MODE}" != dagger && "${AUTO_OPEN_MODE}" != online ]]; then
+    echo "AUTO_OPEN_MODE must be official, canonical, debug, dagger, or online." >&2
     exit 2
 fi
 if [[ "${DOOR_MOTION}" != push && "${DOOR_MOTION}" != pull ]]; then
@@ -258,7 +275,7 @@ if [[ "${AUTO_OPEN_MODE}" == official && "${AUTO_OPEN_QUEUE_WORKER:-0}" != 1 ]];
     queue_root="${AUTO_OPEN_QUEUE_ROOT:-${FORMAL_DATA_ROOT}/queues/${TASK_LABEL}_${range_tag:-seeds${SEED_START}-${SEED_END}}_${RELEASE_STAMP}_$$}"
     queue_args=(manager --root "${queue_root}" --task "${AUTO_OPEN_TASK}" \
         --start "${SEED_START}" --gpus "${GPU_IDS_CSV}" \
-        --batch-size "${AUTO_OPEN_QUEUE_BATCH_SIZE:-50}" --launcher "${REPO_ROOT}/gr00t/rl/scripts/run_auto_open.sh")
+        --batch-size "${AUTO_OPEN_QUEUE_BATCH_SIZE:-48}" --launcher "${REPO_ROOT}/gr00t/rl/scripts/run_auto_open.sh")
     if [[ "${AUTO_OPEN_CONTINUOUS:-0}" != 1 ]]; then queue_args+=(--end "${SEED_END}"); fi
     exec python -m gr00t.rl.collection_queue "${queue_args[@]}"
 fi
@@ -302,8 +319,8 @@ else
         ALL_SEEDS+=("${seed}")
     done
 fi
-if [[ "${AUTO_OPEN_MODE}" == dagger && ${#ALL_SEEDS[@]} -ne 1 ]]; then
-    echo "The VLA endpoint leases one robot session; DAgger requires exactly one seed per run." >&2
+if [[ ( "${AUTO_OPEN_MODE}" == dagger || "${DAGGER_ENABLED:-0}" == 1 ) && ( "${AUTO_OPEN_TASK}" != door || "${DOOR_MOTION}" != push ) ]]; then
+    echo "DAgger currently supports push-door collection only." >&2
     exit 2
 fi
 SOURCE_FINGERPRINT="$(source_fingerprint)"
@@ -386,6 +403,7 @@ run_phase() {
     local -n phase_seeds="${seed_array_name}"
     local phase_start rank_count rank gpu_id offset failures elapsed seeds_csv
     local rank_status phase_status report_path
+    local dagger_default_model_envs=0
     local -a common_args collection_args rank_seeds
 
     if [[ -e "${dataset_root}" ]]; then
@@ -411,17 +429,27 @@ run_phase() {
     if [[ -n "${PICK_SEMANTIC_SAMPLING_CONFIG:-}" ]]; then
         common_args+=(--pick_semantic_sampling_config "${PICK_SEMANTIC_SAMPLING_CONFIG}")
     fi
-    if [[ "${AUTO_OPEN_MODE}" == dagger ]]; then
+    if [[ ( "${AUTO_OPEN_MODE}" == dagger || "${DAGGER_ENABLED:-0}" == 1 ) && -z "${replay_source}" ]]; then
         common_args+=(
             --dagger
             --dagger_endpoint "${DAGGER_ENDPOINT:-tcp://172.23.63.45:54322}"
-            --dagger_mode "${DAGGER_MODE:-RTC}"
+            --dagger_mode "${DAGGER_MODE:-SYNC}"
+            --dagger_admission_seconds "${DAGGER_ADMISSION_SECONDS:-0.5}"
+            --dagger_max_model_envs "${DAGGER_MAX_MODEL_ENVS:-${dagger_default_model_envs}}"
             --dagger_model_seconds "${DAGGER_MODEL_SECONDS:-10}"
+            --dagger_start_mode "${DAGGER_START_MODE:-random}"
+            --dagger_expert_min_seconds "${DAGGER_EXPERT_MIN_SECONDS:-0}"
+            --dagger_expert_max_seconds "${DAGGER_EXPERT_MAX_SECONDS:-3}"
+            --dagger_keep_progress_deg "${DAGGER_KEEP_PROGRESS_DEG:-5}"
+            --dagger_adjust_progress_deg "${DAGGER_ADJUST_PROGRESS_DEG:-15}"
             --dagger_instruction "${DAGGER_INSTRUCTION:-}"
             --dagger_timeout_seconds "${DAGGER_TIMEOUT_SECONDS:-30}"
             --dagger_image_hz "${DAGGER_IMAGE_HZ:-4}"
             --dagger_target_realtime_factor "${DAGGER_TARGET_REALTIME_FACTOR:-1}"
         )
+        if [[ -n "${DAGGER_MODEL_MIN_SECONDS:-}" ]]; then
+            common_args+=(--dagger_model_min_seconds "${DAGGER_MODEL_MIN_SECONDS}")
+        fi
     fi
     if [[ "${DOOR_SCENE:-doorman}" == vlnverse ]]; then
         [[ -n "${DOORWAY_CATALOG:-}" ]] && common_args+=(--doorway_catalog "${DOORWAY_CATALOG}")
@@ -435,16 +463,21 @@ run_phase() {
     if [[ "${AUTO_OPEN_MODE}" == debug ]]; then
         common_args+=(--debug_trace)
     fi
+    collection_args=(
+        --camera_mount_position_noise_m 0.02
+        --camera_mount_rotation_noise_deg 15.0
+        --camera_focal_scale_noise_fraction 0.08
+        --camera_principal_point_noise_px 5.0
+        --camera_distortion_noise_fraction 0.10
+    )
     if [[ "${camera_mode}" == none ]]; then
-        collection_args=(--disable_rgb_cameras)
+        # DAgger canonical keeps inference cameras, but records no videos.
+        if [[ "${AUTO_OPEN_MODE}" == dagger || "${DAGGER_ENABLED:-0}" == 1 ]]; then
+            collection_args+=(--replay_render_batch_size "${DAGGER_RENDER_BATCH_SIZE}")
+        else
+            collection_args=(--disable_rgb_cameras)
+        fi
     else
-        collection_args=(
-            --camera_mount_position_noise_m 0.02
-            --camera_mount_rotation_noise_deg 15.0
-            --camera_focal_scale_noise_fraction 0.08
-            --camera_principal_point_noise_px 5.0
-            --camera_distortion_noise_fraction 0.10
-        )
         if [[ "${camera_mode}" == dual && -n "${replay_source}" ]]; then
             collection_args+=(
                 --replay_source_dataset_dir "${replay_source}"
@@ -510,10 +543,10 @@ PY
     echo "AutoOpen ${camera_mode} phase completed: ${dataset_root}/manifest.json"
 }
 
-if [[ "${AUTO_OPEN_MODE}" == dagger ]]; then
-    dagger_root="$(output_path work dagger)"
-    run_phase "${dagger_root}" dual "" ALL_SEEDS
-    echo "[workflow] DAgger collection completed: ${dagger_root}"
+if [[ "${AUTO_OPEN_MODE}" == online ]]; then
+    online_root="$(output_path work online)"
+    run_phase "${online_root}" dual "" ALL_SEEDS
+    echo "[workflow] online dataset completed: ${online_root}"
     exit 0
 fi
 
@@ -642,7 +675,7 @@ PY
 fi
 reuse_canonical=0
 if [[ -n "${REUSE_CANONICAL_ROOT:-}" ]]; then
-    [[ "${AUTO_OPEN_MODE}" == official && "${STOP_AFTER_STAGE}" == "${FULL_TERMINAL_STAGE}" ]] || {
+    [[ ( "${AUTO_OPEN_MODE}" == official || "${AUTO_OPEN_MODE}" == dagger ) && "${STOP_AFTER_STAGE}" == "${FULL_TERMINAL_STAGE}" ]] || {
         echo 'REUSE_CANONICAL_ROOT requires the full official workflow' >&2; exit 2;
     }
     canonical_root="$(realpath -e "${REUSE_CANONICAL_ROOT}")"
@@ -755,7 +788,7 @@ accepted = sorted(
 )
 if len(accepted) != int(report.get("accepted_episodes", -1)):
     raise SystemExit("accepted seed extraction disagrees with aggregate report")
-if not accepted and os.environ["AUTO_OPEN_MODE"] == "official":
+if not accepted and os.environ["AUTO_OPEN_MODE"] in ("official", "dagger"):
     raise SystemExit("no canonical episode passed strict acceptance")
 Path(sys.argv[2]).write_text(
     "".join(f"{seed}\n" for seed in accepted), encoding="utf-8"
@@ -778,7 +811,7 @@ pending_root="${work_root}/${release_name}.pending"
 echo "[workflow] phase 2/2: dual-camera replay (${accepted_count} accepted seeds)"
 run_phase "${pending_root}" dual "${canonical_root}" ACCEPTED_SEEDS
 
-python - "${pending_root}/acceptance_report.json" "${canonical_root}/acceptance_report.json" \
+AUTO_OPEN_MODE="${AUTO_OPEN_MODE}" python - "${pending_root}/acceptance_report.json" "${canonical_root}/acceptance_report.json" \
     "${accepted_count}" "${SEED_START}" "${SEED_END}" "${canonical_root}" \
     "${SOURCE_FINGERPRINT}" <<'PY'
 import json
@@ -794,7 +827,8 @@ if report.get("total_episodes") != expected:
 if report.get("accepted_episodes") != expected or report.get("quarantined_episodes") != 0:
     raise SystemExit("camera release did not pass strict acceptance in full")
 workflow = {
-    "workflow": "auto_open_official_two_phase_v1",
+    "workflow": ("auto_open_dagger_two_phase_v1" if __import__('os').environ['AUTO_OPEN_MODE'] == 'dagger'
+                 else "auto_open_official_two_phase_v1"),
     "ee_recording_mode": report.get("ee_recording_mode", "legacy"),
     "seed_range": {"start": int(sys.argv[4]), "end": int(sys.argv[5]), "inclusive": True},
     "canonical_source": sys.argv[6],

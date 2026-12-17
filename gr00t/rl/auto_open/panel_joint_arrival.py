@@ -104,6 +104,7 @@ def certify_joint_arrivals(planner, fsm, state, rows, goals, *, approach_normal=
     """Certify the exact two-limiter prediction, with <=5mm collider sweeps."""
     from gr00t.rl.auto_open.joint_arrival_scene import JointArrivalScene
     from gr00t.rl.auto_open.gripper_transit_geometry import GripperTransitGeometry
+    from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
     from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
     env = fsm.env
     model = env._shared_robot_collision_model
@@ -165,6 +166,34 @@ def certify_joint_arrivals(planner, fsm, state, rows, goals, *, approach_normal=
         first=ends-count
         fraction=(flat-first[edge]).double()/subdivisions[local[edge],segment[edge]]
         signs=goals.new_tensor([[x,y,z]for x in(-1,1)for y in(-1,1)for z in(-1,1)])
+        # These are continuations of the real joint-controlled start, including
+        # the measured-to-command sweep. A strict first sample here bypassed
+        # the shared contact-departure rule used by ordinary EE arrivals.
+        sweep_lengths=torch.zeros_like(length)
+        sweep_lengths.scatter_add_(0,local,count)
+        offsets=sweep_lengths.cumsum(0)-sweep_lengths
+        sweep_owner=local[edge]
+        samples=flat-offsets[sweep_owner]
+        clocks=goals.new_zeros((len(length),int(sweep_lengths.max())))
+        clocks[sweep_owner,samples]=(segment[edge].to(goals)+fraction-1).clamp_min(0)*float(fsm.dt)
+        def colliders(who,arm):
+            joints=state['dof_pos'][env_rows[who]].double().clone()
+            joints[:,planner.arm_joint_ids]=arm
+            roots=state['root_states'][env_rows[who]].double()
+            center,axes=model.local_boxes(joints)
+            corners=center[:,:,None]+torch.einsum('nbij,bkj->nbki',axes,signs[None]*model.half[:,None])
+            corners=_quat_rotate(roots[:,None,None,3:7],corners)+roots[:,None,None,:3]
+            p,rotation,_=b2z1_gripper_pose_and_jacobian(roots[:,:3],roots[:,[4,5,6,3]],arm)
+            q=_matrix_to_quaternion_wxyz(rotation)
+            return corners[:,keep],full_hand.world_corners(p,q,aperture[who,0])
+        initial_arm,initial_hand=colliders(torch.arange(len(length),device=rows.device),actual)
+        gates=((wall,goals.new_tensor([.0525,.0525,.0275]),initial_arm),
+               (all_obstacles,goals.new_tensor([.0055,.0055,.0055]),initial_arm),
+               (full_hand.scene,.0085,initial_hand),
+               (static_hand.scene,.0525,initial_hand))
+        histories=[SceneContactDeparture(scene,env_rows,corners,margin,clocks.shape[1],
+                       part_bodies=(model.body_indices[keep] if i<2 and hasattr(model,"body_indices") else None))
+                   for i,(scene,margin,corners) in enumerate(gates)]
         for begin in range(0,len(flat),64):
             part=edge[begin:begin+64]
             surviving=valid[local[part]]
@@ -173,22 +202,17 @@ def certify_joint_arrivals(planner, fsm, state, rows, goals, *, approach_normal=
             alpha=fraction[begin:begin+64][surviving]
             part=part[surviving];who,tick=local[part],segment[part]
             arm=points[who,tick]+alpha[:,None]*delta[who,tick]
-            joints=state['dof_pos'][env_rows[who]].double().clone();joints[:,planner.arm_joint_ids]=arm
-            roots=state['root_states'][env_rows[who]].double()
-            center,axes=model.local_boxes(joints)
-            corners=center[:,:,None]+torch.einsum('nbij,bkj->nbki',axes,signs[None]*model.half[:,None])
-            corners=_quat_rotate(roots[:,None,None,3:7],corners)+roots[:,None,None,:3]
-            rr=env_rows[who]
-            clear=wall.clear(rr,corners[:,keep],goals.new_tensor([.0525,.0525,.0275])).all(-1)
-            clear &= all_obstacles.clear(rr,corners[:,keep],goals.new_tensor([.0055,.0055,.0055])).all(-1)
-            p,rotation,_=b2z1_gripper_pose_and_jacobian(roots[:,:3],roots[:,[4,5,6,3]],arm)
-            q=_matrix_to_quaternion_wxyz(rotation)
-            query=torch.ones(len(who),1,device=rows.device,dtype=torch.bool)
-            # Extra sweep reserve is planning headroom, not a changed gate.
-            clear &= full_hand.select(who).clearance(p[:,None],q[:,None],.0086,query)[:,0]>=.0085
-            clear &= static_hand.select(who).clearance(p[:,None],q[:,None],.0526,query)[:,0]>=.0525
+            arm_corners,hand_corners=colliders(who,arm)
+            sample=samples[begin:begin+64][surviving]
+            clear=torch.ones(len(who),device=rows.device,dtype=torch.bool)
+            for i,(history,(_,margin,_)) in enumerate(zip(histories,gates)):
+                clear &= history.observe(who,sample,arm_corners if i<2 else hand_corners,
+                                         margin,float(fsm.dt),sample_times_s=clocks[who,sample])
             bad=torch.zeros_like(valid,dtype=torch.long)
-            bad.scatter_reduce_(0,who,(~clear).long(),reduce='amax');valid &= bad==0
+            bad.scatter_reduce_(0,who,(~clear).long(),reduce='amax')
+            valid &= bad==0
+        for history in histories:
+            valid &= history.finish(sweep_lengths,float(fsm.dt),sample_times_s=clocks)
     root=state['root_states'][env_rows].double()[:,None].expand(-1,capacity,-1)
     p,rotation,_=b2z1_gripper_pose_and_jacobian(root[:,:,:3].reshape(-1,3),
         root[:,:,[4,5,6,3]].reshape(-1,4),produced.reshape(-1,6))
@@ -221,7 +245,8 @@ def select_joint_arrivals(planner,fsm,state,rows,bank,valid,lengths,angles,candi
         priority=available[pending]&preferred[pending]
         priority=torch.where(priority.any(-1)[:,None],priority,available[pending])
         selected,eligible,ends,done=select_panel_arc(valid[pending],lengths[pending],angles[pending],
-            priority,minimum_progress_rad=math.radians(5.)if fsm.pull_door else 0.)
+            priority,minimum_progress_rad=math.radians(5.)if fsm.pull_door else 0.,
+            prefer_longest=bank.get("prefer_longest", False))
         available[pending[~eligible]]=False
         rr=pending[eligible]
         if not len(rr):continue

@@ -102,6 +102,8 @@ def test_batched_optimizer_matches_independent_candidate_updates(monkeypatch):
     class Cover:
         local_axes=[1.,0.,0.,0.]
         stats={'cell_m':.003}
+        angle_step=.01
+        points=torch.zeros(1,3)
         def select_boxes(self,angles):
             local=angles.new_zeros(*angles.shape,1,3)
             return local,angles.new_ones(*angles.shape,1),torch.full_like(local,.001)

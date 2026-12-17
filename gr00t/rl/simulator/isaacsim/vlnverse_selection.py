@@ -2,7 +2,7 @@
 
 import numpy as np
 
-EPISODES_PER_SCENE = 20
+EPISODES_PER_SCENE = 16
 
 
 def scene_selection_metadata(seed, *, fixed=False):

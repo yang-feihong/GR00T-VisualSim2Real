@@ -295,7 +295,9 @@ def run_shared_rank(args):
                 control.current_stage = control.Stage.MOVE_TO_GRASP
                 control.stage.fill_(int(control.current_stage))
             controllers.append(control)
-        fsm = TensorPickFSM(env, controllers)
+        from gr00t.rl.robot_control.vwb_execution import make_vwb_cartesian_execution
+        fsm = TensorPickFSM(env, controllers, cartesian_execution=
+                            make_vwb_cartesian_execution(env, env.num_envs))
         from gr00t.rl.pick.stages import configure_debug_terminal
 
         requested_terminal = configure_debug_terminal(
@@ -408,7 +410,7 @@ def run_shared_rank(args):
                 recorded_after["closing_lateral_offset_m"] = fsm.closing_feedback.offset.clone()
                 recorded_after["axial_phase"] = fsm.axial_phase.clone()
                 recorded_after["ee_published_goal_world"] = fsm.last_ee_command_world.clone()
-                recorded_after["ee_tracking_offset_world"] = fsm.target_tracking.offset.clone()
+                recorded_after["ee_tracking_offset_world"] = fsm.motion_feedback.offset.clone()
                 recorded_after["ee_intended_goal_world"] = fsm.command_compensation.intended.clone()
                 recorded_after["ee_command_height_offset_m"] = (
                     fsm.command_compensation.applied.clone()
@@ -534,8 +536,9 @@ def run_shared_rank(args):
                 "acceptance_diagnostics": acceptance_reports[row],
                 "target_semantics": controller.episode["target_semantics"],
                 "command_compensation": {
-                    "enabled": fsm.basket is None,
-                    "maximum_downward_offset_m": 0.20,
+                    "enabled": True,
+                    "controller": "shared_cartesian_all_ee",
+                    "own_correction_limit_per_axis_m": fsm.motion_feedback.config.correction_limit_m,
                     "peak_applied_abs_m": final_host["command_compensation_peak_m"][row],
                     "physical_reference_unchanged": True,
                 },

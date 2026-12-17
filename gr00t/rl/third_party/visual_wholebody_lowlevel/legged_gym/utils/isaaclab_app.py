@@ -49,14 +49,15 @@ def add_app_launcher_args(parser):
     if "--no-headless" not in parser._option_string_actions:
         parser.add_argument("--no-headless", dest="headless", action="store_false", default=argparse.SUPPRESS)
     renderer_group = parser.add_argument_group("RTX renderer features")
-    renderer_group.add_argument("--rtx_reflections", type=_parse_bool, default=False)
-    renderer_group.add_argument("--rtx_translucency", type=_parse_bool, default=False)
-    renderer_group.add_argument("--rtx_subsurface_scattering", type=_parse_bool, default=False)
-    renderer_group.add_argument("--rtx_caustics", type=_parse_bool, default=False)
-    renderer_group.add_argument("--rtx_indirect_diffuse", type=_parse_bool, default=False)
-    renderer_group.add_argument("--rtx_ambient_occlusion", type=_parse_bool, default=False)
-    renderer_group.add_argument("--rtx_direct_lighting_spp", type=int, default=1)
-    renderer_group.add_argument("--rtx_reflections_spp", type=int, default=1)
+    # Match visual_wholebody's teleop and VLA launcher profile for every task.
+    renderer_group.add_argument("--rtx_reflections", type=_parse_bool, default=True)
+    renderer_group.add_argument("--rtx_translucency", type=_parse_bool, default=True)
+    renderer_group.add_argument("--rtx_subsurface_scattering", type=_parse_bool, default=True)
+    renderer_group.add_argument("--rtx_caustics", type=_parse_bool, default=True)
+    renderer_group.add_argument("--rtx_indirect_diffuse", type=_parse_bool, default=True)
+    renderer_group.add_argument("--rtx_ambient_occlusion", type=_parse_bool, default=True)
+    renderer_group.add_argument("--rtx_direct_lighting_spp", type=int, default=2)
+    renderer_group.add_argument("--rtx_reflections_spp", type=int, default=2)
 
 
 def load_rgb_camera_specs(config_path):
@@ -189,11 +190,6 @@ def _capture_renderer_feature_settings(args):
         "/rtx/caustics/enabled": bool(args.rtx_caustics),
         "/rtx/indirectDiffuse/enabled": bool(args.rtx_indirect_diffuse),
         "/rtx/ambientOcclusion/enabled": bool(args.rtx_ambient_occlusion),
-        # Explicitly retain the validated denoiser after SimulationContext presets.
-        # Automatic selection can leave sampled direct light visibly grainy.
-        "/rtx/raytracing/autoToggleDenoiserSettings": False,
-        "/rtx/directLighting/sampledLighting/denoisingTechnique": 2,
-        "/rtx/directLighting/sampledLighting/enforceDenoiser": True,
         "/rtx/directLighting/sampledLighting/samplesPerPixel": direct_spp,
         "/rtx/reflections/sampledLighting/samplesPerPixel": reflections_spp,
     }
@@ -219,9 +215,6 @@ def apply_renderer_feature_settings():
             "/rtx/caustics/enabled": "caustics",
             "/rtx/indirectDiffuse/enabled": "indirect_diffuse",
             "/rtx/ambientOcclusion/enabled": "ambient_occlusion",
-            "/rtx/raytracing/autoToggleDenoiserSettings": "automatic_denoiser_selection",
-            "/rtx/directLighting/sampledLighting/denoisingTechnique": "direct_lighting_denoiser",
-            "/rtx/directLighting/sampledLighting/enforceDenoiser": "enforce_direct_lighting_denoiser",
             "/rtx/directLighting/sampledLighting/samplesPerPixel": "direct_lighting_spp",
             "/rtx/reflections/sampledLighting/samplesPerPixel": "reflections_spp",
         }

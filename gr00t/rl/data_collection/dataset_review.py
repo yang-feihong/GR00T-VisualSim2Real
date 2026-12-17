@@ -364,6 +364,18 @@ def aggregate_standard_shards(
             f"{int(row.get('terminal_actual', {}).get('window_frames', 0))} | "
             f"{'; '.join(row.get('reasons', [])) or '无'} |"
         )
+    dagger_rows = [row for row in episode_rows if "dagger_terminal" in row]
+    dagger_note = ""
+    if dagger_rows:
+        diagnostic_counts = {}
+        for row in dagger_rows:
+            for reason in row.get("formal_expert_reference_reasons", []):
+                diagnostic_counts[reason] = diagnostic_counts.get(reason, 0) + 1
+        dagger_note = (
+            "\nDAgger 样本按任务完成、控制来源对齐及共用数据格式检查验收。"
+            "正式专家流程诊断单独保留：\n\n"
+            f"`{json.dumps(diagnostic_counts, ensure_ascii=False)}`\n"
+        )
     (root / "DATASET_ACCEPTANCE_SUMMARY_ZH.md").write_text(
         "# AutoOpen 标准数据整批验收摘要\n\n"
         f"- EE记录模式：`{ee_metadata['ee_recording_mode']}`；局部X轴旋转：`{ee_metadata['ee_frame']['local_x_rotation_from_urdf_deg']} deg`\n"
@@ -371,7 +383,7 @@ def aggregate_standard_shards(
         f"- 请求/完成 episode：`{len(seeds)}/{len(episode_rows)}`\n"
         f"- 通过：`{accepted}`\n"
         f"- 隔离：`{len(episode_rows) - accepted}`\n"
-        f"- 四卡整批墙钟耗时：`{int(collection_wall_time_s)} s`\n"
+        f"- 整批墙钟耗时：`{int(collection_wall_time_s)} s`\n"
         f"- 总训练帧：`{total_frames}`；状态、动作及两路相机：`{CONTROL_HZ} Hz`\n"
         f"- 最大仿真时钟抖动：`{delivery_metrics['max_sim_tick_jitter_ns']} ns`；最大跨相机源状态时间偏差：`{delivery_metrics['max_camera_source_time_skew_ns']} ns`\n"
         f"- Stage2入口最大q5目标步进：`{delivery_metrics['max_stage2_entry_q5_target_step_rad']:.6f} rad`\n"
@@ -380,7 +392,7 @@ def aggregate_standard_shards(
         f"- 三阶段时长统计：`{json.dumps(stage_summary, ensure_ascii=False)}`\n"
         f"- 隔离原因：`{json.dumps(reason_counts, ensure_ascii=False)}`\n"
         f"- 例外：`{json.dumps(exceptions, ensure_ascii=False)}`\n\n"
-        "## Episode 明细\n\n" + "\n".join(rows) + "\n",
+        "## Episode 明细\n\n" + "\n".join(rows) + "\n" + dagger_note,
         encoding="utf-8",
     )
     return machine_report

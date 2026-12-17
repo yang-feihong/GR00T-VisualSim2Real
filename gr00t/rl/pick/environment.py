@@ -102,7 +102,12 @@ class PickEnvironment(ManipLocoIsaacLab):
             sim_utils, self.scene, self.cfg.terrain.prim_path,
             install_task_assets=self._install_task_assets,
             explicit_renderables=bool(self._rgb_camera_rigs),
+            episode_seeds=[item['seed'] for item in episode],
+            brightness_records=([item.get('scene_brightness') for item in episode]
+                                if getattr(self.cfg, 'scene_brightness_replay', False) else None),
         )
+        for item, brightness in zip(episode, self.scene_assembly.brightness, strict=True):
+            item['scene_brightness'] = brightness
 
     def _install_task_assets(self):
         stage = sim_utils.get_current_stage()

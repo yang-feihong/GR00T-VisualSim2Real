@@ -345,6 +345,7 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=INITIALIZ
     first_pose_stable = torch.full_like(schedule.age, -1)
     pose_stable_frames = torch.zeros_like(schedule.age)
     stable = torch.zeros_like(admitted)
+    robot_clear = torch.zeros_like(admitted)  # Cached CAD result is filled before any retry.
     position_spans = orientation_spans = None
 
     def publish_timing(timing):
@@ -493,12 +494,12 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=INITIALIZ
             )
             if start_held:
                 if hand_support is not None:
-                    hand_support.observe({**state, 'object_stable': object_steps >= 15}, schedule.waiting)
+                    hand_support.observe({**state, 'object_stable': object_steps >= payload_window.window_size}, schedule.waiting)
                 retained = state['object_gripper_contact'] & ~state['object_support_contact'] & stable
                 if hand_support is not None:
                     retained &= hand_support.released & (hand_support.support_fraction == 0)
-                held_steps = torch.where(retained & (object_steps >= 15), held_steps + 1, 0)
-            pose_stable_now = stable & (object_steps >= 15) & (other_steps >= 15)
+                held_steps = torch.where(retained & (object_steps >= payload_window.window_size), held_steps + 1, 0)
+            pose_stable_now = stable & (object_steps >= payload_window.window_size) & (other_steps >= payload_window.window_size)
             waiting_ready = pose_stable_now & schedule.waiting
             first_pose_stable = torch.where(
                 (first_pose_stable < 0) & waiting_ready, schedule.age, first_pose_stable
@@ -506,7 +507,7 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=INITIALIZ
             pose_stable_frames += waiting_ready.to(pose_stable_frames.dtype)
         warmup_step_count = 0 if settle is None else settle.physics_steps
         proposed.zero_()
-        ready = stable & (object_steps >= 15) & (other_steps >= 15)
+        ready = stable & (object_steps >= payload_window.window_size) & (other_steps >= payload_window.window_size)
         if start_held:
             ready &= held_steps >= HOLD_FRAMES
         due = (
@@ -532,7 +533,7 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=INITIALIZ
         changed = ~selected_class_accepted
         if start_held:
             changed |= held_steps < HOLD_FRAMES
-        changed |= ~robot_clear | ~stable | (object_steps < 15) | (other_steps < 15) | (force >= CONTACT_LIMIT_N)
+        changed |= ~robot_clear | ~stable | (object_steps < payload_window.window_size) | (other_steps < payload_window.window_size) | (force >= CONTACT_LIMIT_N)
         payload_states = torch.cat((state["object_state"][:, None], state["distractor_states"]), 1)
         active_payloads = torch.cat(
             (torch.ones(count, 1, device=env.device, dtype=torch.bool), mask), 1
@@ -642,7 +643,8 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=INITIALIZ
             batch_force = state["contact_forces_w"][:, nonfoot].norm(dim=-1).amax(-1)
             basket_predicates["robot_supported_pose_collision_free"]=robot_clear
             basket_predicates.update(
-                physical_checks(stable, object_steps, other_steps, batch_force)
+                physical_checks(stable, object_steps, other_steps, batch_force,
+                                required_frames=payload_window.window_size)
             )
             basket_predicates["selected_settled_pose_group_matched_or_final_pose"] = selected_class_accepted
             scene_geometry = basket_geometry.update(state)
@@ -688,7 +690,8 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=INITIALIZ
             force = state["contact_forces_w"][:, nonfoot].norm(dim=-1).amax(-1)
             error = torch.full((count,), torch.nan, device=env.device) if start_held else external_metrics["object_support_error_m"][:, 0]
             external_predicates["robot_supported_pose_collision_free"]=robot_clear
-            external_predicates.update(physical_checks(stable, object_steps, other_steps, force))
+            external_predicates.update(physical_checks(stable, object_steps, other_steps, force,
+                                                         required_frames=payload_window.window_size))
             if not start_held:
                 external_predicates["selected_settled_pose_group_matched_or_final_pose"] = selected_class_accepted
             external_acceptance_tensor = torch.stack(list(external_predicates.values())).all(0)

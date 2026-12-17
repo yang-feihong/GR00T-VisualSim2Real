@@ -214,6 +214,7 @@ def test_push_retract_preserves_push_station_controller(device, reference_drift_
 
     fsm.begin_follow_wall_to_panel = follow
     state = dict(ee_pos=zero, ee_orn=quat, ee_vel=zero, dof_pos=torch.ones(2, 6, device=device))
+    fsm.release_restore_path=SimpleNamespace(complete=lambda rr:torch.ones_like(rr,dtype=torch.bool))
     torch.testing.assert_close(fsm.advance_stow_arm_after_push(state), rows)
     assert (fsm.stage == int(Stage.ADVANCE_TO_NEXT_PUSH_STATION)).all()
     assert not followed

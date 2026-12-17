@@ -33,6 +33,7 @@ class TensorCommandBuffers:
     ee_quat_enabled: torch.Tensor
     arm_joint: torch.Tensor
     arm_joint_mode: torch.Tensor
+    cartesian_execution: object = None
 
     @classmethod
     def from_env(cls, env) -> "TensorCommandBuffers":
@@ -79,6 +80,9 @@ class StageExecutionMixin:
     """
 
     def arm_joint_target(self, rows, target, buffers, *, idle_position=None, idle_orientation=None):
+        feedback = getattr(self, "cartesian_execution", None)
+        if feedback is not None:
+            feedback.disable(rows)
         buffers.arm_joint_mode[rows] = True
         buffers.arm_joint[rows] = target
         if idle_position is not None:
@@ -91,7 +95,31 @@ class StageExecutionMixin:
     def gripper_target(self, rows, target, buffers):
         buffers.gripper[rows, 0] = target
 
-    def _publish_local_arm_target(self, rows, position, orientation, buffers):
+    def prepare_cartesian_feedback(self, state):
+        feedback = getattr(self, "cartesian_execution", None)
+        if feedback is not None:
+            self.env.cartesian_execution = feedback
+            visit = self.stage_visit[feedback.rows, self.stage].to(torch.int64)
+            feedback.prepare(state, self.stage.to(torch.int64) * (1 << 32) + visit)
+
+    def complete_cartesian_feedback(self, buffers):
+        feedback = getattr(self, "cartesian_execution", None)
+        if feedback is None:
+            return
+        active = (self.stage != int(self.Stage.SUCCESS)) & (self.stage != int(self.Stage.FAILURE))
+        rows = feedback.rows[active & ~buffers.arm_joint_mode
+                             & (feedback.publish_count == 0)]
+        if not len(rows):
+            return
+        raw, physical = feedback.held_targets(rows, buffers.ee_cart[rows])
+        self.arm_pose_target(rows, raw.to(buffers.ee_cart.dtype),
+            buffers.ee_quat[rows], buffers, frame="goal_reference_local", physical_target=physical)
+
+    def _publish_local_arm_target(self, rows, position, orientation, buffers, *, physical=None):
+        feedback = getattr(self, "cartesian_execution", None)
+        if feedback is not None:
+            position = feedback.publish(rows, position, orientation, self.env, physical=physical)
+            buffers.cartesian_execution = feedback
         buffers.ee_cart[rows] = position
         buffers.ee_quat[rows] = orientation
         buffers.ee_quat_enabled[rows] = True
@@ -279,9 +307,10 @@ class StageExecutionMixin:
         buffers: TensorCommandBuffers,
         *,
         frame="world",
+        physical_target=None,
     ) -> None:
         if frame == "goal_reference_local":
-            self._publish_local_arm_target(rows, target_world, orientation_world, buffers)
+            self._publish_local_arm_target(rows, target_world, orientation_world, buffers, physical=physical_target)
             return
         if frame != "world":
             raise ValueError(f"Unknown EE reference frame: {frame}")
@@ -289,16 +318,10 @@ class StageExecutionMixin:
         reference = self.env.get_goal_reference_quat()[rows]
         offset = self.env.get_goal_center_offset_local()[rows]
         local = _quat_rotate_inverse(reference, target_world - origin) - offset
-        buffers.ee_cart[rows] = local
-        buffers.ee_quat[rows] = orientation_world
-        buffers.ee_quat_enabled[rows] = True
-        buffers.ee_rpy[rows] = _orientation_delta(
-            local,
-            orientation_world,
-            reference,
-            self.arm_induced_pitch[rows],
-        )
-        buffers.arm_joint_mode[rows] = False
+        physical = None if physical_target is None else (
+            _quat_rotate_inverse(reference.double(), physical_target.double() - origin.double())
+            - offset.double())
+        self._publish_local_arm_target(rows, local, orientation_world, buffers, physical=physical)
 
     def _base_hold_command(
         self,

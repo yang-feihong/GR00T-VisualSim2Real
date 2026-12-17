@@ -15,7 +15,7 @@ from gr00t.rl.robot_control.motion_math import (
 )
 
 from gr00t.rl.auto_open.grasp_geometry import (
-    HANDLE_CONTACT_TOLERANCE_M, contact_pair_geometry, world_boxes,
+    HANDLE_CONTACT_TOLERANCE_M, world_boxes,
     original_hand_scene,
 )
 
@@ -296,6 +296,9 @@ class GripperContactModel:
         self.moving_box_corners=corners(self.moving_parts)
         from gr00t.rl.robot_control.convex_mesh_collision import ConvexParts
         self.original_mesh_spec=ConvexParts(self.fixed_parts+self.moving_parts)
+        self.original_mesh_spec.contact_part_bodies = torch.tensor(
+            [0]*len(self.fixed_parts)+[1]*len(self.moving_parts), device=self.device)
+        self.original_mesh_spec.contact_model = self
         self.axis=self.pivot.new_tensor([0.,1.,0.])
         _prepare_grasp_kernels(str(self.device))
         cross=torch.cross(self.fixed_triangles[:,1]-self.fixed_triangles[:,0],self.fixed_triangles[:,2]-self.fixed_triangles[:,0],dim=-1)
@@ -413,19 +416,35 @@ def trajectory_geometry(model,scene,rows,positions,orientations,angles,center,ax
 
 def grasp_route_geometry(model,scene,rows,p,q,a,center,axis,half,radius,lengths,dt,*,lever,query_mask):
     """Shared geometry gate, preserving the common real-start contact rule."""
+    requested=query_mask.clone()
+    if requested.any():
+        # A sparse screen without reference zero cannot identify inherited
+        # handle contact. Always query that boundary, without rejecting it.
+        requested[:,0]=True
     clear,checks=trajectory_geometry(model,scene,rows,p,q,a,center,axis,half,radius,
-                                    lever=lever,query_mask=query_mask)
+                                    lever=lever,query_mask=requested)
     if not query_mask.any():return clear,checks
     own=torch.arange(len(rows),device=rows.device)
     end=(lengths-1).clamp_max(p.shape[1]-1)
     admitted=~query_mask[own,end]
-    contact=(checks['fixed_gap']>=-HANDLE_CONTACT_TOLERANCE_M)&(checks['moving_gap']>=-HANDLE_CONTACT_TOLERANCE_M)
+    tolerance=torch.full((*a.shape,2),HANDLE_CONTACT_TOLERANCE_M,device=a.device,dtype=a.dtype)
     if lever is not None and admitted.any():
         from gr00t.rl.auto_open.grasp_geometry import grasp_contact_tolerance
         tolerance=grasp_contact_tolerance(model,lever,rows,p,q,a,lengths)
         tolerance=torch.where(admitted[:,None,None],tolerance,torch.full_like(tolerance,HANDLE_CONTACT_TOLERANCE_M))
-        contact=(checks['fixed_gap']>=-tolerance[...,0])&(checks['moving_gap']>=-tolerance[...,1])
-        clear=torch.where(query_mask,checks['scene_clear']&contact,clear)
+    from gr00t.rl.robot_control.path_acceptance import contact_departure_mask
+    # Keep the existing per-handle endpoint allowance, and apply the same
+    # departure history used by scene pairs to the initial jaw/handle contact.
+    # A separated pair cannot regain its initial-contact grace.
+    contact=torch.ones_like(query_mask)
+    for side,key in enumerate(('fixed_gap','moving_gap')):
+        gap=checks[key]
+        # Keep metric clearance so a tolerance-band crossing is not mistaken
+        # for confirmed separation of the physical jaw/handle region.
+        signed=gap+tolerance[...,side]+1e-9
+        signed=torch.where(torch.isfinite(gap),signed,torch.nan)
+        contact &= contact_departure_mask(signed,requested,dt)
+    clear=torch.where(query_mask,checks.get('scene_clear',clear)&contact,torch.ones_like(clear))
     if not hasattr(scene,'clear_pairs'):
         return clear,checks
     scene=original_hand_scene(model,scene)
@@ -440,6 +459,11 @@ def grasp_route_geometry(model,scene,rows,p,q,a,center,axis,half,radius,lengths,
     if len(missing):
         initial[missing]=scene.clear(rows[missing],world_boxes(model,p[missing,0],
             q[missing,0],a[missing,0]),p.new_tensor(.003)).all(-1)
+    read_start = getattr(scene, "contact_start_corners", None)
+    source = None if read_start is None else read_start(rows)
+    if source is not None:
+        from gr00t.rl.robot_control.contact_regions import contact_seed_margin
+        initial &= scene.clear(rows, source, contact_seed_margin(p.new_tensor(.003))).all(-1)
     terminal_boxes=None
     terminal=initial.new_ones(len(rows))
     if admitted.any():
@@ -522,6 +546,7 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     chosen_q=chosen_q.gather(1,ids[...,None].expand(n,k,4))
     chosen_angle=chosen_angle.gather(1,ids)
     eligible=eligible.gather(1,ids)
+    endpoint_joints=endpoint_joints.gather(1,ids[...,None].expand(n,k,6))
     from gr00t.rl.auto_open.ee_initial_route import (initial_grasp_route_bank,
         GRASP_ROUTE_CANDIDATE_COUNT, GRASP_ROUTE_EVALUATIONS)
     from gr00t.rl.auto_open.ee_gradient_route import optimize_route, QUERIES
@@ -593,7 +618,7 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         if not keep.any():continue
         own,route=own[keep],route[keep];p,q,a,length,active,probe=p[keep],q[keep],a[keep],length[keep],active[keep],probe[keep]
         geometry_queries.index_add_(0,own,(active & ~probe).sum(-1))
-        clear,_=grasp_route_geometry(model,scene,rows[own],p,q,a,center[own],axis[own],half[own],radius[own],length,control_dt,lever=lever,query_mask=active & ~probe)
+        clear,_=grasp_route_geometry(model,scene,rows[own],p,q,a,center[own],axis[own],half[own],radius[own],length,control_dt,lever=lever,query_mask=active)
         keep=clear.all(-1)
         geometric_routes.index_add_(0,own,keep.long())
         if not keep.any():continue
@@ -615,6 +640,51 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         lengths[good]=length[take];valid[good]=True
         selected_route[good]=route[take]
         if valid.all():break
+    # A Cartesian chord may cross a constrained inverse branch even when its
+    # endpoint is reachable. Reuse an FK-guided proposal only for unresolved
+    # owners; certify its continuous command samples with the same gates.
+    branch_attempts=torch.zeros_like(attempted)
+    own=torch.where(~valid & eligible[:,0]
+        & ((inverse_probe_rejections>0) | (geometric_routes>0)))[0]
+    if len(own):
+        from gr00t.rl.auto_open.ee_initial_route import configuration_grasp_route
+        roots=state['root_states'][state_rows[own]].double()
+        joints=state['dof_pos'][state_rows[own]][:,joint_ids].double()
+        from gr00t.rl.robot_control.pose_planning import solve_pose_targets
+        # This is an EE continuation. Measurement seeds its inverse, but must
+        # not become the guide's first configuration after reference zero.
+        inverse_start=solve_pose_targets(start[own],start_q[own],
+            base_position_world=roots[:,:3],base_orientation_world_xyzw=roots[:,[4,5,6,3]],
+            initial_arm_joint_positions=joints,joint_limits=joint_limits.double(),
+            position_tolerance_m=1e-7,orientation_tolerance=1e-7,iterations_per_waypoint=120)
+        joints=inverse_start.arm_joint_positions
+        p,q,a,length,seeds=configuration_grasp_route(start[own],start_q[own],
+            chosen[own,0],chosen_q[own,0],roots,joints,endpoint_joints[own,0],
+            q0[own],q_open[own],chosen_angle[own,0],dt=control_dt,capacity=capacity,
+            aperture_context=(model,lever,rows[own]) if lever is not None else None)
+        branch_attempts[own]=1
+        attempted[own]+=1
+        fits=length<=capacity
+        if fits.any():
+            own,roots,joints,p,q,a,length,seeds=(v[fits] for v in
+                (own,roots,joints,p,q,a,length,seeds))
+            active=torch.arange(capacity,device=rows.device)[None]<(length-1)[:,None]
+            inverse_queries.index_add_(0,own,active.sum(-1))
+            reachable,_=validate_pose_path(p,q,length,roots,joints,joint_limits.double(),
+                start_residual_fade_m=.05,terminal_residual_fade_m=.05,
+                checked_mask=active,sample_seeds=seeds,max_joint_step_rad=3.*control_dt)
+            inverse_routes.index_add_(0,own,reachable.long())
+            if reachable.any():
+                own,p,q,a,length,active=(v[reachable] for v in (own,p,q,a,length,active))
+                geometry_queries.index_add_(0,own,active.sum(-1))
+                clear,_=grasp_route_geometry(model,scene,rows[own],p,q,a,center[own],
+                    axis[own],half[own],radius[own],length,control_dt,lever=lever,query_mask=active)
+                okay=clear.all(-1)
+                geometric_routes.index_add_(0,own,okay.long())
+                good=own[okay]
+                out_p[good],out_q[good],out_a[good]=p[okay],q[okay],a[okay]
+                lengths[good]=length[okay];valid[good]=True
+                selected_route[good]=GRASP_ROUTE_CANDIDATE_COUNT
     endpoint_index=ids[:,0]
     final_stop_gap=palm_clearance.gather(1,endpoint_index[:,None])[:,0]
     final_tip_clear=tip_clearance.gather(1,endpoint_index[:,None])[:,0]
@@ -627,6 +697,7 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         refined_contact_candidates=refined_contact_count,reachable_endpoint_candidates=reachable_endpoint_count,
         followup_endpoint_candidates=followup_endpoint_count,
         inverse_routes=inverse_routes,published_route_checked=valid.clone(),
+        branch_route_attempts=branch_attempts,
         attempted_routes=attempted,selected_route=selected_route,
         route_geometry_queries=geometry_queries,route_inverse_queries=inverse_queries,
         optimization_evaluations=optimization_queries//QUERIES,

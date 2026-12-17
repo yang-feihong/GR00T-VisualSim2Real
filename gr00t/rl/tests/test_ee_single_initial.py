@@ -122,6 +122,19 @@ def test_initial_curve_retains_existing_publication_limits_and_stationary_start(
     for i in range(2):
         count=int(length[i]);assert torch.allclose(p[i,0],start[i],atol=1e-7)
         assert torch.allclose(p[i,count-1],end[i],atol=1e-7)
-        assert (p[i,1:count]-p[i,:count-1]).norm(dim=-1).max()<=.001501
+        assert (p[i,1:count]-p[i,:count-1]).norm(dim=-1).max()<=.002001
         assert (a[i,1:count]-a[i,:count-1]).abs().max()<=.010001
     assert torch.allclose(p[1],end[1].expand_as(p[1]))
+
+
+@pytest.mark.parametrize('dt',[.01,.02,.04])
+def test_joint_grasp_and_release_retimer_uses_ten_cm_per_second(dt):
+    from gr00t.rl.auto_open.grasp_routes import retime_grasp_knots
+    p=torch.tensor([[[0.,0.,1.],[.1,0.,1.]]],dtype=torch.float64)
+    q=torch.tensor([[[1.,0.,0.,0.],[1.,0.,0.,0.]]],dtype=torch.float64)
+    angles=torch.zeros(1,dtype=torch.float64)
+    pp,_,_,length=retime_grasp_knots(p,q,angles,-torch.ones_like(angles),angles,
+        dt=dt,capacity=1024,aperture_knots=torch.zeros(1,2,dtype=torch.float64))
+    n=int(length[0]);assert 1.-1e-8<=(n-1)*dt<=1.+4*dt
+    # The existing three inserted phase cuts independently round to whole ticks.
+    assert float((pp[:,1:n]-pp[:,:n-1]).norm(dim=-1).max())<=.10*dt+1e-7

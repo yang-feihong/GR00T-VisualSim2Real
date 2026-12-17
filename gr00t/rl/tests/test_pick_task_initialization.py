@@ -132,7 +132,7 @@ def test_basket_payload_can_settle_past_eighty_steps_without_resampling(monkeypa
         result = original()
         state["object_state"][:, 7] = 0.10 if len(calls) <= 82 else 0.0
         if len(calls) <= 82:
-            state["object_state"][:, 0] += 0.002
+            state["object_state"][:, 0] += 0.004
         return result
 
     def forbidden(*args, **kwargs):
@@ -144,7 +144,7 @@ def test_basket_payload_can_settle_past_eighty_steps_without_resampling(monkeypa
     assert checks[0]["accepted"] and checks[0]["attempt"] == 0
     assert len(calls) == 96 and resets == [[0]]
     history = runner.env.pick_initialization_history[0]
-    assert len(history) == 1 and history[0]["checks"]["all_objects_stable_15_frames"]
+    assert len(history) == 1 and history[0]["checks"]["all_objects_pose_stable"]
     snapshot = history[0]["initial_acceptance_values"]
     assert snapshot["actual_joint_positions_rad"] == state["dof_pos"][0].tolist()
     assert snapshot["ee_position_world_m"] == state["ee_pos"][0].tolist()
@@ -200,12 +200,12 @@ def test_basket_admission_uses_pose_window_and_keeps_raw_twists(monkeypatch, tmp
         runner, [episode], [object()], tmp_path, attempts=1
     )
     assert checks[0]["accepted"]
-    assert checks[0]["checks"]["all_objects_stable_15_frames"]
+    assert checks[0]["checks"]["all_objects_pose_stable"]
     values = checks[0]["initial_acceptance_values"]
     assert values["payload_angular_speeds_world_rad_s"][0] == pytest.approx(0.02)
     assert values["payload_angular_speeds_relative_to_base_rad_s"][0] == pytest.approx(0)
     assert values["payload_linear_speeds_relative_to_base_m_s"][0] == pytest.approx(0)
-    assert values["object_stable_frames"] == 15
+    assert values["object_stable_frames"] == 10
     assert values["payload_position_spans_relative_to_base_m"][0] < 0.001
 
 
@@ -216,7 +216,7 @@ def test_basket_pose_window_rejects_real_sliding(monkeypatch, tmp_path):
 
     def step():
         result = original()
-        state["object_state"][:, 0] += 0.002
+        state["object_state"][:, 0] += 0.004
         return result
 
     runner.step_once = step
@@ -396,8 +396,8 @@ def test_ready_row_is_planned_before_last_partner_and_all_rows_keep_their_gate(
     assert [check["settle_steps"] for check in checks] == [32, 160]
     assert [check["shared_physics_step"] for check in checks] == [32, 160]
     values = [check["initial_acceptance_values"] for check in checks]
-    assert [value["warmup_pose_stable_first_step"] for value in values] == [24, 150]
-    assert [value["warmup_pose_stable_frames_total"] for value in values] == [9, 11]
+    assert [value["warmup_pose_stable_first_step"] for value in values] == [19, 150]
+    assert [value["warmup_pose_stable_frames_total"] for value in values] == [14, 11]
     assert [value["warmup_elapsed_physics_steps"] for value in values] == [32, 160]
 
 

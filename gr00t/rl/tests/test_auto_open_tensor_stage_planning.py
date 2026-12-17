@@ -178,8 +178,6 @@ def make_fsm(device):
         stage=torch.zeros(3, device=device, dtype=torch.int64),
         stage_steps=torch.zeros(3, device=device, dtype=torch.int64),
         release_stable_steps=torch.ones(3, device=device),
-        release_hold_position_world=torch.zeros((3, 3), device=device),
-        release_hold_orientation_world=torch.zeros((3, 4), device=device),
         q_open=torch.full((3,), -torch.pi/3, device=device),
         hinge_world=torch.tensor([[0., -0.5, 0.], [0., 0.5, 0.], [0., -0.5, 0.]], device=device),
         initial_door_root=torch.zeros((3, 3), device=device),
@@ -197,8 +195,9 @@ def make_fsm(device):
         "gripper_position": torch.zeros(3,1,device=device),
     }
     fsm.env=SimpleNamespace()
-    fsm.release_restore_closure_delay=torch.zeros(3,device=device,dtype=torch.long)
-    fsm.release_restore_gripper_hold=torch.zeros(3,device=device)
+    fsm.release_restore_aperture_path=torch.zeros(3,512,device=device)
+    fsm.release_handoff=torch.zeros(3,device=device,dtype=torch.long)
+    fsm.release_restore_ready=torch.zeros(3,device=device,dtype=torch.bool)
     state['gripper_command']=state['gripper_position'].clone()
     state['ee_goal_cart_world']=state['ee_pos'].clone()
     state['ee_goal_orn_quat_world']=state['ee_orn'].clone()
@@ -229,120 +228,45 @@ def test_pull_push_retraction_reuses_entry_inverse_restore(device, pull_door):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("entry_stage", ["RELEASE_HANDLE","STOW_ARM_AND_CLOSE_GRIPPER","STOW_ARM_AFTER_PULL","STOW_ARM_AFTER_PUSH"])
-@pytest.mark.parametrize("drop_candidate", [True, False])
-@pytest.mark.parametrize("reject_at", [None, "route", "sampled", "published"])
-def test_restore_continues_previous_ee_command_without_measured_reset(
-    device, entry_stage, drop_candidate, reject_at, monkeypatch
-):
-    planner = Planner(device)
-    fsm, state = make_fsm(device)
-    rows = torch.tensor([2, 0], device=device)
-    selected = rows[:1] if drop_candidate else rows
-    planner._sample_gpu_retract = lambda *args: selected
-    fsm.env = SimpleNamespace(
-        get_goal_reference_origin=lambda: torch.zeros((3, 3), device=device),
-        get_goal_reference_quat=lambda: torch.tensor(
-            [[1., 0., 0., 0.]], device=device
-        ).expand(3, -1),
-        get_goal_center_offset_local=lambda: torch.zeros((3, 3), device=device),
-    )
-    fsm.active_arm_retract_pose_local = torch.tensor(
-        [[.3, 0., .8, 0., 0., 0.]], device=device
-    ).repeat(3, 1)
-    fsm.ee_command_world = torch.tensor(
-        [[.5, -.1, 1.], [.4, 0., .9], [.6, .1, 1.1]], device=device
-    )
-    fsm.ee_orientation_command = torch.tensor(
-        [[.8, .6, 0., 0.]], device=device
-    ).repeat(3, 1)
-    fsm.release_endpoint_world = torch.zeros((3, 3), device=device)
-    fsm.release_endpoint_quat = torch.zeros((3, 4), device=device)
-    fsm.arm_stability = SimpleNamespace(clear=lambda rows: None)
-    fsm.stage[:] = getattr(fsm.Stage,entry_stage)
-    previous_position = fsm.ee_command_world.clone()
-    previous_orientation = fsm.ee_orientation_command.clone()
-    state['ee_goal_cart_world']=previous_position.clone()
-    state['ee_goal_orn_quat_world']=previous_orientation.clone()
-    def closure(planner,fsm,state,rows,p,q,lengths):
-        clear=planner._retract_route_clear(state,rows,p,q,lengths)
-        return clear,torch.zeros_like(lengths),{}
-    monkeypatch.setattr('gr00t.rl.auto_open.gripper_transit_geometry.select_stow_closure',closure)
-    if reject_at == "route":
-        route = planner._retract_route
-        def blocked_route(*args,**kwargs):
-            points, quats, lengths, found = route(*args,**kwargs)
-            return points, quats, lengths, torch.zeros_like(found)
-        planner._retract_route = blocked_route
-    checks = []
-    def check_sampled(state, rows, positions, orientations, lengths):
-        checks.append(positions.clone())
-        rejected = "published" if len(checks) == 2 else "sampled"
-        return torch.full_like(rows, reject_at != rejected, dtype=torch.bool)
-    planner._retract_route_clear = check_sampled
-    planner.plan_restore(fsm, state, rows)
-    path = fsm.release_restore_path
-    if reject_at:
-        assert any(code == 44 and torch.equal(failed, selected)
-                   for failed, code in fsm.failed)
-        assert not fsm.release_endpoint_world.any()
-        assert not fsm.stage_steps.any()
-        if reject_at != "published":
-            assert not path.length.any()
-        assert len(checks) == {"route":0,"sampled":1,"published":2}[reject_at]
+@pytest.mark.parametrize("release", [False, True])
+@pytest.mark.parametrize("reject", [False, True])
+def test_joint_restore_installs_all_channels_and_preserves_unselected_rows(device, release, reject, monkeypatch):
+    from gr00t.rl.auto_open import ee_release
+    planner=Planner(device);fsm,state=make_fsm(device)
+    rows=torch.tensor([2,0],device=device)
+    planner._sample_gpu_retract=lambda *args:rows
+    identity=state['ee_orn'].clone();zeros=state['ee_pos']*0
+    fsm.env=SimpleNamespace(get_goal_reference_quat=lambda:identity,
+        get_goal_reference_origin=lambda:zeros,get_goal_center_offset_local=lambda:zeros)
+    fsm.active_arm_retract_pose_local=torch.zeros(3,6,device=device)
+    fsm.release_endpoint_world=zeros.clone();fsm.release_endpoint_quat=identity.clone()
+    fsm.arm_stability=SimpleNamespace(clear=lambda rows:None)
+    state['ee_goal_cart_world']=state['ee_pos']+.1
+    previous=state['ee_goal_cart_world'].clone();state['ee_pos']+=.5
+    def plan(planner,fsm,state,rr,end,end_q):
+        width=fsm.release_restore_path.capacity
+        p=previous[rr,None].expand(-1,width,-1).clone()
+        q=identity[rr,None].expand(-1,width,-1).clone()
+        a=torch.zeros(len(rr),width,device=device);a[:,1:10]=-.7
+        return p,q,a,torch.full_like(rr,20),torch.full_like(rr,not reject,dtype=torch.bool),torch.full_like(rr,9)
+    monkeypatch.setattr(ee_release,'plan_release_route',plan)
+    if release:planner.plan_release_open(fsm,state,rows)
+    else:planner.plan_restore(fsm,state,rows)
+    assert fsm.release_restore_path.length[1]==0
+    assert fsm.release_restore_path.length[rows].tolist()==([0,0] if reject else [20,20])
+    if reject:
+        assert any(code==44 and torch.equal(rr,rows) for rr,code in fsm.failed)
         return
-    assert len(checks) == 2
-    expected_stage = fsm.Stage.STOW_ARM_AND_CLOSE_GRIPPER if entry_stage == "RELEASE_HANDLE" else getattr(fsm.Stage, entry_stage)
-    assert (fsm.stage[selected] == expected_stage).all()
-    # IK may adjust interior samples, but reference zero is the previous command.
-    torch.testing.assert_close(path.positions[selected, 0], previous_position[selected])
-    torch.testing.assert_close(path.orientations[selected, 0], previous_orientation[selected])
-    assert path.length[1] == 0
-    if drop_candidate:
-        assert path.length[0] == 0
-    torch.testing.assert_close(fsm.ee_command_world, previous_position, rtol=0, atol=0)
-    torch.testing.assert_close(fsm.ee_orientation_command, previous_orientation, rtol=0, atol=0)
-
-
-@pytest.mark.parametrize("device", DEVICES)
-def test_release_holds_previous_command_without_vertical_plan(device):
-    planner = Planner(device)
-    fsm, state = make_fsm(device)
-    rows = torch.tensor([2, 0], device=device)
-    state['ee_goal_cart_world'] = state['ee_pos'] + .12
-    planner._stage_path = lambda *a, **k: pytest.fail('release must not plan or solve IK')
-    planner.plan_release_open(fsm, state, rows)
-    torch.testing.assert_close(fsm.release_hold_position_world[rows], state['ee_goal_cart_world'][rows])
-    torch.testing.assert_close(fsm.release_hold_orientation_world[rows], state['ee_goal_orn_quat_world'][rows])
-    assert fsm.stage.tolist() == [1, 0, 1]
-    assert not fsm.failed
-@pytest.mark.parametrize("device", DEVICES)
-def test_release_has_no_trajectory_capacity_gate(device):
-    planner = Planner(device)
-    fsm, state = make_fsm(device)
-    planner.plan_release_open(fsm, state, torch.tensor([1], device=device))
-    assert fsm.stage.tolist() == [0, 1, 0]
-    assert not fsm.failed
-
-
-@pytest.mark.parametrize("device", DEVICES)
-def test_release_does_not_follow_measured_height_drift(device):
-    planner = Planner(device)
-    fsm, state = make_fsm(device)
-    previous = state['ee_goal_cart_world'].clone()
-    state['ee_pos'][:, 2] += .5
-    planner.plan_release_open(fsm, state, torch.arange(3, device=device))
-    torch.testing.assert_close(fsm.release_hold_position_world, previous)
-
-
-@pytest.mark.parametrize("device", DEVICES)
-def test_release_does_not_query_handle_height_geometry(device):
-    planner = Planner(device)
-    fsm, state = make_fsm(device)
-    planner.joint_grasp_lever = None
-    planner.plan_release_open(fsm, state, torch.arange(3, device=device))
-    assert fsm.stage.tolist() == [1, 1, 1]
-    assert not fsm.failed
+    torch.testing.assert_close(fsm.release_restore_path.positions[rows,0],previous[rows])
+    assert fsm.release_restore_aperture_path[rows,9].tolist()==pytest.approx([-.7,-.7])
+    if release:
+        fsm.release_restore_path.index[rows]=9
+        planner._plan_joint_restore=lambda *args,**kw:None
+        planner.plan_restore(fsm,state,rows)
+        assert fsm.release_restore_path.index[rows].tolist()==[9,9]
+        assert not fsm.release_restore_ready.any()
+    assert fsm.stage[rows].tolist()==[3,3]
+    torch.testing.assert_close(state['ee_goal_cart_world'],previous)
 
 
 def test_runtime_has_no_host_materialization_or_controller_access():
@@ -434,19 +358,6 @@ def test_pitch_increment_is_added_before_grasp_geometry(device, increment):
     np.testing.assert_allclose(result["actual_pitch_deg"].cpu()[0], np.rad2deg(angle), atol=2e-6)
 
 
-def test_release_bypasses_collision_and_inverse_gates():
-    planner=Planner('cpu')
-    fsm,state=make_fsm('cpu')
-    def forbidden(*args,**kwargs):
-        pytest.fail('release must not query collision, inverse or contact-departure gates')
-    planner._stage_path=forbidden
-    planner._retract_route_clear=forbidden
-    planner._retract_route=forbidden
-    planner.plan_release_open(fsm,state,torch.tensor([2,0]))
-    assert not fsm.failed
-    assert fsm.stage.tolist()==[1,0,1]
-
-
 def test_diagnostic_export_accepts_shared_scalars_and_preserves_selected_row_ownership():
     import json
     from gr00t.rl.auto_open.tensor_planning import TensorPlanningCoordinator
@@ -462,21 +373,3 @@ def test_diagnostic_export_accepts_shared_scalars_and_preserves_selected_row_own
     assert planner.controllers[2].last_acceptance_diagnostics['route_inverse']['capacity']==512
     assert not planner.controllers[1].last_acceptance_diagnostics
     json.dumps([c.last_acceptance_diagnostics for c in planner.controllers])
-
-
-def test_release_records_hold_pose_and_open_command_without_planning_search():
-    from gr00t.rl.data_collection.planning import PlanningJournal
-    planner=Planner('cpu');fsm,state=make_fsm('cpu')
-    journal=PlanningJournal();rows=torch.tensor([2,0])
-    with journal.decision(rows=rows, stage=fsm.stage[rows], stage_names={0:'RESET_HANDLE'},
-                          frame_index=4, label='release_open_plan', inputs={}):
-        planner.plan_release_open(fsm,state,rows)
-    records=journal.episodes(3)
-    assert not records[1]
-    for row in [2,0]:
-        assert not records[row][0]['searches']
-        trajectory=records[row][0]['trajectories'][0]
-        assert trajectory['label']=='release_open_hold'
-        assert trajectory['length']==1
-        assert trajectory['accepted']
-        assert trajectory['channels']['gripper_position_rad'][0]==fsm.q_open[row].item()

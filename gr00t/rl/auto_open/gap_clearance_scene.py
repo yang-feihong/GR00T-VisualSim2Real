@@ -130,13 +130,21 @@ def runtime_clearance(fsm, rows, signed_joint_angles):
     )
 
 
+def minimum_handle_gap_open(fsm, state, rows):
+    """Re-entry needs only the task's strict minimum, without completion margin."""
+    clearance = runtime_clearance(
+        fsm, rows, state['door_joint_position'][rows, fsm.hinge_idx])
+    return clearance > fsm.turn_gap_minimum_clearance[rows]
+
+
 def initialize_turn_gap_targets(fsm, controllers):
     """Invert command and acceptance gaps together through the shared GPU backend."""
     import math
     import torch
     clearances = []
     acceptance_clearances = []
-    base = .10 if fsm.pull_door else .02
+    minimum = .08 if fsm.pull_door else 0.
+    base = minimum + .02
     for controller in controllers:
         noise = controller.target_noise
         extra = noise.positive_margin("turn_gap_extra_clearance_m",
@@ -145,6 +153,8 @@ def initialize_turn_gap_targets(fsm, controllers):
             raise ValueError("Handle opening completion margin exceeds fixed command margin")
         acceptance_clearances.append(base + extra)
         clearances.append(base + .04)
+    fsm.turn_gap_minimum_clearance = torch.full(
+        (len(controllers),), minimum, dtype=torch.float32, device=fsm.device)
     fsm.turn_gap_acceptance_clearance = torch.tensor(
         acceptance_clearances, dtype=torch.float32, device=fsm.device)
     fsm.turn_gap_clearance = torch.tensor(

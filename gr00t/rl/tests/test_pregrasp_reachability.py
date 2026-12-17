@@ -165,7 +165,7 @@ def _gpu_pregrasp_case(fail_all=False,monkeypatch=None):
     failures, calls = [], []
     fsm = SimpleNamespace(
         device="cpu",
-        env=SimpleNamespace(dt=.02),
+        env=SimpleNamespace(dt=.02), dt=.02,
         q_open=torch.full((2,),-1.04719755),q_closed=torch.zeros(2),
         grasp_path=PaddedPathBank(2,512,"cpu"),
         grasp_feedback=SimpleNamespace(begin=lambda rows:None),grasp_capture_seen=torch.zeros(2,dtype=torch.bool),grasp_aperture_path=torch.zeros(2,512),

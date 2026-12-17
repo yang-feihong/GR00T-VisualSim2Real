@@ -5,12 +5,17 @@ from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
 from gr00t.rl.robot_control.robot_collision_model import arm_mask
 from gr00t.rl.robot_control.scene_collision import SelectedScene, DistanceScene
 from gr00t.rl.auto_open.joint_commands import filtered_joint_commands
+from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
 
 
 def certify(f,poses,commands,length,owners):
     begin=time.perf_counter();env=f.env;device=poses.device;n=len(poses);rows=torch.arange(n,device=device);model=f.model;ids=env.arm_joint_ids
     roots=f.state['root_states'][owners];allq=f.state['dof_pos'][owners].clone();arm=arm_mask(model,env)
     raw_commands=commands
+    reference_valid=torch.ones(n,device=device,dtype=torch.bool)
+    if f.phase=='approach':
+        from gr00t.rl.auto_open.approach_reference import realize_reference
+        commands,reference_valid=realize_reference(f,owners,poses,commands,length)
     if f.phase=='traversal':
         tail=64;poses=torch.cat((poses,poses[:,-1:].expand(-1,tail,-1)),1);commands=torch.cat((commands,commands[:,-1:].expand(-1,tail,-1)),1);length=length+tail
         raw_commands=commands
@@ -19,6 +24,7 @@ def certify(f,poses,commands,length,owners):
         allq[:,ids]=safety
     limits=env.dof_pos_limits[ids];speed=torch.minimum(env.teleop_arm_joint_speed_limits,commands.new_full((len(ids),),min(1.,env.arm_joint_target_speed_limit))) if f.phase=='traversal' else commands.new_ones(len(ids))
     valid=torch.isfinite(poses).all((-1,-2))&torch.isfinite(commands).all((-1,-2))
+    valid &= reference_valid
 
     first=poses[:,0].double()-f.start[owners]
     first[:,2]=torch.atan2(first[:,2].sin(),first[:,2].cos())
@@ -27,7 +33,6 @@ def certify(f,poses,commands,length,owners):
     if f.phase=='traversal':
         assert f.phase=='traversal' and hasattr(f,'task')
         from gr00t.rl.robot_control.coupled_arm_sweep import CoupledArmSweep as GeometrySweep
-        from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
         from gr00t.rl.auto_open.traversal_planning import crossing_clearance
         probe=GeometrySweep.__new__(GeometrySweep);probe.model=model;probe.roots=roots.double();probe.joints=allq.double();probe.ids=ids;probe.mask=torch.ones_like(model.nonfoot,dtype=torch.bool);probe.yaw=_yaw_from_wxyz(probe.roots[:,3:7])
         terminal_corners=probe.world(rows,commands[rows,length-1].double(),last)
@@ -55,7 +60,7 @@ def certify(f,poses,commands,length,owners):
     valid&=(commands>=limits[None,None,:,0]).all((-1,-2))&(commands<=limits[None,None,:,1]).all((-1,-2))
     if f.phase=='traversal':valid&=(commands[rows,length-1]-f.target[owners]).abs().amax(-1)<=1e-6
     precheck=valid.clone()
-    published_poses,published_commands=poses,commands
+    published_poses,published_commands=poses,raw_commands if f.phase=='approach' else commands
     poses=poses.double();commands=commands.double();roots=roots.double();allq=allq.double()
     stages=[]
     for which in ('body','arm'):
@@ -70,7 +75,6 @@ def certify(f,poses,commands,length,owners):
         repeated=SelectedScene(scene,owners)
         # Initialize history from actual initial commanded/measured joint state.
         probe=CoupledArmSweep.__new__(CoupledArmSweep);probe.model=model;probe.roots=roots;probe.joints=allq;probe.ids=ids;probe.mask=mask
-        from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
         probe.yaw=_yaw_from_wxyz(roots[:,3:7])
         def body_world(selected,joints,base_poses):
             from gr00t.rl.robot_control.pose_collision import rotate_z
@@ -80,7 +84,9 @@ def certify(f,poses,commands,length,owners):
             return cloud
         if which=='body':probe.world=body_world
         initial=probe.world(rows,commands[:,0],poses[:,0])
-        departure=SceneContactDeparture(repeated,rows,initial,margin,int(length.max()))
+        actual = probe.world(rows,f.state['dof_pos'][owners][:,ids].double(),poses[:,0])
+        departure=SceneContactDeparture(repeated,rows,initial,margin,int(length.max()),
+            initial_corners=(actual,),part_bodies=model.body_indices[mask])
         # Anonymous geometric predicates cannot inherit contact exemptions.
         departure.boolean_when_no_contacts=True
         valid&=departure.initial_strict
@@ -117,5 +123,6 @@ def certify(f,poses,commands,length,owners):
         valid&=endpoint_valid
         stages.append(dict(stage=which,valid=valid.clone(),first_failed_sample=first_failed,
                            initial_contact_count=(~departure.initial_pairs).sum(-1)))
-    return valid,dict(total_s=time.perf_counter()-begin,precheck=precheck,stages=stages),dict(
+    return valid,dict(total_s=time.perf_counter()-begin,precheck=precheck,
+                      ee_reference_valid=reference_valid,stages=stages),dict(
         poses=published_poses,commands=published_commands,length=length,raw_commands=raw_commands)

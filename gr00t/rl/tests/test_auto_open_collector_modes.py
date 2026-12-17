@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from gr00t.rl.data_collection.auto_open_collector import (
     AutoOpenStandardEpisodeCollector,
@@ -18,7 +19,6 @@ def _collector(*, joint_mode=True):
     )
     collector.arm_indices = np.arange(6, dtype=np.int64)
     collector._middle_preset_interval = False
-    collector._middle_preset_reset_active = False
     collector._middle_preset_reset_complete = False
     collector._middle_preset_stable_frames = 0
     return collector
@@ -120,3 +120,69 @@ def test_zero_step_root_diagnostics_keep_full_initial_velocities():
     assert frame==0 and source=='initial_before_control'
     with pytest.raises(ValueError,match='13 values'):
         collector.recorded_root_state(np.zeros(7))
+
+
+def test_eight_episode_writers_accept_one_render_batch_without_rendering_again():
+    from collections import defaultdict
+    from gr00t.rl.data_collection.schema import camera_streams_for_mode
+
+    streams = camera_streams_for_mode('dual')
+    calls = []
+    def render_batch(rows, rig_names):
+        calls.append(tuple(rows))
+        return {row: {name: [np.full(spec['source_shape'], row * 13 + index * 91,
+                                    dtype=np.uint8)]
+                      for index, (name, spec) in enumerate(streams.items())}
+                for row in rows}
+    def render_single(**kwargs):
+        raise AssertionError('an episode writer rendered the batch a second time')
+    manager = SimpleNamespace(enabled=True, render_images_batch=render_batch,
+        render_images=render_single,
+        last_capture_timing={row: {name: dict(render_start_monotonic_ns=100,
+            readback_end_monotonic_ns=200) for name in streams} for row in range(8)})
+    rendered = manager.render_images_batch(list(range(8)), tuple(streams))
+    for row in range(8):
+        collector = AutoOpenStandardEpisodeCollector.__new__(AutoOpenStandardEpisodeCollector)
+        collector.runner = SimpleNamespace(rgb_camera_manager=manager)
+        collector.env_id = row
+        collector.capture_images = True
+        collector.camera_mode = 'dual'
+        collector.camera_streams = streams
+        collector._pending = None
+        collector.states = []
+        collector.images = defaultdict(list)
+        collector.timing = defaultdict(float)
+        collector.video_staging_root = None
+        collector._snapshot_state = lambda state: {'packed_state': np.asarray([state['row']])}
+        collector._append_state_audit = lambda *args: None
+        collector._augment_data_fisheye_borders = lambda frames: frames
+        collector.capture_before_step({'row': row}, np.zeros(10), door_gap_m=1.,
+            stage_name='APPROACH_HANDLE', begin_contact_tick=False,
+            rendered_images=rendered[row])
+        for index, spec in enumerate(streams.values()):
+            image = collector.images[spec['key']][0]
+            assert tuple(image.shape) == tuple(spec['shape'])
+            assert np.all(image == row * 13 + index * 91)
+        assert collector.states[0].tolist() == [row]
+        assert len(collector.camera_timing) == 2
+        assert all(record['source_sim_time_ns'] == 0 for record in collector.camera_timing)
+    assert calls == [tuple(range(8))]
+
+
+@pytest.mark.parametrize("camera_mode", ["dual", "six"])
+def test_single_episode_image_reading_still_uses_its_existing_renderer(camera_mode):
+    from gr00t.rl.data_collection.schema import camera_streams_for_mode
+    streams = camera_streams_for_mode(camera_mode)
+    calls = []
+    def render_single(**kwargs):
+        calls.append(kwargs)
+        return {name: [np.full(spec['source_shape'], index, dtype=np.uint8)]
+                for index, (name, spec) in enumerate(streams.items())}
+    collector = AutoOpenStandardEpisodeCollector.__new__(AutoOpenStandardEpisodeCollector)
+    collector.runner = SimpleNamespace(rgb_camera_manager=SimpleNamespace(enabled=True,
+        render_images=render_single))
+    collector.env_id = 3
+    collector.camera_streams = streams
+    images = collector._read_current_images()
+    assert calls == [dict(env_id=3, rig_names=tuple(streams), update=True)]
+    assert set(images) == set(streams)

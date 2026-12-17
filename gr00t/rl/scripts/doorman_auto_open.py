@@ -80,11 +80,11 @@ STAGE_SPECS = {
         "approach from the current pose with late opening and closure on one planned EE/aperture trajectory",
         "stable bilateral clamping, or a fully closed gripper enclosing the handle",
         1200,
-        (Stage.PRESS_HANDLE, Stage.SUCCESS),
+        (Stage.PRESS_HANDLE, Stage.OPEN_DOOR_WITH_HANDLE, Stage.SUCCESS),
     ),
     Stage.PRESS_HANDLE: StageSpec(
         "rotate the grasped handle until the latch releases",
-        "the measured latch angle reaches the release threshold",
+        "the native physical latch is unlocked, or the legacy release threshold is reached",
         900,
         (Stage.OPEN_DOOR_WITH_HANDLE,),
     ),

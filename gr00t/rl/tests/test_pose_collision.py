@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from gr00t.rl.robot_control.precision import planning_tensor, command_tensor
+from gr00t.rl.robot_control.precision import planning_tensor
 
 from gr00t.rl.robot_control.pose_collision import (
     RobotPoseCollision,
@@ -314,7 +314,6 @@ def test_approach_fixed_budget_expires_even_if_detour_reference_is_unfinished():
     fsm.stage_limits = torch.full((max(Stage)+1,), 1000)
     fsm.approach_trajectory = SimpleNamespace(length=torch.tensor([1500]))
     fsm.release_restore_path = SimpleNamespace(length=torch.zeros(1, dtype=torch.int64))
-    fsm.release_restore_closure_delay = torch.zeros(1, dtype=torch.int64)
     fsm.failure_from_stage = torch.zeros(1, dtype=torch.int16)
     fsm.failure_code = torch.zeros(1, dtype=torch.int16)
     assert not len(fsm.apply_timeouts())

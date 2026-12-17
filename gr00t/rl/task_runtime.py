@@ -180,6 +180,7 @@ class BatchedTaskLoop:
         )
         self.policy_physics_s = 0.0
         self.publish_s = 0.0
+        self._cartesian_pending = None
         self.physics_steps = 0
         self._tick_open = False
 
@@ -201,6 +202,15 @@ class BatchedTaskLoop:
         buffers.flush(self.env)
         self.env._clip_teleop_targets()
         self.env._update_effective_teleop_inputs(force=True)
+        execution = getattr(buffers, 'cartesian_execution', None)
+        buffers.cartesian_execution = None
+        self._cartesian_pending = None
+        if execution is not None:
+            rows = execution.rows[execution.available & (execution.publish_count > 0)
+                                  & ~self.env.teleop_arm_joint_control_mask]
+            if len(rows):
+                execution.accept_dispatched_local(rows, self.env.curr_ee_goal_cart[rows], float(self.env.dt))
+                self._cartesian_pending = execution, rows
         elapsed = time.perf_counter() - started
         self.publish_s += elapsed
         return elapsed
@@ -211,6 +221,19 @@ class BatchedTaskLoop:
         started = time.perf_counter()
         result = self.runner.step_once()
         self.policy_physics_s += time.perf_counter() - started
+        if self._cartesian_pending is not None:
+            execution, rows = self._cartesian_pending
+            self._cartesian_pending = None
+            execution.record_dispatched_world(rows, result['state']['ee_goal_cart_world'][rows])
+            observe_response = getattr(execution, 'observe_dispatched_response', None)
+            if observe_response is not None:
+                observe_response(rows, result['state'], float(self.env.dt))
+            execution.annotate_reference(result['state'], rows)
+        elif 'ee_goal_cart_world' in result.get('state', {}):
+            # Model/joint-only ticks cannot expose a stale expert reference.
+            goal = result['state']['ee_goal_cart_world']
+            result['state']['ee_reference_valid'] = torch.zeros(
+                len(goal), device=goal.device, dtype=torch.bool)
         if self.physics_steps == 0:
             self.first_actions.copy_(result["low_level_action"])
         self.physics_steps += 1
@@ -247,17 +270,70 @@ class BatchedTaskLoop:
                 model_control = dagger is not None and dagger.use_model(
                     step, state, fsm, planner, buffers
                 )
+                remaining = (fsm.stage != self.success_stage) & (fsm.stage != self.failure_stage)
+                self.step_counts[active & ~remaining] = self.physics_steps
+                active = active & remaining
+                if not bool(active.any()):
+                    break
+                if isinstance(model_control, torch.Tensor):
+                    model_mask=model_control & active
+                    held=dagger.handoff_hold & active
+                    expert_mask=active & ~model_mask & ~held
+                    with fsm.control_rows(expert_mask):
+                        if prepare is not None:
+                            prepare(state,expert_mask)
+                        context={} if geometry is None else geometry(state)
+                    stage_before=fsm.stage.clone()
+                    started=time.perf_counter()
+                    fsm.prepare_cartesian_feedback(state)
+                    with fsm.control_rows(expert_mask):
+                        fsm.command(state,buffers,manage_cartesian=False,**context)
+                    dagger.command(step,state,fsm,buffers,manage_cartesian=False)
+                    fsm.complete_cartesian_feedback(buffers)
+                    dagger.command_expert(step,state,fsm,buffers)
+                    buffers.base[~active]=0.
+                    timing['command_s']+=time.perf_counter()-started
+                    timing['teleop_prepare_s']+=self.publish(buffers)
+                    dagger.after_publish(step)
+                    if capture_before is not None:
+                        capture_before(step,active,state)
+                    started=time.perf_counter()
+                    result=self.step()
+                    timing['policy_physics_s']+=time.perf_counter()-started
+                    if capture_after is not None:
+                        capture_after(step,active,result)
+                    state=result['state']
+                    dagger.record(step,active)
+                    dagger.after_step(step+1,state)
+                    started=time.perf_counter()
+                    with fsm.control_rows(expert_mask):
+                        context={} if geometry is None else geometry(state)
+                        events=fsm.advance(state,**context)
+                    timing['advance_s']+=time.perf_counter()-started
+                    if report is not None:
+                        report(step,stage_before,events)
+                    started=time.perf_counter()
+                    fsm.recording_frame=self.physics_steps
+                    planner.plan_events(fsm,state,events)
+                    timing['planning_s']+=time.perf_counter()-started
+                    yield step,state,events
+                    continue
                 if not model_control and prepare is not None:
                     prepare(state, active)
                 context = {} if model_control or geometry is None else geometry(state)
                 stage_before = fsm.stage.clone()
                 started = time.perf_counter()
+                expert_handoff = False
                 if model_control:
                     dagger.command(step, state, fsm, buffers)
                 else:
-                    fsm.command(state, buffers, **context)
+                    expert_handoff = dagger is not None and dagger.command_expert(step, state, fsm, buffers)
+                    if not expert_handoff:
+                        fsm.command(state, buffers, **context)
                 timing["command_s"] += time.perf_counter() - started
                 timing["teleop_prepare_s"] += self.publish(buffers)
+                if model_control:
+                    dagger.after_publish(step)
                 if capture_before is not None:
                     capture_before(step, active, state)
                 started = time.perf_counter()
@@ -270,6 +346,10 @@ class BatchedTaskLoop:
                     dagger.record(step, active, "model" if model_control else "expert")
                 if model_control:
                     dagger.after_step(step + 1, state)
+                    events = {}
+                elif expert_handoff:
+                    if hasattr(fsm, 'update_control_joint_velocity'):
+                        fsm.update_control_joint_velocity(state)
                     events = {}
                 else:
                     context = {} if geometry is None else geometry(state)

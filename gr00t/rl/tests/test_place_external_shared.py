@@ -744,3 +744,74 @@ def test_gravity_buffer_refreshes_after_rotation_without_advancing_handoff():
         assert not torque.any()
     assert len(poses)==1 and support.contact_steps.item()==0
     torch.testing.assert_close(support.support_fraction,torch.ones(1))
+
+
+@pytest.mark.parametrize('buffer_dtype', [torch.float32, torch.float64])
+def test_reset_clearance_copies_observed_joints_to_buffer_dtype(monkeypatch, buffer_dtype):
+    from gr00t.rl.pick import placement_exit
+    rows = torch.tensor([2, 0])
+    roots = torch.zeros(3, 13, dtype=torch.float32)
+    roots[:, 3] = 1
+    observed = torch.arange(21, dtype=torch.float32).reshape(3, 7) / 16
+    arm_ids = torch.tensor([1, 3, 5])
+    installed, arrivals = [], []
+    fsm = SimpleNamespace(
+        env=SimpleNamespace(arm_joint_ids=arm_ids, dt=.02), device='cpu',
+        base_path=SimpleNamespace(install=lambda *a: installed.append(a)),
+        hold_xy=torch.zeros(3, 2), hold_yaw=torch.zeros(3),
+        fail=lambda rejected, code: None,
+        reset_base_arrival=lambda *a: arrivals.append(a))
+    runtime = SimpleNamespace(fsm=fsm, reset_joints=torch.full((3, 3), -7., dtype=buffer_dtype))
+    monkeypatch.setattr(placement_exit, 'reset_routes', lambda *a: (
+        None, None, torch.ones(2, dtype=torch.bool),
+        {'candidate_feasible': torch.ones(2, 1, dtype=torch.bool)}))
+    coordinator = SimpleNamespace(carry_diagnostics=[])
+    placement_exit.install_reset_clearance(runtime, coordinator,
+        {'root_states': roots, 'dof_pos': observed}, rows)
+    torch.testing.assert_close(runtime.reset_joints[rows], observed[rows][:, arm_ids].to(buffer_dtype))
+    assert (runtime.reset_joints[1] == -7).all()
+    assert len(installed) == len(arrivals) == 1
+
+
+@pytest.mark.parametrize('joint_dtype', [torch.float32, torch.float64])
+def test_reset_clearance_publishes_original_joint_hold_in_command_dtype(monkeypatch, joint_dtype):
+    from gr00t.rl.pick import transfer
+    from gr00t.rl.pick.tensor_fsm import TensorPickFSM
+    from gr00t.rl.pick.stages import PickStage as S
+    from gr00t.rl.robot_control.execution import TensorCommandBuffers
+    from gr00t.rl.tests.test_pick_tensor_fsm import batch
+    env, controllers, state = batch(monkeypatch)
+    state['dof_pos'][:] = torch.arange(6) / 16
+    joints = state['dof_pos'][:, env.arm_joint_ids].to(joint_dtype)
+    monkeypatch.setattr(transfer, 'TransferRuntime', lambda *a: SimpleNamespace(reset_joints=joints))
+    fsm = TensorPickFSM(env, controllers)
+    fsm.transfer = SimpleNamespace(reset_joints=joints)
+    fsm.stage[:] = int(S.CLEAR_FOR_RESET)
+    buffers = TensorCommandBuffers.from_env(env)
+    fsm.command(state, buffers)
+    assert buffers.arm_joint_mode.all()
+    torch.testing.assert_close(buffers.arm_joint, joints.to(buffers.arm_joint))
+    assert not fsm.cartesian_execution.available.any()
+
+
+@pytest.mark.parametrize('planning_dtype', [torch.float32, torch.float64])
+def test_transfer_joint_buffers_use_command_precision_independent_of_planning(monkeypatch, planning_dtype):
+    from gr00t.rl.pick import transfer
+    from gr00t.rl.robot_control import arm_model
+    from gr00t.rl.robot_control.precision import COMMAND_DTYPE
+    count = 3
+    monkeypatch.setattr(transfer, 'asset_rule_support', lambda *a: (
+        torch.zeros(count, 2, 3), torch.ones(count, 2, dtype=torch.bool)))
+    monkeypatch.setattr(transfer, 'placement_profile', lambda *a: {'preferred_mode': torch.zeros(count)})
+    monkeypatch.setattr(transfer, 'BatchedSceneGeometry', lambda *a: SimpleNamespace())
+    monkeypatch.setattr(arm_model, 'read_arm_joint_limits', lambda *a, **k: np.array([[-3., 3.]]*6))
+    fsm = SimpleNamespace(target=torch.zeros(count, 3, dtype=planning_dtype),
+        basket=SimpleNamespace(geometry=object()), device='cpu', num_envs=count,
+        arm_path=SimpleNamespace(capacity=4),
+        command_compensation=SimpleNamespace(ground_z=torch.zeros(count)))
+    controls = [SimpleNamespace(episode={'asset': {}, 'task_type': 'place_external',
+        'external_support': {'object_position': [1., 0., .5], 'support_z': .4}}) for _ in range(count)]
+    runtime = transfer.TransferRuntime(fsm, controls)
+    for name in ('joint_paths', 'joint_goal', 'reset_joints'):
+        assert getattr(runtime, name).dtype == COMMAND_DTYPE
+    assert runtime.external.dtype == runtime.physical_limits.dtype == planning_dtype

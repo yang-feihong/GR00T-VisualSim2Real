@@ -66,6 +66,10 @@ def test_only_selected_line_is_certified_with_real_collision_veto(monkeypatch,bl
             strict=torch.ones(corners.shape[:-2],dtype=torch.bool)
             pairs=torch.ones((*strict.shape,1),dtype=torch.bool)
             if blocked=='hardware':pairs[(rows==3)&(delta>.1)]=False
+            # Model a NEW panel collision immediately after the real start;
+            # existing start contact is deliberately exempt under this policy.
+            # panel_clear below remains the strict-clearance statistic.
+            if blocked=='panel':pairs[(rows==3)&(delta>1e-5)]=False
             return pairs,strict
         def panel_clear(self,rows,corners,margin,panel_index):
             valid=torch.ones(corners.shape[:-2],dtype=torch.bool)

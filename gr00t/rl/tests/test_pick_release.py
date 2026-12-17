@@ -169,10 +169,12 @@ def test_official_rank_replays_unequal_lengths_and_repartitioned_scenes_without_
 
     class Body:
         def __init__(self):
+            self.body_names = ["gripper_link"]
             self.data = SimpleNamespace()
 
         def write_root_state_to_sim(self, value):
             self.data.root_state_w = value.clone()
+            self.data.body_pos_w = value[:, None, :3].clone()
 
         def write_joint_state_to_sim(self, q, qd):
             self.data.joint_pos, self.data.joint_vel = q.clone(), qd.clone()
@@ -209,6 +211,7 @@ def test_official_rank_replays_unequal_lengths_and_repartitioned_scenes_without_
         obj[:, 2] = torch.arange(length) + 0.5
         pre = {
             "root_states": root,
+            "ee_pos": root[:, :3].clone(),
             "object_state": obj,
             "dof_pos": torch.zeros(length, 19),
             "dof_vel": torch.zeros(length, 19),
