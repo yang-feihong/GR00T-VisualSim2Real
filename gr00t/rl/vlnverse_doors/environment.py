@@ -1,4 +1,5 @@
 """Doorman locomotion in unrotated VLNVerse rooms with connected-side resets."""
+from gr00t.rl.startup_timing import startup_phase
 import json
 
 import isaaclab.sim as sim_utils
@@ -17,6 +18,7 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
             self.door.group_env_ids, self.num_envs)
         return state
 
+    @startup_phase('vlnverse.prepare_room_grids')
     def _prepare_task_scene(self):
         self.vlnverse_doorways=self.cfg.vlnverse_doorways
         self.vlnverse_robot_sides=[robot_side(r,self.cfg.vlnverse_door_motion) for r in self.vlnverse_doorways]
@@ -31,6 +33,7 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
                 grids[key] = load_room_grid(record)
             self.vlnverse_grids.append(grids[key])
 
+    @startup_phase('vlnverse.install_rooms_and_doors')
     def _install_room_scene(self):
         from gr00t.rl.simulator.isaacsim.scene_assembly import SceneAssembly
 
@@ -61,6 +64,7 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
     def _bind_existing_scene_articulations(self):
         self._install_room_scene()
 
+    @startup_phase('vlnverse.attach_compiled_doors')
     def _attach_existing_doors(self):
         from isaaclab.assets import Articulation
         from legged_gym.envs.manip_loco.grouped_articulation import GroupedArticulation

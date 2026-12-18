@@ -10,7 +10,7 @@ TOOLS = {
     "audit-supported-assets": "supported_asset_audit",
     "prepare": "prepare",
     "prepare-basket": "basket",
-    "scene-affinity": "scene_affinity",
+    "episode-manifest": "episode_manifest",
     "sample-distractors": "distractors",
     "probe-batch-scenes": "scene_adapter",
     "inspect": "inspect_run",

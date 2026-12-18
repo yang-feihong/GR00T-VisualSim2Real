@@ -1,11 +1,13 @@
 """Allocator handoff at scene-query acceleration-structure construction boundaries."""
 
 import torch
+from gr00t.rl.startup_timing import startup_phase, get_startup_timing
 from collections import OrderedDict
 from contextlib import contextmanager
 import weakref
 
 
+@startup_phase('geometry.release_torch_allocator_cache')
 def release_idle_torch_cache(device):
     """Let Warp use free PyTorch cache without releasing live scene tensors."""
     device = torch.device(device)
@@ -33,12 +35,14 @@ class BoundedMeshCache:
         self.builds = 0
         self.evictions = 0
 
+    @startup_phase('geometry.existing_bvh_cuda_synchronize')
     def _synchronize(self):
         torch.cuda.synchronize(self.device)
 
     def _free_bytes(self):
         return torch.cuda.mem_get_info(self.device)[0]
 
+    @startup_phase('geometry.bvh_cache_evict')
     def _discard(self, key):
         self._synchronize()
         _, size = self._entries.pop(key)
@@ -50,6 +54,7 @@ class BoundedMeshCache:
         if key in self._entries:
             self._entries.move_to_end(key)
             return self._entries[key][0]
+        get_startup_timing().mark('bvh_cache',outcome='build',resident_bytes=self.resident_bytes,builds=self.builds,evictions=self.evictions,budget_bytes=self.budget_bytes)
         # First construction has no measured size yet. Empty the cache first,
         # rather than temporarily retaining an unbounded set while measuring it.
         size = getattr(owner, '_acceleration_bytes', None)

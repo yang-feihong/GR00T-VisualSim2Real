@@ -13,6 +13,7 @@ def install_abstract_hand_scene_adapter(monkeypatch):
 
 def install_endpoint_bank(monkeypatch,positions,angle=-.2):
     from gr00t.rl.auto_open import joint_grasp as planner,joint_grasp_endpoint as endpoint
+    install_abstract_soft_region(monkeypatch)
     # These timing/ownership fixtures encode abstract scenes, not hand meshes.
     monkeypatch.setattr(planner,"original_hand_scene",lambda model,scene:scene)
     from gr00t.rl.auto_open import ee_initial_route,grasp_routes
@@ -36,3 +37,30 @@ def install_endpoint_bank(monkeypatch,positions,angle=-.2):
         return good,dict(fixed_gap=torch.zeros_like(a),moving_gap=torch.zeros_like(a))
     monkeypatch.setattr(planner,'trajectory_geometry',geometry)
     return checked
+
+
+def skip_configuration_search(monkeypatch):
+    """Isolate the historical Cartesian fallback in its component tests."""
+    from gr00t.rl.auto_open import grasp_connection_search
+    def unavailable(start,start_q,end,end_q,*args,capacity,**kwargs):
+        n=len(start);zero=torch.zeros(n,device=start.device,dtype=torch.long)
+        return (start[:,None].expand(n,capacity,3).clone(),
+                start_q[:,None].expand(n,capacity,4).clone(),start.new_zeros(n,capacity),
+                zero+1,zero.bool(),dict(attempts=zero,inverse_routes=zero,geometry_routes=zero,
+                    inverse_queries=zero,geometry_queries=zero,selected=zero-1))
+    monkeypatch.setattr(grasp_connection_search,'search_configuration_connections',unavailable)
+    install_abstract_soft_region(monkeypatch)
+
+
+def install_abstract_soft_region(monkeypatch):
+    """Control-flow fixtures have no CAD; real soft-region tests stay separate."""
+    from gr00t.rl.auto_open import gripper_soft_region
+    from importlib import import_module
+    # The optimizer keeps its own module-level CAD adapter binding. Import it
+    # before patching this scoring-only stub, so test order cannot retain the
+    # stub after monkeypatch restores the original module attribute.
+    import_module('gr00t.rl.auto_open.ee_gradient_route')
+    class AbstractSoft:
+        def __init__(self,*args,**kwargs):pass
+        def penalty(self,p,q,a):return p.new_zeros(p.shape[:2])
+    monkeypatch.setattr(gripper_soft_region,'GripperSoftRegion',AbstractSoft)

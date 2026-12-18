@@ -63,7 +63,7 @@ class SceneContactDeparture:
     Anonymous mesh queries remain strict rather than inheriting other pairs.
     """
 
-    def __init__(self, scene, rows, corners, margin, capacity, *, allow_escape=None, terminal_corners=None, allow_arrival=None, initial_corners=(), part_bodies=None):
+    def __init__(self, scene, rows, corners, margin, capacity, *, allow_escape=None, terminal_corners=None, allow_arrival=None, initial_corners=(), part_bodies=None, initial_region_motion_m=0.):
         self.regions = None
         self.scene, self.rows = scene, rows
         self.initial_pairs, self.initial_strict = self._query(
@@ -103,9 +103,12 @@ class SceneContactDeparture:
             bounds = None if bounds is None else bounds(rows)
             if bounds is not None and bounds.shape[:2] != (len(rows),shape[-1]):
                 raise ValueError('Contact obstacle metadata must follow authored pair order')
+            obstacle_bodies=getattr(scene,'contact_obstacle_bodies',None)
+            obstacle_bodies=None if obstacle_bodies is None else obstacle_bodies(rows)
             self.regions = InitialContactRegions(allowed, region_corners, part_bodies, bounds,
+                obstacle_bodies=obstacle_bodies,
                 additional_corners=tuple(world(rows,v) for v in [corners]+starts[:-1]),
-                patch_margin=seed_margin)
+                patch_margin=seed_margin,motion_bound_m=initial_region_motion_m)
             self.initial_pairs = ~self.regions.allowed
             self.region_margin = seed_margin + CONTACT_SEPARATION_TOLERANCE_M
         if allow_escape is not None:

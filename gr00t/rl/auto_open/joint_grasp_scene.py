@@ -1,4 +1,5 @@
 """Task CAD queries with measured rigid bodies and immutable static colliders."""
+from gr00t.rl.startup_timing import startup_phase
 import hashlib
 import numpy as np
 import torch
@@ -17,6 +18,7 @@ def _rigid_owner(prim, root):
 
 
 class GraspScene:
+    @startup_phase('precompute.grasp_collision_scene')
     def __init__(self,env,controllers,state,*,include_handle=False):
         from pxr import Usd,UsdGeom,UsdPhysics
         from gr00t.rl.auto_open.geometry import _resolved_door_prim_path

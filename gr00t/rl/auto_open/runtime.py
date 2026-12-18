@@ -518,7 +518,9 @@ def _run_tensor_fsm_loop(
 
     def report_tick(step, debug_stage_before, events):
         nonlocal last_progress_stages
-        if step in (0, 20, 40):
+        from gr00t.rl.startup_timing import get_startup_timing
+        startup=get_startup_timing()
+        if startup.active and step in (0, 20, 40):
             now = time.time()
             launched = os.environ.get('AUTO_OPEN_ENTRY_STARTED_NS')
             decision_timing.append(dict(step=int(step), unix_s=now,
@@ -527,6 +529,8 @@ def _run_tensor_fsm_loop(
             (Path(args.output_dir)/'decision_startup_timing.json').write_text(
                 json.dumps(dict(environments=num_envs, samples=decision_timing), indent=2)+'\n')
             print('[doorman][decision-startup] '+json.dumps(decision_timing[-1]), flush=True)
+            startup.mark('decision_milestone',step=int(step))
+            if step==40:startup.decisions_complete(need_model=bool(getattr(args,'dagger',False)))
         if args.debug_trace:
             frame_rows = fsm.acceptance_frame_rows(step)
             for env_id, rows_for_env in enumerate(frame_rows):
@@ -583,6 +587,8 @@ def _run_tensor_fsm_loop(
     ):
         pass
 
+    from gr00t.rl.startup_timing import get_startup_timing
+    get_startup_timing().finish('run_completed_before_startup_window_end')
     planner.finalize_diagnostics()
     planner.finish_recording()
     # Only per-environment samples belong in target-noise metadata. Shared
@@ -682,6 +688,7 @@ def _run_tensor_fsm_loop(
         60: "initial_robot_not_settled_before_planning",
         61: "opening_gap_geometry_or_target_unavailable",
         62: "joint_grasp_search_count_exhausted",
+        63: "aligned_dog_cannot_fit_door_frame_with_5cm_each_side",
     }
 
     def failure_reason(code, origin):
@@ -966,6 +973,13 @@ def _run_tensor_fsm_loop(
 
 
 def _run_batched(args, *, controller_cls, stage_enum):
+    from gr00t.rl.startup_timing import get_startup_timing,timed_call
+    startup=get_startup_timing()
+    initializing=startup.begin('runtime.initialize')
+    startup.mark('configuration',environments=int(args.batched_envs),seeds=args.episode_seeds,
+                 dagger=bool(getattr(args,'dagger',False)),camera_mode=args.collection_camera_mode,
+                 usdc_use_pread=os.environ.get('USDC_USE_PREAD'),
+                 derived_cache_root=os.environ.get('AUTO_OPEN_DERIVED_CACHE_ROOT'))
     DoorController = controller_cls
     Stage = stage_enum
     num_envs = int(args.batched_envs)
@@ -990,7 +1004,7 @@ def _run_batched(args, *, controller_cls, stage_enum):
         configure_door_arm_appearances, apply_door_arm_appearances,
     )
 
-    configure_door_arm_appearances(args, episode_seeds)
+    timed_call('appearance.configure',configure_door_arm_appearances,args,episode_seeds)
     if getattr(args, 'dagger', False):
         # Reuse replay's pooled cameras for inference over large vector batches.
         args.rgb_camera_shared_sidecar = True
@@ -1021,11 +1035,13 @@ def _run_batched(args, *, controller_cls, stage_enum):
     # Generate one current PhysX contact frame from the collision-free reset
     # pose before policy inference. ContactSensor.reset() marks its buffers
     # outdated, so reading immediately would reload the previous solve.
+    reset_phase=startup.begin('physics.reset_and_contact_frame')
     env.reset()
     neutral_actions = torch.zeros(
         (num_envs, env.num_actions), dtype=torch.float32, device=env.device
     )
     runner.obs, *_ = env.step(neutral_actions)
+    startup.end(reset_phase)
     # One contact step still leaves the reset robot falling. Freeze the
     # approach's root-height/tilt assumptions only after supported policy hold.
     from gr00t.rl.auto_open.startup_settling import settle_initial_robot
@@ -1045,9 +1061,11 @@ def _run_batched(args, *, controller_cls, stage_enum):
     shared_arm_joint_limits = read_arm_joint_limits(
         LOWLEVEL_ROOT / "resources/robots/b2z1/urdf" / "b2z1.urdf",
     )
+    controller_phase=startup.begin('expert.controllers_and_geometry')
     controllers = []
     shared_robot_geometry = None
     for env_id in range(num_envs):
+        controller_item=startup.begin('expert.controller',env_id=env_id,seed=episode_seeds[env_id])
         sliced_state = state_rows[env_id]
         controller = DoorController(
             runner,
@@ -1081,7 +1099,9 @@ def _run_batched(args, *, controller_cls, stage_enum):
         controllers.append(controller)
         if shared_robot_geometry is None:
             shared_robot_geometry = controller.center_geometry
-    geometry_cache = _make_batched_geometry_cache(controllers, env.device)
+        startup.end(controller_item)
+    geometry_cache = timed_call('expert.geometry_cache',_make_batched_geometry_cache,controllers,env.device)
+    startup.end(controller_phase)
 
     # Initialization measures open-jaw geometry. Close the complete batch
     # before starting control so all environments share the same semantics.
@@ -1132,8 +1152,10 @@ def _run_batched(args, *, controller_cls, stage_enum):
 
     contact_audit = SubstepContactAudit.create(env)
     contact_audit.attach()
+    snapshot_phase=startup.begin('recording.collectors_and_asset_snapshots')
     snapshot_attributes = {}
     for env_id, episode_seed in enumerate(episode_seeds):
+        snapshot_item=startup.begin('recording.collector_and_snapshot',env_id=env_id,seed=episode_seed)
         shard_dir = Path(args.dataset_dir) / f"episode-seed{episode_seed}"
         standard_collectors.append(
             AutoOpenStandardEpisodeCollector(
@@ -1156,6 +1178,7 @@ def _run_batched(args, *, controller_cls, stage_enum):
                                        attribute_cache=snapshot_attributes,
                                        store=ProvenanceStore(shard_dir))
         )
+        startup.end(snapshot_item)
         if (env_id+1) % 20 == 0:
             print(f"[doorman][asset-snapshot] environments={env_id+1} "
                   f"cached_entries={len(snapshot_attributes)}", flush=True)
@@ -1167,6 +1190,7 @@ def _run_batched(args, *, controller_cls, stage_enum):
         flush=True,
     )
 
+    startup.end(snapshot_phase)
     approach_seeds = torch.tensor(
         [int(seed) & 0x7FFFFFFFFFFFFFFF for seed in episode_seeds],
         dtype=torch.int64, device=env.device,
@@ -1176,7 +1200,7 @@ def _run_batched(args, *, controller_cls, stage_enum):
     from gr00t.rl.robot_control.motion_math import _quat_rotate
     handle_body = device_state['door_body_state_w'][:,geometry_cache['handle_body_idx'],:7]
     handle_center = handle_body[:,:3]+_quat_rotate(handle_body[:,3:7],geometry_cache['handle_center_local'].to(handle_body))
-    from gr00t.rl.data_collection.planning import PlanningJournal, record_trajectory
+    from gr00t.rl.data_collection.planning import PlanningJournal
     env.planning_journal = PlanningJournal()
     # Build the FSM and planner once for approach and subsequent execution stages.
     from gr00t.rl.robot_control.vwb_execution import make_vwb_cartesian_execution
@@ -1201,17 +1225,12 @@ def _run_batched(args, *, controller_cls, stage_enum):
         label="approach_plan", sim_time_s=device_state.get("sim_time"),
         inputs={"root_states": device_state["root_states"], "dof_pos": device_state["dof_pos"]},
     ):
-        approach_goal, approach_routes, approach_valid, approach_noise_record, coupled_approach_plan = plan_approach(
+        approach_goal, approach_routes, _, approach_noise_record, coupled_approach_plan = plan_approach(
             env, device_state, station_xy, geometry_cache["door_normal"][:, :2],
             hinge_xy, approach_seeds,
             standoff=approach_clearance['approach_distance_m'], handle_center=handle_center, motion=args.door_motion,
             eligible=startup_ready,
         )
-        timeline, joints, valid, _ = coupled_approach_plan
-        record_trajectory(channels={"base_pose_world_xy_yaw_rad": timeline.poses,
-                          "arm_joints_rad": joints, "ee_position_world_m": env.coupled_approach_ee_positions,
-                          "ee_orientation_world_wxyz": env.coupled_approach_ee_orientations},
-                          lengths=timeline.length, accepted=valid)
         env.planning_journal.diagnostics(rows, "initial_geometry", {
             "startup_ready": startup_ready,
             "robot_collision_corners_local_m": env.approach_collision_prediction.corners,
@@ -1220,6 +1239,8 @@ def _run_batched(args, *, controller_cls, stage_enum):
             "door_axes_world": env._door_reset_obstacles[1], "door_half_m": env._door_reset_obstacles[2],
             **approach_noise_record})
     approach_xy, approach_yaw = approach_goal[:, :2], approach_goal[:, 2]
+    startup.end(initializing)
+    startup.mark('initial_plan_ready')
     return _run_tensor_fsm_loop(
         args,
         stage_enum=Stage,

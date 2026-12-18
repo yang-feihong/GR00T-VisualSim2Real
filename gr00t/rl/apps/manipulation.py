@@ -7,6 +7,7 @@ import os
 import sys
 import traceback
 from pathlib import Path
+from gr00t.rl.startup_timing import get_startup_timing,timed_call
 
 from gr00t.rl.apps.bootstrap import configure_lowlevel_import_path
 
@@ -65,7 +66,7 @@ def main():
     # This also reports a missing codec before spending time assembling rooms.
     from gr00t.rl.data_collection.recording import prepare_recording_runtime
 
-    versions = prepare_recording_runtime(
+    versions = timed_call('recording.native_libraries',prepare_recording_runtime,
         video=getattr(args, "collection_camera_mode", "none") != "none"
         and not getattr(args, "disable_rgb_cameras", False)
     )
@@ -78,7 +79,7 @@ def main():
     from gr00t.rl.apps.runtime_cache import configure_derived_cache
 
     configure_derived_cache(args)
-    simulation_app = launch_app(args)
+    simulation_app = timed_call('kit.launch',launch_app,args)
     try:
         if args.task_kind != "door":
             from gr00t.rl.pick.scene import run_shared_rank
@@ -97,6 +98,7 @@ def main():
         _run_batched(args, controller_cls=DoorController, stage_enum=Stage)
         return
     except BaseException:
+        get_startup_timing().finish('error')
         traceback.print_exc()
         if args.headless:
             # Renderer teardown can deadlock after an error just as on success.
@@ -106,6 +108,7 @@ def main():
             os._exit(1)
         raise
     finally:
+        get_startup_timing().finish('run_returned_before_diagnostic_window_end')
         # Isaac Sim 5.1 can deadlock in the headless render callback during
         # SimulationApp.close().  Process teardown releases those resources;
         # interactive runs still use the normal close path.

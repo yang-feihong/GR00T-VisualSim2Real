@@ -1,4 +1,5 @@
 from __future__ import annotations
+from gr00t.rl.startup_timing import startup_methods
 
 import os
 import sys
@@ -249,7 +250,9 @@ def launch_app(args):
         _enable_required_camera_extension(args)
         _enable_viewport_performance_hud(args)
         _enable_renderer_multi_gpu(args)
-        _simulation_app = AppLauncher(args).app
+        with startup_methods(((AppLauncher, ('_config_resolution','_create_app','_load_extensions',
+                                '_set_rendering_mode_settings'), 'kit.launcher'),)):
+            _simulation_app = AppLauncher(args).app
         _apply_renderer_multi_gpu_settings()
         _disable_viewport_updates_in_headless(args)
         if not bool(args.headless):

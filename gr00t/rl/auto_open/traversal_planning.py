@@ -48,12 +48,22 @@ def traversal_candidates(local_corners, plane_origin, forward, away_sign,
 
 
 def passage_side_allowed(poses,owners,task):
+    """Allow an initially forbidden prefix until the route first recovers.
+
+    This is a task-side constraint, not a collision exemption. Recovery ends
+    the allowance permanently, and the destination must satisfy the original
+    rule. Dense routes pad with their terminal pose.
+    """
     relative=poses[...,:2]-task['plane'][owners,None,:2]
     forward=task['forward'][owners,:2];tangent=torch.stack((-forward[:,1],forward[:,0]),-1)
     depth=(relative*forward[:,None]).sum(-1)
     side=(relative*tangent[:,None]).sum(-1)*task['away'][owners,None]
     baseline=torch.minimum(task['offset'][owners]*task['away'][owners],torch.zeros_like(task['offset'][owners]))
-    return task['pull'][owners,None]|(depth<=0.)|(side>=baseline[:,None]-1e-6)
+    strict=task['pull'][owners,None]|(depth<=0.)|(side>=baseline[:,None]-1e-6)
+    recovered=strict.cummax(-1).values
+    inherited=~strict[:,:1]&~recovered
+    finite=torch.isfinite(poses).all(-1)
+    return (strict|inherited)&finite&strict[:,-1:]
 
 
 def plan_traversal(env,state,rows,scene,plane,forward,away,pull,*,target,lateral_offset,ground_z,capacity=4096):

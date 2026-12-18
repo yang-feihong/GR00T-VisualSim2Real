@@ -1068,7 +1068,7 @@ class GPUStagePlanningMixin:
         if not len(accepted):
             return
         fsm.release_restore_path.install_tensor(accepted, p[valid], q[valid], length[valid])
-        fsm.release_restore_aperture_path[accepted] = a[valid].to(fsm.release_restore_aperture_path)
+        fsm.release_restore_aperture_path[accepted, :a.shape[1]] = a[valid].to(fsm.release_restore_aperture_path)
         fsm.release_handoff[accepted] = handoff[valid] if release else 0
         fsm.release_restore_ready[accepted] = release
         fsm.release_endpoint_world[accepted] = end[valid]

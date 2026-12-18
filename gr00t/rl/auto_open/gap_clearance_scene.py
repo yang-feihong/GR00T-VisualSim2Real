@@ -1,4 +1,5 @@
 """Read actual enabled USD panel/frame sections once at scene initialization."""
+from gr00t.rl.startup_timing import startup_phase
 import numpy as np
 from .gap_clearance import GapSection, horizontal_section
 
@@ -105,6 +106,7 @@ def gap_section_from_stage(stage, door_path, *, hinge_xy, free_direction_xy,
                       width_m=panel_width_m, thickness_m=thickness_m)
 
 
+@startup_phase('precompute.gap_sections')
 def initialize_runtime_clearance(fsm, controllers):
     """Capture closed authored geometry once, before manipulation moves the door."""
     from .gap_stance_sampling import distribution_data
@@ -137,6 +139,7 @@ def minimum_handle_gap_open(fsm, state, rows):
     return clearance > fsm.turn_gap_minimum_clearance[rows]
 
 
+@startup_phase('precompute.opening_targets')
 def initialize_turn_gap_targets(fsm, controllers):
     """Invert command and acceptance gaps together through the shared GPU backend."""
     import math

@@ -1,4 +1,5 @@
 """Shared scene collision projection and immutable occupancy grids."""
+from gr00t.rl.startup_timing import startup_phase, get_startup_timing
 
 from pathlib import Path
 
@@ -177,13 +178,15 @@ def obstacle_mesh_triangles(prim, cache, ground_z, *, relative_to=None):
     return triangles[above_ground_surface_mask(world, ground_z + .002)]
 
 
+@startup_phase('geometry.read_collision_surfaces')
 def read_collision_surfaces(usd_path, *, excluded_prims=(), ground_z=0., include_support=False):
     """Read enabled source surfaces, with explicit scene-relative exclusions."""
     from pxr import Usd, UsdGeom
     from gr00t.rl.simulator.isaacsim.collision_mesh import enabled_collision_meshes
     from gr00t.rl.simulator.isaacsim.scene_semantics import is_walkable_ground_path
 
-    stage = Usd.Stage.Open(str(usd_path))
+    with get_startup_timing().phase('geometry.open_collision_usd',asset=str(usd_path)):
+        stage = Usd.Stage.Open(str(usd_path))
     stage.SetEditTarget(stage.GetSessionLayer())
     for path in excluded_prims:
         prim = stage.GetPrimAtPath(path)
@@ -200,7 +203,6 @@ def read_collision_surfaces(usd_path, *, excluded_prims=(), ground_z=0., include
         if not len(part):
             continue
         normal = np.cross(part[:, 1] - part[:, 0], part[:, 2] - part[:, 0])
-        horizontal = np.abs(normal[:, 2]) >= .99 * np.linalg.norm(normal, axis=-1)
         if include_support:
             length = np.linalg.norm(normal, axis=-1)
             supported_slope = (length > 1e-12) & (np.abs(normal[:, 2]) >= .97 * length)
@@ -223,6 +225,7 @@ def read_collision_surfaces(usd_path, *, excluded_prims=(), ground_z=0., include
     return combined(obstacles), combined(supports), dependencies
 
 
+@startup_phase('geometry.triangle_cache')
 def collision_triangles(usd_path, *, excluded_prims=(), ground_z=0., cache=True):
     """Shared immutable scene-variant cache; callers only supply exclusions."""
     import fcntl
@@ -239,16 +242,22 @@ def collision_triangles(usd_path, *, excluded_prims=(), ground_z=0., cache=True)
     root = derived_cache_directory('scene_collision_triangles')
     path = root / (hashlib.sha256(identity.encode()).hexdigest() + '.npz')
     with path.with_suffix('.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        with get_startup_timing().phase('geometry.triangle_cache_lock',path=str(path)):
+            fcntl.flock(lock, fcntl.LOCK_EX)
         if path.is_file():
-            with np.load(path, allow_pickle=False) as data:
-                return data['triangles']
+            timing=get_startup_timing()
+            if timing.active:timing.mark('triangle_cache',outcome='disk_hit',path=str(path),bytes=path.stat().st_size)
+            with get_startup_timing().phase('geometry.triangle_cache_read',path=str(path)):
+                with np.load(path, allow_pickle=False) as data:
+                    return data['triangles']
+        get_startup_timing().mark('triangle_cache',outcome='build',path=str(path))
         values = read_collision_surfaces(source, excluded_prims=excluded_prims, ground_z=ground_z)
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(dir=root, suffix='.npz', delete=False) as output:
                 temporary = Path(output.name)
-                np.savez_compressed(output, triangles=values)
+                with get_startup_timing().phase('geometry.triangle_cache_write',triangles=len(values),path=str(path)):
+                    np.savez_compressed(output, triangles=values)
             os.replace(temporary, path)
         finally:
             if temporary is not None:
@@ -256,6 +265,7 @@ def collision_triangles(usd_path, *, excluded_prims=(), ground_z=0., cache=True)
         return values
 
 
+@startup_phase('occupancy.project_grid')
 def project_collision_grid(triangles, *, resolution=.02, ground_z=0.,
                            domain=None, fallback_bounds=None):
     """One height-clipped projection for every task; no robot or task policy."""

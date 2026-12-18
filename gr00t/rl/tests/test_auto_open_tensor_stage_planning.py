@@ -230,7 +230,8 @@ def test_pull_push_retraction_reuses_entry_inverse_restore(device, pull_door):
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("release", [False, True])
 @pytest.mark.parametrize("reject", [False, True])
-def test_joint_restore_installs_all_channels_and_preserves_unselected_rows(device, release, reject, monkeypatch):
+@pytest.mark.parametrize("path_width", [272, 512, 768])
+def test_joint_restore_installs_all_channels_and_preserves_unselected_rows(device, release, reject, path_width, monkeypatch):
     from gr00t.rl.auto_open import ee_release
     planner=Planner(device);fsm,state=make_fsm(device)
     rows=torch.tensor([2,0],device=device)
@@ -241,10 +242,12 @@ def test_joint_restore_installs_all_channels_and_preserves_unselected_rows(devic
     fsm.active_arm_retract_pose_local=torch.zeros(3,6,device=device)
     fsm.release_endpoint_world=zeros.clone();fsm.release_endpoint_quat=identity.clone()
     fsm.arm_stability=SimpleNamespace(clear=lambda rows:None)
+    fsm.release_restore_aperture_path[1]=.25
+    untouched_aperture=fsm.release_restore_aperture_path[1].clone()
     state['ee_goal_cart_world']=state['ee_pos']+.1
     previous=state['ee_goal_cart_world'].clone();state['ee_pos']+=.5
     def plan(planner,fsm,state,rr,end,end_q):
-        width=fsm.release_restore_path.capacity
+        width=path_width
         p=previous[rr,None].expand(-1,width,-1).clone()
         q=identity[rr,None].expand(-1,width,-1).clone()
         a=torch.zeros(len(rr),width,device=device);a[:,1:10]=-.7
@@ -253,11 +256,14 @@ def test_joint_restore_installs_all_channels_and_preserves_unselected_rows(devic
     if release:planner.plan_release_open(fsm,state,rows)
     else:planner.plan_restore(fsm,state,rows)
     assert fsm.release_restore_path.length[1]==0
+    torch.testing.assert_close(fsm.release_restore_aperture_path[1,:512],untouched_aperture)
     assert fsm.release_restore_path.length[rows].tolist()==([0,0] if reject else [20,20])
     if reject:
         assert any(code==44 and torch.equal(rr,rows) for rr,code in fsm.failed)
         return
     torch.testing.assert_close(fsm.release_restore_path.positions[rows,0],previous[rows])
+    assert fsm.release_restore_path.capacity>=path_width
+    assert fsm.release_restore_aperture_path.shape[1]==fsm.release_restore_path.capacity
     assert fsm.release_restore_aperture_path[rows,9].tolist()==pytest.approx([-.7,-.7])
     if release:
         fsm.release_restore_path.index[rows]=9

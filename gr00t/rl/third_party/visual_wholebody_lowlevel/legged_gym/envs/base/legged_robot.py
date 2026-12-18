@@ -1,4 +1,5 @@
 from __future__ import annotations
+from gr00t.rl.startup_timing import startup_phase,timed_call,get_startup_timing,startup_methods
 import math
 import time
 import torch
@@ -43,6 +44,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
     copy_environment_source = False
     reset_policy_history_on_reset = False
 
+    @startup_phase('environment.isaaclab_initialize')
     def __init__(self, cfg: LeggedRobotIsaacLabCfg, render_mode: str | None = None, **kwargs):
         self._rgb_camera_rigs = {}
         self._rgb_camera_requires_reset_sync = False
@@ -62,7 +64,17 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         cfg.robot.spawn.usd_path = cfg.robot_usd_path
         self.body_names_to_idx = {}
         self.reset_init_ee_sphere = None
-        super().__init__(cfg, render_mode, **kwargs)
+        from isaaclab.sim import SimulationContext
+        from isaaclab.scene import InteractiveScene
+        with startup_methods((
+            (SimulationContext, ('__init__','_init_stage','_apply_physics_settings',
+             '_apply_render_settings_from_cfg','_load_fabric_interface','reset',
+             'initialize_physics','play','forward','render'), 'sdk.simulation'),
+            (InteractiveScene, ('__init__','clone_environments','filter_collisions','update'), 'sdk.scene'),
+            (Articulation, ('_initialize_impl',), 'sdk.articulation'),
+            (ContactSensor, ('_initialize_impl',), 'sdk.contact_sensor'),
+        )):
+            timed_call('physics.direct_env_boot',super().__init__,cfg,render_mode,**kwargs)
 
         assembly = getattr(self, 'scene_assembly', None)
         self.scene_brightness = [] if assembly is None else assembly.brightness
@@ -371,6 +383,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         )
         self._wrap_scene_entity_write_methods()
 
+    @startup_phase('environment.setup_scene')
     def _setup_scene(self):
         if self.cfg.rgb_camera_specs and not self.sim.has_gui():
             import omni.kit.app
@@ -378,7 +391,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             # Drain the stage-close/open callbacks before sensors register.
             # A late close callback can otherwise delete newly created RTX
             # render products while their annotators are being attached.
-            omni.kit.app.get_app().update()
+            timed_call('scene.drain_stage_callbacks',omni.kit.app.get_app().update)
             print("[scene] flushed stage events before RTX sensor construction", flush=True)
         self._configure_canonical_doorman_env_origins()
         self._prepare_task_scene()
@@ -387,7 +400,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         reset_obstacle_records = [None] * self.scene.cfg.num_envs
         existing_door_targets = getattr(self.cfg, 'scene_mechanism_targets', None)
 
-        self.robot = Articulation(self.cfg.robot)
+        self.robot = timed_call('scene.robot_articulation',Articulation,self.cfg.robot)
         self.scene.articulations["robot"] = self.robot
 
         self.robot_basket = None
@@ -424,7 +437,8 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                         door_path = f"/World/envs/env_{env_id}/door_{side}"
                         if int(env_id) in generated_door_paths:
                             raise RuntimeError("Each episode must spawn exactly one selected door")
-                        asset_cfg.func(door_path, asset_cfg)
+                        with get_startup_timing().phase('scene.generated_door',env_id=int(env_id),root=door_path):
+                            asset_cfg.func(door_path, asset_cfg)
                         # Environment cloning happens after all per-seed doors
                         # are authored. Preserve each generated subtree before
                         # env_0 composition can introduce optional children or
@@ -523,12 +537,12 @@ class LeggedRobotIsaacLab(DirectRLEnv):
 
         self.cfg.terrain.num_envs = self.scene.cfg.num_envs
         self.cfg.terrain.env_spacing = self.scene.cfg.env_spacing
-        self._terrain = self.cfg.terrain.class_type(self.cfg.terrain)
+        self._terrain = timed_call('scene.terrain',self.cfg.terrain.class_type,self.cfg.terrain)
         if self.cfg.enable_doorman_scene:
             self._terrain.env_origins.copy_(self._canonical_doorman_env_origins)
         self._init_terrain_height_samples()
         def clone_episode_environments():
-            return self.scene.clone_environments(copy_from_source=self.copy_environment_source)
+            return timed_call('scene.clone_environments',self.scene.clone_environments,copy_from_source=self.copy_environment_source)
 
         if self.cfg.doorman_door_groups and existing_door_targets is None:
             from gr00t.rl.simulator.isaacsim.scene_physics import clone_preserving_asset_specs
@@ -869,6 +883,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         )
         return effective
 
+    @startup_phase('camera.setup_tiled')
     def _setup_tiled_rgb_cameras(self, specs, tiled_camera_cls, tiled_camera_cfg_cls, horizontal_aperture: float):
         all_eye_defs = []
         rig_defs = []
@@ -966,6 +981,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             )
 
 
+    @startup_phase('camera.setup_rigs')
     def _setup_rgb_cameras(self):
         specs = list(self.cfg.rgb_camera_specs or [])
         self._rgb_camera_rigs = {}
@@ -1155,6 +1171,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         """Invalidate sensor buffers while retaining the shared render graph."""
         camera.reset()
 
+    @startup_phase('camera.render_frame')
     def _render_rgb_camera_frame(self, env_ids, rig_names=None):
         """Capture current poses synchronously without advancing simulation time."""
         import omni.replicator.core as rep
@@ -1219,13 +1236,15 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         block_on_render = self.sim.get_block_on_render()
         try:
             self.sim.set_block_on_render(True)
-            self.sim.forward()
+            timed_call('camera.physics_forward',self.sim.forward)
             # CameraParams is produced by the renderer, unlike Camera.data's
             # pose cache. Keep rendering the same state until the rendered
             # view matches the requested pose, then read RGB from that frame.
-            for _ in range(8):
-                self.sim.render()
-                metadata = [(params.get_data(), expected) for params, expected in pending]
+            for sync_attempt in range(8):
+                with get_startup_timing().phase('camera.pose_sync_render',attempt=sync_attempt):
+                    self.sim.render()
+                with get_startup_timing().phase('camera.pose_metadata_readback',cameras=len(pending)):
+                    metadata = [(params.get_data(), expected) for params, expected in pending]
                 from gr00t.rl.simulator.isaacsim.camera_sync import renderer_camera_parameters_match
                 if renderer_camera_parameters_match(metadata):
                     break
@@ -1234,12 +1253,13 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             # The lens/postprocess RGB graph consumes the prepared render
             # state on the next application update. Drain it while poses are
             # still fixed and rendering is blocking, before Camera.update().
-            self.sim.render()
+            timed_call('camera.postprocess_drain',self.sim.render)
             if history_changed:
                 # Keep the shared graph alive. Accumulate the new episode at
                 # fixed poses until temporal RGB history has been flushed.
-                for _ in range(32):
-                    self.sim.render()
+                for history_frame in range(32):
+                    with get_startup_timing().phase('camera.temporal_history_render',frame=history_frame):
+                        self.sim.render()
             # CameraParams can already be current while RGB is still empty,
             # so verify readback before Camera.update() assigns it.
             cameras = {
@@ -1252,7 +1272,8 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                 missing = []
                 for camera in cameras.values():
                     for reader in getattr(camera, "_rep_registry", {}).get("rgb", ()):
-                        shape = tuple(reader.get_data().shape)
+                        with get_startup_timing().phase('camera.rgb_readback',attempt=attempt,camera=camera.cfg.prim_path):
+                            shape = tuple(reader.get_data().shape)
                         if (len(shape) != 3 or shape[:2] != (camera.cfg.height, camera.cfg.width)
                                 or shape[2] not in (3, 4)):
                             missing.append((camera.cfg.prim_path, shape))
@@ -1260,7 +1281,8 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                     break
                 if attempt == 8:
                     raise RuntimeError(f"RGB render readback remained empty or invalid: {missing}")
-                self.sim.render()
+                timed_call('camera.empty_readback_retry_render',self.sim.render)
+            get_startup_timing().mark('camera.frame_ready',pose_sync_renders=sync_attempt+1,temporal_history_renders=32 if history_changed else 0,readback_attempts=attempt+1,cameras=len(cameras),environments=len(env_ids))
         finally:
             self.sim.set_block_on_render(block_on_render)
         previous.update(assignments)

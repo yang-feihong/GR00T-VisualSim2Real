@@ -1,8 +1,8 @@
 """Bounded initial contact neighborhoods, independent of command generation.
 
-Only pairs near an actual/commanded start enter the region bank. Connectivity
-joins adjacent convex pieces of the same rigid body against neighboring authored
-obstacle pieces. It never grants a whole-body or whole-scene collision exemption.
+Pairs near an actual/commanded start seed frozen regions. Nearby convex pieces
+of the same physical bodies may inherit membership without growing a region.
+It never grants a whole-body or whole-scene collision exemption.
 """
 import torch
 
@@ -16,21 +16,30 @@ def contact_seed_margin(margin):
 
 
 class InitialContactRegions:
-    def __init__(self, allowed, corners, part_bodies, obstacle_bounds=None, *, additional_corners=(), patch_margin=INITIAL_CONTACT_NEIGHBORHOOD_M):
+    def __init__(self, allowed, corners, part_bodies, obstacle_bounds=None, *, obstacle_bodies=None, additional_corners=(), patch_margin=INITIAL_CONTACT_NEIGHBORHOOD_M, motion_bound_m=0.):
         # allowed is [owners, moving parts, authored obstacle parts].
         n, parts, obstacles = allowed.shape
-        self.allowed = allowed.flatten(1)
+        self.allowed = allowed.flatten(1).clone()
         bodies = torch.as_tensor(part_bodies, device=corners.device)
         if bodies.shape == (parts,):
             bodies = bodies.expand(n, -1)
         if bodies.shape != (n, parts):
             raise ValueError('Contact body identities must identify every moving part')
+        if obstacle_bodies is None:
+            # Without physical ownership, a different authored obstacle is new.
+            obstacle_bodies=torch.arange(obstacles,device=corners.device)[None].expand(n,-1)
+        if obstacle_bodies.shape != (n,obstacles):
+            raise ValueError('Obstacle body identities must follow authored pair order')
         source_low=corners.amin(-2)
         source_high=corners.amax(-2)
         for source in additional_corners:
             source_low=torch.minimum(source_low,source.amin(-2))
             source_high=torch.maximum(source_high,source.amax(-2))
         padding=torch.as_tensor(patch_margin,device=corners.device,dtype=corners.dtype).amax()+CONTACT_SEPARATION_TOLERANCE_M
+        # A bounded departure can traverse the initially contacting feature.
+        # Keep locality over its reachable neighborhood, not only the thin
+        # starting moving-part AABB. Pair identities and history stay unchanged.
+        padding=padding+corners.new_tensor([motion_bound_m,motion_bound_m,0.])
         self.indices = torch.full_like(self.allowed, -1, dtype=torch.long)
         counts = self.allowed.sum(-1)
         self.count = int(counts.max()) if len(counts) else 0
@@ -60,7 +69,9 @@ class InitialContactRegions:
                 bounds = obstacle_bounds[own[:,None],obstacle]
                 obstacle_gap = torch.maximum(bounds[:,:,None,0]-bounds[:,None,:,1],
                                              bounds[:,None,:,0]-bounds[:,:,None,1]).clamp_min(0)
-                obstacle_adjacent |= obstacle_gap.norm(dim=-1) <= INITIAL_CONTACT_NEIGHBORHOOD_M
+                same_body=obstacle_bodies[own[:,None],obstacle]
+                obstacle_adjacent |= ((obstacle_gap.norm(dim=-1) <= INITIAL_CONTACT_NEIGHBORHOOD_M)
+                                      & (same_body[:,:,None] == same_body[:,None]))
             active = present[own]
             adjacent = ((body[:,:,None] == body[:,None]) & obstacle_adjacent
                         & (gap.norm(dim=-1) <= INITIAL_CONTACT_NEIGHBORHOOD_M)
@@ -87,6 +98,34 @@ class InitialContactRegions:
             patch_high.scatter_reduce_(1,index,high.masked_fill(~active[...,None],-torch.inf),reduce='amax')
             self.patch_low[own]=patch_low
             self.patch_high[own]=patch_high
+
+        # Register unseeded convex pairs against the ORIGINAL region bank.
+        # Never expand patches or flood-fill through newly admitted pieces.
+        # An ambiguous pair remains strict rather than joining separate patches.
+        owner,pair=torch.where(~self.allowed & (counts[:,None]>0))
+        block=max(1,262144//self.count)
+        for begin in range(0,len(owner),block):
+            own=owner[begin:begin+block];ids=pair[begin:begin+block]
+            part,obstacle=ids//obstacles,ids%obstacles
+            seeds=selected[own];sp,so=seeds//obstacles,seeds%obstacles
+            labels=self.indices[own[:,None],seeds].clamp_min(0)
+            low=self.patch_low[own[:,None],labels];high=self.patch_high[own[:,None],labels]
+            overlap=((source_high[own,part,None]>=low)&(source_low[own,part,None]<=high)).all(-1)
+            neighbor=obstacle[:,None]==so
+            if obstacle_bounds is not None:
+                candidate=obstacle_bounds[own,obstacle]
+                seed=obstacle_bounds[own[:,None],so]
+                gap=torch.maximum(candidate[:,None,0]-seed[:,:,1],seed[:,:,0]-candidate[:,None,1]).clamp_min(0)
+                same_body=obstacle_bodies[own,obstacle,None]==obstacle_bodies[own[:,None],so]
+                neighbor |= same_body & (gap.norm(dim=-1)<=INITIAL_CONTACT_NEIGHBORHOOD_M)
+                overlap &= ((candidate[:,None,1]>=low)&(candidate[:,None,0]<=high)).all(-1)
+            eligible=(present[own]&overlap&neighbor
+                      &(bodies[own,part,None]==bodies[own[:,None],sp]))
+            first=labels.masked_fill(~eligible,self.count).amin(-1)
+            last=labels.masked_fill(~eligible,-1).amax(-1)
+            unique=(first==last)&(last>=0)
+            self.indices[own[unique],ids[unique]]=first[unique]
+            self.allowed[own[unique],ids[unique]]=True
 
     def local_pairs(self, owners, corners):
         """An initial collider id cannot grant contact elsewhere on a large wall."""
@@ -180,6 +219,39 @@ def authored_obstacle_bounds(scene, rows):
     return None
 
 
+def authored_obstacle_bodies(scene, rows):
+    """Physical ownership in authored pair order; unknown mesh parts stay distinct."""
+    if hasattr(scene,'owners') and hasattr(scene,'scene'):
+        return authored_obstacle_bodies(scene.scene,scene.owners[rows])
+    if hasattr(scene,'source'):
+        return authored_obstacle_bodies(scene.source,rows)
+    if hasattr(scene,'mesh_groups'):
+        chunks=[];offset=0
+        if getattr(scene,'room',None) is not None:
+            room=authored_obstacle_bodies(scene.room,rows)
+            if room is None:return None
+            chunks.append(room);offset=int(room.max())+1 if room.numel() else 0
+        for index,group in scene.mesh_groups:
+            if group.geometries:
+                bounds=authored_obstacle_bounds(group,rows)
+                if bounds is None:return None
+                chunks.append(torch.full(bounds.shape[:2],offset+index,device=rows.device,dtype=torch.long))
+        for index,center,_,_ in scene.box_groups:
+            chunks.append(torch.full((len(rows),center.shape[1]),offset+index,device=rows.device,dtype=torch.long))
+        return torch.cat(chunks,1) if chunks else None
+    if hasattr(scene,'components'):
+        chunks=[];offset=0
+        for component in scene.components:
+            value=authored_obstacle_bodies(component,rows)
+            if value is None:return None
+            chunks.append(value+offset)
+            if value.numel():offset+=int(value.max())+1
+        return torch.cat(chunks,1) if chunks else None
+    bounds=authored_obstacle_bounds(scene,rows)
+    if bounds is None:return None
+    return torch.arange(bounds.shape[1],device=rows.device)[None].expand(len(rows),-1)
+
+
 def regional_contact_departure(gaps, initial_corners, part_bodies, active, dt, *,
                                sample_times_s=None, endpoint_clearance_m=0.):
     """The same region departure for authored scalar per-part/per-obstacle gaps.
@@ -191,6 +263,7 @@ def regional_contact_departure(gaps, initial_corners, part_bodies, active, dt, *
     n,length,parts,obstacles=gaps.shape
     allowed=gaps[:,0] <= INITIAL_CONTACT_NEIGHBORHOOD_M
     regions=InitialContactRegions(allowed,initial_corners,part_bodies)
+    allowed=regions.allowed.reshape_as(allowed)
     owner=torch.arange(n,device=gaps.device)[:,None].expand(-1,length).reshape(-1)
     separated=regions.clear(owner,
         gaps.reshape(n*length,parts,obstacles) > INITIAL_CONTACT_NEIGHBORHOOD_M+CONTACT_SEPARATION_TOLERANCE_M)

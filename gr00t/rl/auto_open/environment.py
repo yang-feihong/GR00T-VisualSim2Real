@@ -1,11 +1,13 @@
 """Opening task environment construction, shared by live control and diagnostics."""
+from gr00t.rl.startup_timing import startup_phase,timed_call
 
 
+@startup_phase('environment.create')
 def create_door_environment(args, configure_cfg=None):
     from legged_gym.envs.manip_loco.manip_loco import ManipLocoIsaacLab
     from legged_gym.utils.helpers import build_env_cfg
 
-    cfg = build_env_cfg(args, for_play=True)
+    cfg = timed_call('environment.config',build_env_cfg,args,for_play=True)
     if configure_cfg is not None:
         configure_cfg(cfg)
     if getattr(args, "seed", None) is not None and hasattr(cfg, "seed"):
@@ -21,4 +23,4 @@ def create_door_environment(args, configure_cfg=None):
         from gr00t.rl.vlnverse_doors.environment import VlnverseDoorEnvironment
 
         environment_type = VlnverseDoorEnvironment
-    return environment_type(cfg), cfg
+    return timed_call('environment.construct',environment_type,cfg), cfg

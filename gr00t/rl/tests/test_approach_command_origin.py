@@ -35,7 +35,7 @@ def test_command_start_uses_measurement_only_as_inverse_seed(monkeypatch,schedul
     def solve(p,q,**kw):
         calls.append(kw['initial_arm_joint_positions'].clone())
         joints=torch.zeros(len(p),6,dtype=p.dtype);joints[:,:3]=p
-        return NS(arm_joint_positions=joints)
+        return NS(arm_joint_positions=joints,position_error=torch.zeros(len(p),3,dtype=p.dtype),orientation_error=torch.zeros(len(p),3,dtype=p.dtype))
     monkeypatch.setattr(pose_planning,'solve_pose_targets',solve)
     inherit_start(f,state,torch.arange(3))
     assert len(calls)==1 and calls[0][:,0].tolist()==[.559,.559]
@@ -77,7 +77,7 @@ def test_sparse_selected_rows_never_seed_from_other_environments(monkeypatch):
     calls=[]
     def solve(p,q,**kw):
         calls.append((p.clone(),kw['base_position_world'].clone()))
-        return NS(arm_joint_positions=torch.zeros(len(p),6,dtype=p.dtype))
+        return NS(arm_joint_positions=torch.zeros(len(p),6,dtype=p.dtype),position_error=torch.zeros(len(p),3,dtype=p.dtype),orientation_error=torch.zeros(len(p),3,dtype=p.dtype))
     monkeypatch.setattr(pose_planning,'solve_pose_targets',solve)
     inherit_start(f,state,torch.tensor([3,1]))
     assert f.ee_start[2].tolist()==[True,False]
@@ -85,25 +85,28 @@ def test_sparse_selected_rows_never_seed_from_other_environments(monkeypatch):
     assert calls[0][1][:,0].tolist()==[30.]
 
 
-def test_final_reference_inverse_is_reused_for_original_collision_sweeps(monkeypatch):
+@pytest.mark.parametrize("offset",[0.,.01])
+def test_final_reference_inverse_is_reused_for_original_collision_sweeps(monkeypatch,offset):
     from gr00t.rl.robot_control import pose_planning
     fake_fk(monkeypatch)
     f=request(1);f.q0[:,0]=.5
-    f.ee_start=(torch.tensor([[.5,0.,0.]]),torch.tensor([[1.,0.,0.,0.]]),torch.tensor([True]))
+    f.ee_start=(torch.tensor([[.5+offset,0.,0.]]),torch.tensor([[1.,0.,0.,0.]]),torch.tensor([True]))
     poses=torch.zeros(1,4,3,dtype=torch.float64);poses[0,:,0]=torch.tensor([0.,.002,.004,.004])
     commands=f.q0[:,None].expand(-1,4,-1).clone()
     lengths=torch.tensor([3]);seen=[]
     def grid(p,q,roots,seeds,limits,**kw):
         seen.append((p.clone(),roots.clone(),seeds.clone()))
+        if not kw['query_mask'].any():return None
         joints=kw['sample_seeds'].clone();joints[:,:,0]+=.001
-        return NS(arm_joint_positions=joints,position_error=torch.zeros_like(p),orientation_error=torch.zeros_like(p))
+        from legged_gym.utils.ee_steady_inverse_gpu import BatchedSteadyEeInverseResult
+        return BatchedSteadyEeInverseResult(p,q,joints,joints,torch.zeros_like(p),torch.zeros_like(p),torch.ones(p.shape[:2],dtype=torch.bool))
     monkeypatch.setattr(pose_planning,'solve_pose_grid',grid)
     realized,good=realize_reference(f,torch.tensor([0]),poses,commands,lengths)
     assert good.item() and len(seen)==1
     assert seen[0][2][0,0]==pytest.approx(.559)
-    assert (realized[:,:,0]==.501).all()
+    assert (realized[:,:,0]==(.501 if offset else .5)).all()
     assert (commands[:,:,0]==.5).all()
-    assert seen[0][0][0,0,0]==pytest.approx(.5)
+    assert seen[0][0][0,0,0]==pytest.approx(.5+offset)
 
 
 def test_missing_previous_command_in_active_ee_mode_is_not_replaced_by_fk():

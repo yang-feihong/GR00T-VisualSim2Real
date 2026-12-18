@@ -3,6 +3,7 @@
 The source door is omitted, but all other enabled scene collision meshes remain.
 Admitted ground surfaces are removed by the common geometry extraction rule.
 """
+from gr00t.rl.startup_timing import startup_phase, get_startup_timing
 import hashlib
 
 import numpy as np
@@ -17,6 +18,7 @@ def room_grid_request(record):
                 resolution=float(record.get('resolution_m', .02)))
 
 
+@startup_phase('geometry.room_grid')
 def load_room_grid(record):
     """Task adapter to the same runtime scene map used by picking."""
     from gr00t.rl.scene.occupancy import load_scene_occupancy
@@ -103,6 +105,7 @@ def _ground_filtered_faces(points, faces, ceiling):
     return faces[~removed], digest
 
 
+@startup_phase('geometry.build_acceleration')
 def _indexed_geometry(keys, parts, device, *, acceleration_cache=None):
     """Upload one indexed BVH; no full triangle-coordinate expansion."""
     if not keys:
@@ -119,6 +122,7 @@ def _indexed_geometry(keys, parts, device, *, acceleration_cache=None):
                         acceleration_cache=acceleration_cache)
 
 
+@startup_phase('geometry.room_collision_groups')
 def grouped_room_geometries(records, device):
     """Build common BVHs once per scene and exact local deltas per door variant.
 
@@ -146,7 +150,8 @@ def grouped_room_geometries(records, device):
         raw, filtered, parts, memberships = {}, {}, {}, []
         for record, owners in variants.values():
             source = resolved_vlnverse_scene_path(record.get('collision_scene_usd', record['source_usd']))
-            stage = Usd.Stage.Open(str(source))
+            with get_startup_timing().phase('geometry.open_room_variant_usd',asset=str(source),owners=owners):
+                stage = Usd.Stage.Open(str(source))
             stage.SetEditTarget(stage.GetSessionLayer())
             for excluded_path in scene_door_exclusions(record):
                 original = stage.GetPrimAtPath(excluded_path)
@@ -207,6 +212,7 @@ def retain_prepared_rooms(records, groups, device):
 
 def take_prepared_rooms(records, device):
     prepared = _prepared_rooms.pop(str(torch.device(device)), None)
+    get_startup_timing().mark('prepared_room_cache',outcome='miss' if prepared is None else 'transferred',environments=len(records))
     if prepared is None:
         return None
     groups = {}

@@ -68,6 +68,10 @@ class TaskRouteGeometry:
         from gr00t.rl.robot_control.contact_regions import authored_obstacle_bounds
         return authored_obstacle_bounds(self.obstacles, rows)
 
+    def contact_obstacle_bodies(self, rows):
+        from gr00t.rl.robot_control.contact_regions import authored_obstacle_bodies
+        return authored_obstacle_bodies(self.obstacles, rows)
+
     def contact_start_corners(self, rows):
         if self.measured_pose is None:
             return None

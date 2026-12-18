@@ -166,3 +166,94 @@ def test_actual_contact_alone_seeds_grace_when_command_first_sample_is_clear():
     path=torch.stack([corners([[.010,.003307]]),corners([[.012,.002991]]),
                       corners([[.020,.010]])],1)
     assert run(Planes(actual),path,margin=.003).all()
+
+
+class SplitPlane:
+    """Two touching authored pieces; the second is clear at the start."""
+    contact_part_bodies=torch.tensor([0])
+    def __init__(self, *, same_body=True, known=True):
+        self.same_body,self.known=same_body,known
+    def contact_obstacle_bounds(self, rows):
+        return torch.tensor([[[[-1.,-1.,-1.],[0.,0.,1.]],
+                              [[-1.,0.,-1.],[0.,1.,1.]]]],device=rows.device).expand(len(rows),-1,-1,-1)
+    def contact_obstacle_bodies(self, rows):
+        if not self.known:return None
+        return torch.tensor([[0,0 if self.same_body else 1]],device=rows.device).expand(len(rows),-1)
+    def clear_pairs(self, rows, boxes, margin):
+        xclear=boxes[...,0].amin(-1)>margin
+        left=xclear|(boxes[...,1].amin(-1)>margin)
+        right=xclear|(boxes[...,1].amax(-1)<-margin)
+        return torch.stack((left,right),-1),torch.isfinite(boxes).all((-1,-2))
+
+
+def split_path():
+    return torch.stack([corners([[-.002]],y=[-.0041]),
+                        corners([[-.001]],y=[-.0005]),
+                        corners([[.010]],y=[-.0005])],1)
+
+
+@pytest.mark.parametrize('device',['cpu','cuda'])
+def test_unseeded_neighbor_piece_inherits_frozen_physical_region(device):
+    if device=='cuda' and not torch.cuda.is_available():pytest.skip('CUDA unavailable')
+    path=split_path().to(device);rows=torch.tensor([0],device=device)
+    scene=SplitPlane();raw,_=scene.clear_pairs(rows,path[:,0],.003)
+    assert raw.tolist()==[[[False,True]]]
+    h=SceneContactDeparture(scene,rows,path[:,0],.003,3)
+    assert h.regions.indices[0,0]==h.regions.indices[0,1]>=0
+    for t in range(3):h.observe(rows,torch.full_like(rows,t),path[:,t],.003,.02)
+    assert h.finish(torch.tensor([3],device=device),.02).item()
+
+
+@pytest.mark.parametrize('same_body,known',[(False,True),(True,False)])
+def test_touching_new_or_unidentified_obstacle_cannot_borrow_region(same_body,known):
+    assert not run(SplitPlane(same_body=same_body,known=known),split_path(),margin=.003).all()
+
+
+@pytest.mark.parametrize('change',['recontact','deadline','outside','endpoint'])
+def test_migrated_pair_keeps_departure_history_and_clear_destination(change):
+    path=split_path();dt=.02
+    if change=='recontact':path=torch.cat((path,path[:,1:2],path[:,-1:]),1)
+    if change=='deadline':dt=1.
+    if change=='outside':path[:,1,:,:,1]+=.05
+    if change=='endpoint':path=path[:,:2]
+    assert not run(SplitPlane(),path,dt=dt,margin=.003).all()
+
+
+def test_expanded_membership_does_not_grow_initial_patch_or_chain_to_distant_piece():
+    from gr00t.rl.robot_control.contact_regions import InitialContactRegions
+    start=corners([[-.002]],y=[-.0041]);bounds=SplitPlane().contact_obstacle_bounds(torch.tensor([0]))
+    bounds=torch.cat((bounds,torch.tensor([[[[-1.,.05,-1.],[0.,1.,1.]]]])),1)
+    regions=InitialContactRegions(torch.tensor([[[True,False,False]]]),start,torch.tensor([0]),
+                                  bounds,obstacle_bodies=torch.zeros(1,3,dtype=torch.long))
+    assert regions.allowed.tolist()==[[True,True,False]]
+    # The seed alone defines this bound; adding a neighbor must not enlarge it.
+    assert regions.patch_high[0,0,1]<.001
+
+
+def test_unseeded_other_moving_body_cannot_join_and_ambiguous_regions_stay_separate():
+    from gr00t.rl.robot_control.contact_regions import InitialContactRegions
+    start=corners([[-.002,.004]])
+    region=InitialContactRegions(torch.tensor([[[True],[False]]]),start,torch.tensor([0,1]))
+    assert region.allowed.tolist()==[[True,False]]
+    start=corners([[-.002,.01,-.002]],y=[-.02,0.,.02])
+    start[:,1,:,1]*=30  # Broad carrier overlaps two distinct frozen patches.
+    region=InitialContactRegions(torch.tensor([[[True],[False],[True]]]),start,torch.tensor([0,0,0]))
+    assert region.indices[0,0]!=region.indices[0,2]
+    assert region.allowed.tolist()==[[True,False,True]]
+
+
+def test_physical_obstacle_ids_follow_pair_order_through_owner_and_distance_wrappers():
+    from types import SimpleNamespace as NS
+    from gr00t.rl.robot_control.contact_regions import authored_obstacle_bodies,authored_obstacle_bounds
+    from gr00t.rl.robot_control.scene_collision import BoxSceneCollision,SelectedScene,DistanceScene
+    centers=torch.zeros(2,1,3);axes=torch.eye(3)[None,None].expand(2,1,-1,-1);half=torch.ones(2,1,3)
+    room=BoxSceneCollision(centers,axes,half)
+    body=torch.zeros(2,10,7);body[...,3]=1
+    scene=NS(room=room,body=body,mesh_groups=[],
+             box_groups=[(4,centers.expand(-1,2,-1),axes.expand(-1,2,-1,-1),half.expand(-1,2,-1)),
+                         (9,centers,axes,half),(4,centers,axes,half)])
+    selected=SelectedScene(DistanceScene(scene),torch.tensor([1,0,1]))
+    rows=torch.arange(3)
+    ids=authored_obstacle_bodies(selected,rows)
+    assert ids.tolist()==[[0,5,5,10,5]]*3
+    assert authored_obstacle_bounds(selected,rows).shape==(3,5,2,3)

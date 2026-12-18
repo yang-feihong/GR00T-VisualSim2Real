@@ -292,6 +292,8 @@ def test_takeover_routes_fifty_different_states_in_batches(monkeypatch):
     fsm.begin_move_to_panel_station=lambda state,rows:transition(rows,Stage.MOVE_TO_PANEL_STATION)
     planner=NS(execute_plan=lambda method,fsm,state,rows:calls.append((method,rows.tolist())))
     task=PushTakeover(list(range(n)),.1,.2,lambda event:None)
+    task.panel_base=lambda f,s,r:dict(ready=torch.ones(len(r),dtype=torch.bool),fits=torch.ones(len(r),dtype=torch.bool))
+    monkeypatch.setattr('gr00t.rl.auto_open.panel_base_readiness.prepare_panel_base_alignment',lambda *a:None)
     task.objective=lambda *args:phase
     task.handle_station=lambda fsm,state,selected:kind[selected]!=0
     task._approach=lambda fsm,planner,state,selected:calls.append(('approach',selected.tolist()))

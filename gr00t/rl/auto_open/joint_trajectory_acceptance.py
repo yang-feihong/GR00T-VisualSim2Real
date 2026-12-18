@@ -1,13 +1,15 @@
 """Original detailed geometry/continuous arm sweep on candidate joint trajectories."""
+from gr00t.rl.startup_timing import startup_phase
 import time,torch
 from gr00t.rl.robot_control.coupled_arm_sweep_parallel import ParallelDepartureSweep as CoupledArmSweep
-from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
+from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture, INITIAL_CONTACT_GRACE_S
 from gr00t.rl.robot_control.robot_collision_model import arm_mask
 from gr00t.rl.robot_control.scene_collision import SelectedScene, DistanceScene
 from gr00t.rl.auto_open.joint_commands import filtered_joint_commands
 from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
 
 
+@startup_phase('planning.certify_original_geometry')
 def certify(f,poses,commands,length,owners):
     begin=time.perf_counter();env=f.env;device=poses.device;n=len(poses);rows=torch.arange(n,device=device);model=f.model;ids=env.arm_joint_ids
     roots=f.state['root_states'][owners];allq=f.state['dof_pos'][owners].clone();arm=arm_mask(model,env)
@@ -86,7 +88,8 @@ def certify(f,poses,commands,length,owners):
         initial=probe.world(rows,commands[:,0],poses[:,0])
         actual = probe.world(rows,f.state['dof_pos'][owners][:,ids].double(),poses[:,0])
         departure=SceneContactDeparture(repeated,rows,initial,margin,int(length.max()),
-            initial_corners=(actual,),part_bodies=model.body_indices[mask])
+            initial_corners=(actual,),part_bodies=model.body_indices[mask],
+            initial_region_motion_m=(.25*INITIAL_CONTACT_GRACE_S if f.phase=='approach' and which=='body' else 0.))
         # Anonymous geometric predicates cannot inherit contact exemptions.
         departure.boolean_when_no_contacts=True
         valid&=departure.initial_strict

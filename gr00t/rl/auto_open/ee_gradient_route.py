@@ -5,7 +5,7 @@ certificates remain authoritative. No wall-clock cutoffs or execution changes.
 """
 import math
 import torch
-from .gripper_soft_region import GripperSoftRegion, RED_REGION_COST_WEIGHT
+from .gripper_soft_region import GripperSoftRegion, RED_REGION_COST_WEIGHT, trajectory_red_cost
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate as rotate
 from gr00t.rl.robot_control.motion_math import _quat_multiply,_quat_conjugate
 
@@ -46,7 +46,7 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
         # Read the fixed boundary once; its contact is never an admission gate.
         fg,mg,*_=lever.gaps(rows,model,end,end_q,a[owner,length-1],maximum_distance=.010)
         terminal_penetration=(-torch.stack((fg,mg),-1)).clamp_min(0)
-    soft_region=GripperSoftRegion(model,scene,rows,panel_index,lever=lever)
+    soft_region=GripperSoftRegion(model,scene,rows,panel_index,lever=lever,integrate=release_guide is None)
     def original(width):
         t=torch.linspace(0,1,width,device=device)[None]*(length[:,None]-1)
         j=t.long();nextj=torch.minimum(j+1,length[:,None]-1);u=t-j
@@ -88,7 +88,8 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
     def aperture_path(da):
         from .ee_aperture import single_open_close
         raw=angles+torch.lerp(da[:,ix,0],da[:,ix+1,0],u[None])
-        return single_open_close(raw,a[:,0].float(),closed.float(),opened.float())
+        return single_open_close(raw,a[:,0].float(),closed.float(),opened.float(),
+                                 preserve_future=release_guide is None)
     def objective(knots,quats,da):
         live_angles=aperture_path(da)
         pp=queryp+torch.lerp(knots[:,ix],knots[:,ix+1],u[None,:,None])
@@ -105,7 +106,8 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
         with torch.no_grad():
             shifted=soft_region.penalty(world.detach(),qq.detach(),probe)
             angular_gradient=(shifted-exact.detach())/torch.where(difference<0,difference.clamp_max(-1e-12),difference.clamp_min(1e-12))
-        red=(exact+(live_angles-live_angles.detach())*angular_gradient).mean(-1).float()
+        live_red=exact+(live_angles-live_angles.detach())*angular_gradient
+        red=(trajectory_red_cost(live_red) if release_guide is None else live_red.mean(-1)).float()
         barrier=torch.zeros_like(red);feasible=torch.ones(n,device=device,dtype=torch.bool)
         if lever is not None:
             # Contact guidance uses exactly the references that would be

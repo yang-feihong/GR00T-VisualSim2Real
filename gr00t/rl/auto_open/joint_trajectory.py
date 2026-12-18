@@ -1,4 +1,5 @@
 """Shared batched base/arm optimization; full geometry alone accepts a plan."""
+from gr00t.rl.startup_timing import startup_phase, get_startup_timing
 from dataclasses import dataclass
 import time
 import torch
@@ -30,6 +31,7 @@ class JointRequest:
     task: dict = None
     capacity: int = 4096
     ee_start: tuple | None = None
+    ee_start_valid: torch.Tensor | None = None
 
     @property
     def model(self):
@@ -46,6 +48,26 @@ def compact_goals(goals, mask):
     width=max(1,int(mask.sum(1).max()))
     order=order[:,:width]
     return goals.gather(1,order[...,None].expand(-1,-1,3)),mask.gather(1,order)
+
+
+def _cover_approach_candidates(order,motion_score,score,valid,goal_count):
+    """One raw and one optimized representative per goal; fill from the rank.
+
+    Compact invalid padding after coverage so a row with fewer goals still
+    spends all seven certificates on real hypotheses in a heterogeneous batch.
+    """
+    e,h=order.shape;device=order.device;per_goal=h//goal_count
+    original=(torch.arange(h,device=device)%4==1)[None].expand(e,-1)
+    raw=motion_score.masked_fill(~original|~valid,float('inf')).reshape(e,goal_count,per_goal)
+    optimized=(torch.arange(h,device=device)%2==0)[None].expand(e,-1)
+    aimed=score.masked_fill(~optimized,float('inf')).reshape(e,goal_count,per_goal)
+    offsets=torch.arange(goal_count,device=device)[None]*per_goal
+    reserve=torch.stack((raw[...,1::4].argmin(-1)*4+1+offsets,
+                         aimed[...,::2].argmin(-1)*2+offsets),-1).flatten(1)
+    remaining=~(order[:,:,None]==reserve[:,None]).any(-1)
+    preferred=torch.cat((reserve,order[remaining].reshape(e,h-reserve.shape[1])),1)
+    compact=(~valid.gather(1,preferred)).long().argsort(dim=1,stable=True)
+    return preferred.gather(1,compact)
 
 
 def _goal_indices(bank, mask, clear, cost, start, forward):
@@ -80,16 +102,36 @@ def _goal_indices(bank, mask, clear, cost, start, forward):
     return candidates.gather(1,order),valid.gather(1,order)
 
 
+@startup_phase('planning.prepare_maps')
 def prepare(request):
     """Build passive maps once; all optimization work then batches environments."""
     f=request;device=f.start.device;e=len(f.start)
+    get_startup_timing().mark('planning_request',phase=f.phase,environments=e,goal_slots=f.goals.shape[1],capacity=f.capacity)
     f.checker.proxy_ground_z=f.ground_z
     allowed=f.goal_mask.clone()
     rr,gg=torch.where(allowed)
     if f.phase=='approach' and len(rr):
         allowed[rr,gg]&=f.checker.clear(rr,f.goals[rr,gg].float().double(),sampling_margin=.005)
+    if f.phase=='approach':
+        from .approach_escape import initial_body_contact
+        f.initial_body_contact=initial_body_contact(f)
     f.admitted_mask=allowed
+    clearance_preference=f.phase=='approach' and 'gaze_target_world' in (getattr(f,'task',None) or {})
+    if clearance_preference:
+        from gr00t.rl.auto_open.approach_clearance import score_goal_clearance
+        score_goal_clearance(f,allowed)
     f.bank,f.bank_mask=compact_goals(f.goals,allowed)
+    if f.phase=='approach':
+        from gr00t.rl.auto_open.approach_goal_selection import goal_order
+        compact_order=(~allowed).long().argsort(dim=1,stable=True)[:,:f.bank.shape[1]]
+        clearance=(f.goal_clearance_cost.gather(1,compact_order)
+                   if clearance_preference else None)
+        order=goal_order(f.bank,f.bank_mask,start=f.start,
+                         facing_yaw=(getattr(f,'task',None) or {}).get('base_facing_yaw_world'),
+                         clearance_cost=clearance,
+                         handle_position=(getattr(f,'task',None) or {}).get('gaze_target_world'))
+        f.bank=f.bank.gather(1,order[...,None].expand(-1,-1,3))
+        f.bank_mask=f.bank_mask.gather(1,order)
     f.bank=torch.where(f.bank_mask[...,None],f.bank,f.start[:,None].to(f.bank))
     geometry_checker=RobotPoseCollision.from_env(f.env,f.state,f.fullscene)
     geometry_checker.proxy_ground_z=f.ground_z
@@ -107,7 +149,7 @@ def prepare(request):
         goals=f.bank[row,f.bank_mask[row]]
         if f.phase=='approach':goals=goals[:3]
         if not len(goals):goals=f.start[row:row+1]
-        f.endpoint_maps.append(LayeredProxy(endpoint_checker,torch.tensor([row],device=device),f.start[row:row+1],goals,bands=bands))
+        f.endpoint_maps.append(LayeredProxy(endpoint_checker,torch.tensor([row],device=device),f.start[row:row+1],goals,bands=bands,align_grid=f.phase=='approach'))
     proxy=ProxyBatch(f.endpoint_maps)
     if f.phase=='traversal':
         probe=f.bank.float().clone();probe[...,:2]-=proxy.anchor[:,None].float()
@@ -170,6 +212,7 @@ def _inverse_offsets(f, active, directions, depths):
     return result
 
 
+@startup_phase('planning.optimize_joint')
 def optimize_joint(f, active, *, iterations, recovery=False):
     """One Adam solve over environment × goal × base/arm seed, with no env solve loop."""
     started=time.perf_counter();device=f.start.device;e=len(active)
@@ -189,17 +232,17 @@ def optimize_joint(f, active, *, iterations, recovery=False):
     gcount=goals.shape[1];rr=torch.arange(e,device=device)
     start=f.start[active].float().clone();start[:,:2]-=proxy.anchor.float()
     gg=goals.float().clone();gg[...,:2]-=proxy.anchor[:,None].float();gg[...,2]=start[:,None,2]+wrapped_angle(gg[...,2]-start[:,None,2])
-    broad=iterations>0;portal=broad and f.phase=='traversal';seeds=(8 if portal else 6) if broad else 3
+    broad=iterations>0;portal=broad and f.phase=='traversal';seeds=(8 if portal else (5 if f.phase=='approach' else 6)) if broad else 3
     shifts=gg.new_tensor([0.,.5,-.5]+([0.,0.,0.] if broad else [])+([0.,0.] if portal else []))
     fraction=torch.linspace(0,1,13,device=device);K=len(fraction)
     g=gg[:,:,None].expand(-1,-1,seeds,-1).reshape(e,-1,3);h=g.shape[1]
     base=torch.lerp(start[:,None,None],g[:,:,None],fraction[None,None,:,None])
     delta=g[...,:2]-start[:,None,:2];tan=torch.stack((-delta[...,1],delta[...,0]),-1)/delta.norm(dim=-1,keepdim=True).clamp_min(.1)
-    base[...,:2]+=tan[:,:,None]*shifts.repeat(gcount)[None,:,None,None]*torch.sin(torch.pi*fraction)[None,None,:,None]
+    base[...,:2]+=tan[:,:,None]*shifts[:seeds].repeat(gcount)[None,:,None,None]*torch.sin(torch.pi*fraction)[None,None,:,None]
     if broad:
-        bumps=gg.new_tensor([0.,0.,0.,1.5,-1.5,1.5]+([0.,0.] if portal else [])).repeat(gcount)
+        bumps=gg.new_tensor([0.,0.,0.,1.5,-1.5,1.5]+([0.,0.] if portal else []))[:seeds].repeat(gcount)
         base[...,2]+=bumps[None,:,None]*torch.sin(torch.pi*fraction)[None,None]
-    q0=f.q0[active].float();target=f.target[active].float()
+    q0=getattr(f,'planning_q0',f.q0)[active].float();target=f.target[active].float()
     initialq=torch.lerp(q0[:,None,None],target[:,None,None],fraction[None,None,:,None]).expand(e,h,-1,-1).clone()
     if portal:
         shaped=base.reshape(e,gcount,seeds,K,3);alpha=fraction[None,None,:,None]
@@ -238,11 +281,29 @@ def optimize_joint(f, active, *, iterations, recovery=False):
         initialq=torch.stack((initialq,escaped),2).reshape(e,h*2,K,6)
         base=base.repeat_interleave(2,1);g=g.repeat_interleave(2,1);h*=2
     elif f.phase=='approach':
+        if broad:
+            shaped=base.reshape(e,gcount,seeds,K,3)
+            alpha=fraction[None,None,:,None]
+            st=start[:,None,None];end=gg[:,:,None]
+            # Translation before yaw avoids sweeping a contacting leg sideways.
+            shaped[:,:,3,:,:2]=torch.lerp(st[...,:2],end[...,:2],alpha)
+            shaped[:,:,3,:,2]=torch.lerp(st[...,2],end[...,2],((fraction-.5)*2).clamp(0,1)[None,None])
+            # Explicit departure away from the destination before approaching.
+            direction=(gg[...,:2]-start[:,None,:2]);direction=direction/direction.norm(dim=-1,keepdim=True).clamp_min(.1)
+            retreat=start[:,None,:2]-direction*.20
+            shaped[:,:,4,:,:2]=torch.where(alpha<=.25,torch.lerp(st[...,:2],retreat[:,:,None],(alpha*4).clamp(0,1)),torch.lerp(retreat[:,:,None],end[...,:2],((alpha-.25)/.75).clamp(0,1)))
+            shaped[:,:,4,:,2]=torch.lerp(st[...,2],end[...,2],((fraction-.25)/.75).clamp(0,1)[None,None])
+        if broad:
+            from .approach_escape import lateral_seeds
+            base=lateral_seeds(base.reshape(e,gcount,seeds,K,3),start,gg,fraction,f.initial_body_contact[active]).reshape(e,-1,K,3)
         heading=torch.stack((start[:,2].cos(),start[:,2].sin(),start[:,2]*0),-1)
         seedq=_inverse_offsets(f,active,heading[:,None].expand(-1,3,-1),q0.new_tensor([0.,.05,.15]).double())
         seedids=torch.arange(seeds,device=device)%3
         ends=seedq[:,seedids].repeat(1,gcount,1)
         initialq=torch.lerp(q0[:,None,None],ends[:,:,None],(fraction*3).clamp_max(1)[None,None,:,None])
+        if broad:
+            from .approach_escape import hold_departure_arm
+            initialq=hold_departure_arm(initialq,initialq,f.initial_body_contact[active],fraction,gcount,seeds)
     valid_hyp=goal_mask.repeat_interleave(seeds*(2 if portal else 1),1)
     n=e*h;owner=torch.arange(e,device=device).repeat_interleave(h)
     st=start[owner];root=f.state['root_states'][active][owner];initial=f.state['dof_pos'][active][owner]
@@ -250,8 +311,11 @@ def optimize_joint(f, active, *, iterations, recovery=False):
     gaze = f.phase == 'approach' and f.task is not None and 'gaze_target_world' in f.task
     if gaze:
         from gr00t.rl.auto_open.approach_gaze import seed_gaze, gaze_cost, posture_cost, collision_prioritized_gradients
-        # All six original seeds remain available; six aimed seeds join this ONE solve.
+        # Five base/arm seeds and five aimed seeds per goal share this ONE solve.
         aimed = seed_gaze(f, active[owner], base, initialq, proxy.anchor[owner])
+        if broad:
+            from .approach_escape import hold_departure_arm
+            aimed=hold_departure_arm(aimed,initialq,f.initial_body_contact[active],fraction,gcount,seeds)
         base = base.repeat_interleave(2, 0)
         initialq = torch.stack((initialq, aimed), 1).flatten(0, 1)
         owner = owner.repeat_interleave(2); st = st.repeat_interleave(2, 0)
@@ -310,7 +374,7 @@ def optimize_joint(f, active, *, iterations, recovery=False):
                 main = torch.autograd.grad((loss*valid_hyp.flatten()).sum(), (bvar,qvar), retain_graph=True)
                 collision_gradient = torch.autograd.grad((col*valid_hyp.flatten()).sum(), (bvar,qvar), retain_graph=True)
                 aim = gaze_cost(f, gaze_owners, b, q, proxy.anchor[owner])
-                comfort = posture_cost(f, q)
+                comfort = posture_cost(f, q, owners=gaze_owners, base=b, anchor=proxy.anchor[owner])
                 secondary = torch.autograd.grad(((aim*4. + comfort*.4)*valid_hyp.flatten()).sum(), (bvar,qvar))
                 gradients = collision_prioritized_gradients(main, secondary, collision_gradient)
                 for variable, gradient in zip((bvar,qvar), gradients):
@@ -318,7 +382,10 @@ def optimize_joint(f, active, *, iterations, recovery=False):
             else:
                 (loss*valid_hyp.flatten()).sum().backward()
             optimizer.step()
-            with torch.no_grad():qvar.clamp_(limits[:,0],limits[:,1])
+            with torch.no_grad():
+                # The steady inverse enforces the same 1mrad interior margin.
+                inward=.001 if gaze else 0.
+                qvar.clamp_(limits[:,0]+inward,limits[:,1]-inward)
     with torch.no_grad():
         b,q=paths();cost=collision(b,q)
         if gaze:
@@ -334,25 +401,25 @@ def optimize_joint(f, active, *, iterations, recovery=False):
         if gaze:
             aim_score = gaze_cost(f, gaze_owners, b, q, proxy.anchor[owner])
             # Rank proxy-feasible aiming paths without a hard duration cutoff.
-            score=torch.where(cost<=1e-4, aim_score*10.+posture_cost(f, q)+quality*.02,
+            score=torch.where(cost<=1e-4, aim_score*10.+posture_cost(f, q, owners=gaze_owners, base=b, anchor=proxy.anchor[owner])+quality*.02,
                               1000.+cost*1000.+quality)
         else:
             score=torch.where(cost<=1e-4,quality,1000.+cost*1000.+quality)
         score=score.reshape(e,h).masked_fill(~valid_hyp,float('inf'))
         order=score.argsort(1)
         if gaze:
-            # Reserve three original seeds; rank remaining candidates by aiming and motion.
-            original = (torch.arange(h,device=device)%4==1)[None].expand(e,-1)
+            # Cover each goal without letting padded goals consume certificates.
             motion_score=torch.where(cost<=1e-4,quality,1000.+cost*1000.+quality).reshape(e,h)
-            raw_order=motion_score.masked_fill(~original|~valid_hyp,float('inf')).argsort(1)
-            reserve=raw_order[:,:min(3,int(original.sum(1).min()))]
-            remaining=~(order[:,:,None]==reserve[:,None]).any(-1)
-            order=torch.cat((reserve,order[remaining].reshape(e,h-reserve.shape[1])),1)
+            order=_cover_approach_candidates(order,motion_score,score,valid_hyp,gcount)
         flat=(order+rr[:,None]*h).flatten();b=b.double();b[...,:2]+=proxy.anchor[owner,None];b,q=b[flat],q[flat]
         poses,commands,length=dense_joint_clock(b,q.double(),float(f.env.dt),capacity=f.capacity-(64 if continuous else 0))
+    from gr00t.rl.auto_open.approach_recovery import prepend
+    poses,commands,length=prepend(f,active[owner][flat],poses,commands,length)
+    valid_hyp=valid_hyp.gather(1,order)&(length.reshape(e,h)<=f.capacity)
     synchronize(device)
-    return poses.reshape(e,h,-1,3),commands.reshape(e,h,-1,6),length.reshape(e,h),valid_hyp.gather(1,order),cost.reshape(e,h).gather(1,order),dict(optimization_s=time.perf_counter()-started,hypotheses_per_environment=optimized_hypotheses,candidate_paths_per_environment=h,iterations=iterations,environments=e)
+    return poses.reshape(e,h,-1,3),commands.reshape(e,h,-1,6),length.reshape(e,h),valid_hyp,cost.reshape(e,h).gather(1,order),dict(optimization_s=time.perf_counter()-started,hypotheses_per_environment=optimized_hypotheses,candidate_paths_per_environment=h,iterations=iterations,environments=e)
 
+@startup_phase('planning.make_request')
 def make_request(env,state,rows,scene,goals,goal_mask,*,phase,ground_z,target=None,
                  goal_scene=None,task=None,capacity=4096):
     """Adapt task inputs once; scene ownership stays explicit through every query."""
@@ -396,6 +463,7 @@ class JointPlan:
 
 
 @torch.inference_mode(False)
+@startup_phase('planning.joint_routes')
 def plan_joint_routes(f,*,environment_batch_size=4):
     """Bounded common policy: optimize jointly, accept with original CAD sweeps.
 
@@ -414,18 +482,29 @@ def plan_joint_routes(f,*,environment_batch_size=4):
     report=dict(body_route_available=torch.zeros_like(has_goal),body_route_candidates=attempts,
                 trajectory_rejections=checks,planning_valid=valid,
                 candidate_budget_exhausted=~valid,endpoint_available=has_goal.clone(),optimizer_batches=[])
-    if not has_goal.any():return JointPlan(timeline,commands,valid,goal,report)
+    start_valid=getattr(f,'ee_start_valid',None)
+    if start_valid is None:start_valid=torch.ones_like(has_goal)
+    report['ee_start_valid']=start_valid
+    if hasattr(f,'ee_start_diagnostics'):
+        report['ee_start_diagnostics']={key:value.detach().cpu().tolist()
+                                        for key,value in f.ee_start_diagnostics.items()}
+    if not (has_goal&start_valid).any():return JointPlan(timeline,commands,valid,goal,report)
     with torch.enable_grad():
         prepare(f)
+        if hasattr(f,'clearance_scoring_work'):
+            report['clearance_scoring_work']=f.clearance_scoring_work
+            report['goal_clearance_lower_m']=f.goal_clearance_lower_m.detach().cpu().tolist()
+            report['goal_clearance_cost']=f.goal_clearance_cost.detach().cpu().tolist()
         report['endpoint_available']=f.bank_mask.any(1)
         rounds=((0,False),(60,False),(0,True),(60,True)) if f.phase=='traversal' else ((60,False),)
         for iterations,recovery in rounds:
-            pending=torch.where(~valid&f.bank_mask.any(1))[0]
+            pending=torch.where(~valid&f.bank_mask.any(1)&start_valid)[0]
             if recovery:pending=pending[(f.selected_mask[pending].sum(1)>1)]
             if not len(pending):break
             for begin in range(0,len(pending),environment_batch_size):
                 active=pending[begin:begin+environment_batch_size]
-                p,q,length,candidate_mask,cost,detail=optimize_joint(f,active,iterations=iterations,recovery=recovery)
+                with get_startup_timing().phase('planning.optimizer_batch',phase=f.phase,environments=len(active),iterations=iterations,recovery=recovery):
+                    p,q,length,candidate_mask,cost,detail=optimize_joint(f,active,iterations=iterations,recovery=recovery)
                 report['optimizer_batches'].append(detail)
                 attempts[active]+=1
                 if iterations==0:
@@ -442,7 +521,8 @@ def plan_joint_routes(f,*,environment_batch_size=4):
                     local,hyp=local[safe_length],hyp[safe_length]
                     if not len(local):continue
                     owners=active[local]
-                    accepted,certificate,output=certify(f,p[local,hyp],q[local,hyp],length[local,hyp],owners)
+                    with get_startup_timing().phase('planning.certificate_batch',phase=f.phase,hypotheses=len(owners)):
+                        accepted,certificate,output=certify(f,p[local,hyp],q[local,hyp],length[local,hyp],owners)
                     body=next((stage['valid']for stage in certificate['stages'] if stage['stage']=='body'),torch.zeros_like(accepted))
                     body_found=torch.zeros(e,device=device,dtype=torch.long)
                     body_found.scatter_reduce_(0,owners,body.long(),reduce='amax')
@@ -491,6 +571,7 @@ def trajectory_roots(roots, poses):
     return result
 
 
+@startup_phase('planning.ee_reference')
 def ee_paths(roots, timeline, commands):
     """Convert certified joint realizations to the existing Cartesian interface."""
     from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian

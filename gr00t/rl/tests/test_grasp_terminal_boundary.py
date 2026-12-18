@@ -100,6 +100,7 @@ def test_optimizer_cannot_disqualify_all_iterates_due_to_goal(device,monkeypatch
     class Cover:
         local_axes=[1.,0.,0.,0.];stats={'cell_m':.003}
         angle_step=.01;points=torch.zeros(1,1,3)
+        halves=torch.full((1,1,3),.001);weights=torch.ones(1,1)
         def select_boxes(self,angles):
             local=angles.new_zeros(*angles.shape,1,3)
             return local,angles.new_ones(*angles.shape,1),torch.full_like(local,.001)

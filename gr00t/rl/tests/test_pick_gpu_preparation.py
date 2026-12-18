@@ -85,8 +85,7 @@ def test_real_external_preparation_batch(tmp_path, device):
 def proposal_fixture(monkeypatch, device):
     class Occupancy:
         def __init__(self, record, device, config):
-            self.station_positions = torch.zeros(1, 2, device=device)
-            self.floor_positions = self.station_positions
+            self.floor_positions = torch.zeros(1, 2, device=device)
             self.scale = 0.05
 
         def free(self, xy, **kwargs):
@@ -443,7 +442,7 @@ def test_basket_prepares_small_and_large_seeds_in_room_with_shared_spawn_clearan
     from gr00t.rl.tests.test_scene_occupancy import quad
 
     from gr00t.rl.pick import basket_preparation
-    from gr00t.rl.pick.randomization import NoSafeRobotSpawn, Occupancy
+    from gr00t.rl.pick.randomization import Occupancy
 
     _, geometry = proposal_fixture(monkeypatch, device)
     source = tmp_path / 'room.usda'

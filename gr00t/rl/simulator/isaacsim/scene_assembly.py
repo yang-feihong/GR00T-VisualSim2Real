@@ -1,4 +1,5 @@
 """Imported-scene lifecycle, composed independently of robot task controllers."""
+from gr00t.rl.startup_timing import startup_phase, get_startup_timing, timed_call
 
 import os
 import resource
@@ -61,6 +62,7 @@ class SceneAssembly:
             return None
         return self._door_physics.locked_state(group_env_ids, num_envs)
 
+    @startup_phase('scene.assembly')
     def initialize(self, sim_utils, scene, terrain_prim_path, *,
                    replaced_prims=None, install_task_assets=None,
                    explicit_renderables=False, dynamic_mechanisms=None, episode_seeds=None,
@@ -92,6 +94,7 @@ class SceneAssembly:
                 raise ValueError("Replacement paths must be relative to the room root")
         started = time.perf_counter()
         def record(phase):
+            get_startup_timing().mark("scene_checkpoint",phase=phase,elapsed_s_in_assembly=time.perf_counter()-started)
             resident_pages = int(Path("/proc/self/statm").read_text().split()[1])
             self.initialization_trace.append({
                 "phase": phase,
@@ -117,15 +120,15 @@ class SceneAssembly:
                     activate_scene_mechanisms(stage, root, row, episode_seed=seed)
                 record('mechanism_physics')
             if install_task_assets is not None:
-                install_task_assets()
+                timed_call('scene.install_task_assets', install_task_assets)
             record("task_assets")
             from .scene_physics import disable_zero_area_triangle_colliders, normalize_mirrored_cube_colliders, normalize_static_sdf_colliders
-            cube_repairs = normalize_mirrored_cube_colliders(stage, self.roots)
-            static_sdf_repairs = normalize_static_sdf_colliders(stage, self.roots)
-            zero_area_colliders = disable_zero_area_triangle_colliders(stage, self.roots)
+            cube_repairs = timed_call('scene.normalize_mirrored_colliders', normalize_mirrored_cube_colliders, stage, self.roots)
+            static_sdf_repairs = timed_call('scene.normalize_sdf_colliders', normalize_static_sdf_colliders, stage, self.roots)
+            zero_area_colliders = timed_call('scene.disable_degenerate_colliders', disable_zero_area_triangle_colliders, stage, self.roots)
             if zero_area_colliders:
                 print(f"[scene][zero-area-colliders] removed={len(zero_area_colliders)}", flush=True)
-            scene.filter_collisions(global_prim_paths=[terrain_prim_path])
+            timed_call('scene.filter_collisions',scene.filter_collisions,global_prim_paths=[terrain_prim_path])
             record("collision_filter")
             variants = tuple(paths + (('dynamic_mechanisms', tuple(sorted(row))),)
                              if dynamic_mechanisms is not None else paths
@@ -158,10 +161,12 @@ class SceneAssembly:
                 "physics_copies": copies,
                 "reused_source_groups": len(groups),
             }
+            get_startup_timing().mark('scene_summary',**self.initialization_summary)
         except BaseException:
             self.close()
             raise
 
+    @startup_phase('scene.spawn_usd')
     def _spawn(self, sim_utils):
         if self.spawned:
             raise RuntimeError("Scene assembly was already spawned")
@@ -177,7 +182,8 @@ class SceneAssembly:
         for (root, _), asset in zip(self.roots, paths):
             if asset not in sources:
                 config = sim_utils.UsdFileCfg(usd_path=asset)
-                config.func(root, config)
+                with get_startup_timing().phase('scene.usd_reference',asset=asset,root=root):
+                    config.func(root, config)
                 sources[asset] = root
             else:
                 copies.append((sources[asset], root))
@@ -193,6 +199,7 @@ class SceneAssembly:
         self._resolved_assets = tuple(paths)
         self.spawned = True
 
+    @startup_phase('scene.register_physics_replication')
     def _enable_static_replication(self, stage, *, variants=None):
         """Share unchanged VLNVerse subtrees, retaining every local variant.
 
@@ -226,6 +233,7 @@ class SceneAssembly:
             self._static_room_replication.close()
             self._static_room_replication = None
 
+    @startup_phase('scene.finalize_rendering')
     def _finalize_rendering(self, stage, terrain_prim_path, *, explicit_renderables=False):
         if not self.spawned:
             raise RuntimeError("Spawn scenes before finalizing their rendering")

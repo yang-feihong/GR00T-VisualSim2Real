@@ -33,27 +33,6 @@ def contact_query_pivot(model):
     return pivot
 
 
-def contact_depth_margin(model, points, angles):
-    """Smallest contact-to-root/lip depth reserve on the authored jaw surfaces.
-
-    Points and the fixed jaw are expressed in TCP coordinates. Moving-jaw
-    bounds follow its actual aperture, so the reserve describes both contacts
-    rather than the center of the handle's enclosing capsule.
-    """
-    fixed = model.fixed_triangles[..., 0]
-    moving = rotate(
-        model.moving_pose(angles)[..., None, :],
-        model.moving_triangles.reshape(-1, 3),
-    ) + model.pivot
-    fixed_x, moving_x = points[..., 0, 0], points[..., 1, 0]
-    fixed_margin = torch.minimum(fixed_x - fixed.amin(), fixed.amax() - fixed_x)
-    moving_margin = torch.minimum(
-        moving_x - moving[..., 0].amin(-1),
-        moving[..., 0].amax(-1) - moving_x,
-    )
-    return torch.minimum(fixed_margin, moving_margin)
-
-
 def rank_grasp_endpoints(normal_position, travel, eligible):
     """Prefer farther insertion toward the panel; use travel only to break ties.
 
@@ -157,7 +136,7 @@ def _capsule_axis_gaps(centers:wp.array(dtype=wp.vec3),axes:wp.array(dtype=wp.ve
         if distance<best:best=distance;normal=n;index=i
     lo=(float(wp.max(0,index-1))*.25-1.)*halves[row]
     hi=(float(wp.min(8,index+1))*.25-1.)*halves[row]
-    for iteration in range(16):
+    for _iteration in range(16):
         left=(2.*lo+hi)/3.;right=(lo+2.*hi)/3.
         a,_=_mesh_sample(mesh,center+axis*left,solids)
         b,_=_mesh_sample(mesh,center+axis*right,solids)
@@ -496,8 +475,9 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
                      end_orientation,joint_ids,joint_limits,capacity=1024,free_axis=None,lever=None,state_rows=None,control_dt=.02,*,door_normal,panel_body_index,endpoint_filter=None):
     """Plan fixed EE/aperture references and check their IK reachability.
 
-    Select one grasp endpoint and optimize its initial curves in parallel.
-    Opening and closure retain the existing synchronized publication schedule.
+    Select one admitted grasp endpoint and sample bounded FK connections.
+    Unresolved rows retain the Cartesian optimization fallback. All proposals
+    preserve synchronized opening/closure and the original full certificates.
     """
     if control_dt<=0:
         raise ValueError('Joint grasp control timestep must be positive')
@@ -563,10 +543,34 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     inverse_probe_rejections=torch.zeros_like(attempted)
     optimization_queries=torch.zeros_like(attempted)
     selected_route=torch.full_like(attempted,-1)
+    # Sample kinematically valid connections first. Cartesian optimization is
+    # a bounded fallback, not repeated work before an already usable connection.
+    connection_attempts=torch.zeros_like(attempted)
+    connection_selected=torch.full_like(attempted,-1)
+    pending=torch.where(~valid & eligible[:,0])[0] if lever is not None else rows[:0]
+    if len(pending):
+        from .grasp_connection_search import search_configuration_connections
+        roots=state['root_states'][state_rows[pending]].double()
+        joints=state['dof_pos'][state_rows[pending]][:,joint_ids].double()
+        cp,cq,ca,cl,okay,cd=search_configuration_connections(
+            start[pending],start_q[pending],chosen[pending,0],chosen_q[pending,0],
+            roots,joints,endpoint_joints[pending,0],q0[pending],q_open[pending],
+            chosen_angle[pending,0],joint_limits.double(),dt=control_dt,capacity=capacity,
+            model=model,lever=lever,scene=scene,rows=rows[pending],center=center[pending],
+            axis=axis[pending],half=half[pending],radius=radius[pending],panel_index=panel_body_index)
+        connection_attempts[pending]=cd['attempts']
+        attempted[pending]+=cd['attempts']
+        inverse_queries[pending]+=cd['inverse_queries'];geometry_queries[pending]+=cd['geometry_queries']
+        inverse_routes[pending]+=cd['inverse_routes'];geometric_routes[pending]+=cd['geometry_routes']
+        good=pending[okay]
+        out_p[good],out_q[good],out_a[good]=cp[okay],cq[okay],ca[okay]
+        lengths[good]=cl[okay];valid[good]=True
+        selected_route[good]=GRASP_ROUTE_CANDIDATE_COUNT+1+cd['selected'][okay]
+        connection_selected[pending]=cd['selected']
     # The ranked target is fixed before trajectory optimization. All initial
     # routes for this target share one batched optimization call.
     for endpoint in (0,):
-        own=torch.where(eligible[:,endpoint])[0]
+        own=torch.where(eligible[:,endpoint] & ~valid)[0]
         if not len(own):continue
         bank=initial_grasp_route_bank(start[own],start_q[own],chosen[own,endpoint],
             chosen_q[own,endpoint],q0[own],q_open[own],chosen_angle[own,endpoint],
@@ -632,9 +636,17 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         inverse_routes.index_add_(0,own,reachable.long())
         # Keep candidate identity while the scene owners repeat. Select only
         # after every candidate has passed the same complete path gates.
-        best=torch.full((n,),GRASP_ROUTE_CANDIDATE_COUNT,device=rows.device,dtype=torch.long)
-        best.scatter_reduce_(0,own[reachable],route[reachable],reduce='amin',include_self=True)
-        take=reachable & (route==best[own])
+        # Rank the actually published curves with the same soft objective as
+        # the connection bank. Hard-certified positive red costs remain valid.
+        from .gripper_soft_region import GripperSoftRegion,trajectory_red_cost,select_red_routes
+        scores=p.new_full((len(p),),torch.inf)
+        certified=torch.where(reachable)[0]
+        if len(certified):
+            soft=GripperSoftRegion(model,getattr(lever,'outer_scene',scene),rows[own[certified]],panel_body_index,lever=lever)
+            width=int(length[certified].max())
+            scores[certified]=trajectory_red_cost(soft.penalty(p[certified,:width],q[certified,:width],a[certified,:width]),length[certified]).to(scores)
+        best=select_red_routes(own,scores,length,n)
+        take=reachable & (torch.arange(len(p),device=rows.device)==best[own])
         good=own[take]
         out_p[good],out_q[good],out_a[good]=p[take],q[take],a[take]
         lengths[good]=length[take];valid[good]=True
@@ -698,6 +710,7 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         followup_endpoint_candidates=followup_endpoint_count,
         inverse_routes=inverse_routes,published_route_checked=valid.clone(),
         branch_route_attempts=branch_attempts,
+        connection_route_attempts=connection_attempts,connection_selected=connection_selected,
         attempted_routes=attempted,selected_route=selected_route,
         route_geometry_queries=geometry_queries,route_inverse_queries=inverse_queries,
         optimization_evaluations=optimization_queries//QUERIES,

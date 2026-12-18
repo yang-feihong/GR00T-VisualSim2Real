@@ -1,4 +1,5 @@
 """Runtime scene maps and device-resident sampling, independent of tasks."""
+from gr00t.rl.startup_timing import startup_phase, get_startup_timing
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from threading import RLock
@@ -27,6 +28,7 @@ def _dependencies_current(dependencies):
         return False
 
 
+@startup_phase('occupancy.load_or_build')
 def load_scene_occupancy(usd_path, *, excluded_prims=(), ground_z=0., resolution=.02,
                          provider='vlnverse'):
     """Generate once per scene configuration in this process; never read/write NPZ."""
@@ -39,11 +41,14 @@ def load_scene_occupancy(usd_path, *, excluded_prims=(), ground_z=0., resolution
     with _map_lock:
         cached = _maps.get(identity)
         if cached is not None and _dependencies_current(cached[1]):
+            get_startup_timing().mark('occupancy_cache',outcome='memory_hit',asset=str(source))
             return cached[0]
         owner = identity not in _pending
         future = _pending.setdefault(identity, Future())
     if not owner:
-        return future.result()
+        with get_startup_timing().phase('occupancy.wait_existing_build',asset=str(source)):
+            return future.result()
+    get_startup_timing().mark('occupancy_cache',outcome='build',reason='absent' if cached is None else 'dependencies_changed',asset=str(source))
     try:
         result = _generate_scene_occupancy(source, excluded_prims, ground_z, resolution,
                                           provider, vlnverse_map_bounds)
@@ -59,6 +64,7 @@ def load_scene_occupancy(usd_path, *, excluded_prims=(), ground_z=0., resolution
     return result[0]
 
 
+@startup_phase('occupancy.parallel_preparation')
 def prepare_scene_occupancies(requests, *, max_workers=4):
     """Prepare distinct scene variants concurrently; preserve per-scene failures."""
     def prepare(request):
@@ -78,6 +84,7 @@ def prepare_scene_occupancies(requests, *, max_workers=4):
         return list(pool.map(prepare, requests))
 
 
+@startup_phase('occupancy.build')
 def _generate_scene_occupancy(source, excluded_prims, ground_z, resolution, provider, bounds):
     obstacles, support, dependencies = read_collision_surfaces(
         source, excluded_prims=excluded_prims, ground_z=ground_z, include_support=True)
@@ -111,7 +118,6 @@ class Occupancy:
             return torch.stack((col, row), -1).to(self.lower) * self.scale + self.lower
         self.floor_positions = positions(free)
         self.positions = self.floor_positions
-        self.station_positions = self.floor_positions
         if not len(self.positions):
             raise NoSafeRobotSpawn(f'No safe robot spawn: {record.scene_id}')
 

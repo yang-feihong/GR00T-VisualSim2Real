@@ -4,6 +4,11 @@ export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
 export MKL_NUM_THREADS="${MKL_NUM_THREADS:-4}"
 export AUTO_OPEN_ENTRY_STARTED_NS="${AUTO_OPEN_ENTRY_STARTED_NS:-$(date +%s%N)}"
+export AUTO_OPEN_STARTUP_TIMING="${AUTO_OPEN_STARTUP_TIMING:-1}"
+if [[ "${AUTO_OPEN_STARTUP_TIMING}" != 0 && "${AUTO_OPEN_STARTUP_TIMING}" != 1 ]]; then
+    echo 'AUTO_OPEN_STARTUP_TIMING must be 0 or 1.' >&2
+    exit 2
+fi
 
 # Shared door/pick entry: canonical, debug, and official collection.
 
@@ -49,9 +54,9 @@ if [[ ! -d /workspace/isaaclab ]]; then
     docker_args=(exec -e "AUTO_OPEN_LAUNCH_LEASE=${CONTAINER_LEASE}")
     for name in DAGGER_ADMISSION_SECONDS DAGGER_MAX_MODEL_ENVS DAGGER_START_MODE DAGGER_EXPERT_MIN_SECONDS DAGGER_EXPERT_MAX_SECONDS DAGGER_MODEL_MIN_SECONDS DAGGER_KEEP_PROGRESS_DEG DAGGER_ADJUST_PROGRESS_DEG DAGGER_ENDPOINT DAGGER_MODE DAGGER_MODEL_SECONDS DAGGER_INSTRUCTION DAGGER_TIMEOUT_SECONDS DAGGER_IMAGE_HZ DAGGER_TARGET_REALTIME_FACTOR SEED_START SEED_END DEBUG_SEEDS EPISODE_SEEDS AUTO_OPEN_MODE DAGGER_ENABLED AUTO_OPEN_TASK AUTO_OPEN_ENTRY_STARTED_NS DOOR_MOTION GPU_IDS EE_RECORDING_MODE \
         STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE DAGGER_RENDER_BATCH_SIZE AUTO_OPEN_CONTINUOUS AUTO_OPEN_QUEUE_ROOT AUTO_OPEN_QUEUE_BATCH_SIZE AUTO_OPEN_QUEUE_WORKER \
-        AUTO_OPEN_INIT_TIMEOUT_S AUTO_OPEN_PROGRESS_TIMEOUT_S AUTO_OPEN_CLEANUP_TIMEOUT_S \
+        AUTO_OPEN_INIT_TIMEOUT_S AUTO_OPEN_PROGRESS_TIMEOUT_S AUTO_OPEN_CLEANUP_TIMEOUT_S AUTO_OPEN_STARTUP_TIMING \
         DOOR_SCENE DOORWAY_CATALOG DOORWAY_ID DOOR_SCENE_ID VLNVERSE_SCENES_ROOT \
-        RANK_AFFINITY_MANIFEST MAX_ENVS_PER_RANK PICK_EPISODE_MANIFEST PICK_OPERATION PICK_SEMANTIC_SAMPLING_CONFIG REUSE_CANONICAL_ROOT \
+        MAX_ENVS_PER_RANK PICK_EPISODE_MANIFEST PICK_OPERATION PICK_SEMANTIC_SAMPLING_CONFIG REUSE_CANONICAL_ROOT \
         OPENBLAS_NUM_THREADS OMP_NUM_THREADS MKL_NUM_THREADS PICK_GEOMETRY_BACKEND USDC_USE_PREAD AUTO_OPEN_DERIVED_CACHE_ROOT BASKET_APPEARANCE_RANDOMIZATION ARM_COLOR_RANDOMIZATION; do
         if [[ -v "${name}" ]]; then
             docker_args+=(-e "${name}=${!name}")
@@ -161,6 +166,10 @@ source_fingerprint() {
         "${REPO_ROOT}/gr00t/rl/data/tasks/door/scenario_cfg/isaacsim.py" \
         "${REPO_ROOT}/gr00t/rl/task_runtime.py" \
         "${REPO_ROOT}/gr00t/rl/batch_workflow.py" \
+        "${REPO_ROOT}/gr00t/rl/startup_timing.py" \
+        "${REPO_ROOT}/gr00t/rl/apps" \
+        "${REPO_ROOT}/gr00t/rl/simulator/isaacsim" \
+        "${REPO_ROOT}/gr00t/rl/robot_control" \
         "${REPO_ROOT}/gr00t/rl/collection_queue.py" \
         "${REPO_ROOT}/gr00t/rl/collection_handoff.py" \
         "${REPO_ROOT}/gr00t/rl/rank_health.py" \
@@ -323,7 +332,9 @@ if [[ ( "${AUTO_OPEN_MODE}" == dagger || "${DAGGER_ENABLED:-0}" == 1 ) && ( "${A
     echo "DAgger currently supports push-door collection only." >&2
     exit 2
 fi
+if [[ "${AUTO_OPEN_STARTUP_TIMING}" == 1 ]]; then export AUTO_OPEN_FINGERPRINT_STARTED_NS="$(date +%s%N)"; fi
 SOURCE_FINGERPRINT="$(source_fingerprint)"
+if [[ "${AUTO_OPEN_STARTUP_TIMING}" == 1 ]]; then export AUTO_OPEN_FINGERPRINT_FINISHED_NS="$(date +%s%N)"; fi
 mkdir -p "${FORMAL_DATA_ROOT}/canonical" "${FORMAL_DATA_ROOT}/debug" \
     "${FORMAL_DATA_ROOT}/releases" "${FORMAL_DATA_ROOT}/work"
 
@@ -495,15 +506,13 @@ run_phase() {
     if [[ "${camera_mode}" == dual && -n "${replay_source}" && "${AUTO_OPEN_TASK}" != door ]]; then
         supervisor_args+=(--max-envs-per-rank "${REPLAY_RENDER_BATCH_SIZE}")
     fi
-    if [[ -n "${RANK_AFFINITY_MANIFEST:-}" ]]; then
-        supervisor_args+=(--affinity-manifest "${RANK_AFFINITY_MANIFEST}")
-    fi
     # Cold RTX room/MDL initialization can exceed the physics-only allowance.
     # These are process startup limits, independent of controller stage budgets.
     local initialization_timeout="${AUTO_OPEN_INIT_TIMEOUT_S:-1800}"
     if [[ "${camera_mode}" != none ]]; then
         initialization_timeout="${AUTO_OPEN_INIT_TIMEOUT_S:-3600}"
     fi
+    if [[ "${AUTO_OPEN_STARTUP_TIMING}" == 1 ]]; then export AUTO_OPEN_SUPERVISOR_STARTED_NS="$(date +%s%N)"; fi
     AUTO_OPEN_INIT_TIMEOUT_S="${initialization_timeout}" setsid --wait python -m gr00t.rl.batch_workflow \
         --root "${dataset_root}" --entry "${ENTRY}" \
         --gpu-ids "${GPU_IDS_CSV}" --seeds "${phase_seeds[@]}" \

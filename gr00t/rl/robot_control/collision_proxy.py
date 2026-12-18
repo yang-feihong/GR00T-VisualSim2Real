@@ -63,11 +63,15 @@ def synchronize(device):
 
 
 class LayeredProxy:
-    def __init__(self,checker,rows,start,goals,*,cell=.04,border=2.,bands=None):
+    def __init__(self,checker,rows,start,goals,*,cell=.04,border=2.,bands=None,align_grid=False):
         assert len(rows)==1, 'Build one passive scene map at a time; all solves batch environments.'
         row=int(rows[0]);device=start.device
         self.anchor=start[0,:2].detach().double();bounds=torch.cat((start[:,:2],goals[:,:2]),0)-self.anchor
         low=bounds.amin(0).cpu().numpy()-border;high=bounds.amax(0).cpu().numpy()+border
+        if align_grid:
+            # Start-anchored lattice: goal reordering must not move the raster
+            # relative to every existing route. Only the finite window changes.
+            low=np.floor(low/cell)*cell;high=np.ceil(high/cell)*cell
         size=np.ceil((high-low)/cell).astype(int)+1;self.low=start.new_tensor(low).float();self.size=start.new_tensor(size-1).float();self.cell=cell
         corners=checker.corners[row].detach().cpu().numpy().copy();height=float(checker.height[row]);corners[...,2]+=height
         # Relative to actual robot ground, not a global z=0 assumption.
@@ -92,7 +96,8 @@ class LayeredProxy:
                     cv2.fillConvexPoly(images[layer],cv2.convexHull(poly).reshape(-1,2),1)
         images|=device_images.cpu().numpy().astype(np.uint8)
         # EDT is a proxy only. Include discretization allowance in optimization.
-        fields=np.stack([(distance_transform_edt(1-im)-distance_transform_edt(im))*cell for im in images]).astype(np.float32)
+        fields=np.stack([np.full(im.shape,border,dtype=np.float32)if align_grid and not im.any()
+                         else (distance_transform_edt(1-im)-distance_transform_edt(im))*cell for im in images]).astype(np.float32)
         self.fields=torch.from_numpy(fields[:,None]).to(device)
         points=[]
         for z0,z1 in self.bands:

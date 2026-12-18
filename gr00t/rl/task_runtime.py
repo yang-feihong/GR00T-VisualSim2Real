@@ -98,63 +98,21 @@ class BatchIdentity:
             raise ValueError("Episode seeds must be nonnegative")
 
     @staticmethod
-    def partition(seeds, gpu_ids, *, affinity=None):
-        """One persistent rank per GPU; optional immutable asset affinity metadata."""
+    def partition(seeds, gpu_ids):
+        """Assign balanced contiguous slices to persistent GPU ranks."""
         seeds, gpu_ids = tuple(seeds), tuple(gpu_ids)
         BatchIdentity(seeds)
         if not gpu_ids or len(set(gpu_ids)) != len(gpu_ids) or min(gpu_ids) < 0:
             raise ValueError("GPU ids must be distinct and nonnegative")
         ranks = min(len(seeds), len(gpu_ids))
-        if affinity is not None:
-            return BatchIdentity._partition_affinity(seeds, gpu_ids[:ranks], affinity)
-        return tuple((gpu_ids[rank], seeds[rank::ranks]) for rank in range(ranks))
-
-    @staticmethod
-    def _partition_affinity(seeds, gpu_ids, affinity):
-        import math
-
-        if not isinstance(affinity, dict):
-            raise ValueError("Asset affinity metadata must be a seed-keyed object")
-        groups, weights = {}, {}
-        for seed in seeds:
-            item = affinity.get(str(seed))
-            if not isinstance(item, dict) or not isinstance(item.get("key"), str):
-                raise ValueError(f"Missing asset affinity metadata for seed {seed}")
-            key, weight = item["key"], item.get("weight")
-            if (
-                not key
-                or isinstance(weight, bool)
-                or not isinstance(weight, (int, float))
-                or not math.isfinite(weight)
-                or weight < 0
-                or (key in weights and weights[key] != weight)
-            ):
-                raise ValueError(f"Invalid or inconsistent asset affinity weight for seed {seed}")
-            groups.setdefault(key, []).append(seed)
-            weights[key] = weight
-        count = len(gpu_ids)
-        limits = [(len(seeds) + count - rank - 1) // count for rank in range(count)]
-        assigned, assets, costs = [[] for _ in gpu_ids], [set() for _ in gpu_ids], [0] * count
-        for key in sorted(groups, key=lambda key: (-weights[key], key)):
-            pending = groups[key]
-            while pending:
-                available = [rank for rank in range(count) if len(assigned[rank]) < limits[rank]]
-                rank = min(
-                    available,
-                    key=lambda rank: (
-                        key not in assets[rank],
-                        costs[rank],
-                        len(assigned[rank]),
-                        rank,
-                    ),
-                )
-                take = min(len(pending), limits[rank] - len(assigned[rank]))
-                assigned[rank].extend(pending[:take])
-                pending = pending[take:]
-                if key not in assets[rank]:
-                    assets[rank].add(key)
-                    costs[rank] += weights[key]
-        return tuple((gpu, tuple(values)) for gpu, values in zip(gpu_ids, assigned, strict=True))
+        width, extra = divmod(len(seeds), ranks)
+        assignments = []
+        start = 0
+        for rank in range(ranks):
+            stop = start + width + (rank < extra)
+            assignments.append((gpu_ids[rank], seeds[start:stop]))
+            start = stop
+        return tuple(assignments)
 
 
 class BatchedTaskLoop:

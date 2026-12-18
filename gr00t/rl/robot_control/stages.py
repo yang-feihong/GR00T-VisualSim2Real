@@ -21,6 +21,39 @@ def planning_failure_scope(fsm, target_stages):
         fsm._planning_failure_stages = previous
 
 
+def planning_inputs(state, rows, env=None):
+    """Snapshot replay inputs consistently for stage plans and expert reentry."""
+    inputs = {key: value[rows] for key, value in state.items()
+              if value is not None and key in ("root_states", "dof_pos", "ee_pos", "ee_orn",
+                         "object_state", "distractor_states", "door_joint_position",
+                         "door_body_state_w", "door_root_pose_w",
+                         "ee_goal_cart_world", "ee_goal_orn_quat_world", "arm_joint_control_mask",
+                         "ee_reference_cart_world", "ee_reference_orn_quat_world", "ee_reference_valid",
+                         "gripper_command", "gripper_position")}
+    # Exact query poses and limiter origins are decision inputs too. Joint
+    # angles alone cannot reconstruct measured door-body drift or the
+    # stateful two-limiter handoff after the episode has ended.
+    actuator = {}
+    for name in ("arm_joint_safety_targets", "teleop_arm_joint_limited_targets",
+                 "teleop_arm_joint_control_mask", "_arm_pos_targets_for_step"):
+        value = getattr(env, name, None)
+        if value is not None:
+            actuator[name] = value[rows]
+    for name in ("arm_joint_ids", "dof_pos_limits", "teleop_arm_joint_speed_limits"):
+        value = getattr(env, name, None)
+        if value is not None:
+            # Explicit batch dimension: a six-element shared array must
+            # remain an array when this decision happens to own six rows.
+            actuator[name] = value[None].expand(len(rows), *value.shape)
+    for name in ("arm_joint_target_speed_limit", "dt"):
+        value = getattr(env, name, None)
+        if value is not None:
+            actuator[name] = value
+    if actuator:
+        inputs["arm_actuator"] = actuator
+    return inputs
+
+
 @dataclass(frozen=True)
 class StageSpec:
     control: str
@@ -126,35 +159,7 @@ class StagePlanningEvents:
             self.planning_journal = PlanningJournal()
         logs = [(name, len(getattr(self, name, ())))
                 for name in ("carry_diagnostics", "path_diagnostics")]
-        inputs = {key: value[rows] for key, value in state.items()
-                  if value is not None and key in ("root_states", "dof_pos", "ee_pos", "ee_orn",
-                             "object_state", "distractor_states", "door_joint_position",
-                             "door_body_state_w", "door_root_pose_w",
-                             "ee_goal_cart_world", "ee_goal_orn_quat_world", "arm_joint_control_mask",
-                             "ee_reference_cart_world", "ee_reference_orn_quat_world", "ee_reference_valid",
-                             "gripper_command", "gripper_position")}
-        # Exact query poses and limiter origins are decision inputs too. Joint
-        # angles alone cannot reconstruct measured door-body drift or the
-        # stateful two-limiter handoff after the episode has ended.
-        env = getattr(fsm, "env", None)
-        actuator = {}
-        for name in ("arm_joint_safety_targets", "teleop_arm_joint_limited_targets",
-                     "teleop_arm_joint_control_mask", "_arm_pos_targets_for_step"):
-            value = getattr(env, name, None)
-            if value is not None:
-                actuator[name] = value[rows]
-        for name in ("arm_joint_ids", "dof_pos_limits", "teleop_arm_joint_speed_limits"):
-            value = getattr(env, name, None)
-            if value is not None:
-                # Explicit batch dimension: a six-element shared array must
-                # remain an array when this decision happens to own six rows.
-                actuator[name] = value[None].expand(len(rows), *value.shape)
-        for name in ("arm_joint_target_speed_limit", "dt"):
-            value = getattr(env, name, None)
-            if value is not None:
-                actuator[name] = value
-        if actuator:
-            inputs["arm_actuator"] = actuator
+        inputs = planning_inputs(state, rows, getattr(fsm, "env", None))
         targets = self.planning_failure_stages(fsm, method, label)
         with planning_failure_scope(fsm, targets), reporting_planning_work(getattr(self, 'planning_work_progress', None)), timing_planning_work(
             method, len(rows), int(getattr(fsm, 'recording_frame', 0)),

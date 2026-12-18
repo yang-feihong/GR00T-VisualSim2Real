@@ -1,31 +1,21 @@
-"""Scene grouping reads asset metadata only and never excludes failed seed rows."""
+"""Episode snapshots preserve descriptors and initial scene rejection rows."""
 
-import hashlib
 import json
 
-import numpy as np
 import pytest
 
-from gr00t.rl.pick.scene_affinity import build_manifests
+from gr00t.rl.pick.episode_manifest import build_manifests
 
 
 def test_manifest_preserves_full_descriptors_rejections_and_snapshot_paths(tmp_path):
     source = tmp_path / "room.usdc"
-    source.write_text("test scene identity; geometry read from cached NPY header")
-    cache = tmp_path / "geometry"
-    cache.mkdir()
-    identity = f"{source}:{source.stat().st_mtime_ns}:collision-v4-labels"
-    np.savez(
-        cache / (hashlib.sha256(identity.encode()).hexdigest()[:20] + ".npz"),
-        faces=np.zeros((123, 3), dtype=np.int32),
-    )
+    source.write_text("test scene identity; no collision cache required")
     episodes = [
         {
             "seed": seed,
             "episode": {
                 "seed": seed,
                 "scene_usd_path": str(source),
-                "geometry_cache_root": str(cache),
                 "base_xy": [seed, -seed],
                 "object_position": [0, 1, 2],
             },
@@ -37,8 +27,9 @@ def test_manifest_preserves_full_descriptors_rejections_and_snapshot_paths(tmp_p
     prepared.write_text(json.dumps(episodes))
     output = tmp_path / "snapshot"
     result = build_manifests([prepared], [0, 1, 2], output)
-    assert result["0"]["weight"] == result["1"]["weight"] == 123
-    assert result["2"]["weight"] == 0
+    assert set(result) == {"0", "1", "2"}
+    assert not (output / "affinity.json").exists()
+    assert json.loads((output / "metadata.json").read_text())["scene_count"] == 1
     paths = json.loads((output / "episodes.json").read_text())
     for row in episodes:
         assert json.loads((output / "episodes" / f"seed_{row['seed']}.json").read_text()) == row

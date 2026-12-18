@@ -144,6 +144,9 @@ def task_fixture(monkeypatch, phase, held, at_handle=True, latch=False):
     task=PushTakeover([7],math.radians(5),math.radians(15),lambda row:None)
     task.objective=lambda fsm,state:phase
     task.handle_station=lambda fsm,state,rows:torch.tensor([at_handle])
+    task.panel_base=lambda fsm,state,rows:dict(ready=torch.ones(len(rows),dtype=torch.bool),
+                                             fits=torch.ones(len(rows),dtype=torch.bool))
+    monkeypatch.setattr('gr00t.rl.auto_open.panel_base_readiness.prepare_panel_base_alignment',lambda *a:None)
     task._approach=lambda *args:events.append('approach')
     monkeypatch.setattr('gr00t.rl.auto_open.joint_grasp_execution.handle_grasp_state',
                         lambda *args:(torch.tensor([held]),None,None))
@@ -333,22 +336,68 @@ def test_crossing_minimum_gap_keeps_formal_handle_operation(monkeypatch,stage):
     assert task.last_objective.item()==1
 
 
-def test_objective_uses_strict_geometric_minimum_not_opening_margin():
-    measured=torch.tensor([0.,1e-6,.01,0.,0.])
+def test_pull_objective_keeps_strict_eight_cm_minimum_not_opening_margin():
+    measured=torch.tensor([.08-1e-6,.08,.08+1e-6,0.,0.])
     seen={}
     def measure(angles,rows):
         seen['angles']=angles;seen['rows']=rows
         return measured[rows]
-    fsm=NS(num_envs=5,device='cpu',hinge_idx=0,hinge_axis_sign=-torch.ones(5),
-        turn_gap_minimum_clearance=torch.zeros(5),turn_gap_acceptance_angle=torch.ones(5),
+    fsm=NS(num_envs=5,device='cpu',pull_door=True,hinge_idx=0,hinge_axis_sign=-torch.ones(5),
+        turn_gap_minimum_clearance=torch.full((5,),.08),turn_gap_acceptance_angle=torch.ones(5),
         gap_clearance=NS(measure=measure),
         _doorway_open=lambda state,rows:torch.tensor([False,False,False,True,True]),
         _tail_clearance=lambda state,rows:torch.tensor([-1.,-1.,-1.,-1.,1.]))
     state={'door_joint_position':torch.full((5,1),.01)}
     task=PushTakeover(range(5),.1,.2,lambda row:None)
-    assert task.objective(fsm,state).tolist()==[0,1,1,2,3]
+    assert task.objective(fsm,state).tolist()==[0,0,1,2,3]
     torch.testing.assert_close(seen['angles'],torch.full((5,),-.01))
     assert seen['rows'].tolist()==list(range(5))
+
+
+@pytest.mark.parametrize('native_lock',[False,True])
+def test_push_objective_accepts_unlock_without_any_geometric_gap(native_lock):
+    from types import MethodType
+    from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
+    fsm=NS(num_envs=5,device='cpu',pull_door=False,latch_joint_idx=1,
+        press_handle_latch_threshold_m=torch.full((5,),.005),
+        _doorway_open=lambda state,rows:torch.tensor([False,False,False,True,True]),
+        _tail_clearance=lambda state,rows:torch.tensor([-1.,-1.,-1.,-1.,1.]))
+    fsm.handle_unlocked=MethodType(TensorDoorFSM.handle_unlocked,fsm)
+    state={'door_joint_position':torch.tensor([[0.,0.],[0.,.005],[0.,.006],[0.,0.],[0.,0.]])}
+    if native_lock:
+        # Native lock memory takes priority over the instantaneous latch joint.
+        state['door_joint_position'][:,1]=0.
+        state['door_latch_locked']=torch.tensor([True,False,False,True,True])
+    task=PushTakeover(range(5),.1,.2,lambda row:None)
+    assert task.objective(fsm,state).tolist()==[0,1,1,2,3]
+
+
+@pytest.mark.parametrize('held,expected', [
+    (False,['MOVE_TO_PANEL_STANDOFF','move_to_panel_station']),
+    (True,['OPEN_DOOR_WITH_HANDLE','plan_pose_path']),
+])
+def test_seed6_unlocked_zero_gap_keeps_grasp_only_for_opening_margin(monkeypatch,held,expected):
+    task,fsm,planner,state,events=task_fixture(monkeypatch,0,held,latch=True)
+    fsm.pull_door=False
+    fsm.gap_clearance=NS(measure=lambda angles,rows:torch.zeros_like(angles))
+    fsm.turn_gap_minimum_clearance=torch.zeros(1)
+    state['door_joint_position'][:,0]=.0567464158
+    fsm._doorway_open=lambda state,rows:torch.tensor([False])
+    fsm._tail_clearance=lambda state,rows:torch.tensor([-1.])
+    task.objective=lambda f,s:PushTakeover.objective(task,f,s)
+    fsm.stage_steps=torch.zeros(1,dtype=torch.long)
+    fsm.panel_arrival_path=NS(clear=lambda rows:None)
+    fsm.begin_move_to_panel_station=lambda state,rows:events.append('move_to_panel_station')
+    monkeypatch.setattr('gr00t.rl.auto_open.dagger_panel.plan_takeover_panel',
+        lambda *args,**kw:(torch.tensor([False]),torch.tensor([0]),torch.tensor([0.])))
+    task._stowed=lambda *args:torch.tensor([True])
+    target=fsm.turn_gap_angle.clone()
+    acceptance=fsm.turn_gap_acceptance_angle.clone()
+    task.resume(1046,fsm,planner,state)
+    assert events==expected
+    assert not task.cleanup.any()
+    torch.testing.assert_close(fsm.turn_gap_angle,target)
+    torch.testing.assert_close(fsm.turn_gap_acceptance_angle,acceptance)
 
 
 @pytest.mark.parametrize('minimum',[0.,.08])
@@ -741,3 +790,70 @@ def test_all_takeover_dispatches_keep_the_previous_physical_command(monkeypatch,
         panel_reposition='plan_restore',panel_stowed='panel_station',
         through='plan_doorway_traversal',through_release='plan_release_open',complete='SUCCESS')
     assert expected[branch] in events
+
+
+@pytest.mark.parametrize('stowed',[False,True])
+def test_unaligned_a_not_b_cannot_try_retaining_or_adjusting_arm_point(monkeypatch,stowed):
+    task,fsm,planner,state,events=task_fixture(monkeypatch,1,False)
+    task.panel_base=lambda f,s,r:dict(ready=torch.zeros(len(r),dtype=torch.bool),fits=torch.ones(len(r),dtype=torch.bool))
+    monkeypatch.setattr('gr00t.rl.auto_open.panel_base_readiness.prepare_panel_base_alignment',lambda *a:events.append('prepare_base'))
+    monkeypatch.setattr('gr00t.rl.auto_open.dagger_panel.plan_takeover_panel',lambda *a,**k:pytest.fail('arm forecast before base admission'))
+    task._stowed=lambda *a:torch.tensor([stowed])
+    fsm.begin_move_to_panel_station=lambda s,r:fsm.transition(r,Stage.MOVE_TO_PANEL_STATION)
+    task.resume(1197,fsm,planner,state)
+    assert events==['prepare_base','MOVE_TO_PANEL_STATION' if stowed else 'plan_restore']
+    assert fsm.panel_takeover_alignment_required.item()
+    if stowed:
+        task.expert_boundary(1198,fsm,planner,state)
+        assert len(events)==2  # Do not restart alignment every control tick.
+    else:
+        assert task.cleanup.item()
+        fsm.stage[:]=int(Stage.MOVE_TO_PANEL_STATION)
+        task._stowed=lambda *a:torch.tensor([True])
+        task.expert_boundary(1200,fsm,planner,state)
+        assert events[-2:]==['prepare_base','MOVE_TO_PANEL_STATION']
+        assert not task.cleanup.item()
+
+
+def test_unaligned_held_grasp_cleans_up_before_any_base_motion(monkeypatch):
+    task,fsm,planner,state,events=task_fixture(monkeypatch,1,True)
+    fsm.turn_gap_acceptance_angle[:]=.2
+    task.panel_base=lambda f,s,r:dict(ready=torch.tensor([False]),fits=torch.tensor([True]))
+    task.resume(1197,fsm,planner,state)
+    assert events==['RESET_HANDLE','plan_pose_path']
+    assert task.cleanup.item() and fsm.panel_takeover_alignment_required.item()
+
+
+def test_impossible_aligned_dog_width_reports_explicit_failure_without_planning(monkeypatch):
+    task,fsm,planner,state,events=task_fixture(monkeypatch,1,False)
+    task.panel_base=lambda f,s,r:dict(ready=torch.tensor([False]),fits=torch.tensor([False]))
+    fsm.fail=lambda rows,code:events.append(('failure',rows.tolist(),code))
+    task.resume(1197,fsm,planner,state)
+    assert events==[('failure',[0],63)]
+
+
+def test_mixed_panel_admission_batches_ready_move_stow_and_impossible_rows(monkeypatch):
+    task,fsm,planner,state,events=task_fixture(monkeypatch,1,False)
+    for owner in (vars(fsm),state):
+        for name,value in list(owner.items()):
+            if isinstance(value,torch.Tensor):owner[name]=value.repeat(4,*([1]*(value.ndim-1)))
+    fsm.num_envs=4;fsm.stage_steps=torch.zeros(4,dtype=torch.long)
+    ready=torch.tensor([True,False,False,False]);fits=torch.tensor([True,True,True,False])
+    task.panel_base=lambda f,s,r:dict(ready=ready[r],fits=fits[r])
+    def fail(rows,code):
+        events.append(('fail',rows.tolist(),code));fsm.stage[rows]=int(Stage.FAILURE)
+    fsm.fail=fail
+    fsm.begin_move_to_panel_station=lambda s,r:events.append(('move',r.tolist()))
+    task._stowed=lambda f,s,r:r==1
+    planner.execute_plan=lambda method,f,s,r:events.append((method,r.tolist()))
+    def forecast(p,f,s,r,**kwargs):
+        events.append(('forecast',r.tolist()))
+        return torch.ones(len(r),dtype=torch.bool),torch.full((len(r),),2),torch.ones(len(r))
+    monkeypatch.setattr('gr00t.rl.auto_open.dagger_panel.plan_takeover_panel',forecast)
+    task.resume(1197,fsm,planner,state)
+    assert ('fail',[3],63) in events
+    assert ('forecast',[0]) in events
+    assert ('move',[1]) in events
+    assert ('plan_restore',[2]) in events
+    assert fsm.stage[3]==int(Stage.FAILURE)
+    assert task.cleanup.tolist()==[False,False,True,False]

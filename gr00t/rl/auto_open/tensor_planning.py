@@ -1,6 +1,7 @@
 """GPU batch planning at FSM stage boundaries; host access is output-only."""
 
 from __future__ import annotations
+from gr00t.rl.startup_timing import startup_phase,timed_call
 
 import math
 
@@ -61,6 +62,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         "contact_replan": None,
     }
 
+    @startup_phase('expert.planner_initialize')
     def __init__(self, controllers, stage_enum):
         self.controllers = controllers
         self.Stage = stage_enum
@@ -84,7 +86,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         # Validate the deployed model before approach planning/execution, rather
         # than discovering an incompatible atlas at the first grasp request.
         from gr00t.rl.auto_open.ee_red_box_cover import build_box_cover
-        build_box_cover(self.joint_grasp_model)
+        timed_call('precompute.red_box_cover',build_box_cover,self.joint_grasp_model)
         from gr00t.rl.auto_open.grasp_geometry import reduced_grasp_model
         self.grasp_search_model=reduced_grasp_model(self.joint_grasp_model)
         self.pull_geometry = PullEntryGPU.from_controllers(
@@ -413,7 +415,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         if arrival_xy_error is not None:
             forecast_xy = xy + arrival_xy_error[:, None]
             forecast_yaw = yaw + arrival_yaw_error[:, None]
-            forecast_wall, forecast_frame = station_clearances(
+            forecast_wall, _ = station_clearances(
                 device_state["root_states"][rows],
                 device_state["robot_body_state_w"][rows],
                 fsm.pull_motion_points,

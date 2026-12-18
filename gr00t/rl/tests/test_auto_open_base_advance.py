@@ -146,7 +146,8 @@ def test_frame_limit_also_caps_the_five_centimeter_forward_lead():
     assert fsm.base_advance_closest_fallback.item()
 
 
-def test_first_panel_station_is_one_path_with_only_final_acceptance():
+@pytest.mark.parametrize('takeover_alignment',[False,True])
+def test_first_panel_station_is_one_path_with_only_final_acceptance(monkeypatch,takeover_alignment):
     from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
 
     fsm, state = _planner([[.8, .2, .7]])
@@ -185,6 +186,13 @@ def test_first_panel_station_is_one_path_with_only_final_acceptance():
     fsm.panel_contact_orientation_seed = torch.zeros(1, 4)
     fsm.panel_contact_orientation_seed_valid = torch.zeros(1, dtype=torch.bool)
     rows = torch.tensor([0])
+    admission=dict(ready=torch.tensor([False]),fits=torch.tensor([True]),
+                   yaw_error_rad=torch.tensor([.2]),left_clearance_m=torch.tensor([.1]),
+                   right_clearance_m=torch.tensor([.1]))
+    if takeover_alignment:
+        fsm.panel_takeover_alignment_required=torch.tensor([True])
+        monkeypatch.setattr('gr00t.rl.auto_open.panel_base_readiness.panel_base_measurement',lambda *a:admission)
+        fsm.fail=lambda *args:pytest.fail('feasible width must not fail')
     fsm.command_move_to_panel_station(state, SimpleNamespace())
     torch.testing.assert_close(fsm.panel_station_trajectory.poses[0, 0, :2], state['root_states'][0, :2])
     final = fsm.panel_station_trajectory.poses[0, fsm.panel_station_trajectory.length[0] - 1].clone()
@@ -197,10 +205,16 @@ def test_first_panel_station_is_one_path_with_only_final_acceptance():
     assert not len(fsm.advance_move_to_panel_station(state))
     assert fsm.stage.item() == fsm.Stage.MOVE_TO_PANEL_STATION
     state['root_states'][0, :2] = torch.tensor([.5, 0.])
+    if takeover_alignment:
+        for _ in range(11):fsm.command_move_to_panel_station(state, SimpleNamespace())
+        assert fsm.push_recovery_settle_steps.item()==0
+        assert not len(fsm.advance_move_to_panel_station(state))
+        admission['ready'][:]=True
     for _ in range(11):
         fsm.command_move_to_panel_station(state, SimpleNamespace())
     assert fsm.panel_station_trajectory.index.item() < fsm.panel_station_trajectory.length.item() - 1
     assert fsm.advance_move_to_panel_station(state).tolist() == [0]
+    if takeover_alignment:assert not fsm.panel_takeover_alignment_required.item()
 
 
 def test_closest_fallback_preserves_shoulder_clearance_and_monotonic_target():

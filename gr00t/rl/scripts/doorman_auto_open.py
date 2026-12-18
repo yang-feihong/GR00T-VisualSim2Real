@@ -7,6 +7,9 @@ feed the 10-D high-level action directly to Isaac Lab.
 
 from __future__ import annotations
 
+from gr00t.rl.startup_timing import get_startup_timing
+_startup_imports=get_startup_timing().begin('entry.imports')
+
 import faulthandler
 import math
 import os
@@ -18,7 +21,8 @@ if __name__ == "__main__" and os.environ.get("AUTO_OPEN_FIXED_ENTRY") != "run_au
         "Direct AutoOpen invocation is disabled. Use a maintained entry in gr00t/rl/scripts/."
     )
 
-import numpy as np
+with get_startup_timing().phase('entry.import_numpy'):
+    import numpy as np
 
 faulthandler.enable()
 if hasattr(signal, "SIGUSR1"):
@@ -28,7 +32,8 @@ from gr00t.rl.apps.bootstrap import LOWLEVEL_ROOT, configure_lowlevel_import_pat
 
 configure_lowlevel_import_path()
 
-from legged_gym.scripts.manip_loco_interface import ManipLoco_Policy  # noqa: E402
+with get_startup_timing().phase('entry.import_lowlevel_torch_sdk'):
+    from legged_gym.scripts.manip_loco_interface import ManipLoco_Policy  # noqa: E402
 
 from gr00t.rl.robot_control.arm_model import read_arm_joint_limits  # noqa: E402
 from gr00t.rl.apps.manipulation_cli import (  # noqa: E402
@@ -96,7 +101,7 @@ STAGE_SPECS = {
     ),
     Stage.RESET_HANDLE: StageSpec(
         "return the handle along its release path while retaining the grasp",
-        "handle has returned horizontally and remained stable",
+        "the final return command has been emitted",
         150,
         (Stage.RELEASE_HANDLE,),
     ),
@@ -189,29 +194,8 @@ STAGE_SPECS = {
     Stage.FAILURE: StageSpec("hold failure commands", "terminal failure", None, ()),
 }
 
-# These stages publish zero base velocity. The preceding station is retained
-# only for arrival/stability diagnostics, never for position correction.
-BASE_HOLD_STAGES = frozenset(
-    {
-        Stage.GRASP_HANDLE,
-        Stage.PRESS_HANDLE,
-        Stage.OPEN_DOOR_WITH_HANDLE,
-        Stage.RESET_HANDLE,
-        Stage.RELEASE_HANDLE,
-        Stage.STOW_ARM_AND_CLOSE_GRIPPER,
-        Stage.MOVE_TO_PANEL_STANDOFF,
-        Stage.PUSH_PANEL_OPEN,
-        Stage.STOW_ARM_AFTER_PUSH,
-        Stage.INSERT_INTO_DOOR_GAP,
-        Stage.PRY_DOOR_OPEN,
-        Stage.STOW_ARM_AFTER_PULL,
-    }
-)
-
-GRASP_FIXED_JAW_BALANCE_LIMIT = 0.030
 THROUGH_ENTRY_STABILITY_FRAMES = 10
 THROUGH_ENTRY_UPRIGHT_COS = math.cos(math.radians(10.0))
-PUSH_RETRACT_COMMAND_HOLD_FRAMES = 5
 
 
 class DoorController:
@@ -411,6 +395,9 @@ def main():
     from gr00t.rl.apps.manipulation import main as run_manipulation
 
     return run_manipulation()
+
+
+get_startup_timing().end(_startup_imports)
 
 
 if __name__ == "__main__":

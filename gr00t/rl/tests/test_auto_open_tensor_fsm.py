@@ -961,3 +961,38 @@ def test_release_interval_contact_cannot_block_open_gripper_before_stow():
     state=dict(gripper_position=torch.tensor([[-1.]]),
                release_interval_blocking_handle_contacts=torch.tensor([[True,True]]))
     assert fsm.advance_release_handle(state).tolist()==[0]
+
+
+@pytest.mark.parametrize('device',['cpu','cuda'])
+def test_reset_handle_finishes_when_final_command_is_emitted_without_angle_or_settle_gate(device):
+    if device=='cuda' and not torch.cuda.is_available():pytest.skip('CUDA unavailable')
+    fsm=TensorDoorFSM.__new__(TensorDoorFSM)
+    fsm.device=device;fsm.Stage=SimpleNamespace(RESET_HANDLE=8)
+    fsm.stage=torch.tensor([8,8,9],device=device)
+    fsm.stage_steps=torch.zeros(3,device=device,dtype=torch.long)
+    fsm.q_closed=torch.zeros(3,device=device)
+    fsm.reset_handle_command_complete=torch.zeros(3,device=device,dtype=torch.bool)
+    fsm.turn_path=PaddedPathBank(3,3,device)
+    rows=torch.tensor([0,1],device=device)
+    positions=torch.zeros(2,3,3,device=device);positions[:,:,0]=torch.arange(3,device=device)
+    orientations=torch.zeros(2,3,4,device=device);orientations[:,:,0]=1
+    fsm.turn_path.install_tensor(rows,positions,orientations,torch.tensor([1,3],device=device))
+    sent=[];acceptance=[]
+    def emit(rows,path,buffers):
+        p,_=path.current(rows,advance=True);sent.append(p.clone())
+    fsm.arm_trajectory=emit
+    fsm._base_hold_command=fsm.gripper_target=lambda *args:None
+    fsm.record_acceptance=lambda *args,**kwargs:acceptance.append((args,kwargs))
+    state={'door_joint_position':torch.tensor([[.4],[-.5],[0.]],device=device)}
+    assert fsm.advance_reset_handle(state).tolist()==[]
+    fsm.command_reset_handle(state,None)
+    assert fsm.advance_reset_handle(state).tolist()==[0]
+    fsm.stage[0]=9
+    fsm.command_reset_handle(state,None)
+    assert fsm.turn_path.complete(torch.tensor([1],device=device)).item()
+    assert fsm.advance_reset_handle(state).tolist()==[]  # Last sample not emitted yet.
+    fsm.command_reset_handle(state,None)
+    assert sent[-1][0,0]==2
+    assert fsm.advance_reset_handle(state).tolist()==[1]  # No extra ten-frame wait.
+    assert set(acceptance[-1][0][2])=={'command_complete'}
+    assert acceptance[-1][1]['required_streak']==1

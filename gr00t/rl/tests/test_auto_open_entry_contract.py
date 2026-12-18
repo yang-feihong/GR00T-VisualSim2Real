@@ -1,6 +1,5 @@
 import ast
 import builtins
-import importlib
 import symtable
 from pathlib import Path
 
@@ -443,7 +442,7 @@ def test_standard_collection_uses_one_vectorized_process_per_gpu():
     launcher = (SCRIPTS / "run_auto_open.sh").read_text(encoding="utf-8")
     shared = (AUTO_OPEN.parent / "batch_workflow.py").read_text()
     assert "python -m gr00t.rl.batch_workflow" in launcher
-    assert "BatchIdentity.partition(seeds, gpu_ids, affinity=affinity)" in shared
+    assert "BatchIdentity.partition(seeds, gpu_ids)" in shared
     assert '"--episode_seeds"' in shared and '"--batched_envs"' in shared
     assert "STANDARD_WORKERS_PER_GPU" not in launcher
     assert "for ((worker_index=" not in launcher

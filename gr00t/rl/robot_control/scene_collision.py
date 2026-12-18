@@ -368,6 +368,10 @@ class SelectedScene:
         from gr00t.rl.robot_control.contact_regions import authored_obstacle_bounds
         return authored_obstacle_bounds(self.scene,self.owners[rows])
 
+    def contact_obstacle_bodies(self, rows):
+        from gr00t.rl.robot_control.contact_regions import authored_obstacle_bodies
+        return authored_obstacle_bodies(self.scene,self.owners[rows])
+
     def clear(self, rows, corners, margin):
         return self.scene.clear(self.owners[rows], corners, margin)
 

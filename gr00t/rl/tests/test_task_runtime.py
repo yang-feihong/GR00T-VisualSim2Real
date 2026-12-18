@@ -108,51 +108,19 @@ def runner(count):
     return SimpleNamespace(env=env, step_once=step), calls
 
 
-def test_rank_partition_matches_existing_door_strided_assignment():
-    ranks = BatchIdentity.partition(range(1000), range(4))
-    assert [len(seeds) for _, seeds in ranks] == [250] * 4
-    assert ranks[2] == (2, tuple(range(2, 1000, 4)))
-    assert sorted(seed for _, seeds in ranks for seed in seeds) == list(range(1000))
+@pytest.mark.parametrize("count,gpus,expected", [
+    (96, [0, 1], [(0, tuple(range(48))), (1, tuple(range(48, 96)))]),
+    (16, [0, 1], [(0, tuple(range(8))), (1, tuple(range(8, 16)))]),
+    (11, [2, 3, 0], [(2, tuple(range(4))), (3, tuple(range(4, 8))), (0, tuple(range(8, 11)))]),
+    (2, [3, 1, 0], [(3, (0,)), (1, (1,))]),
+])
+def test_rank_partition_preserves_contiguous_seed_ranges(count, gpus, expected):
+    assert BatchIdentity.partition(range(count), gpus) == tuple(expected)
 
 
-def test_asset_affinity_preserves_400_seeds_and_100_simultaneous_rows_per_rank():
-    metadata = {
-        str(seed): {"key": f"scene_{seed % 20}", "weight": 1000 + seed % 20} for seed in range(400)
-    }
-    assignment = BatchIdentity.partition(range(400), range(4), affinity=metadata)
-    assert [len(seeds) for _, seeds in assignment] == [100] * 4
-    assert sorted(seed for _, seeds in assignment for seed in seeds) == list(range(400))
-    assert assignment == BatchIdentity.partition(range(400), range(4), affinity=metadata)
-    assert sum(len({metadata[str(seed)]["key"] for seed in seeds}) for _, seeds in assignment) == 20
-
-
-def test_asset_affinity_splits_large_groups_and_keeps_uneven_rank_sizes():
-    metadata = {str(seed): {"key": "shared_scene", "weight": 5} for seed in range(11)}
-    assignment = BatchIdentity.partition(range(11), [2, 3, 0], affinity=metadata)
-    assert [len(seeds) for _, seeds in assignment] == [4, 4, 3]
-    assert sorted(seed for _, seeds in assignment for seed in seeds) == list(range(11))
-
-
-@pytest.mark.parametrize(
-    "metadata",
-    [
-        [],
-        {},
-        {"0": {"key": "room", "weight": float("nan")}},
-        {"0": {"key": "room", "weight": -1}},
-        {"0": {"key": "", "weight": 1}},
-        {"0": {"key": "room", "weight": True}},
-    ],
-)
-def test_invalid_asset_affinity_is_rejected_before_launch(metadata):
-    with pytest.raises(ValueError):
-        BatchIdentity.partition([0], [0], affinity=metadata)
-
-
-def test_asset_affinity_rejects_inconsistent_weights_for_same_asset():
-    metadata = {"0": {"key": "room", "weight": 1}, "1": {"key": "room", "weight": 2}}
-    with pytest.raises(ValueError, match="inconsistent"):
-        BatchIdentity.partition([0, 1], [0], affinity=metadata)
+def test_rank_partition_preserves_explicit_seed_order():
+    assert BatchIdentity.partition([19, 7, 40, 2, 3], [1, 0]) == (
+        (1, (19, 7, 40)), (0, (2, 3)))
 
 
 def test_terminal_rows_do_not_stop_other_environments():

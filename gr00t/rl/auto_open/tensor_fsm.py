@@ -6,6 +6,7 @@ context during initialization and stage-boundary requests only.
 """
 
 from __future__ import annotations
+from gr00t.rl.startup_timing import startup_phase
 
 import math
 from contextlib import contextmanager
@@ -136,6 +137,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
 
     initialization_failure_codes = (60, 61)
 
+    @startup_phase('expert.fsm_initialize')
     def __init__(
         self,
         *,
@@ -343,6 +345,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.release_return_offset_world = torch.zeros(vector_shape, device=device)
         self.release_return_start_quat = torch.zeros(quat_shape, device=device)
         self.release_return_angle = torch.zeros(scalar_shape, device=device)
+        self.reset_handle_command_complete = torch.zeros(self.num_envs,device=device,dtype=torch.bool)
         self.release_stable_steps = torch.zeros_like(self.stage_steps)
         self.release_endpoint_world = torch.zeros(vector_shape, device=device)
         self.release_endpoint_quat = torch.zeros(quat_shape, device=device)
@@ -519,9 +522,12 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         dog_ids = [i for i, body in enumerate(indices)
                    if env.body_names[body].lower() == "base_link"
                    or env.body_names[body].lower().startswith(("fl_", "fr_", "rl_", "rr_"))]
+        self.panel_dog_motion_points = self.base_motion_points[dog_ids]
+        self.panel_dog_motion_body_indices = self.base_motion_body_indices[dog_ids]
+        self.panel_takeover_alignment_required = torch.zeros(self.num_envs,device=device,dtype=torch.bool)
         dog = robot_motion_envelope(
             env.robot.data.root_state_w, env.robot.data.body_state_w,
-            self.base_motion_points[dog_ids], self.base_motion_body_indices[dog_ids],
+            self.panel_dog_motion_points, self.panel_dog_motion_body_indices,
         )
         robot_bounds = torch.stack((dog[..., 1].amin((1, 2)), dog[..., 1].amax((1, 2))), -1)
         self.dt = float(env.dt)
@@ -545,6 +551,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         half_width = fixed_dot(
             self.hinge_world[:, :2] - self.initial_door_root[:, :2], lateral
         ).abs()
+        self.door_frame_half_width = half_width
         passage_bounds = torch.tensor(
             [c.target_noise.config.passage_tangent_m for c in controllers],
             dtype=torch.float32, device=device,
@@ -647,7 +654,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.coupled_approach_ee.index[rows] = self.approach_trajectory.index[rows].to(torch.int32)
         pose, velocity, complete = self.approach_trajectory.sample(rows)
         reference_xy, reference_yaw = pose[:, :2], pose[:, 2]
-        command, distance, yaw_error = self._track_station(
+        _, distance, yaw_error = self._track_station(
             state,
             rows,
             reference_xy,
@@ -1045,7 +1052,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.release_return_offset_world[rows] = start - handle_pose[:, :3]
         self.release_return_start_quat[rows] = start_q
         self.release_return_angle[rows] = -self.turn_gap_gripper_angle[rows]
-        self.release_stable_steps[rows] = 0
+        self.reset_handle_command_complete[rows] = False
         self.turn_path.clear(rows)
         counts = self.release_return_steps[rows].to(torch.int32) + 1
         max_count = int(counts.max().item())
@@ -1080,30 +1087,28 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         if not len(rows):
             return
         self._base_hold_command(state, rows, buffers)
+        # Path.current advances its cursor before the command is dispatched.
+        # Capture completion first so the final sample is actually emitted.
+        last_command = self.turn_path.complete(rows)
         self.arm_trajectory(rows, self.turn_path, buffers)
+        self.reset_handle_command_complete[rows] = last_command
         self.gripper_target(rows, self.q_closed[rows], buffers)
 
     def advance_reset_handle(self, state: dict[str, torch.Tensor]) -> torch.Tensor:
         rows = torch.where(self.mask(self.Stage.RESET_HANDLE))[0]
         if not len(rows):
             return torch.empty(0, dtype=torch.int64, device=self.device)
-        horizontal = state["door_joint_position"][rows, self.handle_joint_idx].abs() < 0.05
-        path_complete = self.turn_path.complete(rows)
-        handle_angle = state["door_joint_position"][rows, self.handle_joint_idx].abs()
-        complete = path_complete & horizontal
+        complete = self.reset_handle_command_complete[rows]
         self.record_acceptance(
             self.Stage.RESET_HANDLE,
             rows,
             {
-                "path_complete": (path_complete, path_complete.to(torch.float32), "==", 1.0),
-                "handle_angle_abs_rad": (horizontal, handle_angle, "<", 0.05),
+                "command_complete": (complete, complete.to(torch.float32), "==", 1.0),
             },
-            required_streak=10,
+            required_streak=1,
         )
-        settled = consecutive_steps(complete, self.release_stable_steps[rows])
-        self.release_stable_steps[rows] = settled
         self.stage_steps[rows] += 1
-        return rows[settled >= 10]
+        return rows[complete]
 
     def command_release_handle(
         self, state: dict[str, torch.Tensor], buffers: TensorCommandBuffers
@@ -1281,7 +1286,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             stability_kwargs["stability_condition"] = (
                 self.stage[rows] != int(self.Stage.FOLLOW_WALL_TO_PANEL)
             ) | door_slow
-        command, distance, yaw_error = self._track_station(
+        _, distance, yaw_error = self._track_station(
             state,
             rows,
             reference[:, :2],
@@ -2511,6 +2516,28 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         )
         physical, physical_conditions = self._terminal_physical_conditions(state, rows)
         recontact_station_ready = prefix_done & (reachable | closest_arrived) & physical
+        alignment_required = getattr(self,'panel_takeover_alignment_required',None)
+        if alignment_required is not None and first:
+            selected=rows[alignment_required[rows]]
+            if len(selected):
+                from gr00t.rl.auto_open.panel_base_readiness import (
+                    panel_base_measurement,PANEL_FRAME_WIDTH_FAILURE_CODE,
+                    PANEL_BASE_YAW_TOLERANCE_RAD,PANEL_FRAME_SIDE_MARGIN_M,
+                )
+                admission=panel_base_measurement(self,state,selected)
+                failed=selected[~admission['fits']]
+                if len(failed):self.fail(failed,PANEL_FRAME_WIDTH_FAILURE_CODE)
+                allowed=torch.ones(len(rows),device=rows.device,dtype=torch.bool)
+                allowed[alignment_required[rows]]=admission['ready']&admission['fits']
+                recontact_station_ready &= allowed
+                self.record_acceptance(stage,selected,{
+                    'panel_base_yaw_error_rad':(admission['yaw_error_rad'].abs()<=PANEL_BASE_YAW_TOLERANCE_RAD+1e-6,
+                        admission['yaw_error_rad'].abs(),'<=',PANEL_BASE_YAW_TOLERANCE_RAD),
+                    'panel_frame_left_clearance_m':(admission['left_clearance_m']>=PANEL_FRAME_SIDE_MARGIN_M-1e-6,
+                        admission['left_clearance_m'],'>=',PANEL_FRAME_SIDE_MARGIN_M),
+                    'panel_frame_right_clearance_m':(admission['right_clearance_m']>=PANEL_FRAME_SIDE_MARGIN_M-1e-6,
+                        admission['right_clearance_m'],'>=',PANEL_FRAME_SIDE_MARGIN_M),
+                },required_streak=10)
         _, settled, stable = update_robot_stability(
             state["root_states"][rows],
             self.push_recovery_settle_steps[rows],
@@ -2584,6 +2611,8 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             return torch.empty(0, dtype=torch.int64, device=self.device)
         completed = rows[self.push_recovery_settle_steps[rows] >= 10]
         if len(completed):
+            if hasattr(self,'panel_takeover_alignment_required'):
+                self.panel_takeover_alignment_required[completed]=False
             hinge = state["door_joint_position"][completed, self.hinge_idx]
             delta = self.hinge_axis_sign[completed] * (
                 hinge - self.push_start_hinge_angle[completed]

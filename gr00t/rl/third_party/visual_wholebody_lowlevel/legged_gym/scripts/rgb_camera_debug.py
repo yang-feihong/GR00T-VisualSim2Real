@@ -1,3 +1,4 @@
+from gr00t.rl.startup_timing import startup_phase
 import os
 import json
 import time
@@ -340,6 +341,7 @@ def rgb_camera_specs_from_config(config):
 
 
 class SimRgbCameraManager:
+    @startup_phase('camera.manager_initialize')
     def __init__(self, env, config_path):
         self.enabled = False
         self.env = env
@@ -490,6 +492,7 @@ class SimRgbCameraManager:
         for row in env_ids:
             self.last_capture_timing[row] = {name: dict(span) for name in images[row]}
 
+    @startup_phase('camera.render_batch')
     def render_images_batch(self, env_ids, rig_names=None):
         if not self.enabled:
             return {}

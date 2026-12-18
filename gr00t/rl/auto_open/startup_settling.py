@@ -1,4 +1,5 @@
 """Observe a supported, settled robot before predicting its approach motion."""
+from gr00t.rl.startup_timing import startup_phase
 import torch
 from gr00t.rl.robot_control.initial_stability import INITIALIZATION_POLICY
 
@@ -52,6 +53,7 @@ def _reject_and_reset(env, rows, attempt, capacity):
         synchronize()
 
 
+@startup_phase('physics.initial_settling')
 def settle_initial_robot(runner, *, max_steps=INITIALIZATION_POLICY.warmup_steps,
                          max_reinitializations=INITIALIZATION_POLICY.attempts-1):
     from gr00t.rl.robot_control.initial_stability import settle_robot_initialization

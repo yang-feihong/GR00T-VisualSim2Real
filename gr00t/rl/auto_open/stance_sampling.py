@@ -4,6 +4,7 @@ No rectangular region or independent marginal sampling is used. Height linearly
 interpolates the recorded per-tuple rates; this is a lookup estimate, not a fresh
 IK or collision check. The bundled rates retain the target geometry and IK criterion recorded at publication.
 """
+from gr00t.rl.startup_timing import startup_phase, get_startup_timing, timed_call
 from functools import lru_cache
 from pathlib import Path
 import numpy as np
@@ -11,11 +12,14 @@ import torch
 
 
 @lru_cache(maxsize=1)
+@startup_phase('precompute.stance_table_read_validate')
 def _distribution_data():
     from gr00t.rl.auto_open.stance_table.validation import validate_bundle
-    validate_bundle()
-    with np.load(Path(__file__).with_name('stance_distribution.npz')) as data:
-        return {key: data[key].copy() for key in data.files}
+    get_startup_timing().mark('stance_table_cache',outcome='lru_miss')
+    timed_call('precompute.stance_bundle_validate',validate_bundle)
+    with get_startup_timing().phase('precompute.stance_npz_read_decompress'):
+        with np.load(Path(__file__).with_name('stance_distribution.npz')) as data:
+            return {key: data[key].copy() for key in data.files}
 
 
 class JointStanceDistribution:

@@ -25,6 +25,10 @@ class PanelScene:
             box_groups=[v for v in source.box_groups if v[0] == self.panel_index])
         return authored_obstacle_bounds(panel, rows)
 
+    def contact_obstacle_bodies(self, rows):
+        bounds=self.contact_obstacle_bounds(rows)
+        return None if bounds is None else torch.zeros(bounds.shape[:2],device=rows.device,dtype=torch.long)
+
     def clear_pairs(self, rows, corners, margin):
         """Same distance predicate, retaining authored initial-contact identities."""
         from gr00t.rl.robot_control.scene_collision import MeshSceneCollision

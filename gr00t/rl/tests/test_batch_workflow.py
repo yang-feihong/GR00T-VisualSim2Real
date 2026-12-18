@@ -176,8 +176,8 @@ def test_bounded_replay_waves_keep_both_gpus_busy_and_finalize_every_seed(tmp_pa
 
     run_rank_batches(tmp_path, range(11), [0, 1], entry="task.py", require_summary=False,
                      max_envs_per_rank=configured_limit, popen=popen)
-    assert calls == [("0", [0, 2]), ("1", [1, 3]), ("0", [4, 6]),
-                     ("1", [5, 7]), ("0", [8, 10]), ("1", [9])]
+    assert calls == [("0", [0, 1]), ("1", [6, 7]), ("0", [2, 3]),
+                     ("1", [8, 9]), ("0", [4, 5]), ("1", [10])]
     assert sorted(seed for _, assigned in calls for seed in assigned) == list(range(11))
     manifest = json.loads((tmp_path / "rank_assignment.json").read_text())
     assert [r["simultaneous_environments"] for r in manifest["ranks"]] == [configured_limit, configured_limit]
@@ -210,7 +210,7 @@ def test_1000_seeds_start_exactly_four_persistent_rank_processes(tmp_path):
         begin = command.index("--episode_seeds") + 1
         end = command.index("--batched_envs")
         seeds = [int(value) for value in command[begin:end]]
-        assert seeds == list(range(rank, 1000, 4))
+        assert seeds == list(range(rank * 250, (rank + 1) * 250))
         assert command[end + 1] == "250"
         output = (Path(command[command.index("--output_dir") + 1]) / "logs"
                   / f"rank{kwargs['env']['AUTO_OPEN_RANK']}-control")
@@ -246,18 +246,18 @@ def test_clean_exit_without_all_seed_shards_is_a_batch_failure(tmp_path):
 
 
 @pytest.mark.parametrize("task_arguments", [("--door_scene", "vlnverse"), ("--task_kind", "pick")])
-def test_asset_affinity_launches_four_96_environment_processes_not_seed_queues(tmp_path, task_arguments):
+@pytest.mark.parametrize("count,width", [(16, 8), (96, 48)])
+def test_contiguous_ranks_launch_online_and_canonical_widths(tmp_path, task_arguments, count, width):
     calls = []
-    affinity = {str(seed): {"key": f"room_{seed % 8}", "weight": 1} for seed in range(384)}
 
     def popen(command, **kwargs):
         begin = command.index("--episode_seeds") + 1
         end = command.index("--batched_envs")
         assigned = list(map(int, command[begin:end]))
-        assert len(assigned) == 96 and command[end + 1] == "96"
+        assert len(assigned) == width and command[end + 1] == str(width)
         output = (Path(command[command.index("--output_dir") + 1]) / "logs"
                   / f"rank{kwargs['env']['AUTO_OPEN_RANK']}-control")
-        output.mkdir()
+        output.mkdir(exist_ok=True)
         (output / "summary.json").write_text("{}")
         for seed in assigned:
             report = tmp_path / "shards" / f"episode-seed{seed}/meta/acceptance_report.json"
@@ -267,13 +267,12 @@ def test_asset_affinity_launches_four_96_environment_processes_not_seed_queues(t
         return SimpleNamespace(pid=1000000000 + len(calls), poll=lambda: 0, wait=lambda **kw: 0)
 
     run_rank_batches(
-        tmp_path, range(384), range(4), entry="task.py", arguments=task_arguments, affinity=affinity, popen=popen
+        tmp_path, range(count), [0, 1], entry="task.py", arguments=task_arguments, max_envs_per_rank=width, popen=popen
     )
-    assert len(calls) == 4
-    assert sorted(seed for assigned in calls for seed in assigned) == list(range(384))
+    assert calls == [list(range(width)), list(range(width, count))]
     manifest = json.loads((tmp_path / "rank_assignment.json").read_text())
-    assert manifest["strategy"] == "asset_affinity"
-    assert [rank["simultaneous_environments"] for rank in manifest["ranks"]] == [96] * 4
+    assert manifest["strategy"] == "contiguous"
+    assert [rank["simultaneous_environments"] for rank in manifest["ranks"]] == [width] * 2
 
 
 @pytest.mark.parametrize("status,expected", [(17, 17), (-9, 137), (137, 137)])
@@ -410,3 +409,21 @@ def test_progress_disappearing_during_read_does_not_abort_rank(tmp_path, monkeyp
 
     run_rank_batches(tmp_path, [0], [0], entry="task.py", require_summary=False, popen=popen)
     assert reads
+
+
+def test_startup_trace_paths_keep_rank_wave_and_process_identity(tmp_path):
+    calls=[]
+    def popen(command,**kwargs):
+        calls.append(kwargs['env'])
+        seeds=command[command.index('--episode_seeds')+1:command.index('--batched_envs')]
+        for seed in seeds:
+            report=tmp_path/'shards'/f'episode-seed{seed}'/'meta/acceptance_report.json'
+            report.parent.mkdir(parents=True,exist_ok=True);report.write_text('{}')
+        return SimpleNamespace(pid=1000000000+len(calls),poll=lambda:0,wait=lambda **kw:0)
+    run_rank_batches(tmp_path,[0,1],[3],entry='task.py',max_envs_per_rank=1,
+                     require_summary=False,popen=popen)
+    assert [env['AUTO_OPEN_RANK_WAVE'] for env in calls]==['1','2']
+    assert all(env['AUTO_OPEN_RANK']=='0' and env['CUDA_VISIBLE_DEVICES']=='3' for env in calls)
+    assert 'rank0.wave1.startup.pid{pid}.jsonl' in calls[0]['AUTO_OPEN_STARTUP_TIMING_FILE']
+    assert 'rank0.wave2.startup.pid{pid}.jsonl' in calls[1]['AUTO_OPEN_STARTUP_TIMING_FILE']
+    assert all(int(env['AUTO_OPEN_RANK_STARTED_NS'])>0 for env in calls)

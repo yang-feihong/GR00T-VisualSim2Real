@@ -5,7 +5,7 @@ Each rollout owns a session; the server resolves model-specific action decoding.
 """
 
 import json
-from contextlib import nullcontext
+from gr00t.rl.startup_timing import get_startup_timing, timed_call
 import socket
 import struct
 import threading
@@ -130,21 +130,25 @@ class WholebodyJSONClient:
         return result
 
     def _exchange(self, address, message, *, check_ok=True):
-        payload = json.dumps(message, allow_nan=False, separators=(",", ":")).encode()
+        timing=get_startup_timing()
+        operation=message.get('batch_op') if message['op']=='batch' else message['op']
+        with timing.phase('model.serialize_request',operation=operation):
+            payload = json.dumps(message, allow_nan=False, separators=(",", ":")).encode()
         if not 0 < len(payload) <= MAX_FRAME_BYTES:
             raise ValueError("Wholebody request exceeds frame limit")
         persistent=self.capabilities.get('persistent_tcp') is True and message['op']!='capabilities'
-        operation=message.get('batch_op') if message['op']=='batch' else message['op']
         name=('actions' if operation=='poll' else 'clock' if operation in ('clock','clock_status')
               else 'admission' if operation in ('select_input','commit_input','cancel_input') else 'upload')
         channel=self._channels[name]
-        with channel[0] if persistent else nullcontext():
+        with timing.phase('model.channel_lock_wait',operation=operation,channel=name):
+            if persistent:channel[0].acquire()
+        try:
             stream=channel[1] if persistent else None
             if stream is not None and time.monotonic()-channel[2]>10.:
                 with self.lock:self.streams.discard(stream)
                 stream.close();channel[1]=stream=None
             if stream is None:
-                stream=socket.create_connection(address,timeout=self.timeout)
+                stream=timed_call('model.tcp_connect',socket.create_connection,address,timeout=self.timeout)
                 stream.settimeout(self.timeout)
                 stream.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
                 with self.lock:
@@ -154,11 +158,16 @@ class WholebodyJSONClient:
                     self.streams.add(stream)
                     if persistent:channel[1]=stream
             try:
-                stream.sendall(struct.pack('!Q',len(payload))+payload)
-                size=struct.unpack('!Q',receive_exact(stream,8))[0]
+                with timing.phase('model.send_request',operation=operation,bytes=len(payload),persistent=persistent):
+                    stream.sendall(struct.pack('!Q',len(payload))+payload)
+                with timing.phase('model.wait_response_header',operation=operation):
+                    size=struct.unpack('!Q',receive_exact(stream,8))[0]
                 if not 0<size<=MAX_FRAME_BYTES:
                     raise ValueError('Wholebody response exceeds frame limit')
-                result=json.loads(receive_exact(stream,size))
+                with timing.phase('model.receive_response_body',operation=operation,bytes=size):
+                    response_payload=receive_exact(stream,size)
+                with timing.phase('model.decode_response',operation=operation,bytes=size):
+                    result=json.loads(response_payload)
                 channel[2]=time.monotonic()
             except BaseException:
                 channel[1]=None
@@ -169,6 +178,8 @@ class WholebodyJSONClient:
                 if not persistent:
                     with self.lock:self.streams.discard(stream)
                     stream.close()
+        finally:
+            if persistent:channel[0].release()
         if self.closed:
             raise RuntimeError("Discarded response from cancelled session")
         if (

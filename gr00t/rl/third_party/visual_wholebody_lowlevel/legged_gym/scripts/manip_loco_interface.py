@@ -1,4 +1,5 @@
 from __future__ import annotations
+from gr00t.rl.startup_timing import startup_phase,timed_call
 
 import argparse
 import gc
@@ -31,11 +32,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+@startup_phase('policy.checkpoint_load')
 def load_policy(ckpt_path: str, device):
     return load_policy_from_checkpoint(ckpt_path, device)
 
 
 class ManipLoco_Policy:
+    @startup_phase('runner.initialize')
     def __init__(self, args) -> None:
         self.args = args
         self.env = None
@@ -55,12 +58,13 @@ class ManipLoco_Policy:
     def configure_env_cfg(self, env_cfg):
         pass
 
+    @startup_phase('runner.environment_policy_cameras')
     def init_env(self):
         from gr00t.rl.auto_open.environment import create_door_environment
 
         self.env, self.env_cfg = create_door_environment(self.args, self.configure_env_cfg)
-        self.env.reset()
-        self.obs = self.env.get_observations()
+        timed_call('runner.initial_reset',self.env.reset)
+        self.obs = timed_call('runner.initial_observations',self.env.get_observations)
 
         self.policy = load_policy(str(checkpoint_model_path(self.args)), self.env.device)
 

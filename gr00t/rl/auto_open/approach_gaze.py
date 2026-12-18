@@ -22,6 +22,7 @@ from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
 GAZE_TOLERANCE_RAD = math.radians(10)
 GAZE_GRADIENT_LIMIT = 2.
+BASE_FACING_WEIGHT = .1
 
 
 @lru_cache(maxsize=1)
@@ -91,7 +92,28 @@ def gaze_cost(request, owners, base, joints, anchor):
     return (error * ramp).sum(-1) / ramp.sum().clamp_min(1) + error[:, -1] * .5
 
 
-def posture_cost(request, joints):
+def shoulder_target(request, owners, base, anchor):
+    """Handle bearing in the mounted q1 frame, with root roll/pitch retained."""
+    from gr00t.rl.utils.b2z1_asset import read_arm_mount
+    roots=request.state['root_states'][owners].to(base)
+    yaw0=_yaw_from_wxyz(roots[:,3:7])
+    quaternion=_quat_multiply(_yaw_quat(base[...,2]-yaw0[:,None]),roots[:,None,3:7])
+    rotation=quaternion_xyzw_to_matrix(quaternion[..., [1,2,3,0]])
+    xyz=torch.cat((base[...,:2]+anchor[:,None].to(base),
+                   roots[:,None,2:3].expand(-1,base.shape[1],-1)),-1)
+    mount,yaw=read_arm_mount()
+    shoulder=xyz+(rotation@base.new_tensor(mount)[None,None,:,None]).squeeze(-1)
+    direction=request.task['gaze_target_world'][owners,None].to(base)-shoulder
+    local=(rotation.transpose(-1,-2)@direction[...,None]).squeeze(-1)
+    horizontal=local[...,:2].square().sum(-1)
+    # A target on the shoulder axis has no preferred q1 bearing.
+    x=torch.where(horizontal>1e-10,local[...,0],torch.ones_like(horizontal))
+    y=torch.where(horizontal>1e-10,local[...,1],torch.zeros_like(horizontal))
+    angle=torch.atan2(y,x)-yaw
+    return torch.atan2(angle.sin(),angle.cos()),(horizontal/.0025).clamp_max(1)
+
+
+def posture_cost(request, joints, *, owners=None, base=None, anchor=None):
     """Soft shoulder/forward coordination and a ten-degree joint reserve.
 
     For this Z1 chain, in the q1 plane the gripper +X is
@@ -112,12 +134,26 @@ def posture_cost(request, joints):
     gap = torch.minimum(joints - limits[:, 0], limits[:, 1] - joints)
     reserve = ((margin - gap).clamp_min(0) / margin).square().amax(-1)
     cost = alignment + reserve * .5
+    if owners is not None and 'gaze_target_world' in (getattr(request,'task',None) or {}):
+        target,weight=shoulder_target(request,owners,base,anchor)
+        facing=(math.cos(math.radians(20))-(joints[...,0]-target).cos()).clamp_min(0).square()
+        cost=cost+facing*weight
     ramp = torch.linspace(0, 1, joints.shape[1], device=joints.device, dtype=joints.dtype)
     return (cost * ramp).sum(-1) / ramp.sum().clamp_min(1) + cost[:, -1] * .5
 
 
 def seed_gaze(request, owners, base, joints, anchor):
-    """Closed-form q3 seed only; no additional numerical optimization."""
+    """One shoulder-facing seed in the existing bank; no extra IK or solve."""
+    original=joints
+    joints=joints.clone()
+    limits=request.env.dof_pos_limits[request.env.arm_joint_ids].to(joints)
+    target,weight=shoulder_target(request,owners,base,anchor)
+    joints[...,0]=torch.where(weight>0,target.clamp(limits[0,0],limits[0,1]),joints[...,0])
+    # Interior elbow/wrist seed releases a folded, limit-bound configuration.
+    # The original seed still competes under the same collision certificate.
+    for index in (1,3,4,5):
+        joints[...,index]=(limits[index,0]+limits[index,1])*.5
+    joints[:,0]=original[:,0]
     camera, optical, position, derivative = camera_path(
         request, owners, base, joints, anchor, jacobian=True)
     axis = derivative[..., 3:, 2]
@@ -135,14 +171,15 @@ def seed_gaze(request, owners, base, joints, anchor):
     candidates, costs = [], []
     for index in range(2):
         candidate = joints.clone()
-        candidate[..., 2] = (candidate[..., 2] + delta[..., index]).clamp(limits[0], limits[1])
+        candidate[..., 2] = (candidate[..., 2] + delta[..., index]).clamp(limits[0]+.001, limits[1]-.001)
         candidate[:, 0] = joints[:, 0]
         candidates.append(candidate)
         costs.append(gaze_cost(request, owners, base, candidate, anchor))
     chosen = torch.stack(costs, -1).argmin(-1)
     candidate = torch.stack(candidates, 1)[torch.arange(len(joints), device=joints.device), chosen]
     ramp = torch.linspace(0, 1, base.shape[1], device=base.device, dtype=base.dtype)
-    return torch.lerp(joints, candidate, ramp[None, :, None])
+    ramp=ramp.square()*(3-2*ramp)
+    return torch.lerp(original, candidate, ramp[None, :, None])
 
 
 def collision_prioritized_gradients(primary, secondary, collision):
@@ -167,7 +204,7 @@ def collision_prioritized_gradients(primary, secondary, collision):
 
 
 def select_certified_gaze(request, owners, accepted, output, *, diagnostics=None):
-    """Choose aiming, posture and duration among certified paths."""
+    """Choose aiming, arm posture, door facing and duration among safe paths."""
     lengths = output['length']
     ticks = (torch.linspace(0, 1, 25, device=owners.device)[None]
              * (lengths[:, None] - 1)).long()
@@ -175,13 +212,33 @@ def select_certified_gaze(request, owners, accepted, output, *, diagnostics=None
     joints = output['commands'].gather(1, ticks[..., None].expand(-1, -1, 6))
     aim = gaze_cost(request, owners, poses, joints, poses.new_zeros(len(poses), 2))
     duration = (lengths - 1).to(aim) * float(request.env.dt)
-    posture = posture_cost(request, joints)
-    score = aim + posture * .1 + duration * .002
+    posture = posture_cost(request, joints, owners=owners, base=poses, anchor=poses.new_zeros(len(poses),2))
+    facing_yaw = (getattr(request, 'task', None) or {}).get('base_facing_yaw_world')
+    if facing_yaw is None:
+        facing_angle = aim.new_zeros(len(owners))
+    else:
+        delta = poses[:, -1, 2] - facing_yaw[owners].to(poses)
+        facing_angle = torch.atan2(delta.sin(), delta.cos())
+    facing = 1 - facing_angle.cos()
+    from .approach_handle_facing import handle_facing_cost,HANDLE_FACING_WEIGHT
+    handle=(getattr(request,'task',None)or{}).get('gaze_target_world')
+    handle_cost=(handle_facing_cost(poses[:,-1],handle[owners])if handle is not None else aim.new_zeros(len(owners)))
+    score = aim + posture * .1 + duration * .002 + BASE_FACING_WEIGHT * facing + HANDLE_FACING_WEIGHT * handle_cost
+    if diagnostics is not None:diagnostics['base_handle_facing_cost']=handle_cost.cpu().tolist()
+    if hasattr(request, 'goal_clearance_cost'):
+        from gr00t.rl.auto_open.approach_clearance import terminal_goal_clearance, CLEARANCE_SCORE_WEIGHT
+        clearance, lower = terminal_goal_clearance(request, owners, poses[:, -1])
+        score = score + CLEARANCE_SCORE_WEIGHT * clearance.to(score)
+        if diagnostics is not None:
+            diagnostics.update(goal_clearance_cost=clearance.cpu().tolist(),
+                               goal_clearance_lower_m=lower.cpu().tolist())
     rank = aim.new_full((len(request.start),), float('inf'))
     rank.scatter_reduce_(0, owners[accepted], score[accepted], reduce='amin')
     selected = accepted & (score == rank[owners])
     if diagnostics is not None:
         diagnostics.update(
             certified=accepted.cpu().tolist(), selected=selected.cpu().tolist(),
-            gaze_cost=aim.cpu().tolist(), posture_cost=posture.cpu().tolist(), length=lengths.cpu().tolist())
+            gaze_cost=aim.cpu().tolist(), posture_cost=posture.cpu().tolist(),
+            base_facing_error_deg=torch.rad2deg(facing_angle.abs()).cpu().tolist(),
+            base_facing_cost=facing.cpu().tolist(), length=lengths.cpu().tolist())
     return selected

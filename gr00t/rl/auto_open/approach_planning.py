@@ -1,4 +1,5 @@
 """Opening target semantics over the shared passive pose/route planner."""
+from gr00t.rl.startup_timing import startup_phase
 
 import torch
 
@@ -24,6 +25,7 @@ def _approach_obstacle(prim):
     return True
 
 
+@startup_phase('planning.approach_scene_snapshot')
 def approach_scene_collision(env, *, include_panel=False):
     """Snapshot obstacles; only approach prediction excludes the panel by default."""
     from gr00t.rl.auto_open.geometry import _resolved_door_prim_path
@@ -48,6 +50,7 @@ def approach_scene_collision(env, *, include_panel=False):
     return CompositeSceneCollision(parts)
 
 
+@startup_phase('planning.sample_approach_goals')
 def sample_approach_goals(state, handle_center, normal_xy, hinge_xy, seeds,
                           distribution, eligible):
     """Generate complete real task targets; unavailable slots stay masked."""
@@ -72,12 +75,13 @@ def sample_approach_goals(state, handle_center, normal_xy, hinge_xy, seeds,
         ideal_joint_candidate_rate=torch.stack(rates,1),requested_pose=poses)
 
 
+@startup_phase('expert.initial_approach_plan')
 def plan_approach(env, state, nominal_xy, normal_xy, hinge_xy, seeds, *,
                   standoff, handle_center, motion, eligible=None):
     from gr00t.rl.auto_open.stance_sampling import JointStanceDistribution
     from gr00t.rl.auto_open.joint_trajectory import make_request,plan_joint_routes,ee_paths
     from gr00t.rl.robot_control.scene_collision import scene_ground_heights
-    from gr00t.rl.data_collection.planning import record_search
+    from gr00t.rl.data_collection.planning import record_search, record_trajectory
     roots=state['root_states'];n=len(roots);rows=torch.arange(n,device=roots.device)
     nominal_xy,normal_xy,hinge_xy,standoff=(v.to(roots)for v in(nominal_xy,normal_xy,hinge_xy,standoff))
     eligible=torch.ones(n,device=roots.device,dtype=torch.bool) if eligible is None else eligible.bool()
@@ -85,6 +89,7 @@ def plan_approach(env, state, nominal_xy, normal_xy, hinge_xy, seeds, *,
     goals,metadata=sample_approach_goals(state,handle_center,normal_xy,hinge_xy,seeds,distribution,eligible)
     from gr00t.rl.auto_open.approach_gaze import approach_gaze_task
     task=approach_gaze_task(env,handle_center,roots)
+    task['base_facing_yaw_world']=torch.atan2(-normal_xy[:,1],-normal_xy[:,0])
     request=make_request(env,state,rows,approach_scene_collision(env,include_panel=True),goals,
         metadata['candidate_generated'],phase='approach',ground_z=scene_ground_heights(env),
         goal_scene=approach_scene_collision(env),task=task)
@@ -97,12 +102,26 @@ def plan_approach(env, state, nominal_xy, normal_xy, hinge_xy, seeds, *,
         from gr00t.rl.auto_open.approach_reference import reference_path
         positions,orientations,_=reference_path(request,rows,solution.timeline.poses,solution.commands,solution.timeline.length)
     env.coupled_approach_ee_positions=positions;env.coupled_approach_ee_orientations=orientations
+    record_trajectory(rows=rows, channels={
+        "base_pose_world_xy_yaw_rad": solution.timeline.poses,
+        "arm_joints_rad": solution.commands,
+        "ee_position_world_m": positions,
+        "ee_orientation_world_wxyz": orientations},
+        lengths=solution.timeline.length, accepted=valid)
     difference=goals.float().double()-goal[:,None].double();difference[...,2]=torch.atan2(difference[...,2].sin(),difference[...,2].cos())
     selected=difference.square().sum(-1).masked_fill(~metadata['candidate_generated'],float('inf')).argmin(-1)
     admitted=getattr(request,'admitted_mask',torch.zeros_like(metadata['candidate_generated']))
     selected_valid=torch.zeros_like(admitted);selected_valid[rows[valid],selected[valid]]=True
-    record_search(rows=rows,parameters={'base_pose_world_xy_yaw_rad':goals,**metadata},
+    from .approach_handle_facing import handle_facing_cost
+    preference_scores=dict(body_handle_facing_cost=handle_facing_cost(goals,handle_center[:,None]),
+        body_door_facing_cost=1-(goals[...,2]-task['base_facing_yaw_world'][:,None]).cos())
+    if hasattr(request,'goal_clearance_cost'):
+        preference_scores.update(extra_clearance_cost=request.goal_clearance_cost,
+            horizontal_clearance_score_floor_m=request.goal_clearance_lower_m)
+    record_search(rows=rows,parameters={'base_pose_world_xy_yaw_rad':goals,
+        'base_facing_yaw_world':task['base_facing_yaw_world'][:,None].expand_as(goals[...,2]),**metadata},
         checks={'endpoint_clear':admitted,'joint_trajectory_valid':selected_valid},
+        scores=preference_scores,
         evaluated={'endpoint_clear':metadata['candidate_generated'],'joint_trajectory_valid':selected_valid},
         selected_index=torch.where(valid,selected,-1),policy='bounded_joint_trajectory_optimization')
     record={name:value[rows,selected] for name,value in metadata.items()}

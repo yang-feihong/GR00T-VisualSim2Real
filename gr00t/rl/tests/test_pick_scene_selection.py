@@ -140,8 +140,7 @@ def test_proposal_inputs_are_cached_per_scene_and_config(monkeypatch, tmp_path):
     class Occupancy:
         def __init__(self, record, device, config):
             calls.append("occupancy")
-            self.station_positions = torch.zeros(1, 2)
-            self.floor_positions = self.station_positions
+            self.floor_positions = torch.zeros(1, 2)
             self.scale = 0.05
 
         def free(self, xy, **kwargs):

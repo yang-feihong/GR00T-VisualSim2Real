@@ -97,32 +97,6 @@ def box_axis_separates(axis:wp.vec3d,points:wp.array3d(dtype=wp.vec3d),
 
 
 @wp.kernel
-def convex_box_face_axes(points:wp.array3d(dtype=wp.vec3d),counts:wp.array(dtype=wp.int32),
-                         faces:wp.array2d(dtype=wp.vec3i),face_counts:wp.array(dtype=wp.int32),
-                         supports:wp.array2d(dtype=wp.vec2i),centers:wp.array2d(dtype=wp.vec3d),
-                         axes:wp.array3d(dtype=wp.vec3d),halves:wp.array2d(dtype=wp.vec3d),
-                         margins:wp.array(dtype=wp.float64),result:wp.array3d(dtype=wp.int32)):
-    i,j,k=wp.tid();center=centers[i,k];half=halves[i,k]
-    bx=axes[i,k,0];by=axes[i,k,1];bz=axes[i,k,2];padding=margins[i]
-    clear=wp.min(half[0],wp.min(half[1],half[2]))<=wp.float64(0.)
-    if not clear:clear=box_axis_separates(bx,points,i,j,counts[j],center,bx,by,bz,half,padding)
-    if not clear:clear=box_axis_separates(by,points,i,j,counts[j],center,bx,by,bz,half,padding)
-    if not clear:clear=box_axis_separates(bz,points,i,j,counts[j],center,bx,by,bz,half,padding)
-    f=int(0)
-    while f<face_counts[j] and not clear:
-        ids=faces[j,f];a=points[i,j,ids[0]]
-        axis=wp.cross(points[i,j,ids[1]]-a,points[i,j,ids[2]]-a);length=wp.length(axis)
-        if length>wp.float64(1.e-9):
-            unit=axis/length;pair=supports[j,f]
-            lo=wp.dot(unit,points[i,j,pair[0]]-center);hi=wp.dot(unit,points[i,j,pair[1]]-center)
-            low=wp.min(lo,hi);high=wp.max(lo,hi)
-            radius=wp.abs(wp.dot(unit,bx))*half[0]+wp.abs(wp.dot(unit,by))*half[1]+wp.abs(wp.dot(unit,bz))*half[2]
-            clear=low-padding>=radius-wp.float64(1.e-7) or high+padding<=-radius+wp.float64(1.e-7)
-        f+=1
-    result[i,j,k]=int(clear)
-
-
-@wp.kernel
 def convex_box_cross_axes(points:wp.array3d(dtype=wp.vec3d),counts:wp.array(dtype=wp.int32),
                           edges:wp.array2d(dtype=wp.vec2i),edge_counts:wp.array(dtype=wp.int32),
                           centers:wp.array2d(dtype=wp.vec3d),axes:wp.array3d(dtype=wp.vec3d),
@@ -600,6 +574,10 @@ class OriginalMeshScene:
     def contact_obstacle_bounds(self, rows):
         from gr00t.rl.robot_control.contact_regions import authored_obstacle_bounds
         return authored_obstacle_bounds(self.scene, rows)
+
+    def contact_obstacle_bodies(self, rows):
+        from gr00t.rl.robot_control.contact_regions import authored_obstacle_bodies
+        return authored_obstacle_bodies(self.scene, rows)
 
     def contact_start_corners(self, rows):
         if hasattr(self, 'measured_corners'):

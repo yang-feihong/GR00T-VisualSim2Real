@@ -51,7 +51,7 @@ def test_open_before_capture_while_moving_and_respect_both_rates(route,dt):
         assert float(angle.diff().abs().max())<=.5*dt+1e-6
         # Float32 world-coordinate quantization at 2048m adds <=0.25mm.
         steps=pos.diff(dim=0).norm(dim=-1)
-        assert steps.max()<=.00175
+        assert steps.max()<=.10*dt+.00025
         changing=angle.diff().abs()>.0001
         # A large world origin can quantize individual sub-mm references.
         if row==0:assert (steps[changing]>0).all()

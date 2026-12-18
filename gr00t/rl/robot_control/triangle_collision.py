@@ -1,4 +1,5 @@
 """Passive triangle/OBB SAT queries, independent of task and simulator."""
+from gr00t.rl.startup_timing import startup_phase
 
 import torch
 import warp as wp
@@ -120,6 +121,7 @@ class TriangleCollision:
                 or (self.face_groups<0).any() or (self.face_groups>=self.group_count).any()):
             raise ValueError('Every triangle must identify an authored collider')
 
+    @startup_phase('geometry.warp_bvh_build')
     def _create_mesh(self):
         return wp.Mesh(points=wp.from_torch(self.points, dtype=wp.vec3),
                        indices=wp.from_torch(self.indices, dtype=wp.int32),

@@ -239,6 +239,9 @@ class BatchModelIO:
                                   infer=[row for row,value in observations.items() if value['infer']]))
 
     def log_chunks(self,step,rows,chunks,retained,skip):
+        if chunks:
+            from gr00t.rl.startup_timing import get_startup_timing
+            get_startup_timing().first_model_chunk(step)
         for row,chunk,keep,offset in zip(rows.cpu().tolist(),chunks,retained.cpu().tolist(),skip.cpu().tolist()):
             self.owner.write(dict(event='chunk',row=row,step=step,sequence=chunk['sequence'],
                 source_step=chunk['source_step'],targets=len(chunk['targets']),skipped_steps=offset,retained=keep))

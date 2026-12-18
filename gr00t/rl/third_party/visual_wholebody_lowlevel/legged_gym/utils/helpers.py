@@ -559,8 +559,9 @@ def _actor_critic_kwargs_from_metadata(metadata: dict, ckpt: dict) -> dict:
 def load_policy_from_checkpoint(ckpt_path: str, device):
     from gr00t.rl.envs.base_task.b2z1_command_base import _B2Z1LowLevelPolicy
 
-    ckpt = torch.load(ckpt_path, map_location=device)
-    metadata = _load_run_metadata_for_checkpoint(ckpt_path)
+    from gr00t.rl.startup_timing import timed_call
+    ckpt = timed_call('policy.deserialize_and_device_load',torch.load,ckpt_path,map_location=device)
+    metadata = timed_call('policy.read_metadata',_load_run_metadata_for_checkpoint,ckpt_path)
     actor_critic_kwargs = _actor_critic_kwargs_from_metadata(metadata, ckpt)
 
     policy_cfg = {
@@ -577,8 +578,9 @@ def load_policy_from_checkpoint(ckpt_path: str, device):
         "output_tanh": bool(actor_critic_kwargs["output_tanh"]),
         "latent_mode": "history",
     }
-    policy = _B2Z1LowLevelPolicy(policy_cfg).to(device)
-    incompatible = policy.load_state_dict(ckpt["model_state_dict"], strict=False)
+    policy = timed_call('policy.construct',_B2Z1LowLevelPolicy,policy_cfg)
+    policy = timed_call('policy.move_to_device',policy.to,device)
+    incompatible = timed_call('policy.install_weights',policy.load_state_dict,ckpt["model_state_dict"],strict=False)
     missing_actor = [key for key in incompatible.missing_keys if key.startswith("actor.")]
     if missing_actor:
         raise RuntimeError(f"Checkpoint is missing actor weights: {missing_actor}")

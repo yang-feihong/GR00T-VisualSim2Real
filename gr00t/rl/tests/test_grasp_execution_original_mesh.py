@@ -23,6 +23,8 @@ def test_post_physics_environment_acceptance_uses_original_convex_shape(monkeypa
     import gr00t.rl.auto_open.joint_grasp_execution as execution
     from gr00t.rl.auto_open import grasp_capture
     model,scene,state=geometry()
+    state['handle_finger_contact_forces_w']=state['ee_pos'].new_tensor(
+        [[[0.,0.,-2.],[0.,0.,2.]]])
     def surface(normal):
         return SimpleNamespace(query=lambda p:(p.new_zeros(len(p)),p.new_tensor(normal).expand(len(p),3)))
     model.fixed=surface([0.,0.,1.]);model.moving=surface([0.,0.,-1.]);model.pivot=state['ee_pos'].new_zeros(3)

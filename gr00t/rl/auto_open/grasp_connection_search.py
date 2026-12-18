@@ -1,0 +1,198 @@
+"""Bounded FK connection proposals; original publication certificates decide."""
+import torch
+from .grasp_kinematics import endpoint_inverse
+from .grasp_routes import retime_grasp_knots
+from gr00t.rl.robot_control import pose_planning
+from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+
+# Local grasp-frame capture positions; not collision exemptions or commands.
+CAPTURE_OFFSETS = ((0.,0.,0.),(-.05,0.,0.),(-.05,0.,-.025),
+                   (-.05,0.,.025),(-.08,0.,-.02),(-.03,0.,-.025),
+                   (-.06,-.04,-.02),(-.06,.04,-.02))
+MAX_CONNECTION_CANDIDATES = 2*len(CAPTURE_OFFSETS)
+
+
+def configuration_connection_bank(start,start_q,end,end_q,roots,joints,goal_joints,
+                                   initial,opened,closed,limits,*,dt,capacity,
+                                   model,lever,rows):
+    """Sample at most sixteen joint guides, with no per-curve optimizer.
+
+    Start inverse alternatives and capture IK run in batches. FK provides the
+    EE proposals and joint witnesses; every published sample remains subject
+    to the ordinary geometry, inverse and adjacent-joint checks.
+    """
+    from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
+    from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
+    from .ee_aperture import aperture_comfort,single_open_close
+    n=len(start);c=len(CAPTURE_OFFSETS);device=start.device
+    inverse=pose_planning.solve_pose_targets(start,start_q,
+        base_position_world=roots[:,:3],base_orientation_world_xyzw=roots[:,[4,5,6,3]],
+        initial_arm_joint_positions=joints,joint_limits=limits,
+        position_tolerance_m=1e-7,orientation_tolerance=1e-7,iterations_per_waypoint=120)
+    exact,alternate=endpoint_inverse(start,start_q,roots,joints,limits)
+    starts=torch.stack((inverse.arm_joint_positions,alternate),1)
+    offsets=start.new_tensor(CAPTURE_OFFSETS)
+    capture=end[:,None]+_quat_rotate(end_q[:,None],offsets[None].expand(n,-1,-1))
+    cq=end_q[:,None].expand(-1,c,-1)
+    captured,capture_joints=endpoint_inverse(capture.reshape(-1,3),cq.reshape(-1,4),
+        roots[:,None].expand(-1,c,-1).reshape(-1,13),
+        goal_joints[:,None].expand(-1,c,-1).reshape(-1,6),limits)
+    capture_joints=capture_joints.reshape(n,c,6)
+    # An exact fixed-orientation capture can lie outside a thin reachable
+    # manifold. A limited differential joint proposal still has valid FK and
+    # may turn the wrist; it is never admitted without the original gates.
+    _,_,jac=b2z1_gripper_pose_and_jacobian(roots[:,:3],roots[:,[4,5,6,3]],goal_joints)
+    desired=capture-end[:,None]
+    jp=jac[:,:3]
+    matrix=jp@jp.transpose(-1,-2)+torch.eye(3,device=device,dtype=start.dtype)[None]*.0025
+    direction=torch.linalg.solve(matrix,desired.transpose(1,2))
+    change=(jp.transpose(-1,-2)@direction).transpose(1,2).clamp(-.45,.45)
+    proposal=(goal_joints[:,None]+change).clamp(limits[:,0],limits[:,1])
+    captured=captured.reshape(n,c)
+    capture_joints=torch.where(captured[...,None],capture_joints,proposal)
+    capture_joints[:,0]=goal_joints
+    clock=torch.linspace(0,1,65,device=device,dtype=start.dtype)
+    u=((clock-.125)/.875).clamp(0,1)[None,None,None,:,None]
+    begin=starts[:,:,None,None,:].expand(n,2,c,65,6)
+    via=capture_joints[:,None,:,None,:].expand_as(begin)
+    terminal=goal_joints[:,None,None,None,:].expand_as(begin)
+    guide=torch.where(u<=.65,torch.lerp(begin,via,(u/.65).clamp_max(1)),
+                      torch.lerp(via,terminal,((u-.65)/.35).clamp(0,1)))
+    guide[:,:,0]=torch.lerp(begin[:,:,0],terminal[:,:,0],u[:,:,0])
+    guide=guide.flatten(0,2);owners=torch.arange(n,device=device).repeat_interleave(2*c)
+    body=roots[owners,None].expand(-1,65,-1).reshape(-1,13)
+    p,r,_=b2z1_gripper_pose_and_jacobian(body[:,:3],body[:,[4,5,6,3]],guide.reshape(-1,6))
+    p=p.reshape(-1,65,3);q=_matrix_to_quaternion_wxyz(r).reshape(-1,65,4)
+    # First remove inherited command residual while keeping its inverse branch
+    # fixed. This is the command's FK realization, never a measured waypoint.
+    from gr00t.rl.robot_control.planning_geometry import _slerp
+    phase=(clock/.125).clamp(0,1)[None]
+    prefix=clock<=.125
+    p[:,prefix]=torch.lerp(start[owners,None],p[:,:1],phase[:,prefix,None])
+    q[:,prefix]=_slerp(start_q[owners,None],q[:,:1],phase[:,prefix])
+    p[:,0],q[:,0]=start[owners],start_q[owners]
+    p[:,-1],q[:,-1]=end[owners],end_q[owners]
+    baseline=initial[owners,None].expand(-1,65).clone();baseline[:,-1]=closed[owners]
+    angles,_=aperture_comfort(p,q,baseline,rows[owners],model,lever,opened[owners],closed[owners],grasp=True,grid_size=33)
+    angles=single_open_close(angles,initial[owners],closed[owners],opened[owners],preserve_future=True)
+    values=retime_grasp_knots(p,q,initial[owners],opened[owners],closed[owners],
+        dt=dt,capacity=capacity,aperture_knots=angles,joint_knots=guide)
+    pp,qq,aa,ll,dense_guide=values
+    dense_roots=roots[owners,None].expand(-1,pp.shape[1],-1).reshape(-1,13)
+    fk,rotation,_=b2z1_gripper_pose_and_jacobian(dense_roots[:,:3],dense_roots[:,[4,5,6,3]],dense_guide.reshape(-1,6))
+    fk=fk.reshape_as(pp);fq=_matrix_to_quaternion_wxyz(rotation).reshape_as(qq)
+    moving=(dense_guide-dense_guide[:,:1]).abs().amax(-1)>1e-10
+    from gr00t.rl.robot_control.precision import published_tensor
+    pp=torch.where(moving[...,None],published_tensor(fk),pp)
+    qq=torch.where(moving[...,None],published_tensor(fq),qq)
+    last=torch.arange(pp.shape[1],device=device)[None]>=(ll-1)[:,None]
+    pp=torch.where(last[...,None],published_tensor(end[owners,None]),pp)
+    qq=torch.where(last[...,None],published_tensor(end_q[owners,None]),qq)
+    values=pp,qq,aa,ll,dense_guide
+    valid=torch.ones((n,2,c),device=device,dtype=torch.bool)
+    valid[:,1]&=exact[:,None]
+    return owners,valid.flatten(),starts[:,:,None,:].expand(n,2,c,6).reshape(-1,6),values
+
+
+
+def verified_seed_inverse(positions,orientations,*,base_position_world,
+                          base_orientation_world_xyzw,initial_arm_joint_positions,joint_limits):
+    """Keep an already valid joint witness instead of numerically changing branch.
+
+    This is a forward check at the original ordinary planning precision, with
+    the original joint limits. Seeds outside those standards still invoke the
+    shared inverse. No inherited residual exception is used by this fast path.
+    """
+    from dataclasses import fields
+    from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
+    from legged_gym.utils.ee_steady_inverse_gpu import (BatchedSteadyEeInverseResult,
+        _matrix_to_quaternion_wxyz,_orientation_error)
+    p,r,_=b2z1_gripper_pose_and_jacobian(base_position_world,base_orientation_world_xyzw,initial_arm_joint_positions)
+    q=_matrix_to_quaternion_wxyz(r)
+    desired=orientations/orientations.norm(dim=-1,keepdim=True).clamp_min(1e-12)
+    pe=p-positions;qe=_orientation_error(desired,r)
+    limits=joint_limits if joint_limits.ndim==3 else joint_limits[None]
+    within=((initial_arm_joint_positions>=limits[...,0])&(initial_arm_joint_positions<=limits[...,1])).all(-1)
+    good=within & torch.isfinite(pe).all(-1)&torch.isfinite(qe).all(-1)
+    good &= (pe.norm(dim=-1)<=pose_planning.PLANNING_POSITION_TOLERANCE_M)&(qe.norm(dim=-1)<=1e-4)
+    result=BatchedSteadyEeInverseResult(command_position_world=p,command_orientation_world_wxyz=q,
+        arm_joint_positions=initial_arm_joint_positions.clone(),arm_position_targets=initial_arm_joint_positions.clone(),
+        position_error=pe,orientation_error=qe,exact=good)
+    failed=torch.where(~good)[0]
+    if len(failed):
+        solved=pose_planning.solve_pose_targets(positions[failed],orientations[failed],
+            base_position_world=base_position_world[failed],base_orientation_world_xyzw=base_orientation_world_xyzw[failed],
+            initial_arm_joint_positions=initial_arm_joint_positions[failed],
+            joint_limits=joint_limits if joint_limits.ndim==2 else joint_limits[failed])
+        for field in fields(result):getattr(result,field.name)[failed]=getattr(solved,field.name)
+    return result
+
+
+def check_configuration_witness(p,q,length,roots,seeds,limits,*,sample_seeds,checked_mask,**options):
+    # The same dense result is checked by the unmodified path validator,
+    # including prefix/terminal residual rules and adjacent-joint continuity.
+    mask=checked_mask.clone()
+    mask[torch.arange(len(p),device=p.device),(length-1).clamp(0,p.shape[1]-1)]=True
+    inverse=pose_planning.solve_pose_grid(p,q,roots,seeds,limits,query_mask=mask,
+        sample_seeds=sample_seeds,solver=verified_seed_inverse)
+    return pose_planning.validate_pose_path(p,q,length,roots,seeds,limits,
+        sample_seeds=sample_seeds,checked_mask=checked_mask,inverse_result=inverse,**options)
+
+
+def search_configuration_connections(start,start_q,end,end_q,roots,joints,goal_joints,
+                                      initial,opened,closed,limits,*,dt,capacity,
+                                      model,lever,scene,rows,center,axis,half,radius,panel_index):
+    """Bounded batched proposals, followed by unchanged original certificates."""
+    from .joint_grasp import grasp_route_geometry
+    from .gripper_soft_region import GripperSoftRegion,trajectory_red_cost,select_red_routes
+    n=len(rows);device=rows.device
+    owner,eligible,seeds,values=configuration_connection_bank(start,start_q,end,end_q,
+        roots,joints,goal_joints,initial,opened,closed,limits,dt=dt,capacity=capacity,
+        model=model,lever=lever,rows=rows)
+    p,q,a,length,guide=values
+    eligible &= (length>0)&(length<=capacity)
+    active=torch.arange(capacity,device=device)[None]<(length-1)[:,None]
+    probe=torch.zeros_like(active)
+    indices=((length-1)[:,None]*p.new_tensor([0.,.125,.25,.5,.75,.875,1.])[None]).long().clamp(0,capacity-1)
+    probe.scatter_(1,indices,True);probe &= active
+    inverse_queries=torch.zeros(n,device=device,dtype=torch.long)
+    geometry_queries=torch.zeros_like(inverse_queries)
+    inverse_pass=torch.zeros_like(eligible);geometry_pass=torch.zeros_like(eligible)
+    options=dict(start_residual_fade_m=.05,terminal_residual_fade_m=.05,max_joint_step_rad=3*dt)
+    ix=torch.where(eligible)[0]
+    if len(ix):
+        valid,_=check_configuration_witness(p[ix],q[ix],length[ix],roots[owner[ix]],seeds[ix],limits,
+            sample_seeds=guide[ix],checked_mask=probe[ix],**options)
+        inverse_queries.index_add_(0,owner[ix],probe[ix].sum(-1));ix=ix[valid]
+    if len(ix):
+        clear,_=grasp_route_geometry(model,scene,rows[owner[ix]],p[ix],q[ix],a[ix],
+            center[owner[ix]],axis[owner[ix]],half[owner[ix]],radius[owner[ix]],length[ix],dt,
+            lever=lever,query_mask=probe[ix])
+        geometry_queries.index_add_(0,owner[ix],probe[ix].sum(-1));ix=ix[clear.all(-1)]
+    if len(ix):
+        valid,_=check_configuration_witness(p[ix],q[ix],length[ix],roots[owner[ix]],seeds[ix],limits,
+            sample_seeds=guide[ix],checked_mask=active[ix],**options)
+        inverse_queries.index_add_(0,owner[ix],active[ix].sum(-1));inverse_pass[ix]=valid;ix=ix[valid]
+    if len(ix):
+        clear,_=grasp_route_geometry(model,scene,rows[owner[ix]],p[ix],q[ix],a[ix],
+            center[owner[ix]],axis[owner[ix]],half[owner[ix]],radius[owner[ix]],length[ix],dt,
+            lever=lever,query_mask=active[ix])
+        geometry_queries.index_add_(0,owner[ix],active[ix].sum(-1));geometry_pass[ix]=clear.all(-1)
+    scores=p.new_full((len(p),),torch.inf)
+    ix=torch.where(geometry_pass)[0]
+    if len(ix):
+        # Retain the full red-region semantics, including hardware and room,
+        # while excluding the panel in precisely the existing soft scene.
+        soft=GripperSoftRegion(model,getattr(lever,'outer_scene',scene),rows[owner[ix]],panel_index,lever=lever)
+        width=int(length[ix].max())
+        red=trajectory_red_cost(soft.penalty(p[ix,:width],q[ix,:width],a[ix,:width]),length[ix])
+        scores[ix]=red.to(scores)
+    selected=select_red_routes(owner,scores,length,n)
+    found=selected<len(p);take=selected.clamp_max(len(p)-1)
+    attempts=torch.zeros(n,device=device,dtype=torch.long).index_add_(0,owner,eligible.long())
+    ik_count=torch.zeros_like(attempts).index_add_(0,owner,inverse_pass.long())
+    geometry_count=torch.zeros_like(attempts).index_add_(0,owner,geometry_pass.long())
+    return p[take],q[take],a[take],length[take],found,dict(
+        attempts=attempts,inverse_routes=ik_count,geometry_routes=geometry_count,
+        inverse_queries=inverse_queries,geometry_queries=geometry_queries,
+        selected=torch.where(found,take%MAX_CONNECTION_CANDIDATES,-1))

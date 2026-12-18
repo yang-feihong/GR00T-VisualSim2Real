@@ -5,6 +5,7 @@ independent wire sessions; task decisions and action application stay tensorized
 JSON envelopes, row isolation, frame splitting and clock heartbeats follow
 common/wholebody_batch_client.py in vla_wholebody_closed_loop.
 """
+from gr00t.rl.startup_timing import startup_phase
 from collections import deque
 import json
 import threading
@@ -70,6 +71,7 @@ class NativeBatch:
         self.thread = threading.Thread(target=self._poll, name='dagger-native-batch', daemon=True)
         self.thread.start()
 
+    @startup_phase('model.negotiate_capabilities')
     def negotiate(self):
         self.transport.negotiate()
         if self.transport.capabilities.get('native_batch') != 'wholebody-batch-v1':
@@ -116,6 +118,7 @@ class NativeBatch:
         if group:
             yield group
 
+    @startup_phase('model.network_call')
     def call(self, op, rows):
         if not rows:
             return {}

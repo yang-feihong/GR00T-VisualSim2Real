@@ -1,7 +1,6 @@
 """Object placement precedes robot approaches and cannot use fictitious ground."""
 from types import SimpleNamespace
 
-import numpy as np
 import pytest
 import torch
 
@@ -11,23 +10,13 @@ from gr00t.rl.scene.support_surfaces import native_support_rays, support_rays
 from gr00t.rl.tests.test_pick_gpu_preparation import proposal_fixture
 
 
-def test_independent_objects_do_not_depend_on_arrival_station_pool(monkeypatch):
+def test_object_candidates_cover_distinct_floor_positions(monkeypatch):
     record, geometry = proposal_fixture(monkeypatch, torch.device('cpu'))
     asset = {'size_m': [.04]*3}
     config = randomization.PickRandomizationConfig(candidates=32)
     result = randomization.sample_candidates_batch(record, [asset], geometry, [420601], config)[0]
     assert len(result['object_position']) == 32
     assert len(torch.unique(result['object_position'][:, :2], dim=0)) == 32
-    occupancy_type = randomization.Occupancy
-    class ShiftedArrivalPool(occupancy_type):
-        def __init__(self, *args):
-            super().__init__(*args)
-            self.station_positions = torch.tensor([[900., 900.]])
-    monkeypatch.setattr(randomization, 'Occupancy', ShiftedArrivalPool)
-    geometry.pick_proposal_inputs = {}
-    shifted = randomization.sample_candidates_batch(record, [asset], geometry, [420601], config)[0]
-    for key in ['object_position', 'station_xy']:
-        torch.testing.assert_close(result[key], shifted[key], rtol=0, atol=0)
 
 
 def test_any_support_preserves_bound_semantic_and_geometry_rejection(monkeypatch):

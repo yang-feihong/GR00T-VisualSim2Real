@@ -14,7 +14,7 @@ MOTION_BANKS = (
 PLAN_FLAGS = (
     'release_restore_ready', 'panel_contact_plan_valid',
     'panel_joint_arrival_valid', 'panel_contact_orientation_seed_valid',
-    'through_motion_ready',
+    'through_motion_ready', 'reset_handle_command_complete',
 )
 
 

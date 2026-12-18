@@ -65,6 +65,8 @@ def reconstructed_hand():
 @pytest.mark.parametrize('case_index', [0, 1], ids=['push_seed6', 'pull_seed6'])
 def test_reconstructed_seed6_contact_survives_route_interpolation(
         device, case_index, contact_reconstruction, reconstructed_hand, monkeypatch):
+    from gr00t.rl.tests.joint_grasp_test_support import skip_configuration_search
+    skip_configuration_search(monkeypatch)
     from gr00t.rl.auto_open.joint_grasp import GripperContactModel
     from gr00t.rl.auto_open.joint_grasp_lever import LeverSurfaces
     from gr00t.rl.auto_open.grasp_geometry import contact_pair_geometry
@@ -147,6 +149,13 @@ def test_optimizer_preserves_admitted_target_and_start(device, monkeypatch):
         stats = {'cell_m': .003}
         angle_step = .01
         points = torch.zeros(1, 3, device=device)
+
+        @property
+        def halves(self):
+            return self.select_boxes(self.points.new_zeros(1,1))[2]
+        @property
+        def weights(self):
+            return self.select_boxes(self.points.new_zeros(1,1))[1]
 
         def select_boxes(self, angles):
             p = angles.new_zeros(*angles.shape, 1, 3)

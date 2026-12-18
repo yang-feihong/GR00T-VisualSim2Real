@@ -129,6 +129,10 @@ class _PoseContactScene:
         from gr00t.rl.robot_control.contact_regions import authored_obstacle_bounds
         return authored_obstacle_bounds(self.checker.obstacles,rows)
 
+    def contact_obstacle_bodies(self, rows):
+        from gr00t.rl.robot_control.contact_regions import authored_obstacle_bodies
+        return authored_obstacle_bodies(self.checker.obstacles,rows)
+
     def contact_region_corners(self, rows, poses):
         c = self.checker
         world = rotate_z(c.corners[rows], poses[:,None,None,2])

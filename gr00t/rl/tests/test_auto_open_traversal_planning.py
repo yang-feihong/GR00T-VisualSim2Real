@@ -27,6 +27,45 @@ def test_push_side_rule_is_applied_to_every_pose_but_pull_may_use_both_sides():
     assert result.tolist()==[[True,False,True],[True,True,True]]
 
 
+def test_initial_wrong_side_can_recover_but_cannot_reenter_or_remain_there():
+    task=dict(plane=torch.zeros(1,3),forward=torch.tensor([[1.,0.,0.]]),
+              away=torch.ones(1),offset=torch.zeros(1),pull=torch.tensor([False]))
+    side=torch.tensor([[-.08,-.04,0.,.01],  # Existing violation clears.
+                       [-.08,0.,-.01,.01],  # Recovery cannot renew the allowance.
+                       [-.08,-.04,-.02,-.01],  # Endpoint must be valid.
+                       [0.,-.01,0.,.01]])  # Valid starts get no allowance.
+    poses=torch.zeros(4,4,3);poses[...,0]=.1;poses[...,1]=side
+    result=passage_side_allowed(poses,torch.zeros(4,dtype=torch.long),task)
+    assert result.all(-1).tolist()==[True,False,False,False]
+    assert not result[1,2] and not result[3,1]
+
+
+def test_seed24_and39_wrong_side_starts_recover_in_rotated_sparse_owner_batch():
+    # Recorded initial depths/sides and effective passage offsets (metres).
+    task=dict(plane=torch.tensor([[0.,0.,0.],[13.,-7.,0.],[-4.,9.,0.]],dtype=torch.float64),
+              forward=torch.tensor([[1.,0.,0.],[0.,1.,0.],[0.,-1.,0.]],dtype=torch.float64),
+              away=torch.tensor([1.,-1.,1.]),offset=torch.tensor([0.,.02932,-.008916200138628483]),
+              pull=torch.zeros(3,dtype=torch.bool))
+    owners=torch.tensor([2,1])
+    side=torch.tensor([[-.08900122092891904,-.05,-.008,.01],
+                       [-.04352,-.035,-.029,.01]],dtype=torch.float64)
+    depth=torch.tensor([.1069786269224401,.22204],dtype=torch.float64)
+    forward=task['forward'][owners,:2];tangent=torch.stack((-forward[:,1],forward[:,0]),-1)
+    poses=torch.zeros(2,4,3,dtype=torch.float64)
+    poses[...,:2]=(task['plane'][owners,None,:2]+depth[:,None,None]*forward[:,None]
+                  +side[...,None]*task['away'][owners,None,None]*tangent[:,None])
+    assert passage_side_allowed(poses,owners,task).all()
+    poses[0,1,0]=float('nan')
+    assert not passage_side_allowed(poses,owners,task)[0,1]
+
+
+def test_retreat_before_door_plane_ends_initial_side_allowance():
+    task=dict(plane=torch.zeros(1,3),forward=torch.tensor([[1.,0.,0.]]),
+              away=torch.ones(1),offset=torch.zeros(1),pull=torch.tensor([False]))
+    poses=torch.tensor([[[.1,-.08,0.],[-.01,-.08,0.],[.01,-.08,0.],[.1,.01,0.]]])
+    assert passage_side_allowed(poses,torch.tensor([0]),task).tolist()==[[True,True,False,True]]
+
+
 def test_exit_goal_bank_has_straight_and_both_turning_families():
     corners=torch.tensor([[[[x,y,z]for x in(-.5,.5)for y in(-.2,.2)for z in(0.,.5)]]])
     goals,sides=traversal_candidates(corners,torch.zeros(1,3),torch.tensor([[1.,0.,0.]]),torch.ones(1))

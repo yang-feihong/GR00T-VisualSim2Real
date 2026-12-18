@@ -7,20 +7,29 @@ GAP_PER_RAD = .06
 APERTURE_GRID = 129
 
 
-def single_open_close(raw, initial, terminal, opened):
+def single_open_close(raw, initial, terminal, opened, *, preserve_future=False):
     """Negative angles open; retain one opening phase then one closing phase."""
     raw = torch.maximum(raw.clamp_max(0), opened[:, None])
     peak = raw.detach().argmin(-1)
     before = torch.arange(raw.shape[1], device=raw.device)[None] < peak[:, None]
     opening = raw.cummin(-1).values
-    closing = torch.where(before, -torch.inf, torch.minimum(raw, terminal[:, None])).cummax(-1).values
+    if preserve_future:
+        # A grasp may start open, cross empty space, and need a useful aperture
+        # again near the handle. Reserve that future opening instead of letting
+        # an early empty-space closure irreversibly select the terminal angle.
+        # The reverse envelope is monotone after the peak and routes gradients
+        # to the future clearance requirement that actually limits closing.
+        constrained = torch.minimum(raw, terminal[:, None])
+        closing = constrained.flip(-1).cummin(-1).values.flip(-1)
+    else:
+        closing = torch.where(before, -torch.inf, torch.minimum(raw, terminal[:, None])).cummax(-1).values
     result = torch.where(before, opening, closing)
     return torch.cat((initial[:, None], result[:, 1:-1], terminal[:, None]), -1)
 
 
 @torch.no_grad()
 def aperture_comfort(p, q, original, rows, model, lever, opened, closed, *, grasp,
-                     low_m=CLEARANCE_LOW_M, high_m=CLEARANCE_HIGH_M):
+                     low_m=CLEARANCE_LOW_M, high_m=CLEARANCE_HIGH_M, grid_size=APERTURE_GRID):
     """Invert real moving-jaw/selected-handle gaps at the initial EE corridor.
 
     The band has zero cost throughout, rather than preferring minimum opening.
@@ -29,14 +38,16 @@ def aperture_comfort(p, q, original, rows, model, lever, opened, closed, *, gras
     """
     if not 0 <= low_m <= high_m:
         raise ValueError('Expected 0 <= low clearance <= high clearance')
+    if grid_size < 2:
+        raise ValueError('Aperture grid requires at least two samples')
     n, width = p.shape[:2]
-    aa = opened[:, None].double()*torch.linspace(0, 1, APERTURE_GRID, device=p.device)[None]
-    owner = torch.arange(n, device=p.device)[:, None, None].expand(n, width, APERTURE_GRID).reshape(-1)
-    pose = torch.arange(width, device=p.device)[None, :, None].expand(n, width, APERTURE_GRID).reshape(-1)
-    angles = aa[:, None].expand(n, width, APERTURE_GRID).reshape(-1)
+    aa = opened[:, None].double()*torch.linspace(0, 1, grid_size, device=p.device)[None]
+    owner = torch.arange(n, device=p.device)[:, None, None].expand(n, width, grid_size).reshape(-1)
+    pose = torch.arange(width, device=p.device)[None, :, None].expand(n, width, grid_size).reshape(-1)
+    angles = aa[:, None].expand(n, width, grid_size).reshape(-1)
     _, moving, *_ = lever.gaps(rows[owner], model, p[owner, pose], q[owner, pose],
                               angles, maximum_distance=.08)
-    moving = moving.reshape(n, width, APERTURE_GRID)
+    moving = moving.reshape(n, width, grid_size)
     remaining = torch.cat(((p[:, 1:]-p[:, :-1]).norm(dim=-1).flip(-1).cumsum(-1).flip(-1),
                            p.new_zeros(n, 1)), -1)
     fade = (remaining/.03).clamp(0, 1) if grasp else torch.ones_like(remaining)
@@ -45,7 +56,7 @@ def aperture_comfort(p, q, original, rows, model, lever, opened, closed, *, gras
     def crossing(target):
         qualifies = (moving >= target[..., None]) & torch.isfinite(moving)
         found = qualifies.any(-1)
-        j = torch.where(found, qualifies.long().argmax(-1), APERTURE_GRID-1)
+        j = torch.where(found, qualifies.long().argmax(-1), grid_size-1)
         i = (j-1).clamp_min(0)
         x = moving.gather(-1, i[..., None])[..., 0]
         y = moving.gather(-1, j[..., None])[..., 0]

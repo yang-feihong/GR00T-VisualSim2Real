@@ -10,6 +10,13 @@ def test_full_published_contact_detects_transition_missed_by_65_points(monkeypat
         stats={'cell_m':.003}
         angle_step=.01
         points=torch.zeros(1,1,3)
+        @property
+        def halves(self):
+            return self.select_boxes(self.points.new_zeros(1,1))[2]
+        @property
+        def weights(self):
+            return self.select_boxes(self.points.new_zeros(1,1))[1]
+
         def select_boxes(self,angles):
             p=torch.zeros(*angles.shape,1,3)
             return p,torch.ones(*angles.shape,1),torch.full_like(p,.001)

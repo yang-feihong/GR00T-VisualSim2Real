@@ -74,6 +74,8 @@ def configure_output_paths(args):
     args.output_dir = root / "logs" / f"rank{int(os.environ.get('AUTO_OPEN_RANK', '0'))}-control"
     args.dataset_dir.mkdir(parents=True, exist_ok=True)
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    from gr00t.rl.startup_timing import get_startup_timing
+    get_startup_timing().configure(args.output_dir / 'startup.pid{pid}.jsonl')
 
 
 def replay_environment_limit(arguments, configured_limit):
@@ -116,7 +118,6 @@ def run_rank_batches(
     *,
     entry,
     arguments=(),
-    affinity=None,
     check_launcher=None,
     require_summary=True,
     max_envs_per_rank=None,
@@ -131,7 +132,7 @@ def run_rank_batches(
     timeouts = RankTimeouts.from_environment() if timeouts is None else timeouts
     is_replay = replay_environment_limit(arguments, None) is not None
     max_envs_per_rank = replay_environment_limit(arguments, max_envs_per_rank)
-    assignments = BatchIdentity.partition(seeds, gpu_ids, affinity=affinity)
+    assignments = BatchIdentity.partition(seeds, gpu_ids)
     if max_envs_per_rank is not None and max_envs_per_rank < 1:
         raise ValueError("max_envs_per_rank must be positive")
     scene_groups = replay_scene_groups(arguments, seeds) if is_replay else {}
@@ -148,7 +149,7 @@ def run_rank_batches(
     (root / "rank_assignment.json").write_text(
         json.dumps(
             {
-                "strategy": "asset_affinity" if affinity is not None else "strided",
+                "strategy": "contiguous",
                 "requested_seeds": seeds,
                 "ranks": [
                     {
@@ -160,9 +161,6 @@ def run_rank_batches(
                     }
                     for rank, (gpu, rank_seeds) in enumerate(assignments)
                 ],
-                "affinity": None
-                if affinity is None
-                else {str(seed): affinity[str(seed)] for seed in seeds},
             },
             indent=2,
         )
@@ -272,6 +270,9 @@ def run_rank_batches(
                 command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
                 env=dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu),
                          AUTO_OPEN_MANAGED_RANK_PARENT_PID=str(os.getpid()),
+                         AUTO_OPEN_RANK_STARTED_NS=str(time.time_ns()),
+                         AUTO_OPEN_RANK_WAVE=str(wave_indices[rank]+1),
+                         AUTO_OPEN_STARTUP_TIMING_FILE=str(root / 'logs' / f'rank{rank}.wave{wave_indices[rank]+1}.startup.pid{{pid}}.jsonl'),
                          AUTO_OPEN_RANK=str(rank)),
             )
         print(f"[workflow] rank={rank} gpu={gpu} pid={process.pid} "
@@ -461,7 +462,6 @@ def main():
     parser.add_argument("--seeds", type=int, nargs="+", required=True)
     parser.add_argument("--replay", action="store_true")
     parser.add_argument("--max-envs-per-rank", type=int)
-    parser.add_argument("--affinity-manifest", type=Path)
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     arguments = args.arguments[1:] if args.arguments[:1] == ["--"] else args.arguments
@@ -486,9 +486,6 @@ def main():
             [int(x) for x in args.gpu_ids.split(",")],
             entry=args.entry,
             arguments=arguments,
-            affinity=json.loads(args.affinity_manifest.read_text())
-            if args.affinity_manifest
-            else None,
             require_summary=not args.replay,
             max_envs_per_rank=args.max_envs_per_rank,
         )

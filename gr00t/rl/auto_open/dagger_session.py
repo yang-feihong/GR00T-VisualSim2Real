@@ -1,4 +1,5 @@
 """Tensor-parallel push DAgger over the formal batched FSM and network sidecar."""
+from gr00t.rl.startup_timing import startup_phase
 import math
 import time
 import torch
@@ -12,6 +13,7 @@ from gr00t.rl.auto_open.dagger_force_guard import TakeoverForceGuard
 
 
 class PushDaggerSession(DaggerSession):
+    @startup_phase('dagger.initialize')
     def __init__(self,runner,seeds,*,start_mode='random',expert_seconds=(0.,3.),model_min_seconds=None,
                  keep_progress=math.radians(5.),adjust_progress=math.radians(15.),
                  admission_seconds=.5,max_model_envs=0,**kwargs):

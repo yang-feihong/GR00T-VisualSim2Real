@@ -103,6 +103,13 @@ def test_joint_optimizer_changes_aperture_without_changing_boundary_commands(mon
     class Cover:
         angle_step=.01;local_axes=[1.,0.,0.,0.];stats={'cell_m':.003}
         points=torch.zeros(1,1,3)
+        @property
+        def halves(self):
+            return self.select_boxes(self.points.new_zeros(1,1))[2]
+        @property
+        def weights(self):
+            return self.select_boxes(self.points.new_zeros(1,1))[1]
+
         def select_boxes(self,angles):
             v=torch.zeros(*angles.shape,1,3,device=angles.device)
             v[...,0,0]=.003+angles*.01
@@ -127,3 +134,45 @@ def test_joint_optimizer_changes_aperture_without_changing_boundary_commands(mon
         assert (aa[i,1:length[i]]-aa[i,:length[i]-1]).abs().max()<=.010001
     assert scene._ee_gradient_last_metrics[0]['optimization_variables']==49
     assert scene._ee_gradient_last_metrics[0]['objective_evaluations']==20
+
+
+def test_grasp_reserves_future_clearance_from_an_already_open_start():
+    raw=torch.tensor([[-.95,0.,-.15,-.40,-.32,-.21]],requires_grad=True)
+    v=single_open_close(raw,torch.tensor([-.95]),torch.tensor([-.21]),
+                        torch.tensor([-1.0472]),preserve_future=True)
+    # Empty space must not make a later 0.4-rad clearance requirement unusable.
+    assert v[0,1].item()==pytest.approx(-.4)
+    assert (v[0,1:]>=v[0,:-1]).all()
+    assert v[0,0]==-.95 and v[0,-1]==-.21
+    assert v[0,1:-1].min()>-.95  # no gratuitous full opening
+    v[0,1:4].sum().backward()
+    assert raw.grad[0,3]>0 and raw.grad.abs().sum()>0
+
+
+def test_grasp_future_reservation_retains_one_cycle_and_sparse_batch_independence():
+    raw=torch.tensor([[0.,-.3,-.2,-.5,-.1,0.],[-.9,0.,-.2,-.4,-.3,-.2]])
+    initial=raw[:,0];terminal=raw[:,-1];opened=torch.full((2,),-1.)
+    v=single_open_close(raw,initial,terminal,opened,preserve_future=True)
+    for i in range(2):
+        peak=int(v[i].argmin())
+        assert (v[i,1:peak+1]<=v[i,:peak]).all()
+        assert (v[i,peak+1:]>=v[i,peak:-1]).all()
+        one=single_open_close(raw[i:i+1],initial[i:i+1],terminal[i:i+1],opened[i:i+1],preserve_future=True)
+        torch.testing.assert_close(v[i:i+1],one)
+    # The release optimizer still requests the original forward convention.
+    old=single_open_close(raw,initial,terminal,opened)
+    explicit=single_open_close(raw,initial,terminal,opened,preserve_future=False)
+    torch.testing.assert_close(old,explicit)
+
+
+def test_coarse_proposal_aperture_grid_retains_physical_clearance_band():
+    p,q,a,rows,opened,closed=fixture(2)
+    p[:,:,1]=torch.linspace(0,.08,65)
+    fine,fb=aperture_comfort(p,q,a,rows,None,Lever(),opened,closed,grasp=True)
+    coarse,cb=aperture_comfort(p,q,a,rows,None,Lever(),opened,closed,grasp=True,grid_size=33)
+    # This physical linear fixture can be inverted exactly by both grids.
+    torch.testing.assert_close(coarse,fine,atol=1e-7,rtol=0)
+    torch.testing.assert_close(cb['low'],fb['low'],atol=1e-7,rtol=0)
+    torch.testing.assert_close(cb['high'],fb['high'],atol=1e-7,rtol=0)
+    with pytest.raises(ValueError):
+        aperture_comfort(p,q,a,rows,None,Lever(),opened,closed,grasp=True,grid_size=1)

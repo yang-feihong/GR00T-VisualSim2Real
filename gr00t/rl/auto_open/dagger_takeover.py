@@ -20,13 +20,22 @@ class PushTakeover:
         b = fsm._doorway_open(state, rows)
         through = fsm._tail_clearance(state, rows) >= 0
         from gr00t.rl.auto_open.gap_clearance_scene import minimum_handle_gap_open
-        a = minimum_handle_gap_open(fsm, state, rows)
+        # Push re-entry only needs an unlocked door. Opening targets and the
+        # held-grasp completion margin remain owned by the formal FSM.
+        a = (minimum_handle_gap_open(fsm, state, rows) if fsm.pull_door
+             else fsm.handle_unlocked(state, rows))
         return torch.where(b, torch.where(through, 3, 2), a.long())
 
     def _initialize(self, fsm):
         if self.cleanup is None:
             self.cleanup = torch.zeros(fsm.num_envs, device=fsm.device, dtype=torch.bool)
             self.last_objective = torch.full((fsm.num_envs,), -1, device=fsm.device, dtype=torch.int64)
+        if not hasattr(fsm,'panel_takeover_alignment_required'):
+            fsm.panel_takeover_alignment_required=torch.zeros(fsm.num_envs,device=fsm.device,dtype=torch.bool)
+
+    def panel_base(self, fsm, state, rows):
+        from gr00t.rl.auto_open.panel_base_readiness import panel_base_measurement
+        return panel_base_measurement(fsm,state,rows)
 
     def handle_station(self, fsm, state, rows):
         handle = state['door_body_state_w'][rows, fsm.handle_body_idx, :7]
@@ -109,10 +118,11 @@ class PushTakeover:
         if hasattr(fsm, 'arm_stability'):
             fsm.arm_stability.clear(rows)
         journal = getattr(planner, 'planning_journal', None)
+        from gr00t.rl.robot_control.stages import planning_inputs
         context = (journal.decision(rows=rows, stage=fsm.stage[rows],
             stage_names={int(s):s.name for s in fsm.Stage}, frame_index=step,
             label='dagger_expert_reentry', sim_time_s=state.get('sim_time'),
-            inputs={key:state[key] for key in ('root_states', 'dof_pos', 'door_joint_position') if key in state})
+            inputs=planning_inputs(state, rows, fsm.env))
             if journal is not None else nullcontext())
         with context:
             from gr00t.rl.auto_open.takeover_plans import invalidate_expert_motion
@@ -124,6 +134,20 @@ class PushTakeover:
         from gr00t.rl.auto_open.dagger_panel import plan_takeover_panel
         phase = torch.as_tensor(self.objective(fsm,state),device=fsm.device).expand(fsm.num_envs)
         self.cleanup[rows] = False
+        base_ready=torch.ones(fsm.num_envs,device=fsm.device,dtype=torch.bool)
+        panel_phase=rows[phase[rows]==1]
+        fsm.panel_takeover_alignment_required[rows]=False
+        if len(panel_phase):
+            from gr00t.rl.auto_open.panel_base_readiness import PANEL_FRAME_WIDTH_FAILURE_CODE
+            admission=self.panel_base(fsm,state,panel_phase)
+            base_ready[panel_phase]=admission['ready']&admission['fits']
+            fsm.panel_takeover_alignment_required[panel_phase]=~base_ready[panel_phase]
+            self.log(dict(event='panel_base_admission',step=step,rows=panel_phase.tolist(),
+                **{key:value.tolist() for key,value in admission.items()}))
+            failed=panel_phase[~admission['fits']]
+            if len(failed):fsm.fail(failed,PANEL_FRAME_WIDTH_FAILURE_CODE)
+            rows=rows[~torch.isin(rows,failed)]
+            if not len(rows):return
         if hasattr(planner, 'joint_grasp_model'):
             fsm.joint_grasp_model = planner.joint_grasp_model
             fsm.joint_grasp_scene = planner.joint_grasp_scene
@@ -146,8 +170,8 @@ class PushTakeover:
         if len(done):
             fsm.transition(done, fsm.Stage.SUCCESS)
         # Keep a valid current grasp to finish the sampled opening margin.
-        # A itself only requires a positive gap, even after the arm has left.
-        continue_open = held & (phase == 1) & (
+        # Push A only requires unlock; keeping a grasp also requires a safe base.
+        continue_open = held & (phase == 1) & base_ready & (
             state['door_joint_position'][:, fsm.hinge_idx].abs()
             < fsm.turn_gap_acceptance_angle)
         handle = rows[(phase[rows] == 0) | continue_open[rows]]
@@ -179,7 +203,10 @@ class PushTakeover:
         if len(through):
             fsm.begin_pass_through_doorway(through)
             self._plan(planner,'plan_doorway_traversal',fsm,state,through)
-        panel = rows[(phase[rows] == 1) & ~engaged[rows]]
+        panel_rows = rows[(phase[rows] == 1) & ~engaged[rows]]
+        alignment = panel_rows[~base_ready[panel_rows]]
+        panel = panel_rows[base_ready[panel_rows]]
+        reposition = alignment
         if len(panel):
             fsm.transition(panel,fsm.Stage.MOVE_TO_PANEL_STANDOFF)
             accepted,choice,progress = plan_takeover_panel(planner,fsm,state,panel,
@@ -199,13 +226,16 @@ class PushTakeover:
                 push = retained[measured['sample'] & measured['gripper_closed']]
                 if len(push):
                     fsm.begin_push_panel_open(state,push,clearance)
-            reposition = panel[~accepted]
-            if len(reposition):
-                stowed = self._stowed(fsm,state,reposition)
-                if len(reposition[stowed]):
-                    fsm.begin_move_to_panel_station(state,reposition[stowed])
-                self.cleanup[reposition[~stowed]] = True
-                self._plan(planner,'plan_restore',fsm,state,reposition[~stowed])
+            reposition = torch.cat((reposition,panel[~accepted]))
+        if len(reposition):
+            from gr00t.rl.auto_open.panel_base_readiness import prepare_panel_base_alignment
+            prepare_panel_base_alignment(fsm,state,reposition)
+            fsm.panel_takeover_alignment_required[reposition]=True
+            stowed = self._stowed(fsm,state,reposition)
+            if len(reposition[stowed]):
+                fsm.begin_move_to_panel_station(state,reposition[stowed])
+            self.cleanup[reposition[~stowed]] = True
+            self._plan(planner,'plan_restore',fsm,state,reposition[~stowed])
         self.last_objective[rows] = phase[rows]
         self.log(dict(event='expert_reentry',step=step,rows=rows.tolist(),
             objective=phase[rows].tolist(),stage=fsm.stage[rows].tolist(),held=held[rows].tolist(),
