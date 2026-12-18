@@ -34,8 +34,11 @@ class PushDaggerSession(DaggerSession):
         self.io=BatchModelIO(self,self.max_model_envs)
         self.model_active=torch.zeros_like(self.rows,dtype=torch.bool)
         self.handoff_hold=self.model_active.clone()
+        self.redispatch_wait=self.model_active.clone()
         self.initial=self.model_active.clone()
         self.last_dispatch=None
+        self.fsm=None
+        self.visit_instructions=[None]*len(seeds)
         self.last_progress=torch.full((len(seeds),),time.monotonic(),device=runner.env.device,dtype=torch.float64)
         self.last_submitted=torch.zeros_like(self.rows)
         self.sync_wait=torch.full_like(self.rows,-1)
@@ -46,11 +49,11 @@ class PushDaggerSession(DaggerSession):
             admission_steps=self.schedule.quantum))
 
     def use_model(self,step,state,fsm,planner,buffers):
+        self.fsm=fsm
         fsm.dagger_force_guard=self.force_guard
         if not hasattr(fsm,'dagger_recovery_rows'):
             fsm.dagger_recovery_rows=torch.zeros_like(self.model_active)
         self.force_guard.step=step
-        phase=self.task.objective(fsm,state)
         enabled=(fsm.stage!=int(fsm.Stage.SUCCESS)) & (fsm.stage!=int(fsm.Stage.FAILURE))
         collision=state.get('dagger_unexpected_contact_mask',torch.zeros_like(enabled))
         forced=torch.zeros_like(enabled)
@@ -58,10 +61,31 @@ class PushDaggerSession(DaggerSession):
             forced=torch.as_tensor(self.hooks.should_takeover(step,state),device=self.env.device).bool().expand_as(enabled)
         failed=self.io.failure_mask()
         previous=self.model_active.clone()
+        complete=self.actions.executed & self.actions.last_complete
+        collision=collision|forced|failed
+        end_reason=self.schedule.ending(step,collision=collision,model_complete=complete)
+        ended=previous & (end_reason!=self.schedule.NONE)
+        visit_stage=self.schedule.stage.clone()
+        phase=visit_stage.clamp_min(0)
+        assess=self.rows[~previous | ended]
+        if len(assess):phase[assess]=self.task.objective(fsm,state,rows=assess)
+        # Close the old visit before admission, so an available new-stage
+        # model slot can start directly without first planning expert motion.
+        if ended.any():self.io.stop(self.rows[ended])
         active,reason=self.schedule.update(phase,step,enabled=enabled,
-            collision=collision|forced|failed,releasing=self.io.releasing())
-        stopped=self.rows[previous & ~active]
-        started=self.rows[~previous & active]
+            collision=collision,releasing=self.io.releasing(),model_complete=complete)
+        previous_wait=self.redispatch_wait.clone()
+        self.redispatch_wait=(ended | previous_wait) & self.schedule.pending_model
+        self.handoff_hold |= self.redispatch_wait
+        self.handoff_hold[active]=False
+        stopped=self.rows[((previous & ~active) | previous_wait) & ~active & ~self.redispatch_wait]
+        started=self.rows[(~previous | ended) & active]
+        if ended.any():
+            ended_rows=self.rows[ended]
+            self.write(dict(event='model_interval_end',step=step,rows=ended_rows.tolist(),
+                objective=visit_stage[ended_rows].tolist(),next_objective=phase[ended_rows].tolist(),
+                reason=end_reason[ended_rows].tolist(),
+                model=active[ended_rows].tolist()))
         deferred=getattr(fsm,'dagger_initial_planning_failure',None)
         if deferred is not None:
             rejected=enabled & ~active & (deferred>0)
@@ -75,7 +99,8 @@ class PushDaggerSession(DaggerSession):
             deferred[started]=0
             deferred[rejected]=0
         if len(stopped):
-            self.io.stop(stopped)
+            other_stopped=stopped[~ended[stopped]]
+            if len(other_stopped):self.io.stop(other_stopped)
             fsm.dagger_recovery_rows[stopped]=True
             self.force_guard.begin(stopped[enabled[stopped]],state,step)
             self.task.resume(step,fsm,planner,state,stopped[enabled[stopped]])
@@ -86,10 +111,11 @@ class PushDaggerSession(DaggerSession):
             if self.hooks.on_takeover:
                 state['dagger_takeover_rows']=stopped
                 self.hooks.on_takeover(fsm,planner,state,buffers)
-        expert=self.rows[~active & ~previous & enabled]
+        expert=self.rows[~active & ~previous & ~previous_wait & ~self.redispatch_wait & enabled]
         if len(expert):
             self.task.expert_boundary(step,fsm,planner,state,expert)
         if len(started):
+            for row in started.tolist():self.visit_instructions[row]=None
             fsm.dagger_recovery_rows[started]=False
             self.force_guard.start_model(started,state)
             self.actions.reset(started,step);self.telemetry.reset(started)
@@ -106,23 +132,32 @@ class PushDaggerSession(DaggerSession):
                 deadline_step=self.schedule.deadline[changed].tolist()))
         return active
 
+    def _instructions(self,rows,state):
+        ids=rows.detach().cpu().tolist()
+        first=rows.new_tensor([row for row in ids if self.visit_instructions[row] is None])
+        if len(first):
+            batch_hook=getattr(self.hooks,'instruction_batch',None)
+            if batch_hook:
+                language=batch_hook(first,state)
+            elif self.hooks.instruction:
+                raise ValueError('Tensor DAgger language overrides require instruction_batch(rows,state)')
+            else:
+                language=self.task.instructions(self.fsm,state,first)
+            if isinstance(language,str):language=[language]*len(first)
+            if (not isinstance(language,(list,tuple)) or len(language)!=len(first)
+                    or not all(isinstance(item,str) for item in language)):
+                raise ValueError('instruction_batch must return one string per selected row, or one shared string')
+            for row,text in zip(first.tolist(),language):self.visit_instructions[row]=text
+        return [self.visit_instructions[row] for row in ids]
+
     def _publish(self,step,rows,infer,state):
         if not len(rows):
             return
+        instructions=self._instructions(rows,state)
         # Render as one batch; JPEG encoding and session framing run in the sidecar.
         rendered=self.runner.rgb_camera_manager.render_images_batch(rows.detach().cpu().tolist(),
             rig_names=['base_0_rgb','left_wrist_0_rgb'])
         telemetry,lengths=self.telemetry.export(rows)
-        instructions=self.instruction
-        batch_hook=getattr(self.hooks,'instruction_batch',None)
-        if batch_hook:
-            instructions=batch_hook(rows,state)
-        elif self.hooks.instruction:
-            raise ValueError('Tensor DAgger requires instruction_batch(rows,state), or a fixed instruction')
-        if not isinstance(instructions,(str,list,tuple)):
-            raise ValueError('instruction_batch must return str or a list/tuple of strings')
-        if not isinstance(instructions,str) and len(instructions)!=len(rows):
-            raise ValueError('instruction_batch must return one string per selected row, or one shared string')
         self.io.submit(step,rows,infer,telemetry,lengths,rendered,instructions)
 
     def command(self,step,state,fsm,buffers,*,manage_cartesian=True):
@@ -172,7 +207,7 @@ class PushDaggerSession(DaggerSession):
         self.last_dispatch=(state['ee_goal_cart_world'].clone(),state['ee_goal_orn_quat_world'].clone())
         self.force_guard.observe_model(state,self.model_active)
         self.force_guard.observe_expert(state,~self.model_active)
-        rows=self.rows[self.model_active]
+        rows=self.rows[self.model_active & ~(self.actions.executed & self.actions.last_complete)]
         if not len(rows):
             return
         self.clock.advance(self.dt)
@@ -195,6 +230,7 @@ class PushDaggerSession(DaggerSession):
             source_encoding={'0':'expert','1':'model'},active=active.tolist(),
             sequence=self.actions.sequence.tolist(),action_index=(self.actions.index-1).clamp_min(0).tolist(),
             waiting=(self.model_active & ~self.actions.executed).tolist(),
+            redispatch_wait=self.redispatch_wait.tolist(),
             objective_stage=(self.schedule.stage+1).tolist(),model_used=self.schedule.used.tolist(),
             model_complete=(self.model_active & self.actions.last_complete).tolist(),
             model_blocked=(self.model_active & self.actions.last_blocked).tolist()))

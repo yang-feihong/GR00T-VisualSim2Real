@@ -350,7 +350,7 @@ class ManipLoco_Policy:
         env_step_dt = time.perf_counter() - env_step_start
 
         rgb_preview_dt = 0.0
-        if self.rgb_camera_manager is not None:
+        if self.rgb_camera_manager is not None and not getattr(self.env, "_initial_camera_capture_pending", False):
             rgb_preview_start = time.perf_counter()
             self.rgb_camera_manager.maybe_update_preview(env_id=0)
             self._dump_rgb_cameras_once()
@@ -440,6 +440,8 @@ class ManipLoco_Policy:
         time.sleep(max(float(self.env.dt) - duration, 0.0))
 
     def _dump_rgb_cameras_once(self):
+        if getattr(self.env, "_initial_camera_capture_pending", False):
+            return
         dump_dir = str(self.args.rgb_camera_dump_dir or "").strip()
         if self._rgb_camera_dumped or not dump_dir or self.rgb_camera_manager is None:
             return
@@ -502,7 +504,7 @@ class ManipLoco_Policy:
         self.obs, *_ = self.env.step(actions.detach())
         if self.timestamp == 0:
             print("[doorman] first simulation step complete", flush=True)
-        if self.rgb_camera_manager is not None:
+        if self.rgb_camera_manager is not None and not getattr(self.env, "_initial_camera_capture_pending", False):
             self.rgb_camera_manager.maybe_update_preview(env_id=0)
         rgb_frames = self._read_rgb_frames()
         result = {
@@ -543,6 +545,8 @@ class ManipLoco_Policy:
 
     def _read_rgb_frames(self):
         """Read every configured camera when its simulation-time FPS is due."""
+        if getattr(self.env, "_initial_camera_capture_pending", False):
+            return {}  # Initialization has no image consumer; formal capture owns first RGB.
         manager = self.rgb_camera_manager
         if manager is None or not manager.enabled:
             frame = self._read_rgb_frame()

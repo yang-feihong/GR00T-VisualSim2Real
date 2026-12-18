@@ -2,7 +2,8 @@
 
 Force samples and substep pair peaks are different measurements. Only sampled
 finger resultant norms establish the inherited force ceiling; pair identities
-control where recovery is allowed, never add or substitute their force peaks.
+control where recovery is allowed. New pair peaks have their own strict guard;
+they are never added to or substituted for sampled resultant ceilings.
 """
 import torch
 
@@ -77,11 +78,31 @@ class TakeoverForceGuard:
             settling_seconds=INITIAL_CONTACT_GRACE_S,
             required_normal_frames=HandleCommandRecovery.required_frames))
 
-    def _new_contact(self, state):
+    def _inherited_contacts(self, state):
         keys = self._contacts(state)
-        new = keys[~torch.isin(keys, self.pairs)]
+        old = keys[torch.isin(keys, self.pairs)]
         result = torch.zeros_like(self.recovering)
-        result[(new >> 32).long(), (new & 1).long()] = True
+        result[(old >> 32).long(), (old & 1).long()] = True
+        return result
+
+    def _new_pair_failures(self, state):
+        keys = self._contacts(state)
+        new = ~torch.isin(keys, self.pairs)
+        force = state.get('dagger_finger_contact_force_n')
+        result = torch.zeros_like(self.recovering)
+        if force is None:
+            # Without per-pair evidence, retain strict resultant protection on
+            # fingers carrying an unknown new load, without revoking old pairs.
+            norms = self.norms(state)
+            bad = new if norms is None else new & (
+                ~torch.isfinite(norms[(keys >> 32).long(), (keys & 1).long()])
+                | (norms[(keys >> 32).long(), (keys & 1).long()] > self.nominal_n))
+        else:
+            if force.shape != keys.shape:
+                raise ValueError('Contact pair keys and forces must have matching shapes')
+            bad = new & (~torch.isfinite(force) | (force > self.nominal_n))
+        rejected = keys[bad]
+        result[(rejected >> 32).long(), (rejected & 1).long()] = True
         return result
 
     def observe_expert(self, state, expert_mask):
@@ -89,7 +110,7 @@ class TakeoverForceGuard:
         keys = self._contacts(state)
         expert_pairs = expert_mask[(self.pairs >> 32).long()]
         self.pairs = self.pairs[~expert_pairs | torch.isin(self.pairs, keys)]
-        self.recovering[expert_mask] &= ~self._new_contact(state)[expert_mask]
+        self.recovering[expert_mask] &= self._inherited_contacts(state)[expert_mask]
         norms = self.norms(state)
         if norms is None:
             return
@@ -101,13 +122,14 @@ class TakeoverForceGuard:
         norms = self.norms(state)
         if norms is None:
             return torch.zeros(self.count, device=self.peak.device, dtype=torch.bool)
-        inherited = self.recovering & ~self._new_contact(state)
+        inherited = self.recovering & self._inherited_contacts(state)
         settling = ((self.step-self.entry_step)*self.dt < INITIAL_CONTACT_GRACE_S-1e-9)[:, None]
         limit = torch.where(inherited, self.ceiling, self.nominal_n)
         # A brief settling interval uses the same real-start contact departure
         # clock as formal planning. Unknown inherited impulse/inertia cannot be
         # attributed to a new expert action from a single sampled force spike.
         bad = (~torch.isfinite(norms)) | ((norms > limit) & ~(inherited & settling))
+        bad |= self._new_pair_failures(state)
         waived = active[:, None] & (norms > self.nominal_n) & ~bad
         rows = torch.where(waived.any(-1))[0]
         if len(rows):

@@ -15,23 +15,23 @@ class PushTakeover:
         self.distribution = None
         self.last_objective = None
 
-    def objective(self, fsm, state):
-        rows = torch.arange(fsm.num_envs, device=fsm.device)
+    def objective(self, fsm, state, rows=None):
+        rows = torch.arange(fsm.num_envs, device=fsm.device) if rows is None else rows
         b = fsm._doorway_open(state, rows)
-        through = fsm._tail_clearance(state, rows) >= 0
+        through = fsm._dog_tail_clearance(state, rows) >= 0
         from gr00t.rl.auto_open.gap_clearance_scene import minimum_handle_gap_open
         # Push re-entry only needs an unlocked door. Opening targets and the
         # held-grasp completion margin remain owned by the formal FSM.
         a = (minimum_handle_gap_open(fsm, state, rows) if fsm.pull_door
              else fsm.handle_unlocked(state, rows))
-        return torch.where(b, torch.where(through, 3, 2), a.long())
+        # Phase 3 means crossing is complete, not terminal acceptance: the
+        # expert still has to confirm middle preset and physical stability.
+        return torch.where(through, 3, torch.where(b, 2, a.long()))
 
     def _initialize(self, fsm):
         if self.cleanup is None:
             self.cleanup = torch.zeros(fsm.num_envs, device=fsm.device, dtype=torch.bool)
             self.last_objective = torch.full((fsm.num_envs,), -1, device=fsm.device, dtype=torch.int64)
-        if not hasattr(fsm,'panel_takeover_alignment_required'):
-            fsm.panel_takeover_alignment_required=torch.zeros(fsm.num_envs,device=fsm.device,dtype=torch.bool)
 
     def panel_base(self, fsm, state, rows):
         from gr00t.rl.auto_open.panel_base_readiness import panel_base_measurement
@@ -56,6 +56,16 @@ class PushTakeover:
                 +_quat_rotate(state['door_body_state_w'][:, fsm.handle_body_idx, 3:7],
                               fsm.handle_center_local)[:,2]-fsm.env.scene.env_origins[:,2], 'push')
         return self.distribution.contains(coordinates, rows=rows)
+
+    def instructions(self, fsm, state, rows):
+        """Describe the remaining task from live state, not the frozen expert stage."""
+        unlocked = fsm.handle_unlocked(state, rows)
+        codes = torch.full_like(rows, 2)
+        locked = rows[~unlocked]
+        if len(locked):
+            codes[~unlocked] = self.handle_station(fsm, state, locked).long()
+        language = ('Approach the door handle', 'Open the door', 'Enter the room')
+        return [language[code] for code in codes.tolist()]
 
     def _plan(self, planner, method, fsm, state, rows):
         if len(rows):
@@ -136,12 +146,10 @@ class PushTakeover:
         self.cleanup[rows] = False
         base_ready=torch.ones(fsm.num_envs,device=fsm.device,dtype=torch.bool)
         panel_phase=rows[phase[rows]==1]
-        fsm.panel_takeover_alignment_required[rows]=False
         if len(panel_phase):
             from gr00t.rl.auto_open.panel_base_readiness import PANEL_FRAME_WIDTH_FAILURE_CODE
             admission=self.panel_base(fsm,state,panel_phase)
             base_ready[panel_phase]=admission['ready']&admission['fits']
-            fsm.panel_takeover_alignment_required[panel_phase]=~base_ready[panel_phase]
             self.log(dict(event='panel_base_admission',step=step,rows=panel_phase.tolist(),
                 **{key:value.tolist() for key,value in admission.items()}))
             failed=panel_phase[~admission['fits']]
@@ -159,27 +167,37 @@ class PushTakeover:
             fsm.ee_command_valid[rows] = True
         held = torch.zeros(fsm.num_envs,device=fsm.device,dtype=torch.bool)
         held[rows] = handle_grasp_state(fsm,state,rows)[0]
+        from gr00t.rl.auto_open.handle_constraints import fingertip_axis_coverage
+        invalid_grasp = torch.zeros_like(held)
+        invalid_grasp[rows], tip_bounds = fingertip_axis_coverage(fsm, state, rows)
         bearing = torch.zeros_like(held)
         occupied = torch.zeros_like(held)
         bearing[rows],occupied[rows] = handle_cleanup_state(fsm,state,rows)
+        # Lateral overlap alone at a distant approach pose is not a grasp.
+        invalid_grasp &= held | bearing | occupied
+        held &= ~invalid_grasp
+        self.log(dict(event='handle_grasp_geometry', step=step, rows=rows.tolist(),
+            covers_axis=invalid_grasp[rows].tolist(), fingertip_lateral_bounds_m=tip_bounds.tolist()))
         # Failure to prove a useful grasp is not proof of release. An edge or
         # single-jaw contact still requires return/release before panel/through
         # motion; only a valid grasp may continue deliberate handle opening.
         engaged = held | bearing | occupied
-        done = rows[(phase[rows] == 3) & ~engaged[rows]]
-        if len(done):
-            fsm.transition(done, fsm.Stage.SUCCESS)
+        crossed = rows[(phase[rows] == 3) & ~engaged[rows]]
+        if len(crossed):
+            fsm.begin_middle_after_crossing(crossed)
+            self.log(dict(event="middle_preset_after_crossing",step=step,rows=crossed.tolist()))
         # Keep a valid current grasp to finish the sampled opening margin.
         # Push A only requires unlock; keeping a grasp also requires a safe base.
         continue_open = held & (phase == 1) & base_ready & (
             state['door_joint_position'][:, fsm.hinge_idx].abs()
             < fsm.turn_gap_acceptance_angle)
-        handle = rows[(phase[rows] == 0) | continue_open[rows]]
+        regrasp = invalid_grasp & (phase <= 1)
+        handle = rows[(phase[rows] == 0) | continue_open[rows] | regrasp[rows]]
         ready = torch.zeros_like(held)
-        station_check = handle[~held[handle]]
+        station_check = handle[~held[handle] & ~regrasp[handle]]
         if len(station_check):
             ready[station_check] = self.handle_station(fsm,state,station_check)
-        ready[handle[held[handle]]] = True
+        ready[handle[held[handle] | regrasp[handle]]] = True
         approach = handle[~ready[handle] & ~held[handle]]
         if len(approach):
             self._approach(fsm,planner,state,approach)
@@ -189,12 +207,11 @@ class PushTakeover:
             fsm.begin_handle_operation(state,grasped)
             opening = grasped[fsm.stage[grasped] == int(fsm.Stage.OPEN_DOOR_WITH_HANDLE)]
             self._plan(planner,'plan_pose_path',fsm,state,opening)
-        cleanup = rows[engaged[rows] & ~continue_open[rows] & (phase[rows] > 0)]
+        cleanup = rows[engaged[rows] & ~continue_open[rows] & ~regrasp[rows] & (phase[rows] > 0)]
         self.cleanup[cleanup] = True
         reset = cleanup[(held[cleanup] | bearing[cleanup])
             & (state['door_joint_position'][cleanup,fsm.handle_joint_idx].abs() >= .05)]
         if len(reset):
-            fsm.turn_gap_gripper_angle[reset] = state['door_joint_position'][reset,fsm.handle_joint_idx]
             fsm.begin_reset_handle(state,reset)
             self._plan(planner,'plan_pose_path',fsm,state,reset)
         release = cleanup[~torch.isin(cleanup,reset)]
@@ -228,9 +245,6 @@ class PushTakeover:
                     fsm.begin_push_panel_open(state,push,clearance)
             reposition = torch.cat((reposition,panel[~accepted]))
         if len(reposition):
-            from gr00t.rl.auto_open.panel_base_readiness import prepare_panel_base_alignment
-            prepare_panel_base_alignment(fsm,state,reposition)
-            fsm.panel_takeover_alignment_required[reposition]=True
             stowed = self._stowed(fsm,state,reposition)
             if len(reposition[stowed]):
                 fsm.begin_move_to_panel_station(state,reposition[stowed])
@@ -248,7 +262,8 @@ class PushTakeover:
         phase = torch.as_tensor(self.objective(fsm,state),device=fsm.device).expand(fsm.num_envs)
         stage = fsm.stage
         cleanup_done = self.cleanup & (stage == int(fsm.Stage.MOVE_TO_PANEL_STATION))
-        resume = cleanup_done | ((phase == 2) & (stage != int(fsm.Stage.PASS_THROUGH_DOORWAY)) & ~self.cleanup)
+        resume = cleanup_done | ((phase == 2) & ((stage != int(fsm.Stage.PASS_THROUGH_DOORWAY))
+            | fsm.through_arm_only) & ~self.cleanup)
         crossed = (phase == 1) & (self.last_objective == 0)
         withdrawing = torch.isin(stage,torch.tensor([int(fsm.Stage.RESET_HANDLE),
             int(fsm.Stage.RELEASE_HANDLE),int(fsm.Stage.STOW_ARM_AND_CLOSE_GRIPPER)],device=fsm.device))
@@ -257,6 +272,7 @@ class PushTakeover:
         self.cleanup[rows[crossed[rows] & withdrawing[rows]]] = True
         resume |= crossed & ~withdrawing & ~opening
         # Completion cannot bypass an outstanding handle cleanup either.
-        resume |= (phase == 3) & ~self.cleanup & (stage != int(fsm.Stage.SUCCESS))
+        resume |= (phase == 3) & ~self.cleanup & (stage != int(fsm.Stage.SUCCESS)) \
+            & (stage != int(fsm.Stage.PASS_THROUGH_DOORWAY))
         self.resume(step,fsm,planner,state,rows[resume[rows]])
         self.last_objective[rows] = phase[rows]

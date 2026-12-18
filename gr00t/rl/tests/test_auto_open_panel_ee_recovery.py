@@ -1,7 +1,7 @@
 """Joint preparation must preserve Cartesian continuity and certified dispatch."""
 from types import SimpleNamespace
 import torch
-from gr00t.rl.auto_open.panel_joint_arrival import _joint_references, recover_joint_goals
+from gr00t.rl.auto_open.panel_ee_recovery import _joint_references, recover_ee_goals
 from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
 from gr00t.rl.robot_control.motion_targets import PaddedPathBank
 
@@ -22,37 +22,37 @@ def test_joint_reference_speed_endpoint_and_capacity_are_explicit():
 
 def test_endpoint_recovery_never_reanchors_an_active_ee_stage():
     rows=torch.tensor([0]);original=torch.zeros(1,2,dtype=torch.bool)
-    result=recover_joint_goals(SimpleNamespace(),SimpleNamespace(),
+    result=recover_ee_goals(SimpleNamespace(),SimpleNamespace(),
         {'arm_joint_control_mask':torch.tensor([False])},rows,
         {'geometry_valid':torch.ones_like(original)},original)
     assert result is original
-    assert recover_joint_goals(SimpleNamespace(),SimpleNamespace(),
+    assert recover_ee_goals(SimpleNamespace(),SimpleNamespace(),
         {'arm_joint_control_mask':torch.tensor([False])},rows,
         {'geometry_valid':torch.ones_like(original)},original,force=True) is original
 
 
-def test_preparation_remains_joint_controlled_then_requests_normal_replan():
+def test_recovery_publishes_ee_only_then_requests_normal_replan():
     fsm=TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.device='cpu';fsm.Stage=SimpleNamespace(MOVE_TO_PANEL_STANDOFF=1)
     fsm.stage=torch.tensor([1]);fsm.stage_steps=torch.zeros(1,dtype=torch.int32)
     fsm.mask=lambda stage:torch.tensor([True])
     fsm.panel_contact_plan_valid=torch.tensor([True])
-    fsm.panel_joint_arrival_valid=torch.tensor([True])
-    fsm.panel_joint_arrival_settle=torch.zeros(1,dtype=torch.int32)
-    fsm.panel_joint_arrival_goal=torch.full((1,6),.1)
+    fsm.panel_ee_recovery_valid=torch.tensor([True])
+    fsm.panel_ee_recovery_settle=torch.zeros(1,dtype=torch.int32)
+    fsm.panel_ee_recovery_goal=torch.full((1,6),.1)
     fsm.env=SimpleNamespace(arm_joint_ids=torch.arange(6))
     fsm.panel_arrival_path=PaddedPathBank(1,4,'cpu')
     p=torch.zeros(1,2,3);q=torch.tensor([[[1.,0.,0.,0.]]]).expand(1,2,4)
     fsm.panel_arrival_path.install_tensor(torch.tensor([0]),p,q,torch.tensor([2]))
-    fsm.panel_arrival_joint_commands=torch.full((1,4,6),.1)
     fsm.ee_command_world=torch.full((1,3),7.)
     fsm.ee_orientation_command=torch.tensor([[1.,0.,0.,0.]])
     fsm.q_closed=torch.zeros(1)
     fsm._base_hold_command=lambda *args:None
     sent=[]
-    fsm.arm_joint_target=lambda rows,target,buffers:sent.append(target.clone())
-    def unexpected(*args):raise AssertionError('EE command during joint preparation')
-    fsm.arm_pose_target=unexpected;fsm.gripper_target=lambda *args:None
+    def unexpected(*args):raise AssertionError('Arbitrary joint command during EE recovery')
+    fsm.arm_joint_target=unexpected
+    fsm.arm_pose_target=lambda rows,p,q,buffers:sent.append((p.clone(),q.clone()))
+    fsm.gripper_target=lambda *args:None
     fsm.control_joint_speed=lambda *args:torch.zeros(1,6)
     state={'dof_pos':torch.full((1,6),.1)}
     for _ in range(10):
@@ -60,14 +60,14 @@ def test_preparation_remains_joint_controlled_then_requests_normal_replan():
         assert not len(fsm.advance_move_to_panel_standoff(state,torch.zeros(1)))
     assert len(sent)==10
     assert not fsm.panel_contact_plan_valid.any()
-    assert not fsm.panel_joint_arrival_valid.any()
+    assert not fsm.panel_ee_recovery_valid.any()
     assert fsm.panel_arrival_path.length.item()==0
     torch.testing.assert_close(fsm.ee_command_world,torch.full((1,3),7.))
     assert fsm.contact_plan_requests().tolist()==[0]
 
 
 def test_extended_waypoint_routes_keep_sample_count_and_held_endpoints():
-    from gr00t.rl.auto_open.panel_joint_arrival import _references_from_vertices
+    from gr00t.rl.auto_open.panel_ee_recovery import _references_from_vertices
     vertices=torch.zeros(2,3,5,6,dtype=torch.float64)
     vertices[:,:,1,1]=.3
     vertices[:,:,2,0]=.4
@@ -88,7 +88,7 @@ def test_recovered_endpoint_uses_shared_position_and_path_joint_standards(monkey
     # A 2mm endpoint error is legal under the existing shared4mm standard.
     # The fallback must not silently tighten that to0.1mm and discard it.
     from gr00t.rl.robot_control import pose_planning
-    from gr00t.rl.auto_open import panel_joint_arrival
+    from gr00t.rl.auto_open import panel_ee_recovery
     error=[.002]
     def solve(position,orientation,**kwargs):
         joints=torch.zeros(len(position),6,dtype=torch.float64);joints[:,0]=2.97
@@ -97,20 +97,20 @@ def test_recovered_endpoint_uses_shared_position_and_path_joint_standards(monkey
     def fk(position,orientation,joints):
         return position,torch.eye(3,dtype=torch.float64)[None].expand(len(joints),-1,-1),None
     monkeypatch.setattr(pose_planning,'solve_pose_targets',solve)
-    monkeypatch.setattr(panel_joint_arrival,'b2z1_gripper_pose_and_jacobian',fk)
+    monkeypatch.setattr(panel_ee_recovery,'b2z1_gripper_pose_and_jacobian',fk)
     planner=SimpleNamespace(joint_limits=torch.tensor([[-3.,3.]]*6,dtype=torch.float64),
         arm_joint_ids=torch.arange(6),path_diagnostics=[])
     state=dict(arm_joint_control_mask=torch.tensor([True]),root_states=torch.tensor([[0.,0.,0.,1.,0.,0.,0.]]),dof_pos=torch.zeros(1,6))
     targets=torch.tensor([[[.5,0.,1.]]],dtype=torch.float64)
     bank=dict(targets=targets.clone(),quats=torch.tensor([[[1.,0.,0.,0.]]],dtype=torch.float64),geometry_valid=torch.tensor([[True]]))
     rows=torch.tensor([0]);original=torch.tensor([[False]])
-    assert recover_joint_goals(planner,SimpleNamespace(),state,rows,bank,original).item()
+    assert recover_ee_goals(planner,SimpleNamespace(),state,rows,bank,original).item()
     torch.testing.assert_close(bank['targets'],targets)
     fresh={k:v for k,v in bank.items()if not k.startswith('joint_arrival_')}
-    assert recover_joint_goals(planner,SimpleNamespace(),state,rows,fresh,torch.tensor([[True]]),force=True).item()
-    assert fresh['joint_arrival_mask'].item()
+    assert recover_ee_goals(planner,SimpleNamespace(),state,rows,fresh,torch.tensor([[True]]),force=True).item()
+    assert fresh['ee_recovery_mask'].item()
     error[0]=.006
-    assert not recover_joint_goals(planner,SimpleNamespace(),state,rows,bank,original).item()
+    assert not recover_ee_goals(planner,SimpleNamespace(),state,rows,bank,original).item()
 
 
 def test_certified_preparation_budget_is_bounded_and_visit_local():
@@ -120,8 +120,8 @@ def test_certified_preparation_budget_is_bounded_and_visit_local():
     fsm.stage=torch.ones(5,dtype=torch.long)
     fsm.stage_limits=torch.tensor([0,400,1000,0,0,500,500,500])
     fsm.stage_steps=torch.tensor([400,786,787,400,400])
-    fsm.panel_joint_arrival_budget=torch.tensor([387,387,387,0,387])
-    fsm.panel_joint_arrival_visit=torch.tensor([1,1,1,-1,1])
+    fsm.panel_ee_recovery_budget=torch.tensor([387,387,387,0,387])
+    fsm.panel_ee_recovery_visit=torch.tensor([1,1,1,-1,1])
     fsm.stage_visit=torch.zeros(5,8,dtype=torch.int32);fsm.stage_visit[:,1]=torch.tensor([1,1,1,1,2])
     fsm.release_restore_path=SimpleNamespace(length=torch.zeros(5,dtype=torch.int32))
     failed=[]
@@ -132,13 +132,22 @@ def test_certified_preparation_budget_is_bounded_and_visit_local():
 
 def _arrival_contact_fixture(monkeypatch, obstacles=(0.,), *, goal=.15):
     from gr00t.rl.robot_control.scene_collision import BoxSceneCollision
-    from gr00t.rl.auto_open import panel_joint_arrival as module
+    from gr00t.rl.auto_open import panel_ee_recovery as module
     from gr00t.rl.tests.test_gripper_transit_geometry import model as hand_model
     dtype=torch.float64
     def fk(position,orientation,joints):
         p=position.clone();p[:,0]+=joints[:,0]
         return p,torch.eye(3,dtype=dtype)[None].expand(len(joints),-1,-1),None
     monkeypatch.setattr(module,'b2z1_gripper_pose_and_jacobian',fk)
+    # Isolate departure history from kinematics. EE realization has independent
+    # real-model tests; this fixture deliberately models a linear one-axis robot.
+    from gr00t.rl.auto_open import ee_avoidance
+    def cartesian(state,rows,guide,lengths,limits,dt,env,capacity):
+        p=guide.new_zeros(len(rows),capacity,3);p[...,0]=guide[...,0]
+        q=guide.new_zeros(len(rows),capacity,4);q[...,0]=1
+        return p,q,guide,lengths,torch.ones(len(rows),dtype=torch.bool)
+    monkeypatch.setattr(ee_avoidance,'fixed_base_guide',cartesian)
+
     def boxes(joints):
         center=torch.zeros(len(joints),1,3,dtype=dtype);center[:,0,0]=joints[:,0]
         return center,torch.eye(3,dtype=dtype)[None,None].expand(len(joints),1,-1,-1)
@@ -166,31 +175,31 @@ def _arrival_contact_fixture(monkeypatch, obstacles=(0.,), *, goal=.15):
 
 def test_joint_arrival_from_panel_contact_uses_shared_departure_without_dagger(monkeypatch):
     module,planner,fsm,state,rows,goals=_arrival_contact_fixture(monkeypatch)
-    result=module.certify_joint_arrivals(planner,fsm,state,rows,goals)
+    result=module.certify_ee_recoveries(planner,fsm,state,rows,goals)
     assert result[4].item()
 
 
 def test_joint_arrival_start_exemption_does_not_waive_new_obstacle(monkeypatch):
     module,planner,fsm,state,rows,goals=_arrival_contact_fixture(monkeypatch,(0.,.08))
-    assert not module.certify_joint_arrivals(planner,fsm,state,rows,goals)[4].item()
+    assert not module.certify_ee_recoveries(planner,fsm,state,rows,goals)[4].item()
 
 
 def test_joint_arrival_start_exemption_requires_clear_endpoint(monkeypatch):
     module,planner,fsm,state,rows,goals=_arrival_contact_fixture(monkeypatch,goal=.04)
-    assert not module.certify_joint_arrivals(planner,fsm,state,rows,goals)[4].item()
+    assert not module.certify_ee_recoveries(planner,fsm,state,rows,goals)[4].item()
 
 
 def test_joint_arrival_start_exemption_never_renews_after_separation(monkeypatch):
     module,planner,fsm,state,rows,goals=_arrival_contact_fixture(monkeypatch)
     vertices=goals.new_zeros(1,1,4,6)
     vertices[0,0,:,0]=goals.new_tensor([.005,.15,.005,.15])
-    assert not module.certify_joint_arrivals(planner,fsm,state,rows,goals,waypoints=vertices)[4].item()
+    assert not module.certify_ee_recoveries(planner,fsm,state,rows,goals,waypoints=vertices)[4].item()
 
 
 def test_joint_arrival_contact_grace_has_a_physical_time_limit(monkeypatch):
     module,planner,fsm,state,rows,goals=_arrival_contact_fixture(monkeypatch)
     fsm.env.teleop_arm_joint_speed_limits.fill_(.05)
-    assert not module.certify_joint_arrivals(planner,fsm,state,rows,goals)[4].item()
+    assert not module.certify_ee_recoveries(planner,fsm,state,rows,goals)[4].item()
 
 
 def test_joint_arrival_distance_pairs_preserve_existing_obstacle_filters():

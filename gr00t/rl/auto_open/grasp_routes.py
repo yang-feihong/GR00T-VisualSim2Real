@@ -64,7 +64,7 @@ def sample_grasp_route(start, start_q, end, end_q, initial, opened, closed,
     return retime_grasp_knots(p,q,initial,opened,closed,dt=dt,capacity=capacity)
 
 
-def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,aperture_knots=None,joint_knots=None):
+def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,aperture_knots=None,joint_knots=None,continuous_clock=False):
     """Retime an existing EE route and couple opening to its remaining arc."""
     start=points[:,0];n,width=points.shape[:2]
     ds=(points[:,1:]-points[:,:-1]).norm(dim=-1)
@@ -108,16 +108,28 @@ def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,a
     q[:, 0], q[:, -1] = orientations[:,0], orientations[:,-1]
     a[:, 0], a[:, -1] = initial, closed
     distance = (p[:,1:]-p[:,:-1]).norm(dim=-1)
-    rotation = 2*(q[:, 1:]*q[:, :-1]).sum(-1).abs().clamp_max(1).acos()
+    if continuous_clock:
+        # Chord angles avoid creating fictitious motion between identical
+        # float32 command quaternions whose squared norm differs from one.
+        unit=q/q.norm(dim=-1,keepdim=True).clamp_min(1e-12)
+        chord=torch.minimum((unit[:,1:]-unit[:,:-1]).norm(dim=-1),
+                            (unit[:,1:]+unit[:,:-1]).norm(dim=-1))
+        rotation=4*torch.asin((chord/2).clamp_max(1))
+    else:
+        rotation = 2*(q[:, 1:]*q[:, :-1]).sum(-1).abs().clamp_max(1).acos()
     ticks = torch.maximum(distance/(EE_TRANSLATION_SPEED_M_S*dt), rotation/EE_ROTATION_STEP_RAD)
     ticks = torch.maximum(ticks, (a[:, 1:]-a[:, :-1]).abs()/(min(.5, GRIPPER_COMMAND_MAX_SPEED_RAD_S)*dt))
     if joint is not None:
         # A near-singular wrist can move substantially while the TCP barely
         # moves. Bound the FK proposal's joint guide too, before sampling it.
         ticks = torch.maximum(ticks,(joint[:,1:]-joint[:,:-1]).abs().amax(-1)/dt)
-    ticks = ticks.ceil().long()
+    if not continuous_clock:
+        ticks = ticks.ceil().long()
+    # A continuous curve is sampled at the unchanged control period. Rounding
+    # each geometric subdivision up to a full tick invents extra elapsed time;
+    # integrate its rate-bounded durations first and round only the total.
     clock = torch.cat((ticks[:, :1]*0, ticks.cumsum(-1)), -1)
-    lengths = clock[:, -1]+1
+    lengths = clock[:, -1].ceil().long()+1
     if capacity is None:
         # Continuations may need more storage than a nominal expert route.
         # Preserve every timed sample; never speed up or truncate the path.
@@ -126,7 +138,8 @@ def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,a
     t = torch.minimum(t, clock[:, -1:]).contiguous()
     segment = torch.searchsorted(clock.contiguous(), t, right=True).sub(1).clamp(0,p.shape[1]-2)
     left = clock.gather(1, segment)
-    f = (t-left).to(start.dtype)/ticks.gather(1, segment).clamp_min(1)
+    denominator=ticks.gather(1,segment).clamp_min(1e-12 if continuous_clock else 1)
+    f = (t-left).to(start.dtype)/denominator
     def gather(value, indices):
         return value.gather(1, indices[..., None].expand(-1, -1, value.shape[-1]))
     pp = gather(p, segment)*(1-f[..., None])+gather(p, segment+1)*f[..., None]

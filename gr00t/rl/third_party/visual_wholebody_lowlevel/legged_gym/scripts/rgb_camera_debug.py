@@ -1,4 +1,4 @@
-from gr00t.rl.startup_timing import startup_phase
+from gr00t.rl.startup_timing import startup_phase, get_startup_timing
 import os
 import json
 import time
@@ -356,6 +356,7 @@ class SimRgbCameraManager:
         self._episode_specs = {}
         self._camera_specs = {}
         self._configured_env_by_slot = {}
+        self._shared_capture = None
 
         config = load_rgb_camera_config(config_path)
         if config is None:
@@ -492,6 +493,20 @@ class SimRgbCameraManager:
         for row in env_ids:
             self.last_capture_timing[row] = {name: dict(span) for name in images[row]}
 
+    def begin_shared_capture(self, env_ids, rig_names):
+        """Share one immutable scene snapshot until the next physics step.
+
+        The first consumer renders the full declared union, including rows only
+        needed by recording. Explicit lifetime prevents reuse across state steps.
+        """
+        if getattr(self, '_shared_capture', None) is not None:
+            raise RuntimeError('A shared camera capture is already active')
+        self._shared_capture = dict(rows=tuple(int(row) for row in env_ids),
+                                    rigs=tuple(rig_names), images=None)
+
+    def end_shared_capture(self):
+        self._shared_capture = None
+
     @startup_phase('camera.render_batch')
     def render_images_batch(self, env_ids, rig_names=None):
         if not self.enabled:
@@ -499,6 +514,21 @@ class SimRgbCameraManager:
         env_ids = [int(env_id) for env_id in env_ids]
         if not env_ids:
             return {}
+        shared = getattr(self, '_shared_capture', None)
+        if shared is not None:
+            requested = set(shared['rigs']) if rig_names is None else set(rig_names)
+            if not set(env_ids).issubset(shared['rows']) or not requested.issubset(shared['rigs']):
+                raise ValueError('Camera request is outside the declared shared snapshot')
+            if shared['images'] is None:
+                shared['images'] = self._render_image_groups(list(shared['rows']), list(shared['rigs']))
+                get_startup_timing().mark('camera.shared_capture_created', environments=len(shared['rows']))
+            else:
+                get_startup_timing().mark('camera.shared_capture_reused', environments=len(env_ids))
+            return {row: {name: value for name, value in shared['images'][row].items()
+                          if name in requested} for row in env_ids}
+        return self._render_image_groups(env_ids, rig_names)
+
+    def _render_image_groups(self, env_ids, rig_names):
         selected = set(rig_names) if rig_names is not None else None
         pool_sizes = {
             int(rig.get("sidecar_pool_size", self.env.num_envs))

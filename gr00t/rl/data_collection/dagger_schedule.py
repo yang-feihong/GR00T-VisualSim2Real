@@ -25,42 +25,31 @@ class StageSchedule:
     def _steps(self, bounds):
         return math.ceil(self.rng.uniform(*bounds)/self.dt)
 
-    def update(self, stage, step, *, collision=False):
-        """Return (model_active, reason); collision takes priority over transfer."""
+    def update(self, stage, step, *, collision=False, model_complete=False):
+        """Keep a visit's stage fixed, then redispatch when that visit ends."""
         if stage not in (0, 1, 2, 3):
             raise ValueError('Unknown DAgger objective stage')
+        was_model = self.model
+        timeout = was_model and step >= self.deadline
+        ended = was_model and (collision or model_complete or timeout)
+        end_reason = 'collision' if collision else 'model_complete' if model_complete else 'timer'
+        if was_model and not ended:
+            return True, None
         if self.stage is not None:
             stage = max(stage, self.stage)
-        was_model = self.model
         if stage == 3:
             self.model = False
             return False, 'complete'
         changed = stage != self.stage
         if changed:
             self.stage, self.entry_step = stage, step
-            if was_model and not collision and not self.used[stage]:
-                self.used[stage] = True
-                duration = self._steps(self.model_seconds)
-                self.deadline = step+duration
-                self.model = duration > 0
-                return self.model, 'model_crossed_stage' if self.model else 'timer'
             self.model = False
             immediate = self.start_mode == 'model' or (
                 self.start_mode == 'random' and self.rng.random() < .5)
             self.deadline = step + (0 if immediate else self._steps(self.expert_seconds))
-            if was_model and collision:
-                # This collision ends the continuous model visit in the new
-                # stage too; expert finishes it without handing it back.
-                self.used[stage] = True
-                return False, 'collision'
-        if collision and was_model:
+        if ended and was_model and not changed:
             self.model = False
-            return False, 'collision'
-        if self.model:
-            if step >= self.deadline:
-                self.model = False
-                return False, 'timer'
-            return True, None
+            return False, end_reason
         if not self.used[stage] and step >= self.deadline:
             self.used[stage] = True
             duration = self._steps(self.model_seconds)
@@ -72,7 +61,8 @@ class StageSchedule:
 
 class TensorStageSchedule:
     """Per-row opportunities and bounded, quantized admission on the device."""
-    NONE, EXPERT_START, MODEL_START, TRANSFER, TIMER, COLLISION, COMPLETE = range(7)
+    # Value 3 belonged to the removed in-visit stage-transfer event.
+    NONE, EXPERT_START, MODEL_START, TIMER, COLLISION, COMPLETE, MODEL_COMPLETE = (0,1,2,4,5,6,7)
 
     def __init__(self, seeds, dt, *, device, start_mode='random', expert_seconds=(0.,3.),
                  model_seconds=(5.,10.), admission_seconds=.5, capacity=32):
@@ -93,19 +83,34 @@ class TensorStageSchedule:
         self.deadline = torch.zeros_like(self.rows)
         self.duration = torch.zeros_like(self.rows)
         self.visits = torch.zeros_like(self.rows)
+        self.pending_model = torch.zeros_like(self.model)
         self.cursor = 0
 
-    def update(self, phase, step, *, collision=None, enabled=None, releasing=None):
+    def ending(self, step, *, collision=None, model_complete=None):
+        """End reasons for the old visit, before a new stage changes its timer."""
+        import torch
+        reason=torch.where(self.model & (step>=self.deadline),self.TIMER,self.NONE)
+        if model_complete is not None:
+            reason=torch.where(self.model & model_complete,self.MODEL_COMPLETE,reason)
+        if collision is not None:
+            reason=torch.where(self.model & collision,self.COLLISION,reason)
+        return reason
+
+    def update(self, phase, step, *, collision=None, enabled=None, releasing=None, model_complete=None):
         import torch
         from gr00t.rl.robot_control.tensor_random import episode_uniform
         phase = phase.to(device=self.rows.device, dtype=torch.int64)
-        # Ownership follows achieved milestones. Recovery planning separately
-        # reads live door geometry, which may move back across a threshold.
-        phase = torch.maximum(phase, self.stage.clamp_min(0))
         enabled = torch.ones_like(self.model) if enabled is None else enabled
         collision = torch.zeros_like(self.model) if collision is None else collision
         releasing = torch.zeros_like(self.model) if releasing is None else releasing
         previous = self.model.clone()
+        model_complete = torch.zeros_like(self.model) if model_complete is None else model_complete
+        end_reason = self.ending(step,collision=collision,model_complete=model_complete)
+        ended = end_reason!=self.NONE
+        # A model visit owns its admission stage until an end event. Only then
+        # can current geometry select a new stage and its fresh start policy.
+        phase = torch.where(previous & ~ended & enabled,self.stage,phase)
+        phase = torch.maximum(phase,self.stage.clamp_min(0))
         changed = (phase != self.stage) & enabled
         draws = episode_uniform(self.seeds, self.visits+0x44414747, 1, lanes=3)[:,0]
         self.visits += changed.long()
@@ -118,25 +123,15 @@ class TensorStageSchedule:
         self.deadline = torch.where(changed,step+torch.where(immediate,0,lead),self.deadline)
         self.stage = torch.where(changed,phase,self.stage)
         safe = phase.clamp(0,2)
-        used = self.used[self.rows,safe]
-        transfer = changed & previous & ~collision & ~used & (phase < 3)
-        self.model = previous & ~changed
-        self.model |= transfer & (self.duration > 0)
-        self.deadline = torch.where(transfer,step+self.duration,self.deadline)
-        consumed = transfer | (changed & previous & collision & (phase < 3))
-        self.used[self.rows,safe] |= consumed
-        timeout = self.model & (step >= self.deadline)
-        self.model &= ~timeout & ~collision & enabled & (phase < 3)
+        self.model = previous & ~ended & enabled & (phase < 3)
         reason = torch.where(changed,self.EXPERT_START,self.NONE)*torch.ones_like(self.rows)
-        reason = torch.where(transfer,self.TRANSFER,reason)
-        reason = torch.where(timeout,self.TIMER,reason)
-        reason = torch.where(previous & collision,self.COLLISION,reason)
+        reason = torch.where(ended,end_reason,reason)
         finished=(phase>=3)|~enabled
         complete_reason=torch.where(previous | (self.stage!=3) | changed,self.COMPLETE,self.NONE)
         reason=torch.where(finished,complete_reason,reason)
         self.stage=torch.where(finished,3,self.stage)
         # Ended sessions retain their slot until asynchronous release completes.
-        busy = self.model | releasing | (previous & ~self.model)
+        busy = self.model | releasing | (previous & ~self.model & ~ended)
         slots = (self.capacity-busy.long().sum()).clamp_min(0)
         eligible = enabled & (phase < 3) & ~self.used[self.rows,safe] & ~self.model & ~releasing & (step >= self.deadline)
         if step % self.quantum == 0:
@@ -150,4 +145,6 @@ class TensorStageSchedule:
             self.deadline = torch.where(started,step+self.duration,self.deadline)
             reason = torch.where(started,self.MODEL_START,reason)
             self.cursor = (self.cursor+self.capacity) % len(self.rows)
+        self.pending_model = (enabled & (phase<3) & ~self.used[self.rows,safe]
+            & ~self.model & (step>=self.deadline) & (self.duration>0))
         return self.model.clone(), reason

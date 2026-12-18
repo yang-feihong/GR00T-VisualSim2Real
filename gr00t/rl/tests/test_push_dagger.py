@@ -19,13 +19,12 @@ def test_reached_stage_keeps_its_model_window_when_door_angle_regresses():
     assert schedule.update(1, 10)[0]
     deadline = schedule.deadline
     assert schedule.update(0, 20) == (True, None)
-    assert schedule.stage == 1 and schedule.deadline == deadline
-    assert schedule.used == [True, True, False]
+    assert schedule.stage == 0 and schedule.deadline == deadline
+    assert schedule.used == [True, False, False]
     assert schedule.update(0, deadline) == (False, 'timer')
-    assert not schedule.update(1, deadline + 1)[0]
-    assert schedule.update(2, deadline + 2)[0]
-    assert schedule.update(1, deadline + 3) == (True, None)
-    assert schedule.stage == 2 and schedule.used == [True, True, True]
+    assert schedule.update(1, deadline + 1)==(True,'model_start')
+    assert schedule.update(2, deadline + 2)==(True,None)
+    assert schedule.stage == 1 and schedule.used == [True, True, False]
 
 
 @pytest.mark.parametrize('camera_mode',['none','dual'])
@@ -62,6 +61,27 @@ class Stage(IntEnum):
     PASS_THROUGH_DOORWAY=17; SUCCESS=18; FAILURE=19
 
 
+def test_model_language_uses_live_lock_and_handle_station_in_selected_row_order():
+    task=PushTakeover(range(4),.1,.2,lambda event:None)
+    fsm=NS(handle_unlocked=lambda state,rows:~state['door_latch_locked'][rows])
+    station=torch.tensor([False,True,False,False])
+    checked=[]
+    def handle_station(fsm,state,rows):
+        checked.append(rows.tolist())
+        return station[rows]
+    task.handle_station=handle_station
+    state={'door_latch_locked':torch.tensor([True,True,False,True])}
+    rows=torch.tensor([2,1,0])
+    assert task.instructions(fsm,state,rows)==[
+        'Enter the room','Open the door','Approach the door handle']
+    assert checked==[[1,0]]  # Unlocked doors never require a handle station.
+    station[0]=True
+    state['door_latch_locked'][1]=False
+    assert task.instructions(fsm,state,rows)==[
+        'Enter the room','Enter the room','Open the door']
+    assert checked[-1]==[0]
+
+
 def test_each_stage_has_one_model_interval_then_expert_finishes():
     schedule=StageSchedule(7,.02,start_mode='model',model_seconds=(.1,.1))
     for phase,start in enumerate((0,20,40)):
@@ -72,22 +92,47 @@ def test_each_stage_has_one_model_interval_then_expert_finishes():
     assert schedule.used==[True,True,True]
 
 
-def test_model_crosses_a_and_b_without_interrupting_inference():
+def test_model_visit_ignores_live_milestones_until_its_timer_ends():
     s=StageSchedule(1,.02,start_mode='expert',expert_seconds=(.1,.1),model_seconds=(.2,.2))
     assert not s.update(0,0)[0]
     assert s.update(0,5)==(True,'model_start')
-    assert s.update(1,10)==(True,'model_crossed_stage')
-    assert s.deadline==20
-    assert s.update(2,18)==(True,'model_crossed_stage')
-    assert s.deadline==28
-    assert s.update(2,28)==(False,'timer')
-    assert s.update(3,29)==(False,'complete')
+    assert s.update(1,10)==(True,None)
+    assert s.deadline==15 and s.stage==0
+    assert s.update(2,18)==(False,'expert_stage_start')
+    assert s.update(2,23)==(True,'model_start')
+    assert s.deadline==33
+    assert s.update(3,24)==(True,None)
+    assert s.update(3,33)==(False,'complete')
+
+
+def test_model_complete_in_same_stage_returns_to_expert_without_reusing_the_visit():
+    schedule=StageSchedule(1,.02,start_mode='model',model_seconds=(10.,10.))
+    assert schedule.update(0,0)[0]
+    assert schedule.update(0,1,model_complete=True)==(False,'model_complete')
+    assert not schedule.update(0,2)[0]
+    assert schedule.used[0]
+
+
+@pytest.mark.parametrize('start_mode',['model','expert'])
+@pytest.mark.parametrize('cause',['model_complete','timer','collision'])
+def test_visit_end_at_new_stage_uses_the_new_stage_start_policy(start_mode,cause):
+    schedule=StageSchedule(1,.02,start_mode=start_mode,expert_seconds=(.1,.1),
+                           model_seconds=(10.,10.))
+    schedule.update(0,0)
+    assert schedule.update(0,5)[0]
+    flags={} if cause=='timer' else {cause:True}
+    if cause=='timer':schedule.deadline=6
+    active,reason=schedule.update(1,6,**flags)
+    assert active==(start_mode=='model')
+    assert reason==('model_start' if active else 'expert_stage_start')
+    assert schedule.used[1]==active
 
 
 def test_collision_ends_visit_including_at_stage_boundary():
     s=StageSchedule(1,.02,start_mode='model',model_seconds=(10.,10.))
     assert s.update(0,0)[0]
-    assert s.update(1,1,collision=True)==(False,'collision')
+    assert s.update(1,1,collision=True)==(True,'model_start')
+    assert s.update(1,2,collision=True)==(False,'collision')
     assert not s.update(1,100)[0]
     assert s.used==[True,True,False]
     assert s.update(2,101)[0]
@@ -113,11 +158,15 @@ def test_other_dagger_entries_are_explicitly_unsupported(task,motion):
 
 
 def task_fixture(monkeypatch, phase, held, at_handle=True, latch=False):
+    monkeypatch.setattr('gr00t.rl.auto_open.handle_constraints.fingertip_axis_coverage',
+        lambda f,s,rr:(s.get('test_axis_coverage',torch.zeros(f.num_envs,dtype=torch.bool))[rr],
+                        torch.zeros(len(rr),2,2)))
     events=[]
     fsm=NS(num_envs=1,device='cpu',Stage=Stage,stage=torch.tensor([1]),
+        through_arm_only=torch.zeros(1,dtype=torch.bool),
         panel_contact_plan_valid=torch.tensor([False]),base_hold_nominal_xy=torch.zeros(1,2),
         base_hold_nominal_yaw=torch.zeros(1),handle_joint_idx=1,hinge_idx=0,latch_joint_idx=2,
-        press_handle_latch_threshold_m=torch.tensor([.005]),turn_gap_gripper_angle=torch.zeros(1),
+        press_handle_latch_threshold_m=torch.tensor([.005]),
         turn_target_hinge_angle=torch.zeros(1),turn_gap_angle=torch.tensor([.1]),
         turn_gap_acceptance_angle=torch.tensor([.08]))
     state=dict(door_latch_locked=torch.tensor([not latch]),
@@ -140,13 +189,17 @@ def task_fixture(monkeypatch, phase, held, at_handle=True, latch=False):
     fsm.begin_open_door_with_handle=lambda state,rows:transition(rows,Stage.OPEN_DOOR_WITH_HANDLE)
     fsm.begin_reset_handle=lambda state,rows:transition(rows,Stage.RESET_HANDLE)
     fsm.begin_pass_through_doorway=lambda rows:transition(rows,Stage.PASS_THROUGH_DOORWAY)
+    def middle(rows):
+        fsm.through_arm_only[rows]=True
+        transition(rows,Stage.PASS_THROUGH_DOORWAY)
+        events.append("middle_preset")
+    fsm.begin_middle_after_crossing=middle
     planner=NS(execute_plan=lambda method,fsm,state,rows:events.append(method))
     task=PushTakeover([7],math.radians(5),math.radians(15),lambda row:None)
     task.objective=lambda fsm,state:phase
     task.handle_station=lambda fsm,state,rows:torch.tensor([at_handle])
     task.panel_base=lambda fsm,state,rows:dict(ready=torch.ones(len(rows),dtype=torch.bool),
                                              fits=torch.ones(len(rows),dtype=torch.bool))
-    monkeypatch.setattr('gr00t.rl.auto_open.panel_base_readiness.prepare_panel_base_alignment',lambda *a:None)
     task._approach=lambda *args:events.append('approach')
     monkeypatch.setattr('gr00t.rl.auto_open.joint_grasp_execution.handle_grasp_state',
                         lambda *args:(torch.tensor([held]),None,None))
@@ -346,7 +399,7 @@ def test_pull_objective_keeps_strict_eight_cm_minimum_not_opening_margin():
         turn_gap_minimum_clearance=torch.full((5,),.08),turn_gap_acceptance_angle=torch.ones(5),
         gap_clearance=NS(measure=measure),
         _doorway_open=lambda state,rows:torch.tensor([False,False,False,True,True]),
-        _tail_clearance=lambda state,rows:torch.tensor([-1.,-1.,-1.,-1.,1.]))
+        _dog_tail_clearance=lambda state,rows:torch.tensor([-1.,-1.,-1.,-1.,1.]))
     state={'door_joint_position':torch.full((5,1),.01)}
     task=PushTakeover(range(5),.1,.2,lambda row:None)
     assert task.objective(fsm,state).tolist()==[0,0,1,2,3]
@@ -360,8 +413,8 @@ def test_push_objective_accepts_unlock_without_any_geometric_gap(native_lock):
     from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
     fsm=NS(num_envs=5,device='cpu',pull_door=False,latch_joint_idx=1,
         press_handle_latch_threshold_m=torch.full((5,),.005),
-        _doorway_open=lambda state,rows:torch.tensor([False,False,False,True,True]),
-        _tail_clearance=lambda state,rows:torch.tensor([-1.,-1.,-1.,-1.,1.]))
+        _doorway_open=lambda state,rows:torch.tensor([False,False,False,True,False]),
+        _dog_tail_clearance=lambda state,rows:torch.tensor([-1.,-1.,-1.,-1.,1.]))
     fsm.handle_unlocked=MethodType(TensorDoorFSM.handle_unlocked,fsm)
     state={'door_joint_position':torch.tensor([[0.,0.],[0.,.005],[0.,.006],[0.,0.],[0.,0.]])}
     if native_lock:
@@ -383,7 +436,7 @@ def test_seed6_unlocked_zero_gap_keeps_grasp_only_for_opening_margin(monkeypatch
     fsm.turn_gap_minimum_clearance=torch.zeros(1)
     state['door_joint_position'][:,0]=.0567464158
     fsm._doorway_open=lambda state,rows:torch.tensor([False])
-    fsm._tail_clearance=lambda state,rows:torch.tensor([-1.])
+    fsm._dog_tail_clearance=lambda state,rows:torch.tensor([-1.])
     task.objective=lambda f,s:PushTakeover.objective(task,f,s)
     fsm.stage_steps=torch.zeros(1,dtype=torch.long)
     fsm.panel_arrival_path=NS(clear=lambda rows:None)
@@ -474,7 +527,6 @@ def test_single_jaw_handle_load_requires_return_even_without_valid_grasp(monkeyp
     task.resume(1433,fsm,planner,state)
     assert events==['RESET_HANDLE','plan_pose_path']
     assert task.cleanup.item()
-    assert fsm.turn_gap_gripper_angle.item()==pytest.approx(angle)
 
 
 @pytest.mark.parametrize('phase',[1,2,3])
@@ -500,7 +552,7 @@ def test_completion_boundary_waits_for_existing_cleanup(monkeypatch):
     assert not events and fsm.stage.item()==int(Stage.RESET_HANDLE)
     fsm.stage[:]=int(Stage.MOVE_TO_PANEL_STATION)
     task.expert_boundary(6,fsm,planner,state)
-    assert events==['SUCCESS']
+    assert events==['PASS_THROUGH_DOORWAY','middle_preset']
 
 
 def test_mixed_takeover_batch_keeps_residual_handle_rows_out_of_panel_and_passage(monkeypatch):
@@ -528,7 +580,8 @@ def test_mixed_takeover_batch_keeps_residual_handle_rows_out_of_panel_and_passag
     assert fsm.stage[[0,2,6]].tolist()==[int(Stage.RESET_HANDLE)]*3
     assert fsm.stage[1].item()==int(Stage.MOVE_TO_PANEL_STATION)
     assert fsm.stage[3].item()==int(Stage.PASS_THROUGH_DOORWAY)
-    assert fsm.stage[7].item()==int(Stage.SUCCESS)
+    assert fsm.stage[7].item()==int(Stage.PASS_THROUGH_DOORWAY)
+    assert fsm.through_arm_only[7]
     assert fsm.stage[5].item()==int(Stage.APPROACH_HANDLE)
     assert task.cleanup.tolist()==[True,False,True,False,True,False,True,False]
 
@@ -539,10 +592,10 @@ def test_passage_entry_without_grasp_reuses_traversal_planner(monkeypatch):
     assert events==['PASS_THROUGH_DOORWAY','plan_doorway_traversal']
 
 
-def test_whole_robot_crossed_completes_without_new_motion(monkeypatch):
+def test_whole_robot_crossed_uses_middle_preset_without_coupled_planning(monkeypatch):
     task,fsm,planner,state,events=task_fixture(monkeypatch,3,False)
     task.resume(5,fsm,planner,state)
-    assert events==['SUCCESS']
+    assert events==['PASS_THROUGH_DOORWAY','middle_preset']
 
 
 def test_panel_can_finish_b_with_less_remaining_angle_than_threshold():
@@ -625,7 +678,7 @@ def test_dagger_terminal_outcome_uses_full_crossing_and_keeps_formal_diagnostics
                             dict(physical_result=physical, contacts=contacts)))
     episode=NS(action=[0,0],outcome=dict(terminal_success=True),
         diagnostics=dict(dagger=dict(control_sources=['model','expert'],
-            terminal=dict(tail_clearance_m=.01,door_open=True))))
+            terminal=dict(tail_clearance_m=.01,door_open=True,middle_joint_error_rad=.01))))
     reasons,boundary,metrics=evaluate_push_dagger_episode(episode,ee_recording_mode='physical')
     assert not reasons and boundary is None
     assert metrics['formal_expert_reference_reasons']==['old_stage_sequence']
@@ -788,7 +841,7 @@ def test_all_takeover_dispatches_keep_the_previous_physical_command(monkeypatch,
         continue_open='plan_pose_path',reset='plan_pose_path',release='plan_release_open',
         panel_keep='push_panel',panel_adjust='MOVE_TO_PANEL_STANDOFF',
         panel_reposition='plan_restore',panel_stowed='panel_station',
-        through='plan_doorway_traversal',through_release='plan_release_open',complete='SUCCESS')
+        through='plan_doorway_traversal',through_release='plan_release_open',complete='middle_preset')
     assert expected[branch] in events
 
 
@@ -796,22 +849,20 @@ def test_all_takeover_dispatches_keep_the_previous_physical_command(monkeypatch,
 def test_unaligned_a_not_b_cannot_try_retaining_or_adjusting_arm_point(monkeypatch,stowed):
     task,fsm,planner,state,events=task_fixture(monkeypatch,1,False)
     task.panel_base=lambda f,s,r:dict(ready=torch.zeros(len(r),dtype=torch.bool),fits=torch.ones(len(r),dtype=torch.bool))
-    monkeypatch.setattr('gr00t.rl.auto_open.panel_base_readiness.prepare_panel_base_alignment',lambda *a:events.append('prepare_base'))
     monkeypatch.setattr('gr00t.rl.auto_open.dagger_panel.plan_takeover_panel',lambda *a,**k:pytest.fail('arm forecast before base admission'))
     task._stowed=lambda *a:torch.tensor([stowed])
     fsm.begin_move_to_panel_station=lambda s,r:fsm.transition(r,Stage.MOVE_TO_PANEL_STATION)
     task.resume(1197,fsm,planner,state)
-    assert events==['prepare_base','MOVE_TO_PANEL_STATION' if stowed else 'plan_restore']
-    assert fsm.panel_takeover_alignment_required.item()
+    assert events==['MOVE_TO_PANEL_STATION' if stowed else 'plan_restore']
     if stowed:
         task.expert_boundary(1198,fsm,planner,state)
-        assert len(events)==2  # Do not restart alignment every control tick.
+        assert len(events)==1  # Do not restart station movement every control tick.
     else:
         assert task.cleanup.item()
         fsm.stage[:]=int(Stage.MOVE_TO_PANEL_STATION)
         task._stowed=lambda *a:torch.tensor([True])
         task.expert_boundary(1200,fsm,planner,state)
-        assert events[-2:]==['prepare_base','MOVE_TO_PANEL_STATION']
+        assert events[-1]=='MOVE_TO_PANEL_STATION'
         assert not task.cleanup.item()
 
 
@@ -821,7 +872,7 @@ def test_unaligned_held_grasp_cleans_up_before_any_base_motion(monkeypatch):
     task.panel_base=lambda f,s,r:dict(ready=torch.tensor([False]),fits=torch.tensor([True]))
     task.resume(1197,fsm,planner,state)
     assert events==['RESET_HANDLE','plan_pose_path']
-    assert task.cleanup.item() and fsm.panel_takeover_alignment_required.item()
+    assert task.cleanup.item()
 
 
 def test_impossible_aligned_dog_width_reports_explicit_failure_without_planning(monkeypatch):
@@ -857,3 +908,30 @@ def test_mixed_panel_admission_batches_ready_move_stow_and_impossible_rows(monke
     assert ('plan_restore',[2]) in events
     assert fsm.stage[3]==int(Stage.FAILURE)
     assert task.cleanup.tolist()==[False,False,True,False]
+
+
+def test_crossed_middle_settling_does_not_restart_on_each_expert_boundary(monkeypatch):
+    task,fsm,planner,state,events=task_fixture(monkeypatch,3,False)
+    task.resume(5,fsm,planner,state)
+    events.clear()
+    for step in range(6,70):
+        task.expert_boundary(step,fsm,planner,state)
+    assert not events
+    # A real clearance loss must return to the existing joint traversal.
+    task.objective=lambda *args:2
+    task.expert_boundary(70,fsm,planner,state)
+    assert events==['PASS_THROUGH_DOORWAY','plan_doorway_traversal']
+
+
+@pytest.mark.parametrize('error,valid',[(.049,True),(.05,False),(.3,False),
+                                      (float('nan'),False),(float('inf'),False),(-.1,False),(None,False)])
+def test_dagger_dataset_acceptance_independently_checks_measured_middle(monkeypatch,error,valid):
+    from gr00t.rl.auto_open.dagger_acceptance import evaluate_push_dagger_episode
+    monkeypatch.setattr('gr00t.rl.data_collection.door_acceptance.evaluate_door_episode',
+                        lambda *a,**kw:([],None,{}))
+    terminal=dict(tail_clearance_m=.1,door_open=True)
+    if error is not None:terminal['middle_joint_error_rad']=error
+    episode=NS(action=[0],outcome=dict(terminal_success=True),
+        diagnostics=dict(dagger=dict(control_sources=['expert'],terminal=terminal)))
+    reasons,_,_=evaluate_push_dagger_episode(episode,ee_recording_mode='physical')
+    assert ('dagger_middle_preset_not_reached' not in reasons)==valid

@@ -39,7 +39,7 @@ class FakeIO(BatchModelIO):
         self.owner,self.capacity=owner,capacity
         self.clients=[None]*len(owner.seeds);self.previous=[None]*len(owner.seeds)
         self.errors=np.zeros(len(owner.seeds),bool)
-        self.lock=threading.RLock();self.starts=[];self.stops=[];self.publications=[]
+        self.lock=threading.RLock();self.starts=[];self.stops=[];self.publications=[];self.instructions=[]
         self.number=0;self.closed=False
     def start(self,rows,step):
         self.starts.append((step,rows.clone()))
@@ -54,6 +54,7 @@ class FakeIO(BatchModelIO):
                 self.clients[row].close();self.previous[row]=self.clients[row];self.clients[row]=None
     def submit(self,step,rows,infer,telemetry,lengths,rendered,instructions):
         self.publications.append((step,rows.clone(),infer.clone(),telemetry,lengths))
+        self.instructions.append(instructions)
     def executed(self,*args):pass
     def advance_clock(self,*args):pass
     def close(self):self.closed=True
@@ -102,8 +103,9 @@ def setup_tensor_session(monkeypatch,tmp_path,mode='SYNC',n=50,**options):
     session=PushDaggerSession(runner,list(range(n)),output=tmp_path,endpoint='tcp://localhost:1',mode=mode,**options)
     session.clock.advance=lambda dt:None
     fsm=FakeFSM(n);phase=torch.zeros(n,dtype=torch.long);resumes=[]
-    session.task=NS(objective=lambda *args:phase.clone(),expert_boundary=lambda *args:None,
-        resume=lambda step,fsm,planner,state,rows=None:resumes.append((step,rows.clone())))
+    session.task=NS(objective=lambda fsm,state,rows=None:phase.clone() if rows is None else phase[rows],expert_boundary=lambda *args:None,
+        resume=lambda step,fsm,planner,state,rows=None:resumes.append((step,rows.clone())),
+        instructions=lambda fsm,state,rows:['Open the door']*len(rows))
     buffers=NS(base=torch.zeros(n,3),gripper=torch.zeros(n,1),arm_joint=torch.zeros(n,6),
         arm_joint_mode=torch.zeros(n,dtype=torch.bool),ee_cart=ee.clone(),ee_quat=q.clone(),
         ee_quat_enabled=torch.ones(n,dtype=torch.bool),ee_rpy=torch.zeros(n,3))
@@ -111,6 +113,163 @@ def setup_tensor_session(monkeypatch,tmp_path,mode='SYNC',n=50,**options):
     env.get_goal_reference_origin=lambda:torch.zeros(n,3)
     env.get_goal_center_offset_local=lambda:torch.zeros(n,3)
     return session,runner,state,buffers,fsm,phase,resumes
+
+
+def test_push_language_is_fixed_per_continuous_visit_and_refreshed_on_reentry(monkeypatch,tmp_path):
+    from gr00t.rl.auto_open.dagger_takeover import PushTakeover
+    session,runner,state,buffers,fsm,phase,resumes=setup_tensor_session(
+        monkeypatch,tmp_path,n=3,instruction='Open the door.')
+    task=PushTakeover(range(3),.1,.2,lambda event:None)
+    station=torch.tensor([False,True,False])
+    task.handle_station=lambda fsm,state,rows:station[rows]
+    session.task.instructions=task.instructions
+    state['door_latch_locked']=torch.tensor([True,True,False])
+    try:
+        session.use_model(0,state,fsm,None,buffers)
+        session.command(0,state,fsm,buffers)
+        assert session.io.instructions[-1]==[
+            'Approach the door handle','Open the door','Enter the room']
+        station[0]=True
+        state['door_latch_locked'][1]=False
+        # The expert FSM and schedule phase remain frozen during model control.
+        selected=torch.tensor([2,0,1])
+        session._publish(1,selected,torch.ones(3,dtype=torch.bool),state)
+        assert session.io.instructions[-1]==['Enter the room','Approach the door handle','Open the door']
+        assert fsm.stage.tolist()==[int(Stage.APPROACH_HANDLE)]*3
+        assert phase.tolist()==[0,0,0]
+        # Live progress neither changes the visit's stage nor extends its timer.
+        phase.fill_(1)
+        session.use_model(2,state,fsm,None,buffers)
+        assert session.schedule.stage.tolist()==[0,0,0]
+        assert session.schedule.deadline.tolist()==[4,4,4]
+        session._publish(2,selected,torch.ones(3,dtype=torch.bool),state)
+        assert session.io.instructions[-1]==['Enter the room','Approach the door handle','Open the door']
+        session.use_model(4,state,fsm,None,buffers)  # Timer ends old visits and samples stage 1.
+        session.command(4,state,fsm,buffers)
+        assert session.io.instructions[-1]==['Open the door','Enter the room','Enter the room']
+    finally:session.close()
+
+
+@pytest.mark.parametrize('mode',['SYNC','RTC'])
+@pytest.mark.parametrize('crossing',[False,True])
+@pytest.mark.parametrize('cause',['model_complete','timer','collision'])
+def test_model_visit_end_redispatches_by_live_stage_before_next_action(
+        monkeypatch,tmp_path,mode,crossing,cause):
+    session,runner,state,buffers,fsm,phase,resumes=setup_tensor_session(
+        monkeypatch,tmp_path,n=3,mode=mode,model_seconds=10.,model_min_seconds=10.)
+    assessed=[]
+    def objective(fsm,state,rows=None):
+        assessed.append(rows.tolist())
+        return phase[rows]
+    session.task.objective=objective
+    try:
+        assert session.use_model(0,state,fsm,None,buffers).all()
+        # A complete flag later in the received chunk must not terminate early.
+        session.io.clients[1].latest['targets'][1]['complete']=cause=='model_complete'
+        session.io.clients[0].latest['targets'][7]['complete']=True
+        for target in session.io.clients[2].latest['targets']:target.pop('complete')
+        session.command(0,state,fsm,buffers)
+        assert session.use_model(1,state,fsm,None,buffers).all()
+        assert assessed==[[0,1,2]]
+        session.command(1,state,fsm,buffers)
+        assert session.actions.last_complete.tolist()==[False,cause=='model_complete',False]
+        monkeypatch.setattr('gr00t.rl.data_collection.vla_reference.chunk_scheduling.observation_due',
+                            lambda *args:True)
+        session.after_step(2,state)
+        assert session.io.publications[-1][1].tolist()==([0,2] if cause=='model_complete' else [0,1,2])
+        if cause=='timer':session.schedule.deadline[1]=2
+        if cause=='collision':state['dagger_unexpected_contact_mask']=torch.tensor([False,True,False])
+        if crossing:phase[1]=1
+        assert session.actions.index[1]==2
+        assert session.use_model(2,state,fsm,None,buffers).tolist()==[True,crossing,True]
+        assert assessed[-1]==[1]
+        if crossing:
+            assert not resumes
+            assert session.actions.index[1]==0
+            assert session.io.clients[1] is not session.io.previous[1]
+            assert session.io.starts[-1][1].tolist()==[1]
+        else:
+            assert resumes[-1][1].tolist()==[1]
+            assert session.actions.index[1]==2
+        assert session.io.previous[1].closed
+        if cause=='collision':state['dagger_unexpected_contact_mask'].zero_()
+        assert bool(session.use_model(3,state,fsm,None,buffers)[1])==crossing
+        if crossing:assert session.schedule.used[1].tolist()==[True,True,False]
+        events=[json.loads(line) for line in (tmp_path/'dagger_control.jsonl').read_text().splitlines()]
+        ended=next(event for event in events if event['event']=='model_interval_end')
+        expected_reason=getattr(session.schedule,cause.upper())
+        assert ended['rows']==[1] and ended['reason']==[expected_reason]
+        assert ended['model']==[crossing]
+        assert environment_records([ended],1)[0]['reason']==cause
+        assert any(event['event']=='takeover' for event in events)==(not crossing)
+    finally:session.close()
+
+
+def test_publication_language_is_exported_for_only_its_environment():
+    records=[dict(event='publication',step=12,rows=[2,0],
+                  instruction=['Enter the room','Approach the door handle'])]
+    assert environment_records(records,1)==[]
+    assert environment_records(records,2)[0]['instruction']=='Enter the room'
+    assert environment_records(records,0)[0]['instruction']=='Approach the door handle'
+
+
+@pytest.mark.parametrize('cause',['model_complete','timer','collision'])
+def test_visit_end_resamples_random_new_stage_without_consuming_expert_first_opportunities(cause):
+    schedule=TensorStageSchedule(range(32),.02,device='cpu',capacity=32,
+        start_mode='model',expert_seconds=(.1,.1),model_seconds=(1.,1.),admission_seconds=.02)
+    phase=torch.zeros(32,dtype=torch.long)
+    assert schedule.update(phase,0)[0].all()
+    schedule.start_mode='random'
+    flags={} if cause=='timer' else {cause:torch.ones(32,dtype=torch.bool)}
+    if cause=='timer':schedule.deadline.fill_(1)
+    active,reason=schedule.update(phase+1,1,**flags)
+    assert active.any() and (~active).any()
+    assert torch.equal(schedule.used[:,1],active)
+    assert (reason[active]==schedule.MODEL_START).all()
+    assert (schedule.deadline[~active]==6).all()
+    assert schedule.update(phase+1,6)[0].all()
+
+
+@pytest.mark.parametrize('cause',['model_complete','timer','collision'])
+def test_visit_end_preserves_new_stage_model_opportunity_while_old_lease_releases(cause):
+    schedule=TensorStageSchedule([0],.02,device='cpu',capacity=1,start_mode='model',
+        model_seconds=(1.,1.),admission_seconds=.02)
+    assert schedule.update(torch.tensor([0]),0)[0].item()
+    flags={} if cause=='timer' else {cause:torch.tensor([True])}
+    if cause=='timer':schedule.deadline.fill_(1)
+    assert not schedule.update(torch.tensor([1]),1,**flags,releasing=torch.tensor([True]))[0].item()
+    assert schedule.used.tolist()==[[True,False,False]]
+    active,reason=schedule.update(torch.tensor([1]),2,releasing=torch.tensor([False]))
+    assert active.item() and reason.item()==schedule.MODEL_START
+
+
+@pytest.mark.parametrize('cause',['model_complete','timer','collision'])
+def test_model_first_redispatch_waits_for_release_without_expert_replanning(monkeypatch,tmp_path,cause):
+    session,runner,state,buffers,fsm,phase,resumes=setup_tensor_session(
+        monkeypatch,tmp_path,n=1,model_seconds=10.,model_min_seconds=10.)
+    stop=session.io.stop
+    def delayed_stop(rows):
+        stop(rows)
+        for row in rows.tolist():session.io.previous[row].client.release_complete.clear()
+    session.io.stop=delayed_stop
+    try:
+        session.use_model(0,state,fsm,None,buffers)
+        if cause=='model_complete':session.io.clients[0].latest['targets'][0]['complete']=True
+        session.command(0,state,fsm,buffers)
+        if cause=='timer':session.schedule.deadline[0]=1
+        if cause=='collision':state['dagger_unexpected_contact_mask']=torch.tensor([True])
+        phase[0]=1
+        assert not session.use_model(1,state,fsm,None,buffers).item()
+        assert session.redispatch_wait.item() and session.handoff_hold.item()
+        assert not resumes and not session.schedule.used[0,1]
+        session.command_expert(1,state,fsm,buffers)
+        session.io.previous[0].client.release_complete.set()
+        if cause=='collision':state['dagger_unexpected_contact_mask'].zero_()
+        assert session.use_model(2,state,fsm,None,buffers).item()
+        assert not session.redispatch_wait.item() and not session.handoff_hold.item()
+        assert not resumes
+        assert session.io.starts[-1][0]==2
+    finally:session.close()
 
 
 @pytest.mark.parametrize('mode',['SYNC','RTC'])
@@ -260,6 +419,9 @@ def test_panel_retention_and_adjustment_are_independent_in_one_batch(monkeypatch
 
 
 def test_takeover_routes_fifty_different_states_in_batches(monkeypatch):
+    monkeypatch.setattr('gr00t.rl.auto_open.handle_constraints.fingertip_axis_coverage',
+        lambda f,s,rr:(s.get('test_axis_coverage',torch.zeros(f.num_envs,dtype=torch.bool))[rr],
+                        torch.zeros(len(rr),2,2)))
     from gr00t.rl.auto_open.dagger_takeover import PushTakeover
     n=50;rows=torch.arange(n);kind=rows%10;phase=torch.zeros(n,dtype=torch.long)
     phase[(kind==4)|(kind==5)|(kind==9)]=1;phase[(kind==6)|(kind==7)]=2;phase[kind==8]=3
@@ -268,7 +430,7 @@ def test_takeover_routes_fifty_different_states_in_batches(monkeypatch):
     fsm=NS(num_envs=n,device='cpu',Stage=Stage,stage=torch.full((n,),int(Stage.APPROACH_HANDLE)),
         panel_contact_plan_valid=torch.ones(n,dtype=torch.bool),base_hold_nominal_xy=torch.zeros(n,2),
         base_hold_nominal_yaw=torch.zeros(n),handle_joint_idx=1,hinge_idx=0,latch_joint_idx=2,
-        press_handle_latch_threshold_m=torch.full((n,),.005),turn_gap_gripper_angle=torch.zeros(n),
+        press_handle_latch_threshold_m=torch.full((n,),.005),
         turn_target_hinge_angle=torch.zeros(n),turn_gap_acceptance_angle=torch.zeros(n),
         panel_arrival_path=NS(clear=lambda rows:None),stage_steps=torch.zeros(n,dtype=torch.long))
     state=dict(root_states=torch.tensor([[0.,0.,.5,1.,0.,0.,0.]]).repeat(n,1),door_joint_position=torch.zeros(n,3))
@@ -289,11 +451,15 @@ def test_takeover_routes_fifty_different_states_in_batches(monkeypatch):
     fsm.begin_open_door_with_handle=lambda state,rows:transition(rows,Stage.OPEN_DOOR_WITH_HANDLE)
     fsm.begin_reset_handle=lambda state,rows:transition(rows,Stage.RESET_HANDLE)
     fsm.begin_pass_through_doorway=lambda rows:transition(rows,Stage.PASS_THROUGH_DOORWAY)
+    middle_calls=[]
+    def middle(rows):
+        middle_calls.append(rows.tolist())
+        transition(rows,Stage.PASS_THROUGH_DOORWAY)
+    fsm.begin_middle_after_crossing=middle
     fsm.begin_move_to_panel_station=lambda state,rows:transition(rows,Stage.MOVE_TO_PANEL_STATION)
     planner=NS(execute_plan=lambda method,fsm,state,rows:calls.append((method,rows.tolist())))
     task=PushTakeover(list(range(n)),.1,.2,lambda event:None)
     task.panel_base=lambda f,s,r:dict(ready=torch.ones(len(r),dtype=torch.bool),fits=torch.ones(len(r),dtype=torch.bool))
-    monkeypatch.setattr('gr00t.rl.auto_open.panel_base_readiness.prepare_panel_base_alignment',lambda *a:None)
     task.objective=lambda *args:phase
     task.handle_station=lambda fsm,state,selected:kind[selected]!=0
     task._approach=lambda fsm,planner,state,selected:calls.append(('approach',selected.tolist()))
@@ -314,26 +480,28 @@ def test_takeover_routes_fifty_different_states_in_batches(monkeypatch):
     assert mapped['plan_restore']==[19,39]
     assert (fsm.stage[kind==2]==int(Stage.PRESS_HANDLE)).all()
     assert (fsm.stage[kind==3]==int(Stage.OPEN_DOOR_WITH_HANDLE)).all()
-    assert (fsm.stage[kind==8]==int(Stage.SUCCESS)).all()
+    assert (fsm.stage[kind==8]==int(Stage.PASS_THROUGH_DOORWAY)).all()
+    assert middle_calls==[[8,18,28,38,48]]
 
 
-def test_transfers_and_collisions_consume_each_stage_once_for_fifty_rows():
+def test_live_progress_does_not_consume_stages_and_collision_reassesses_only_ended_row():
     s=TensorStageSchedule(range(50),.02,device='cpu',capacity=50,admission_seconds=.5,
         start_mode='model',model_seconds=(1.,1.))
     phase=torch.zeros(50,dtype=torch.long)
     assert s.update(phase,0)[0].all()
     phase[::2]=1
     active,reason=s.update(phase,1)
-    assert active.all() and (reason[::2]==s.TRANSFER).all()
-    assert (s.deadline[::2]==51).all() and (s.deadline[1::2]==50).all()
+    assert active.all() and (reason==s.NONE).all()
+    assert (s.stage==0).all() and (s.deadline==50).all()
     collision=torch.zeros(50,dtype=torch.bool);collision[0]=True
     phase[0]=2
     active,reason=s.update(phase,2,collision=collision)
-    assert not active[0] and active[1:].all() and s.used[0].all()
-    assert not s.update(phase,25)[0][0]
+    assert not active[0] and active[1:].all() and s.used[0].tolist()==[True,False,False]
+    assert s.update(phase,25)[0][0] and s.used[0].tolist()==[True,False,True]
     phase[:]=3
-    assert not s.update(phase,26)[0].any()
-    assert (s.update(phase,27)[1]==s.NONE).all()
+    assert s.update(phase,26)[0].all()
+    assert not s.update(phase,75)[0].any()
+    assert (s.update(phase,76)[1]==s.NONE).all()
 
 
 @pytest.mark.parametrize('mode,skip',[('SYNC',0),('RTC',9)])
@@ -453,13 +621,13 @@ def test_fifty_rows_keep_reached_milestones_and_independent_opportunities(device
     phase.zero_()
     assert schedule.update(phase, 2)[0].all()
     assert not phase.any(), 'Scheduling must leave live geometry classification unchanged'
-    assert (schedule.stage[:25] == 1).all() and (schedule.stage[25:] == 0).all()
+    assert (schedule.stage == 0).all()
     torch.testing.assert_close(schedule.deadline, deadlines)
-    assert schedule.used[:25, :2].all() and not schedule.used[25:, 1:].any()
-    assert schedule.update(phase, 500)[0].tolist() == [True]*25 + [False]*25
+    assert schedule.used[:,0].all() and not schedule.used[:,1:].any()
+    assert not schedule.update(phase,500)[0].any()
     assert not schedule.update(phase, 501)[0].any()
     phase.fill_(1)
-    assert schedule.update(phase, 502)[0].tolist() == [False]*25 + [True]*25
+    assert schedule.update(phase,502)[0].all()
 
 
 @pytest.mark.parametrize('mode', ['SYNC', 'RTC'])
@@ -477,10 +645,30 @@ def test_stage_regression_keeps_client_and_timer_but_recovery_sees_live_phase(
         phase[7] = 0
         assert session.use_model(2, state, fsm, None, buffers).all()
         assert session.io.clients[7] is worker and not resumes
-        assert int(session.schedule.stage[7]) == 1
+        assert int(session.schedule.stage[7]) == 0
         assert int(session.schedule.deadline[7]) == deadline
         assert not session.use_model(deadline, state, fsm, None, buffers).any()
         assert phase[7] == 0 and resumes[-1][1].tolist() == list(range(50))
-        assert session.schedule.used[7].tolist() == [True, True, False]
+        assert session.schedule.used[7].tolist() == [True, False, False]
     finally:
         session.close()
+
+
+def test_takeover_geometry_and_force_records_export_only_the_selected_row():
+    records=[
+        dict(event='handle_grasp_geometry',rows=[2,0],covers_axis=[True,False],
+             fingertip_lateral_bounds_m=[[[-.02,.03],[.01,.04]],[[.02,.04],[.03,.05]]]),
+        dict(event='expert_reentry',rows=[2,0],held=[False,True],
+             handle_bearing=[True,False],handle_pocket_occupied=[False,True],cleanup=[True,False]),
+        dict(event='panel_base_admission',rows=[2,0],ready=[False,True],fits=[True,True],
+             yaw_error_rad=[.3,.01],left_clearance_m=[.03,.1],right_clearance_m=[.2,.15]),
+        dict(event='inherited_force_recovery',rows=[2,0],force_n=[[650.,10.],[20.,30.]],
+             ceiling_n=[[700.,600.],[600.,600.]],settling=[[True,False],[False,False]])]
+    assert environment_records(records,1)==[]
+    a=environment_records(records,2);b=environment_records(records,0)
+    assert a[0]['covers_axis'] is True and b[0]['covers_axis'] is False
+    assert a[0]['fingertip_lateral_bounds_m']==[[-.02,.03],[.01,.04]]
+    assert a[1]['cleanup'] is True and b[1]['held'] is True
+    assert a[2]['ready'] is False and b[2]['yaw_error_rad']==.01
+    assert a[3]['force_n']==[650.,10.] and b[3]['settling']==[False,False]
+    assert records[0]['covers_axis']==[True,False]

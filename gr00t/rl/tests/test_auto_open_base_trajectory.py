@@ -220,8 +220,15 @@ def test_through_builds_start_only_when_motion_is_released(device, pull_door):
     fsm.gripper_target = lambda *args: None
     fsm.middle_arm_joint_target = torch.zeros(1, 6, device=device)
     fsm.through_retracted_joint_target = torch.full_like(fsm.middle_arm_joint_target, .37)
-    fsm.through_arm_joint_commands = torch.zeros(1, fsm.through_trajectory.capacity, 6, device=device)
-    fsm.through_middle_started = torch.zeros(1, dtype=torch.bool, device=device)
+    fsm.through_preset_start=torch.tensor([-1],device=device)
+    fsm.through_reset_started=torch.zeros(1,dtype=torch.bool,device=device)
+    fsm.through_arm_only=torch.zeros(1,dtype=torch.bool,device=device)
+    fsm._middle_reset_front_clear=lambda state,rows:torch.ones(len(rows),device=device,dtype=torch.bool)
+    ee_targets=[]
+    fsm.arm_pose_target=lambda rows,p,q,buffers:ee_targets.append((p.clone(),q.clone()))
+    fsm.through_ee_positions=torch.zeros(1,fsm.through_trajectory.capacity,3,device=device)
+    fsm.through_ee_orientations=torch.zeros(1,fsm.through_trajectory.capacity,4,device=device)
+    fsm.through_ee_orientations[...,0]=1
     fsm.env = SimpleNamespace(arm_joint_ids=torch.arange(6, device=device))
     fsm.q_closed = torch.zeros(1, device=device)
     fsm.pending_station_distance = torch.zeros(1, device=device)
@@ -252,14 +259,18 @@ def test_through_builds_start_only_when_motion_is_released(device, pull_door):
     fsm.through_trajectory.install(torch.tensor([0], device=device), start, goal[:, None], .02)
     length=int(fsm.through_trajectory.length[0])
     progress=(torch.arange(fsm.through_trajectory.capacity,device=device)/(length-1)).clamp_max(1)
-    fsm.through_arm_joint_commands[0]=(.37*(1-progress))[:,None].expand(-1,6)
+    fsm.through_ee_positions[0,:,0]=.37*(1-progress)
+    fsm.through_preset_start[:]=4
     # Moving the physical arm must not replace the planned arm reference;
     # middle stability is deliberately false while both clocks advance.
     for _ in range(6):
         index=fsm.through_trajectory.index.clone()
         fsm.command_pass_through_doorway(state, SimpleNamespace())
-        expected=fsm.through_arm_joint_commands[torch.tensor([0],device=device),index]
-        torch.testing.assert_close(arm_targets[-1],expected)
+        if index.item()<4:
+            expected=fsm.through_ee_positions[torch.tensor([0],device=device),index]
+            torch.testing.assert_close(ee_targets[-1][0],expected)
+        else:
+            torch.testing.assert_close(arm_targets[-1],fsm.middle_arm_joint_target)
         assert fsm.through_trajectory.index.item()==index.item()+1
         state['dof_pos']+=.01
     assert not fsm.through_middle_ready_steps.any()

@@ -176,6 +176,9 @@ class BatchedTaskLoop:
     def step(self):
         if not self._tick_open:
             raise RuntimeError("Physics must be stepped exactly once per batch tick")
+        manager = getattr(self.runner, 'rgb_camera_manager', None)
+        if manager is not None and hasattr(manager, 'end_shared_capture'):
+            manager.end_shared_capture()
         started = time.perf_counter()
         result = self.runner.step_once()
         self.policy_physics_s += time.perf_counter() - started
@@ -323,5 +326,8 @@ class BatchedTaskLoop:
                     timing["planning_s"] += time.perf_counter() - started
                 yield step, state, events
         finally:
+            manager = getattr(self.runner, 'rgb_camera_manager', None)
+            if manager is not None and hasattr(manager, 'end_shared_capture'):
+                manager.end_shared_capture()
             if dagger is not None:
                 dagger.close()

@@ -24,7 +24,7 @@ bash gr00t/rl/scripts/run_auto_open.sh
 阶段、计时、机会、轨迹游标和动作发布均按设备张量及行掩码处理。正式批量 FSM、规划器、物理步和记录器继续共用。
 
 新模型时段默认在每 0.5 仿真秒的离散时刻开始，集中准备观测，后台将就绪观测统一组成原生 batch 发布。
-模型自主跨阶段继续推理；碰撞、超时或服务错误立即结束对应行的模型时段。
+模型时段始终归属于开始时的阶段；碰撞、超时、实际执行到 complete 或服务错误结束对应行的旧时段，再按当前状态重新分流。
 超过模型并发名额的行继续执行专家，后续离散时刻按轮转顺序尝试分配名额。
 
 模型并发名额与仿真 env 数独立。默认 `DAGGER_MAX_MODEL_ENVS=0`，允许全部本地 env 使用模型；
@@ -47,7 +47,7 @@ bash gr00t/rl/scripts/run_auto_open.sh
 | `DAGGER_EXPERT_MIN_SECONDS` / `DAGGER_EXPERT_MAX_SECONDS` | `0` / `3` | 专家先行时长采样区间 |
 | `DAGGER_KEEP_PROGRESS_DEG` / `DAGGER_ADJUST_PROGRESS_DEG` | `5` / `15` | 推门点保留和调整目标的有效可推角度 |
 | `DAGGER_ENDPOINT` | `tcp://172.23.63.45:54322` | 已运行的 wholebody TCP v2 服务 |
-| `DAGGER_INSTRUCTION` | 空字符串 | 语言入口，通用层不生成任务语言 |
+| `DAGGER_INSTRUCTION` | 空字符串 | 通用 session 的固定语言入口；正式推门任务按首次调用的实时状态生成语言，不使用此固定值 |
 | `DAGGER_IMAGE_HZ` | `4` | 模型相机时钟；沿用参考库校验规则 |
 | `DAGGER_TARGET_REALTIME_FACTOR` | `1` | 模型阶段物理时钟的目标实时倍率 |
 | `DAGGER_TIMEOUT_SECONDS` | `30` | 网络请求及无有效动作时等待新模型结果的超时 |
@@ -91,13 +91,16 @@ worker 端口不可达时，仅在发送任何观测前保留原网关路径；�
 ## 接管与任务接口
 
 推门按三个大阶段管理：开门到小缝、继续开门到可通行、穿门到整机越过出口。
-每阶段最多一次连续模型控制。模型自主跨阶段时保持推理，使用新阶段机会并重新计时；
-超时或非预期碰撞后切回专家，专家完成本阶段。新阶段可以直接交模型，或先由专家随机执行一段。
+每阶段最多一次连续模型控制。模型执行期间冻结所属阶段和原时限，不检查阶段进度。complete、时长到期、非预期碰撞共用一个结束出口：关闭旧时段、丢弃剩余动作，再以最新状态分流。同阶段模型机会已经使用，由专家继续；新阶段按正常开场规则重新采样，可能直接开启新的模型时段，也可能由专家先行。
 
 模型控制时，专家任务阶段、路径游标及超时计数冻结；共用 EE 执行层、相机、记录和物理循环继续运行。
 切回时关闭模型结果门、清理动作块，根据当前物理状态重新选择正式专家入口并规划。
 第一帧专家 EE 目标续发上一帧实际下发的世界系目标，后续轨迹续接共享物理参考与已有控制偏置。
 接近把手路线的续接采样并入原有狗臂时间轴，统一由 `APPROACH_HANDLE` 执行。
+
+每个连续模型控制时段在首次发布观测时选择一次语言，逐环境独立判断：门锁仍锁住且机器狗未进入把手站位容许区域时为 `Approach the door handle`；门锁仍锁住且站位到位时为 `Open the door`；物理解锁后为 `Enter the room`。站位复用专家重入的 `handle_station`，解锁复用 `handle_unlocked`，不以冻结的专家阶段或调度阶段猜测。该时段内所属阶段和语言均固定；旧时段结束后，只要重新开始模型时段（包括连续两段都由模型执行），都重新选择。
+
+若模型动作包含 `complete=true`，在实际执行到该动作并完成对应物理步后，下一控制步终止该环境的旧模型时段，关闭会话并按当前状态重新分流；不执行该动作之后的剩余块，也不再为它发布新推理请求。未执行到的后续 `complete` 不触发时段结束；缺省此维度视为 false。该信号只结束旧模型时段，不强制转专家，也不宣告任务成功，记录原因 `model_complete`，与任务几何完成的 `complete` 区分。
 
 Python 侧可在 `args.dagger_hooks` 设置 `DaggerHooks`：
 
@@ -114,9 +117,9 @@ args.dagger_hooks = DaggerHooks(
 ```
 
 也可以直接向共用 `run_stages(..., dagger=session)` 传入 session。
-回调在仿真线程运行。语言回调接收选定行，返回共享字符串或逐行字符串列表。额外切回条件返回布尔标量或 `[num_envs]` 掩码。
+回调在仿真线程运行。显式语言回调在每个连续时段首次调用时接收尚未确定语言的选定行，返回共享字符串或逐行字符串列表，随后同样锁定。额外切回条件返回布尔标量或 `[num_envs]` 掩码。
 默认推门恢复由 `PushTakeover` 批量完成；`on_takeover` 每批调用一次，通过 `state["dagger_takeover_rows"]` 获得本次接管行。
-语言由任务入口或回调提供。模型 complete/blocked 信号保留原含义，任务进度由门角和整机几何判定。
+默认语言由任务状态选择，显式语言回调可覆盖；模型 complete 请求结束当前模型时段，blocked 保留原记录含义，任务完成仍由物理状态和整机几何判定。
 
 网络/协议失败关闭对应会话并将该行切回专家，其余行继续原有控制；错误事件保留在日志中。
 投递不确定的 observe 不重试，后续大阶段重新使用模型时创建新会话。
@@ -128,7 +131,7 @@ args.dagger_hooks = DaggerHooks(
 每个 rank 的控制来源另存于 `logs/rankN-control/dagger_control.jsonl`。
 全局日志保存批量数组；落到各分片的 `meta/dagger_control.jsonl` 时，只保留该行有效帧及事件，
 将来源还原为明确的 `"model"`／`"expert"`。`diagnostics.dagger.control_sources` 同样逐行导出并检查与 action 帧数对齐。
-文件头含 seed、时序和端点；随后记录观测排队、动作块及过期跳过量、逐帧控制来源、接管事件。
+文件头含 seed、时序和端点；随后记录观测排队、实际发布的逐环境语言、动作块及过期跳过量、逐帧控制来源、接管事件。
 `control.step` 对应本轮采集从 0 开始的 action 行号，
 `waiting=true` 表示当前模型控制帧没有可执行动作。
 全局每帧 `control.source` 是 `[num_envs]` 数组，0 为专家、1 为模型，并附 `source_encoding`；
@@ -314,3 +317,25 @@ python -m gr00t.rl.startup_timing /path/to/logs/rank0.wave1.startup.pid123.jsonl
 每个阶段起止都采集主机资源快照，summary 的 `resource_delta` 给出该阶段内进程 CPU、磁盘/系统 I/O、主次缺页、上下文切换、内存等变化。资源是进程范围，包含并行线程与诊断自身开销，不能解释为单个函数独占消耗；RSS 是即时值，峰值 RSS 是进程历史峰值。heartbeat 同时保存所有可见 Python 线程的名字、文件、函数及行号栈，以检查占用网络/预处理工作的后台线程。
 
 summary 的 `aggregates` 按阶段名和网络操作分别汇总调用次数、累计包含子阶段耗时、最小/最大值、P50/P95、错误次数与 `total_self_wall_s`。`self_wall_s` 扣除同线程直接子阶段时间区间的并集，帮助找尚未拆开的耗时；它仍包含等待和未埋点工作，不能当作函数纯计算时间。不同线程及递归调用可能重叠，所有累计项也不能直接相加作为启动总耗时。原始 JSONL 保留每次调用和父子关系，用于核对汇总与重试过程。
+
+### Online启动首帧共享采集
+
+Online环境的reset只标记相机需要同步，不立即渲染或Camera.update；相机在站稳后的首次真实取图时执行原有阻塞姿态核对、后处理、时序历史及非空读回保证。第0个控制步声明全部活动env及dual相机的共享采集范围；首次模型取图会采集完整范围，随后第0帧记录直接复用对应图像。若本步没有模型取图，则由记录触发同一次采集。共享结果在物理步进前及退出控制循环时释放，后续状态不复用旧图。每rank8env且相机池8时，这将原先两次reset同步、模型首观测和第0帧记录的四次独立同步采集合并为一次批量采集；较小相机池仍按原有槽位分组安全读取。
+
+启动诊断记录`camera.reset_sync_deferred`、`camera.shared_capture_created`与`camera.shared_capture_reused`，结合实际`camera.render_frame`和`camera.pose_sync_render`计数判断是否执行了底层渲染。外层`camera.render_batch`仍会记录各消费者请求，不能将缓存请求次数当作原生渲染次数。此处保留非online调用者原有reset同步行为；实际启动收益需以新运行计时为准。
+
+### render内部诊断
+
+`AUTO_OPEN_STARTUP_TIMING=1`时默认同时启用`AUTO_OPEN_RENDER_DIAGNOSTICS=1`；总开关置0会关闭所有新增诊断。仅关闭渲染深度诊断可设置`AUTO_OPEN_RENDER_DIAGNOSTICS=0`，启动阶段计时继续保留。容器入口透传该开关。
+
+每次启动窗口内的`camera.render_frame`分别记录`render.forward`、`render.set_setting`（包含设置路径和值）、`render.set_render_mode`、`render.kit_app_update`及`render.cuda.set_device`；原SDK方法不改写，临时包装器在成功或异常退出时恢复。原生profiler设置本身也单独计时为`render.native_profile_setup`。
+
+同日志目录生成带PID/单调时钟唯一标识的`.render-*.native.jsonl`及`.render-*.cpu.json.gz`。CPU文件使用当前Kit自带的`carb.profiler-cpu.plugin`压缩Chrome Trace格式，保留原生多线程任务作用域、嵌套关系和源码信息；`auto_open.app_update.N`作用域与JSONL的update_index、unix_ns、monotonic_ns对齐。采集覆盖同步、后处理及历史帧，使同步慢帧事件能随后续自然更新排空；不额外调用render或强制GPU同步。JSONL每5秒采样全部Linux原生线程的CPU ticks、调度状态、wchan和schedstat，另记录更新前后边界及可用Hydra GPU profiler结果（GPU结果可能延迟或为空，保留原始结果，不视作该帧没有GPU工作）。原生文件占用、接口不可用或恢复失败均明确记录；已有外部CPU文件采集不会被覆盖。原生profiler会带来测量开销，因此不能将开启/关闭诊断的耗时直接当作完全同条件性能比较。
+
+不使用阻塞的`IProfileMonitor.get_last_profile_events()`读取首帧；它在没有已发布完整profiler帧时可能等待。CPU明细通过原生文件留存。新增记录只能覆盖SDK/引擎公开的作用域，未埋点的驱动内部工作仍可能无法直接命名；此时保留时间线和线程证据，不猜测原因。
+
+Online初始化时，`_initial_camera_capture_pending`还会在reset和物理step作用域临时关闭SDK的RTX传感器渲染需求，跳过reset的纹理等待渲染及站稳过程的自动渲染，保持接触解算和惰性传感器更新。它不将render函数改为空操作，避免纹理等待循环无法前进。首次正式图像同步成功后清除此标志，恢复通常的物理步渲染策略；GUI运行保持原行为。SDK物理启动自身必需的Kit更新不属于重复的相机取图。
+
+初始化期间runner的`step_once`不读取附带RGB，也不触发预览/截图；站稳流程只消费动作和物理状态。`_initial_camera_capture_pending`统一控制这些旁路，首次正式取图成功后恢复原行为，避免站稳阶段的配置切换触发额外同步采集。
+
+深度诊断启动时将CPU加入Kit原生profiler后端列表，保留已有NVTX或显式其他后端，同时启用GPU profiler。只在诊断总开关和render子开关均开启时添加这些Kit参数，避免仅加载CPU插件但原生任务仍只路由到NVTX、文件拿不到实际任务事件的情况。实际启用后端另写`render_profiler_launch`。

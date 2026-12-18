@@ -8,7 +8,9 @@ def test_sampled_connections_keep_boundaries_joint_limits_and_published_witness(
     def fk(root,quat,joints):
         return root+joints[:,:3],torch.eye(3,dtype=root.dtype)[None].expand(len(root),-1,-1),torch.eye(6,dtype=root.dtype)[None].expand(len(root),-1,-1)
     monkeypatch.setattr(kinematics,'b2z1_gripper_pose_and_jacobian',fk)
+    inverse_targets=[]
     def inverse(p,q,roots,seeds,limits):
+        inverse_targets.append(p.clone())
         value=seeds.clone();value[:,:3]=p-roots[:,:3]
         return torch.ones(len(p),dtype=torch.bool),value
     monkeypatch.setattr(module,'endpoint_inverse',inverse)
@@ -18,7 +20,7 @@ def test_sampled_connections_keep_boundaries_joint_limits_and_published_witness(
             moving=-angles*.05-.02;zero=torch.zeros_like(p)
             return moving*0,moving,zero,zero
     start=torch.tensor([[.1,0.,.5],[.1,.1,.5]],dtype=torch.float64)
-    end=start+torch.tensor([.25,0.,0.]);q=torch.tensor([[1.,0.,0.,0.]],dtype=start.dtype).expand(2,-1)
+    end=start+torch.tensor([[.05,0.,0.],[.5,0.,0.]]);q=torch.tensor([[1.,0.,0.,0.]],dtype=start.dtype).expand(2,-1)
     roots=torch.zeros(2,13,dtype=start.dtype);roots[:,3]=1
     joints=torch.zeros(2,6,dtype=start.dtype);joints[:,:3]=start
     goal=joints.clone();goal[:,:3]=end
@@ -27,6 +29,11 @@ def test_sampled_connections_keep_boundaries_joint_limits_and_published_witness(
         torch.tensor([[-1.,1.]]*6,dtype=start.dtype),dt=.02,capacity=1024,
         model=None,lever=Lever(),rows=torch.tensor([4,1]))
     p,qq,a,length,guide=values
+    # Short correction proposals stay local; a long reach keeps the original
+    # broad corridor coverage, without a contact-state or episode branch.
+    capture=inverse_targets[1].reshape(2,-1,3)
+    offset=(capture-end[:,None]).norm(dim=-1).amax(-1)
+    assert offset[0]<.015 and offset[1]>.07
     assert len(owner)==2*module.MAX_CONNECTION_CANDIDATES and eligible.all()
     torch.testing.assert_close(p[:,0],start[owner].to(p));torch.testing.assert_close(qq[:,0],q[owner].to(qq))
     torch.testing.assert_close(p[torch.arange(len(p)),length-1],end[owner].to(p))
@@ -61,7 +68,7 @@ def test_connection_recovery_cannot_bypass_dense_inverse_gate(monkeypatch):
         torch.zeros(1),-torch.ones(1),torch.zeros(1),torch.tensor([[-1.,1.]]*6),
         dt=.02,capacity=width,model=None,lever=None,scene=None,rows=torch.tensor([0]),
         center=xyz,axis=xyz,half=torch.ones(1),radius=torch.ones(1),panel_index=1)
-    assert len(calls)==2 and len(geometries)==1
+    assert len(calls)==3 and len(geometries)==1
     assert not result[4].any() and result[5]['geometry_routes'].item()==0
 
 
@@ -133,3 +140,31 @@ def test_witness_fast_path_never_waives_joint_limits_or_orientation_precision(mo
     result=module.verified_seed_inverse(p,q,base_position_world=root,base_orientation_world_xyzw=body,
         initial_arm_joint_positions=joints,joint_limits=root.new_tensor([[-1.,1.]]*6))
     assert calls==[2] and result.exact.tolist()==[True,False,False]
+
+
+def test_local_search_preserves_legacy_coverage_for_only_unresolved_rows(monkeypatch):
+    calls=[]
+    def bank(start,start_q,end,end_q,roots,joints,goal,initial,opened,closed,limits,**kw):
+        calls.append(kw)
+        legacy=kw.get('corridor_scale')==1.
+        n=len(start);width=kw['capacity']
+        p=start[:,None].expand(n,width,3).clone()+(.5 if legacy else 0.)
+        q=start_q[:,None].expand(n,width,4).clone();a=start.new_zeros(n,width)
+        lengths=torch.full((n,),width,dtype=torch.long)
+        found=torch.ones(n,dtype=torch.bool) if legacy else torch.tensor([True,False])
+        count=torch.full((n,),16 if legacy else 8,dtype=torch.long)
+        detail={k:count.clone() for k in ['attempts','inverse_routes','geometry_routes','inverse_queries','geometry_queries']}
+        detail['selected']=torch.full((n,),3 if legacy else 2,dtype=torch.long)
+        return p,q,a,lengths,found,detail
+    monkeypatch.setattr(module,'_search_configuration_bank',bank)
+    p=torch.zeros(2,3);q=torch.tensor([[1.,0.,0.,0.]]).expand(2,-1)
+    root=torch.zeros(2,13);joints=torch.zeros(2,6);angles=torch.zeros(2)
+    out=module.search_configuration_connections(p,q,p,q,root,joints,joints,
+        angles,-torch.ones(2),angles,torch.tensor([[-1.,1.]]*6),dt=.02,capacity=4,
+        model=None,lever=None,scene=None,rows=torch.tensor([4,1]),center=p,axis=p,
+        half=torch.ones(2),radius=torch.ones(2),panel_index=1)
+    assert len(calls)==2 and calls[1]['rows'].tolist()==[1]
+    assert calls[1]['continuous_clock'] is False
+    assert out[4].all() and (out[0][0]==0).all() and (out[0][1]==.5).all()
+    assert out[5]['attempts'].tolist()==[8,24]
+    assert out[5]['selected'].tolist()==[2,module.MAX_CONNECTION_CANDIDATES+3]

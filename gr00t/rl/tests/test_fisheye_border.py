@@ -171,7 +171,8 @@ def test_manager_uses_episode_environment_not_reused_render_slot():
 
 
 @pytest.mark.parametrize("pool_size", [1, 2, 8])
-def test_camera_batch_never_reconfigures_a_shared_slot_before_reading_images(pool_size):
+@pytest.mark.parametrize("shared", [False, True])
+def test_camera_batch_never_reconfigures_a_shared_slot_before_reading_images(pool_size, shared):
     path = Path(__file__).resolve().parents[1] / (
         "third_party/visual_wholebody_lowlevel/legged_gym/scripts/rgb_camera_debug.py"
     )
@@ -207,14 +208,26 @@ def test_camera_batch_never_reconfigures_a_shared_slot_before_reading_images(poo
         configure_rgb_camera_specs=configure,
         render_stereo_rgb_camera_rigs_batch=render,
     )
+    if shared:
+        manager.begin_shared_capture(rows, ["wrist"])
+        # Model consumes a subset first; capture must still cover all recorder rows.
+        subset = manager.render_images_batch([0, 3], rig_names=["wrist"])
+        assert set(subset) == {0, 3}
     for _ in range(2):
         images = manager.render_images_batch(rows, rig_names=["wrist"])
         assert set(images) == set(rows)
         for row in rows:
             assert (images[row]["wrist"][0] == 100 + row).all()
     assert max(map(len, calls)) <= pool_size
-    assert len(calls) == 2 * len({row // pool_size for row in rows})
+    groups = len({row // pool_size for row in rows})
+    assert len(calls) == (1 if shared else 2) * groups
     assert manager.render_images_batch([], rig_names=["wrist"]) == {}
+    if shared:
+        with pytest.raises(ValueError, match='outside'):
+            manager.render_images_batch([4], rig_names=["wrist"])
+        manager.end_shared_capture()
+        manager.render_images_batch(rows, rig_names=["wrist"])
+        assert len(calls) == 2 * groups  # A new physical state must render again.
 
 
 @pytest.mark.parametrize("mode", ["dual", "six"])

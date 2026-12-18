@@ -23,6 +23,10 @@ def test_post_physics_environment_acceptance_uses_original_convex_shape(monkeypa
     import gr00t.rl.auto_open.joint_grasp_execution as execution
     from gr00t.rl.auto_open import grasp_capture
     model,scene,state=geometry()
+    # This fixture tests the scene mesh adapter, not distal cap coverage.
+    from gr00t.rl.auto_open import handle_constraints
+    monkeypatch.setattr(handle_constraints,'fingertip_axis_coverage',
+        lambda fsm,state,rows:(torch.zeros(len(rows),dtype=torch.bool),None))
     state['handle_finger_contact_forces_w']=state['ee_pos'].new_tensor(
         [[[0.,0.,-2.],[0.,0.,2.]]])
     def surface(normal):

@@ -73,22 +73,6 @@ def _quat_distance(actual: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
     return 2.0 * torch.acos(dot)
 
 
-def _signed_quat_rotation_about_axis(
-    start: torch.Tensor, target: torch.Tensor, axis: torch.Tensor
-) -> torch.Tensor:
-    """Return the signed world-axis rotation taking start toward target."""
-    start = fixed_normalize(start, eps=1e-8)
-    target = fixed_normalize(target, eps=1e-8)
-    axis = fixed_normalize(axis, eps=1e-8)
-    relative = fixed_normalize(_quat_multiply(target, _quat_conjugate(start)), eps=1e-8)
-    relative = torch.where(relative[..., :1] < 0.0, -relative, relative)
-    sin_half = fixed_dot(relative[..., 1:], axis)
-    return _wrapped_angle(
-        2.0 * torch.atan2(sin_half, relative[..., 0]),
-        torch.zeros_like(sin_half),
-    )
-
-
 def _axis_angle_quat(axis: torch.Tensor, angle: torch.Tensor) -> torch.Tensor:
     axis = fixed_normalize(axis, eps=1e-8)
     half = 0.5 * angle

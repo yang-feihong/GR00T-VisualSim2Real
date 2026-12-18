@@ -236,6 +236,7 @@ class BatchModelIO:
             self.batch.publish({clients[row]:value for row,value in observations.items()
                                 if clients[row] is not None})
             self.owner.write(dict(event='publication',step=step,rows=list(observations),
+                                  instruction=[value['instruction'] for value in observations.values()],
                                   infer=[row for row,value in observations.items() if value['infer']]))
 
     def log_chunks(self,step,rows,chunks,retained,skip):
@@ -263,13 +264,13 @@ class BatchModelIO:
 def environment_records(records,row):
     """Export one episode's metadata at the dataset serialization boundary."""
     reasons={0:None,1:'expert_stage_start',2:'model_start',3:'model_crossed_stage',
-             4:'timer',5:'collision',6:'complete'}
+             4:'timer',5:'collision',6:'complete',7:'model_complete'}
     output=[]
     for entry in records:
         value=dict(entry)
         if value['event']=='control':
             if not value.get('active',[True])[row]:continue
-            for key in ('source','sequence','action_index','waiting','objective_stage','model_used','model_complete','model_blocked'):
+            for key in ('source','sequence','action_index','waiting','redispatch_wait','objective_stage','model_used','model_complete','model_blocked'):
                 item=value.get(key)
                 if isinstance(item,list):value[key]=item[row]
             if isinstance(value.get('source'),int):value['source']='model' if value['source'] else 'expert'
@@ -277,7 +278,12 @@ def environment_records(records,row):
         elif 'rows' in value:
             if row not in value['rows']:continue
             index=value['rows'].index(row)
-            for key in ('objective','reason','model','model_used','deadline_step','choice','progress_rad','stage','held','service_error'):
+            for key in ('objective','next_objective','reason','model','model_used','deadline_step',
+                        'choice','progress_rad','stage','held','service_error','instruction',
+                        'covers_axis','fingertip_lateral_bounds_m','handle_bearing',
+                        'handle_pocket_occupied','cleanup','ready','fits','yaw_error_rad',
+                        'left_clearance_m','right_clearance_m','inherited_fingers',
+                        'entry_force_n','ceiling_n','force_n','settling'):
                 if isinstance(value.get(key),list):value[key]=value[key][index]
             value.pop('rows')
             if isinstance(value.get('reason'),int):value['reason']=reasons[value['reason']]

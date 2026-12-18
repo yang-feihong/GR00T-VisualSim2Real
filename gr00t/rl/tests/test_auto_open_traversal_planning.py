@@ -85,7 +85,8 @@ def test_runtime_installs_the_certified_joint_and_base_clock_without_resampling(
     planned.velocities[0,:,0]=.25;planned.length[:]=capacity
     commands=torch.arange(2*capacity*6,dtype=torch.float32).reshape(2,capacity,6)/1000
     result=JointPlan(planned,commands,torch.tensor([True,False]),planned.poses[:,-1].clone(),
-                     dict(endpoint_available=torch.tensor([True,True])))
+                     dict(endpoint_available=torch.tensor([True,True]),ee_positions=planned.poses.clone(),
+                          ee_orientations=torch.tensor([1.,0.,0.,0.]).expand(2,capacity,4),preset_start_tick=torch.tensor([5,-1])))
     calls=[]
     def solve(*args,**kwargs):
         calls.append((args,kwargs));return result
@@ -94,7 +95,7 @@ def test_runtime_installs_the_certified_joint_and_base_clock_without_resampling(
            scene=NS(env_origins=torch.zeros(3,3)))
     projection=NS(robot_lower=torch.zeros(3),robot_upper=torch.zeros(3),
                   passage_offset=lambda angle,owners,old,*args:old)
-    fsm=NS(env=env,num_envs=3,through_lateral_offset=torch.zeros(3),
+    fsm=NS(env=env,device='cpu',through_reset_started=torch.zeros(3,dtype=torch.bool),num_envs=3,through_lateral_offset=torch.zeros(3),
         passage_lateral_direction=torch.ones(3),doorway_projection=projection,
         passage_frame_room=torch.zeros(3),passage_sampling_radius=torch.ones(3),hinge_idx=0,
         door_forward=torch.tensor([[1.,0.,0.]]*3),initial_door_root=torch.zeros(3,3),
@@ -111,7 +112,8 @@ def test_runtime_installs_the_certified_joint_and_base_clock_without_resampling(
     assert len(calls)==1
     torch.testing.assert_close(fsm.through_trajectory.poses[2],planned.poses[0])
     torch.testing.assert_close(fsm.through_trajectory.velocities[2],planned.velocities[0])
-    torch.testing.assert_close(fsm.through_arm_joint_commands[2],commands[0])
+    torch.testing.assert_close(fsm.through_ee_positions[2],result.report['ee_positions'][0])
+    assert fsm.through_preset_start[2]==5
     assert fsm.through_trajectory.length[2]==capacity
     assert fsm.through_trajectory.length[0]==0 and failures==[(0,58)]
 

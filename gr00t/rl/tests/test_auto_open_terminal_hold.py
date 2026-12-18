@@ -137,3 +137,49 @@ def test_through_entry_does_not_wait_for_door_but_terminal_hold_still_does():
     fsm.advance_pass_through_doorway(state)
     assert fsm.through_motion_ready.all()
     assert fsm.through_settle_steps.item() == 0
+
+
+def test_final_acceptance_requires_each_arm_joint_within_middle_tolerance():
+    fsm,state=_runtime(3)
+    # No extra coupled route is required, but a command is not proof of arrival.
+    # Small tracking error is allowed; either sign of large error is rejected.
+    state['dof_pos'][0,0]=.049
+    state['dof_pos'][1,4]=.051
+    state['dof_pos'][2,5]=-.3
+    for _ in range(100):
+        fsm.advance_pass_through_doorway(state)
+    assert fsm.stage.tolist()==[fsm.Stage.SUCCESS,fsm.Stage.PASS_THROUGH_DOORWAY,
+                                fsm.Stage.PASS_THROUGH_DOORWAY]
+    state['dof_pos'][1:,:6]=.01
+    for _ in range(60):
+        fsm.advance_pass_through_doorway(state)
+    assert (fsm.stage==fsm.Stage.SUCCESS).all()
+
+
+def test_final_acceptance_rechecks_clearance_after_the_control_step():
+    fsm,state=_runtime()
+    for _ in range(59):
+        fsm.advance_pass_through_doorway(state)
+    # The pre-step stop latch cannot hide a post-step crossing-clearance loss.
+    fsm._tail_clearance=lambda s,r:torch.full((len(r),),-.01)
+    diagnostics={}
+    fsm.record_acceptance=lambda stage,rows,criteria,**kw:diagnostics.update(criteria)
+    assert not len(fsm.advance_pass_through_doorway(state))
+    assert not diagnostics['tail_clearance_reached'][0].any()
+    assert fsm.stage.item()==fsm.Stage.PASS_THROUGH_DOORWAY
+    assert not fsm.through_settle_steps.any()
+
+
+def test_takeover_crossing_uses_dog_geometry_even_when_arm_remains_behind():
+    fsm=TensorDoorFSM.__new__(TensorDoorFSM)
+    fsm.through_collision_body_indices=torch.tensor([0,1])
+    fsm.through_collision_points=torch.zeros(2,8,3)
+    fsm.through_dog_collider_mask=torch.tensor([True,False])
+    fsm.through_plane_origin=torch.zeros(2,3)
+    fsm.door_forward=torch.tensor([[1.,0.,0.]]).repeat(2,1)
+    body=torch.zeros(2,2,13);body[:,:,3]=1.
+    body[:,:,0]=torch.tensor([[.2,-.3],[-.1,.4]])
+    state={'robot_body_state_w':body}
+    rows=torch.tensor([0,1])
+    torch.testing.assert_close(fsm._dog_tail_clearance(state,rows),torch.tensor([.2,-.1]))
+    torch.testing.assert_close(fsm._tail_clearance(state,rows),torch.tensor([-.3,-.1]))

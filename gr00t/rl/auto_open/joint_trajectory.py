@@ -27,7 +27,6 @@ class JointRequest:
     ground_z: torch.Tensor
     q0: torch.Tensor
     target: torch.Tensor
-    limited: torch.Tensor = None
     task: dict = None
     capacity: int = 4096
     ee_start: tuple | None = None
@@ -433,20 +432,12 @@ def make_request(env,state,rows,scene,goals,goal_mask,*,phase,ground_z,target=No
     checker.corners=checker.corners[:,mask];checker.nonfoot=checker.nonfoot[mask]
     checker.radius=checker.corners[...,:2].norm(dim=-1).amax((1,2))
     q0=local['dof_pos'][:,env.arm_joint_ids] if phase=='approach' else env.arm_joint_safety_targets[rows]
-    limited=None
-    if phase=='traversal':
-        mode=state.get('arm_joint_control_mask',getattr(env,'teleop_arm_joint_control_mask',None))
-        if mode is None:mode=torch.zeros(len(state['root_states']),device=rows.device,dtype=torch.bool)
-        actuator=state.get('arm_actuator')
-        if actuator is None:
-            limited_targets=env.teleop_arm_joint_limited_targets
-            previous=getattr(env,'_arm_pos_targets_for_step',state['dof_pos'][:,env.arm_joint_ids])
-        else:
-            limited_targets=actuator['teleop_arm_joint_limited_targets'];previous=actuator['_arm_pos_targets_for_step']
-        limited=torch.where(mode[rows,None],limited_targets[rows],previous[rows])
     goal_mask=goal_mask&torch.isfinite(goals).all(-1)
     request=JointRequest(env,local,fullscene,checker,goals,goal_mask,phase,ground_z,
-                         q0,q0 if target is None else target,limited,task,capacity)
+                         q0,q0 if target is None else target,task=task,capacity=capacity)
+    if phase=='traversal':
+        from gr00t.rl.robot_control.ee_commands import ee_command_start
+        request.traversal_ee_start=ee_command_start(state,rows,env)
     if phase=='approach':
         from gr00t.rl.auto_open.approach_reference import inherit_start
         inherit_start(request,state,rows)
@@ -476,6 +467,10 @@ def plan_joint_routes(f,*,environment_batch_size=4):
     device=f.start.device;e=len(f.start);started=time.perf_counter()
     timeline=BasePoseTrajectory(e,device,capacity=f.capacity)
     commands=f.q0[:,None].float().expand(-1,f.capacity,-1).clone()
+    if f.phase=='traversal':
+        ee_positions=f.start.new_zeros(e,f.capacity,3).float()
+        ee_orientations=f.start.new_zeros(e,f.capacity,4).float()
+        preset_start=torch.full((e,),-1,device=device,dtype=torch.long)
     valid=torch.zeros(e,device=device,dtype=torch.bool);goal=f.start.float().clone()
     attempts=torch.zeros(e,device=device,dtype=torch.long);checks=torch.zeros_like(attempts)
     has_goal=f.goal_mask.any(1)
@@ -488,6 +483,8 @@ def plan_joint_routes(f,*,environment_batch_size=4):
     if hasattr(f,'ee_start_diagnostics'):
         report['ee_start_diagnostics']={key:value.detach().cpu().tolist()
                                         for key,value in f.ee_start_diagnostics.items()}
+    if f.phase=='traversal':
+        report.update(ee_positions=ee_positions,ee_orientations=ee_orientations,preset_start_tick=preset_start)
     if not (has_goal&start_valid).any():return JointPlan(timeline,commands,valid,goal,report)
     with torch.enable_grad():
         prepare(f)
@@ -547,6 +544,10 @@ def plan_joint_routes(f,*,environment_batch_size=4):
                     L=output['length'][idx];times=torch.arange(f.capacity,device=device)[None]
                     sample=times.expand(len(selected),-1).minimum(L[:,None]-1)
                     poses=output['poses'][idx[:,None],sample];raw=output['raw_commands'][idx[:,None],sample]
+                    if f.phase=='traversal':
+                        ee_positions[selected]=output['ee_positions'][idx[:,None],sample]
+                        ee_orientations[selected]=output['ee_orientations'][idx[:,None],sample]
+                        preset_start[selected]=output['preset_start_tick'][idx]
                     timeline.poses[selected]=poses;timeline.length[selected]=L
                     timeline.velocities[selected]=0.
                     delta=poses[:,1:]-poses[:,:-1];delta[...,2]=wrapped_angle(delta[...,2])

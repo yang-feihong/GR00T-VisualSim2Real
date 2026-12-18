@@ -39,13 +39,13 @@ def unexpected_contact_rows(contacts_by_env,door_open,assets,doorways=None):
 
 
 class FingerContactKeys:
-    """Encode sparse audited pair identities at the existing host I/O boundary."""
+    """Encode audited pair identities and independent force peaks at host I/O."""
     def __init__(self):
         self.identities = {}
 
     def encode(self, contacts_by_env, device):
         import torch
-        keys = []
+        loads = {}
         for owner, contacts in contacts_by_env.items():
             for contact in contacts:
                 row = asdict(contact) if is_dataclass(contact) else contact
@@ -61,5 +61,10 @@ class FingerContactKeys:
                 pair = self.identities.setdefault(identity, len(self.identities))
                 if pair >= 2**31:
                     raise ValueError('Contact-pair identity exceeds packed key range')
-                keys.append((int(owner) << 32) | (pair << 1) | int(name == 'gripperMover'))
-        return torch.tensor(keys, device=device, dtype=torch.long).unique()
+                key = (int(owner) << 32) | (pair << 1) | int(name == 'gripperMover')
+                force = float(row.get('max_contact_force', float('nan')))
+                previous = loads.get(key, 0.)
+                loads[key] = max(previous, force) if force == force and previous == previous else float('nan')
+        keys = sorted(loads)
+        return (torch.tensor(keys, device=device, dtype=torch.long),
+                torch.tensor([loads[key] for key in keys], device=device, dtype=torch.float32))

@@ -70,6 +70,9 @@ LegacyVideoCfg = VideoCfg
 @configclass
 class LeggedRobotIsaacLabCfg(DirectRLEnvCfg):
     """DirectRLEnvCfg for the legged robot IsaacLab environment."""
+    # Online collection defers reset RGB until its first real image consumer.
+    defer_rgb_reset_sync: bool = False
+
     # RL timing
     decimation: int = 4
     episode_length_s: float = 10.0

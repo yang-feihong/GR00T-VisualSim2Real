@@ -20,11 +20,13 @@ def fixture(device='cpu', n=8, sign=1.):
     f.hinge_idx=0;f.handle_joint_idx=1;f.latch_joint_idx=2
     f.handle_body_idx=1;f.panel_body_idx=0
     for name in ['turn_start_handle_angle','turn_start_hinge_angle','turn_target_handle_angle',
-                 'turn_target_hinge_angle','turn_gap_gripper_angle']:
+                 'turn_target_hinge_angle']:
         setattr(f,name,torch.zeros(n,device=device))
     for name in ['turn_handle_axis_world','turn_axle_world','turn_grasp_offset_world','hinge_world']:
         setattr(f,name,torch.zeros(n,3,device=device))
     f.turn_grasp_orientation=torch.zeros(n,4,device=device)
+    f.turn_aligned_orientation=torch.zeros(n,4,device=device)
+    f.handle_axis_local=torch.tensor([[0.,1.,0.]],device=device).repeat(n,1)
     f.hinge_axis_sign=torch.full((n,),sign,device=device)
     f.turn_gap_angle=torch.full((n,),.16,device=device)
     f.turn_gap_acceptance_angle=torch.full((n,),.08,device=device)
@@ -71,7 +73,6 @@ def test_sparse_mixed_native_locks_open_without_recovery_and_inherit_full_path(d
     expected=torch.stack((p[:,0]*math.cos(delta)-p[:,1]*math.sin(delta),
                           p[:,0]*math.sin(delta)+p[:,1]*math.cos(delta),p[:,2]),-1)
     torch.testing.assert_close(last,expected)
-    assert f.turn_gap_gripper_angle[4].item()==pytest.approx(.3)
     torch.testing.assert_close(f.turn_path.positions[[0,2,3,5,7]],untouched[[0,2,3,5,7]])
 
 

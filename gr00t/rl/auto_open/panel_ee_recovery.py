@@ -1,8 +1,8 @@
-"""Bounded joint-mode arrival from an already joint-controlled panel station.
+"""Cartesian avoidance recovery from an already joint-held panel station.
 
 Only a failed original endpoint or arc/arrival search enables this fallback.
 Targets and the base route stay fixed. Original hand meshes and all other robot colliders are
-certified against the scene before joint commands may be installed.
+certified against the scene after realizing the published Cartesian references.
 """
 from copy import copy
 import torch
@@ -12,7 +12,7 @@ from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian, qu
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 
 
-def recover_joint_goals(planner, fsm, state, rows, bank, original, *, force=False):
+def recover_ee_goals(planner, fsm, state, rows, bank, original, *, force=False):
     from gr00t.rl.robot_control.pose_planning import solve_pose_targets
     from gr00t.rl.auto_open.panel_push_forecast import PANEL_PUSH_JOINT_MARGIN_RAD
     joint_mode = state.get('arm_joint_control_mask')
@@ -20,8 +20,8 @@ def recover_joint_goals(planner, fsm, state, rows, bank, original, *, force=Fals
     if joint_mode is None:
         return original
     permitted=(torch.ones_like(empty) if force else empty) & joint_mode[rows]
-    if hasattr(fsm,'panel_joint_arrival_visit'):
-        permitted &= fsm.panel_joint_arrival_visit[rows] != fsm.stage_visit[rows,int(fsm.Stage.MOVE_TO_PANEL_STANDOFF)]
+    if hasattr(fsm,'panel_ee_recovery_visit'):
+        permitted &= fsm.panel_ee_recovery_visit[rows] != fsm.stage_visit[rows,int(fsm.Stage.MOVE_TO_PANEL_STANDOFF)]
     pending = torch.where(permitted)[0]
     if not len(pending):
         return original
@@ -64,8 +64,8 @@ def recover_joint_goals(planner, fsm, state, rows, bank, original, *, force=Fals
     valid = good.any(-1)
     goals[owner, choice] = solutions[torch.arange(count, device=rows.device), selected]
     eligible[owner, choice] = valid
-    bank['joint_arrival_goals'], bank['joint_arrival_mask'] = goals, eligible
-    planner.path_diagnostics.append(('panel_joint_endpoint_search', rows.clone(), dict(
+    bank['ee_recovery_goals'], bank['ee_recovery_mask'] = goals, eligible
+    planner.path_diagnostics.append(('panel_ee_endpoint_search', rows.clone(), dict(
         original_empty=empty, forced_for_failed_arc=torch.full_like(empty,bool(force)),
         recovered_endpoints=eligible.sum(-1),
         solver_initializations=torch.full_like(rows, seeds))))
@@ -100,8 +100,8 @@ def _references_from_vertices(vertices, capacity, speed, dt):
 
 
 @planning_precision
-def certify_joint_arrivals(planner, fsm, state, rows, goals, *, approach_normal=None, waypoints=None):
-    """Certify the exact two-limiter prediction, with <=5mm collider sweeps."""
+def certify_ee_recoveries(planner, fsm, state, rows, goals, *, approach_normal=None, waypoints=None):
+    """Realize continuous EE references, then certify <=5mm collider sweeps."""
     from gr00t.rl.auto_open.joint_arrival_scene import JointArrivalScene
     from gr00t.rl.auto_open.gripper_transit_geometry import GripperTransitGeometry
     from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
@@ -110,7 +110,7 @@ def certify_joint_arrivals(planner, fsm, state, rows, goals, *, approach_normal=
     model = env._shared_robot_collision_model
     capacity = fsm.panel_arrival_path.capacity
     limits = planner.joint_limits.to(goals)
-    start = env.arm_joint_safety_targets[rows].float()
+    start = state['dof_pos'][rows][:,planner.arm_joint_ids].float()
     speed = env.teleop_arm_joint_speed_limits.to(goals)[None].expand(len(rows),-1)*.9
     if waypoints is None:
         commands, lengths, vertices = _joint_references(start.double(),goals,
@@ -123,20 +123,14 @@ def certify_joint_arrivals(planner, fsm, state, rows, goals, *, approach_normal=
     length=lengths.flatten()
     valid=((vertices>=limits[:,0])&(vertices<=limits[:,1])).all((-1,-2)).flatten()
     valid &= length <= capacity-2
-    limited=env.teleop_arm_joint_limited_targets[env_rows].float().clone()
-    safety=env.arm_joint_safety_targets[env_rows].float().clone()
-    produced=[]
-    step=env.teleop_arm_joint_speed_limits.float()*float(fsm.dt)
-    safety_step=float(env.arm_joint_target_speed_limit)*float(fsm.dt)
-    for tick in range(capacity):
-        limited=limited+(desired[:,tick]-limited).clamp(-step,step)
-        safety=safety+(limited-safety).clamp(-safety_step,safety_step)
-        produced.append(safety.clone())
-    produced=torch.stack(produced,1).double()
-    remaining=(produced-goals[owner,None]).abs().amax(-1)>1e-6
-    last=(torch.arange(capacity,device=rows.device)[None]*remaining).amax(-1)+2
-    length=torch.maximum(length,last)
-    valid &= (length<=capacity-2) & ((produced[:,-1]-goals[owner]).abs().amax(-1)<1e-6)
+    # These are Cartesian proposal guides, never joint dispatch commands.
+    # Start at measurement only because this is an explicit joint-to-EE entry.
+    produced=desired.double()
+    from .ee_avoidance import fixed_base_guide
+    published_p,published_q,produced,length,ee_valid=fixed_base_guide(
+        state,env_rows,produced,length,limits,float(fsm.dt),env,capacity)
+    produced=produced.double()
+    valid &= ee_valid
     source=planner.retract_scene;source.update(state)
     scene=copy(source)
     if scene.room is not None:
@@ -213,10 +207,7 @@ def certify_joint_arrivals(planner, fsm, state, rows, goals, *, approach_normal=
             valid &= bad==0
         for history in histories:
             valid &= history.finish(sweep_lengths,float(fsm.dt),sample_times_s=clocks)
-    root=state['root_states'][env_rows].double()[:,None].expand(-1,capacity,-1)
-    p,rotation,_=b2z1_gripper_pose_and_jacobian(root[:,:,:3].reshape(-1,3),
-        root[:,:,[4,5,6,3]].reshape(-1,4),produced.reshape(-1,6))
-    p=p.reshape(len(env_rows),capacity,3);q=_matrix_to_quaternion_wxyz(rotation).reshape(len(env_rows),capacity,4)
+    p,q=published_p,published_q
     cost=(desired[:,1:]-desired[:,:-1]).abs().amax(-1).sum(-1).reshape(len(rows),route_count)
     safe=valid.reshape(len(rows),route_count);choice=cost.masked_fill(~safe,torch.inf).argmin(-1)
     selected=torch.arange(len(rows),device=rows.device)*route_count+choice
@@ -225,20 +216,20 @@ def certify_joint_arrivals(planner, fsm, state, rows, goals, *, approach_normal=
         pending=torch.where(~output[4])[0]
         if len(pending):
             vertices=precontact_joint_vertices(planner,fsm,state,rows[pending],goals[pending],approach_normal[pending])
-            extra=certify_joint_arrivals(planner,fsm,state,rows[pending],goals[pending],waypoints=vertices)
+            extra=certify_ee_recoveries(planner,fsm,state,rows[pending],goals[pending],waypoints=vertices)
             recovered=pending[extra[4]]
             if len(recovered):
                 for destination,value in zip(output,extra):destination[recovered]=value[extra[4]]
     return output
 
 
-def select_joint_arrivals(planner,fsm,state,rows,bank,valid,lengths,angles,candidate_valid,preferred):
+def select_ee_recoveries(planner,fsm,state,rows,bank,valid,lengths,angles,candidate_valid,preferred):
     from gr00t.rl.auto_open.panel_push_forecast import select_panel_arc
     import math
     n=len(rows);device=rows.device
     accepted=torch.zeros(n,device=device,dtype=torch.bool);chosen=torch.zeros(n,device=device,dtype=torch.long)
     stop=angles.new_zeros(n);complete=torch.zeros_like(accepted);attempts=torch.zeros(n,device=device,dtype=torch.long)
-    available=bank.get('joint_arrival_mask',torch.zeros_like(candidate_valid)) & candidate_valid
+    available=bank.get('ee_recovery_mask',torch.zeros_like(candidate_valid)) & candidate_valid
     for _ in range(8):
         pending=torch.where(~accepted & available.any(-1))[0]
         if not len(pending):break
@@ -253,21 +244,20 @@ def select_joint_arrivals(planner,fsm,state,rows,bank,valid,lengths,angles,candi
         cc=selected[eligible];available[rr,cc]=False;attempts[rr]+=1
         normal=bank['targets'][rr,cc]+bank['tip_offset'][rr,cc]-bank['tip_surface'][rr,cc]
         normal=normal/normal.norm(dim=-1,keepdim=True).clamp_min(1e-12)
-        commands,p,q,count,safe,route=certify_joint_arrivals(planner,fsm,state,rows[rr],bank['joint_arrival_goals'][rr,cc],approach_normal=normal)
+        _,p,q,count,safe,route=certify_ee_recoveries(planner,fsm,state,rows[rr],bank['ee_recovery_goals'][rr,cc],approach_normal=normal)
         dest=rr[safe]
         if len(dest):
             fsm.panel_arrival_path.install_tensor(rows[dest],p[safe],q[safe],count[safe])
-            fsm.panel_arrival_joint_commands[rows[dest]]=commands[safe]
-            fsm.panel_joint_arrival_valid[rows[dest]]=True
-            fsm.panel_joint_arrival_settle[rows[dest]]=0
-            fsm.panel_joint_arrival_goal[rows[dest]]=bank['joint_arrival_goals'][dest,cc[safe]].float()
-            if hasattr(fsm,'panel_joint_arrival_budget'):
-                fsm.panel_joint_arrival_budget[rows[dest]]=count[safe].to(torch.int32)+10
-            if hasattr(fsm,'panel_joint_arrival_visit'):
-                fsm.panel_joint_arrival_visit[rows[dest]]=fsm.stage_visit[rows[dest],int(fsm.Stage.MOVE_TO_PANEL_STANDOFF)]
+            fsm.panel_ee_recovery_valid[rows[dest]]=True
+            fsm.panel_ee_recovery_settle[rows[dest]]=0
+            fsm.panel_ee_recovery_goal[rows[dest]]=bank['ee_recovery_goals'][dest,cc[safe]].float()
+            if hasattr(fsm,'panel_ee_recovery_budget'):
+                fsm.panel_ee_recovery_budget[rows[dest]]=count[safe].to(torch.int32)+10
+            if hasattr(fsm,'panel_ee_recovery_visit'):
+                fsm.panel_ee_recovery_visit[rows[dest]]=fsm.stage_visit[rows[dest],int(fsm.Stage.MOVE_TO_PANEL_STANDOFF)]
             accepted[dest]=True;chosen[dest]=cc[safe];stop[dest]=ends[eligible][safe];complete[dest]=done[eligible][safe]
-        planner.path_diagnostics.append(('panel_joint_arrival_certificate',rows[rr].clone(),dict(
-            accepted=safe,length=count,selected_route=route,target_joints_rad=bank['joint_arrival_goals'][rr,cc])))
+        planner.path_diagnostics.append(('panel_ee_recovery_certificate',rows[rr].clone(),dict(
+            accepted=safe,length=count,selected_route=route,target_joints_rad=bank['ee_recovery_goals'][rr,cc])))
     return chosen,accepted,stop,complete,attempts
 
 

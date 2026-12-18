@@ -14,7 +14,7 @@ MAX_CONNECTION_CANDIDATES = 2*len(CAPTURE_OFFSETS)
 
 def configuration_connection_bank(start,start_q,end,end_q,roots,joints,goal_joints,
                                    initial,opened,closed,limits,*,dt,capacity,
-                                   model,lever,rows):
+                                   model,lever,rows,corridor_scale=None,continuous_clock=True):
     """Sample at most sixteen joint guides, with no per-curve optimizer.
 
     Start inverse alternatives and capture IK run in batches. FK provides the
@@ -32,7 +32,12 @@ def configuration_connection_bank(start,start_q,end,end_q,roots,joints,goal_join
     exact,alternate=endpoint_inverse(start,start_q,roots,joints,limits)
     starts=torch.stack((inverse.arm_joint_positions,alternate),1)
     offsets=start.new_tensor(CAPTURE_OFFSETS)
-    capture=end[:,None]+_quat_rotate(end_q[:,None],offsets[None].expand(n,-1,-1))
+    # Use the same chord-relative corridor scale as the Cartesian route bank.
+    # A near-goal correction must retain local proposals instead of imposing
+    # the fixed centimetre-scale entry offsets intended for a long approach.
+    scale=(((end-start).norm(dim=-1)*.2/.06).clamp_max(1.) if corridor_scale is None
+           else start.new_full((n,),corridor_scale))
+    capture=end[:,None]+_quat_rotate(end_q[:,None],offsets[None]*scale[:,None,None])
     cq=end_q[:,None].expand(-1,c,-1)
     captured,capture_joints=endpoint_inverse(capture.reshape(-1,3),cq.reshape(-1,4),
         roots[:,None].expand(-1,c,-1).reshape(-1,13),
@@ -76,7 +81,7 @@ def configuration_connection_bank(start,start_q,end,end_q,roots,joints,goal_join
     angles,_=aperture_comfort(p,q,baseline,rows[owners],model,lever,opened[owners],closed[owners],grasp=True,grid_size=33)
     angles=single_open_close(angles,initial[owners],closed[owners],opened[owners],preserve_future=True)
     values=retime_grasp_knots(p,q,initial[owners],opened[owners],closed[owners],
-        dt=dt,capacity=capacity,aperture_knots=angles,joint_knots=guide)
+        dt=dt,capacity=capacity,aperture_knots=angles,joint_knots=guide,continuous_clock=continuous_clock)
     pp,qq,aa,ll,dense_guide=values
     dense_roots=roots[owners,None].expand(-1,pp.shape[1],-1).reshape(-1,13)
     fk,rotation,_=b2z1_gripper_pose_and_jacobian(dense_roots[:,:3],dense_roots[:,[4,5,6,3]],dense_guide.reshape(-1,6))
@@ -139,19 +144,24 @@ def check_configuration_witness(p,q,length,roots,seeds,limits,*,sample_seeds,che
         sample_seeds=sample_seeds,checked_mask=checked_mask,inverse_result=inverse,**options)
 
 
-def search_configuration_connections(start,start_q,end,end_q,roots,joints,goal_joints,
+def _search_configuration_bank(start,start_q,end,end_q,roots,joints,goal_joints,
                                       initial,opened,closed,limits,*,dt,capacity,
-                                      model,lever,scene,rows,center,axis,half,radius,panel_index):
+                                      model,lever,scene,rows,center,axis,half,radius,panel_index,
+                                      corridor_scale=None,continuous_clock=True):
     """Bounded batched proposals, followed by unchanged original certificates."""
     from .joint_grasp import grasp_route_geometry
     from .gripper_soft_region import GripperSoftRegion,trajectory_red_cost,select_red_routes
     n=len(rows);device=rows.device
     owner,eligible,seeds,values=configuration_connection_bank(start,start_q,end,end_q,
         roots,joints,goal_joints,initial,opened,closed,limits,dt=dt,capacity=capacity,
-        model=model,lever=lever,rows=rows)
+        model=model,lever=lever,rows=rows,corridor_scale=corridor_scale,continuous_clock=continuous_clock)
     p,q,a,length,guide=values
     eligible &= (length>0)&(length<=capacity)
     active=torch.arange(capacity,device=device)[None]<(length-1)[:,None]
+    if continuous_clock:
+        # FK reconstruction can slightly change the curve used for timing.
+        # Check its final published samples before considering the proposal.
+        eligible &= published_rates_valid(p,q,a,length,dt=dt)
     probe=torch.zeros_like(active)
     indices=((length-1)[:,None]*p.new_tensor([0.,.125,.25,.5,.75,.875,1.])[None]).long().clamp(0,capacity-1)
     probe.scatter_(1,indices,True);probe &= active
@@ -196,3 +206,47 @@ def search_configuration_connections(start,start_q,end,end_q,roots,joints,goal_j
         attempts=attempts,inverse_routes=ik_count,geometry_routes=geometry_count,
         inverse_queries=inverse_queries,geometry_queries=geometry_queries,
         selected=torch.where(found,take%MAX_CONNECTION_CANDIDATES,-1))
+
+
+def search_configuration_connections(start,start_q,end,end_q,roots,joints,goal_joints,
+                                      initial,opened,closed,limits,*,dt,capacity,
+                                      model,lever,scene,rows,center,axis,half,radius,panel_index):
+    """Try local curves first, preserving every legacy proposal if unresolved.
+
+    Expansion depends only on failure of the same full certificates, never on
+    an episode/contact classification. No previously feasible corridor or
+    publication schedule is removed by the near-goal search improvement.
+    """
+    result=list(_search_configuration_bank(start,start_q,end,end_q,roots,joints,goal_joints,
+        initial,opened,closed,limits,dt=dt,capacity=capacity,model=model,lever=lever,
+        scene=scene,rows=rows,center=center,axis=axis,half=half,radius=radius,panel_index=panel_index))
+    pending=torch.where(~result[4])[0]
+    if len(pending):
+        legacy=_search_configuration_bank(start[pending],start_q[pending],end[pending],end_q[pending],
+            roots[pending],joints[pending],goal_joints[pending],initial[pending],opened[pending],closed[pending],limits,
+            dt=dt,capacity=capacity,model=model,lever=lever,scene=scene,rows=rows[pending],
+            center=center[pending],axis=axis[pending],half=half[pending],radius=radius[pending],panel_index=panel_index,
+            corridor_scale=1.,continuous_clock=False)
+        accepted=pending[legacy[4]]
+        for i in range(5):result[i][accepted]=legacy[i][legacy[4]]
+        for key in ('attempts','inverse_routes','geometry_routes','inverse_queries','geometry_queries'):
+            result[5][key][pending]+=legacy[5][key]
+        result[5]['selected'][accepted]=MAX_CONNECTION_CANDIDATES+legacy[5]['selected'][legacy[4]]
+    return tuple(result)
+
+
+def published_rates_valid(p,q,a,length,*,dt):
+    """Check the dispatched curve, allowing only its source FP32 roundoff."""
+    from gr00t.rl.robot_control.precision import position_quantization_radius
+    from .grasp_routes import EE_TRANSLATION_SPEED_M_S,EE_ROTATION_STEP_RAD
+    active=torch.arange(p.shape[1]-1,device=p.device)[None]<(length-1)[:,None]
+    radius=position_quantization_radius(p.float())
+    bound=EE_TRANSLATION_SPEED_M_S*dt+radius[:,1:]+radius[:,:-1]+2e-8
+    unit=q/q.norm(dim=-1,keepdim=True).clamp_min(1e-12)
+    chord=torch.minimum((unit[:,1:]-unit[:,:-1]).norm(dim=-1),
+                        (unit[:,1:]+unit[:,:-1]).norm(dim=-1))
+    angle=4*torch.asin((chord/2).clamp_max(1))
+    valid=((p[:,1:]-p[:,:-1]).norm(dim=-1)<=bound)
+    valid &= angle<=EE_ROTATION_STEP_RAD+2e-5
+    valid &= (a[:,1:]-a[:,:-1]).abs()<=.5*dt+1e-6
+    return (valid|~active).all(-1)

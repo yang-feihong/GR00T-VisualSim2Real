@@ -303,20 +303,30 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
             ground_z=scene_ground_heights(fsm.env)[rows],capacity=fsm.through_trajectory.capacity)
         valid,goal,report=result.valid,result.goal,result.report
         accepted=rows[valid];local=torch.where(valid)[0]
-        if not hasattr(fsm,'through_arm_joint_commands'):
-            fsm.through_arm_joint_commands=state['root_states'].new_zeros(
-                fsm.num_envs,fsm.through_trajectory.capacity,len(self.arm_joint_ids))
         for name in ('poses','velocities','length','index','first_segment_end'):
             getattr(fsm.through_trajectory,name)[accepted]=getattr(result.timeline,name)[local]
-        fsm.through_arm_joint_commands[accepted]=result.commands[local]
+        if not hasattr(fsm,'through_ee_positions'):
+            fsm.through_ee_positions=state['root_states'].new_zeros(fsm.num_envs,fsm.through_trajectory.capacity,3)
+            fsm.through_ee_orientations=state['root_states'].new_zeros(fsm.num_envs,fsm.through_trajectory.capacity,4)
+            fsm.through_preset_start=torch.full((fsm.num_envs,),-1,device=fsm.device,dtype=torch.long)
+        fsm.through_ee_positions[accepted]=report['ee_positions'][local]
+        fsm.through_ee_orientations[accepted]=report['ee_orientations'][local]
+        fsm.through_preset_start[accepted]=report['preset_start_tick'][local]
+        fsm.through_reset_started[accepted]=False
+        fsm.through_reset_scene=self.retract_scene
         fsm.through_retracted_joint_target[accepted]=fsm.env.arm_joint_safety_targets[accepted]
         fsm.through_command_xy[accepted]=command_tensor(goal[valid,:2])
         fsm.through_command_yaw[accepted]=command_tensor(goal[valid,2])
         depth=((goal[valid,:2]-fsm.initial_door_root[accepted,:2])*forward[valid,:2]).sum(-1)
         fsm.room_traversal_depth[accepted]=depth.to(fsm.room_traversal_depth)
         from gr00t.rl.data_collection.planning import record_trajectory
-        record_trajectory(rows=rows,label='doorway_joint_trajectory',
-            channels={'base_pose_world_xy_yaw':result.timeline.poses,'arm_joint_targets_rad':result.commands},
+        record_trajectory(rows=rows,label='doorway_ee_preset_trajectory',
+            channels={'base_pose_world_xy_yaw':result.timeline.poses,
+                      'arm_joint_feasibility_witness_rad':result.commands,
+                      'ee_position_world_m':report['ee_positions'],
+                      'ee_orientation_world_wxyz':report['ee_orientations'],
+                      'arm_joint_mode':torch.arange(result.timeline.capacity,device=rows.device)[None]>=report['preset_start_tick'][:,None],
+                      'middle_preset_target_rad':fsm.middle_arm_joint_target[rows,None].expand(-1,result.timeline.capacity,-1)},
             lengths=result.timeline.length,accepted=valid)
         fsm.fail(rows[~report['endpoint_available']],33)
         fsm.fail(rows[report['endpoint_available']&~valid],58)

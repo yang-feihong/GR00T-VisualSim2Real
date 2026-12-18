@@ -98,7 +98,7 @@ def validate_panel_arrivals(
     if not hasattr(coordinator, "_panel_arrival_envelope"):
         coordinator._panel_arrival_envelope = FirstPullArmWallGPU(device=fsm.device)
     capacity = fsm.panel_arrival_path.capacity
-    available = candidate_valid & ~bank.get('joint_arrival_mask',torch.zeros_like(candidate_valid))
+    available = candidate_valid & ~bank.get('ee_recovery_mask',torch.zeros_like(candidate_valid))
     preferred = (candidate_valid.clone() if bank.get('prefer_longest', False) else
                  panel_standing_height_preference(coordinator, fsm, state, rows, bank) & candidate_valid)
     _, has_arc, _, _ = select_panel_arc(
@@ -111,13 +111,13 @@ def validate_panel_arrivals(
     preferred &= has_arc.reshape_as(preferred)
     if bank.get("prefer_longest", False):
         preferred = candidate_valid & has_arc.reshape_as(preferred)
-    from gr00t.rl.auto_open.panel_joint_arrival import select_joint_arrivals
-    chosen, accepted, selected_stop, selected_complete, joint_attempts = select_joint_arrivals(
+    from gr00t.rl.auto_open.panel_ee_recovery import select_ee_recoveries
+    chosen, accepted, selected_stop, selected_complete, recovery_attempts = select_ee_recoveries(
         coordinator,fsm,state,rows,bank,valid,lengths,angles,candidate_valid,preferred)
     min_gap = torch.full((len(rows),), torch.inf, device=fsm.device, dtype=angles.dtype)
-    joint_selected=getattr(fsm,'panel_joint_arrival_valid',torch.zeros_like(fsm.panel_arrival_path.length,dtype=torch.bool))[rows]
-    min_gap[joint_selected]=torch.nan
-    attempts = joint_attempts.clone()
+    recovery_selected=getattr(fsm,'panel_ee_recovery_valid',torch.zeros_like(fsm.panel_arrival_path.length,dtype=torch.bool))[rows]
+    min_gap[recovery_selected]=torch.nan
+    attempts = recovery_attempts.clone()
     rejection = {
         key: torch.zeros_like(attempts)
         for key in (
@@ -289,11 +289,11 @@ def validate_panel_arrivals(
                 standing_height_candidates=preferred.sum(-1),
                 selected_standing_height_preferred=accepted
                 & preferred.gather(1, chosen[:, None]).squeeze(1),
-                shared_ee_route=accepted & ~getattr(fsm,'panel_joint_arrival_valid',torch.zeros_like(fsm.panel_arrival_path.length,dtype=torch.bool))[rows],
-                joint_preparation_route=joint_selected.clone(),
-                arm_plane_metric_available=~joint_selected,
-                joint_certificate_frame_margin_m=joint_selected.to(angles)*.05,
-                joint_certificate_panel_margin_m=joint_selected.to(angles)*.003,
+                shared_ee_route=accepted & ~getattr(fsm,'panel_ee_recovery_valid',torch.zeros_like(fsm.panel_arrival_path.length,dtype=torch.bool))[rows],
+                ee_recovery_route=recovery_selected.clone(),
+                arm_plane_metric_available=~recovery_selected,
+                joint_certificate_frame_margin_m=recovery_selected.to(angles)*.05,
+                joint_certificate_panel_margin_m=recovery_selected.to(angles)*.003,
                 length=fsm.panel_arrival_path.length[rows].clone(),
                 **{"rejected_" + key: value for key, value in rejection.items()},
             ),

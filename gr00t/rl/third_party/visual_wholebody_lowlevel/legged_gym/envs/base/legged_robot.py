@@ -1,5 +1,7 @@
 from __future__ import annotations
 from gr00t.rl.startup_timing import startup_phase,timed_call,get_startup_timing,startup_methods
+from gr00t.rl.render_diagnostics import startup_render_diagnostics
+from gr00t.rl.auto_open.initialization_render import defer_initialization_render
 import math
 import time
 import torch
@@ -46,6 +48,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
 
     @startup_phase('environment.isaaclab_initialize')
     def __init__(self, cfg: LeggedRobotIsaacLabCfg, render_mode: str | None = None, **kwargs):
+        self._initial_camera_capture_pending = bool(getattr(cfg, "defer_rgb_reset_sync", False))
         self._rgb_camera_rigs = {}
         self._rgb_camera_requires_reset_sync = False
         self._rgb_camera_reset_sync_count = 0
@@ -190,8 +193,9 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         self._install_internal_step_profile_wrappers()
 
     def reset(self, seed=None, options=None):
-        observations, extras = super().reset(seed=seed, options=options)
-        self.synchronize_rgb_cameras_after_reset()
+        with defer_initialization_render(self):
+            observations, extras = super().reset(seed=seed, options=options)
+            self.synchronize_rgb_cameras_after_reset()
         return observations, extras
 
     def synchronize_rgb_cameras_after_reset(self, env_id=0):
@@ -200,6 +204,13 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             self._rgb_camera_requires_reset_sync = False
             return
         if not self._rgb_camera_requires_reset_sync:
+            return
+        if getattr(getattr(self, "cfg", None), "defer_rgb_reset_sync", False):
+            # No image is consumed during online reset/settling. The normal
+            # capture path checks native metadata before Camera.update().
+            for rig in rigs.values():
+                rig["render_configuration_dirty"] = True
+            get_startup_timing().mark('camera.reset_sync_deferred')
             return
         if not self.body_names_to_idx:
             raise RuntimeError("RGB camera reset synchronization requires initialized robot body maps")
@@ -1172,6 +1183,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
         camera.reset()
 
     @startup_phase('camera.render_frame')
+    @startup_render_diagnostics
     def _render_rgb_camera_frame(self, env_ids, rig_names=None):
         """Capture current poses synchronously without advancing simulation time."""
         import omni.replicator.core as rep
@@ -1285,6 +1297,8 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             get_startup_timing().mark('camera.frame_ready',pose_sync_renders=sync_attempt+1,temporal_history_renders=32 if history_changed else 0,readback_attempts=attempt+1,cameras=len(cameras),environments=len(env_ids))
         finally:
             self.sim.set_block_on_render(block_on_render)
+        self._rgb_camera_requires_reset_sync = False
+        self._initial_camera_capture_pending = False
         previous.update(assignments)
         self._rgb_render_env_by_camera = previous
         for rig in selected_rigs:
@@ -3428,7 +3442,8 @@ class LeggedRobotIsaacLab(DirectRLEnv):
     # Script API conveniences used by entrypoints.
     def step(self, actions: torch.Tensor):
         try:
-            obs_out, rewards, terminated, truncated, extras = super().step(actions)
+            with defer_initialization_render(self):
+                obs_out, rewards, terminated, truncated, extras = super().step(actions)
         finally:
             self._profile_step_end()
         obs = obs_out["policy"] if isinstance(obs_out, dict) else obs_out

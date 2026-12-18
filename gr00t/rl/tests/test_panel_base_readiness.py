@@ -3,7 +3,7 @@ import math
 from types import SimpleNamespace as NS
 import pytest
 import torch
-from gr00t.rl.auto_open.panel_base_readiness import measure_envelope,prepare_panel_base_alignment,panel_base_measurement
+from gr00t.rl.auto_open.panel_base_readiness import measure_envelope,panel_base_measurement
 
 
 def geometry(device='cpu',yaw=0.,side=0.,half_width=.4):
@@ -43,21 +43,32 @@ def test_rotated_translated_frames_and_asymmetric_legs_keep_measured_clearances(
         for name in baseline:torch.testing.assert_close(result[name],baseline[name],atol=1e-6,rtol=1e-6)
 
 
-def test_measurement_uses_selected_actual_body_poses_and_alignment_removes_yaw_noise():
+def test_takeover_uses_runtime_default_legs_and_measured_root_without_changing_state(monkeypatch):
+    from gr00t.rl.tests.test_locomotion_geometry import model_env
+    from gr00t.rl.robot_control.pose_collision import RobotPoseCollision
+    env,state=model_env()
     local,root,center,forward,width=geometry(yaw=.3,side=.16)
-    root=root.expand(3,-1).clone();root[:,1]=torch.tensor([0.,.16,0.])
-    body=root[:,None].clone()
-    # Body-local points; actual body/root rotations are supplied to the envelope.
-    points=local[0]
-    fsm=NS(panel_dog_motion_points=points,panel_dog_motion_body_indices=torch.tensor([0]),
-        initial_door_root=center.expand(3,-1),door_forward=torch.cat((forward,torch.zeros(1,1)),1).expand(3,-1),
-        door_frame_half_width=width.expand(3),panel_station_command_xy=torch.tensor([[1.,.05]]*3,dtype=torch.float64),
-        panel_station_xy=torch.tensor([[1.,.05]]*3,dtype=torch.float64),panel_station_command_yaw=torch.full((3,),.08,dtype=torch.float64))
-    state=dict(root_states=root,robot_body_state_w=body)
-    rows=torch.tensor([2,0])
-    result=panel_base_measurement(fsm,state,rows)
-    assert not result['ready'].any()
-    prepare_panel_base_alignment(fsm,state,rows)
-    torch.testing.assert_close(fsm.panel_station_command_xy[rows,1],torch.zeros(2,dtype=torch.float64))
-    torch.testing.assert_close(fsm.panel_station_command_yaw[rows],torch.zeros(2,dtype=torch.float64))
-    assert fsm.panel_station_command_yaw[1]==.08
+    state['root_states']=root.expand(3,-1).clone()
+    before=state['dof_pos'].clone()
+    rows=torch.tensor([2,0]);seen=[]
+    def checker(env,normalized,obstacles):
+        seen.append(normalized['dof_pos'].clone())
+        # Non-arm base and leg fit; arm/jaw must not contribute to width.
+        corners=local.expand(2,4,-1,-1).clone()
+        corners[:,2:,:,1]=10.
+        return NS(corners=corners)
+    monkeypatch.setattr(RobotPoseCollision,'from_env',checker)
+    fsm=NS(env=env,initial_door_root=center.expand(3,-1),
+        door_forward=torch.cat((forward,torch.zeros(1,1)),1).expand(3,-1),
+        door_frame_half_width=width.expand(3))
+    first=panel_base_measurement(fsm,state,rows)
+    assert first['fits'].all() and not first['ready'].any()
+    torch.testing.assert_close(seen[0][:,0],torch.tensor([.3,.1]))
+    torch.testing.assert_close(state['dof_pos'],before)
+    # A different gait snapshot cannot alter the admission geometry.
+    state['dof_pos'][:,0]=100.
+    second=panel_base_measurement(fsm,state,rows)
+    for key in first:torch.testing.assert_close(first[key],second[key])
+    state['root_states'][:,1]=0.
+    state['root_states'][:,3:7]=torch.tensor([1.,0.,0.,0.])
+    assert panel_base_measurement(fsm,state,rows)['ready'].all()

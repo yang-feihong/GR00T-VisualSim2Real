@@ -94,10 +94,10 @@ def test_pair_encoding_keeps_object_finger_and_environment_identity_and_ignores_
     codec=FingerContactKeys()
     def contact(body,other):return dict(body_a_path=f'/World/envs/env_0/Robot/{body}',body_b_path=other)
     p=contact('link06','/door/panel');h=contact('link06','/door/handle')
-    result=codec.encode({0:[p,p,h,contact('gripperMover','/door/handle'),contact('FL_foot','/floor')]},'cpu')
+    result,forces=codec.encode({0:[p,p,h,contact('gripperMover','/door/handle'),contact('FL_foot','/floor')]},'cpu')
     assert len(result)==3 and (result&1).sum()==1
-    assert torch.equal(result,codec.encode({0:[h,p,contact('gripperMover','/door/handle')]},'cpu'))
-    assert (codec.encode({7:[p]},'cpu')>>32).item()==7
+    assert torch.equal(result,codec.encode({0:[h,p,contact('gripperMover','/door/handle')]},'cpu')[0])
+    assert (codec.encode({7:[p]},'cpu')[0]>>32).item()==7
 
 
 @pytest.mark.parametrize('mode',['SYNC','RTC'])
@@ -120,3 +120,22 @@ def test_session_installs_recovery_before_expert_reentry_with_independent_rows(m
         assert not fsm.dagger_force_guard.violations(s,expert).any()
         assert resumes[-1][1].tolist()==[2]
     finally:session.close()
+
+
+def test_seed7_new_zero_force_pair_does_not_revoke_old_load_recovery():
+    guard=TakeoverForceGuard(1,'cpu',.02,lambda event:None)
+    rows=torch.tensor([0]);active=torch.tensor([True])
+    entry=state([[0.,709.]],[1]);guard.begin(rows,entry,820);guard.step=823
+    sample=state([[0.,765.]],[1,3])
+    sample['dagger_finger_contact_force_n']=torch.tensor([779.,0.])
+    assert not guard.violations(sample,active).item()
+    guard.observe_expert(sample,active)
+    assert guard.recovering[0,1]
+    sample['dagger_finger_contact_force_n'][1]=601.
+    assert guard.violations(sample,active).item()
+    guard.observe_expert(sample,active)
+    assert guard.recovering[0,1]  # New load fails independently; old pair survives.
+    sample['dagger_finger_contact_force_n'][1]=0.
+    assert not guard.violations(sample,active).item()
+    separated=state([[0.,0.]],[]);guard.observe_expert(separated,active)
+    assert guard.violations(sample,active).item()  # No recontact borrowing.

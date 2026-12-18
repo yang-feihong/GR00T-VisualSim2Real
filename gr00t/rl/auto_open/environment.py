@@ -18,6 +18,7 @@ def create_door_environment(args, configure_cfg=None):
         from gr00t.rl.auto_open.local_ground import LocalGroundPlaneImporter
 
         cfg.terrain.class_type = LocalGroundPlaneImporter
+    cfg.defer_rgb_reset_sync = bool(getattr(args, "dagger", False))
     environment_type = ManipLocoIsaacLab
     if getattr(args, "door_scene", "doorman") == "vlnverse":
         from gr00t.rl.vlnverse_doors.environment import VlnverseDoorEnvironment

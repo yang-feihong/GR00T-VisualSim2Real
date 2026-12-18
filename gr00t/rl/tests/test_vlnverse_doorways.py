@@ -341,7 +341,8 @@ def test_crossing_entry_resets_coupled_path_before_stage_planning():
         transition=lambda rows,stage:calls.append(('stage',rows.tolist(),stage)))
     for name in ('through_path_previous_index','through_best_station_error',
                  'through_no_progress_steps','through_settle_steps','through_middle_ready_steps',
-                 'through_stop_latched','through_motion_ready','through_entry_stable_steps','stage_steps'):
+                 'through_stop_latched','through_motion_ready','through_entry_stable_steps','stage_steps',
+                 'through_arm_only','through_reset_started'):
         setattr(fsm,name,torch.zeros(1))
     TensorDoorFSM.begin_pass_through_doorway(fsm,torch.tensor([0]))
     assert calls==[('stage',[0],17)]

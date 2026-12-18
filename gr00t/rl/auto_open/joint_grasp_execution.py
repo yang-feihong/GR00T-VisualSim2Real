@@ -45,7 +45,9 @@ def handle_grasp_state(fsm, state, rows):
     enclosed=closed_handle_capture(fsm.joint_grasp_model,fsm.joint_grasp_lever,rows,
         state['ee_pos'][rows].double(),state['ee_orn'][rows].double(),
         state['gripper_position'][rows,0].double(),fsm.q_closed[rows].double())
-    held=clamped|enclosed
+    from gr00t.rl.auto_open.handle_constraints import fingertip_axis_coverage
+    covers_axis, _ = fingertip_axis_coverage(fsm, state, rows)
+    held=(clamped|enclosed)&~covers_axis
     return held, bilateral, norms
 
 

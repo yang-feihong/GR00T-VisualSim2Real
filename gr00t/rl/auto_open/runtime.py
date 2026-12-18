@@ -508,8 +508,9 @@ def _run_tensor_fsm_loop(
         hinge_speed = device_state["door_joint_velocity"][:, fsm.hinge_idx].abs()
         max_hinge_speeds = torch.maximum(max_hinge_speeds, hinge_speed)
         if getattr(args,'dagger',False):
-            result['state']['dagger_finger_contact_keys'] = dagger_finger_contact_keys.encode(
-                contacts_by_env, env.device)
+            keys, pair_forces = dagger_finger_contact_keys.encode(contacts_by_env, env.device)
+            result['state']['dagger_finger_contact_keys'] = keys
+            result['state']['dagger_finger_contact_force_n'] = pair_forces
             dagger_terminal.observe(fsm, device_state, active, step + 1)
             from gr00t.rl.auto_open.dagger_contacts import unexpected_contact_rows
             result['state']['dagger_unexpected_contact_mask']=unexpected_contact_rows(
@@ -571,6 +572,13 @@ def _run_tensor_fsm_loop(
                 time.monotonic() - loop_started,
             )
 
+
+    if getattr(args, 'dagger', False) and args.collection_camera_mode == 'dual':
+        # First model observation and frame-0 recording see the same physical
+        # state. Render their union lazily, and release it before physics steps.
+        active_rows = torch.where((fsm.stage != Stage.SUCCESS) & (fsm.stage != Stage.FAILURE))[0]
+        runner.rgb_camera_manager.begin_shared_capture(
+            active_rows.detach().cpu().tolist(), tuple(standard_collectors[0].camera_streams))
 
     for step, device_state, events in batch_loop.run_stages(
         fsm,
@@ -838,12 +846,14 @@ def _run_tensor_fsm_loop(
         terminal_clearance = dagger_terminal.clearance.detach().cpu().tolist()
         terminal_open = dagger_terminal.opened.detach().cpu().tolist()
         terminal_frames = dagger_terminal.state_frame.detach().cpu().tolist()
+        terminal_middle_error = dagger_terminal.middle_error.detach().cpu().tolist()
         from gr00t.rl.data_collection.dagger_batch_io import environment_records
         for row, controller in enumerate(controllers):
             local_records=environment_records(control_records,row)
             controller.dagger_diagnostics = dict(
                 control_sources=[record['source'] for record in local_records if record['event']=='control'],
                 terminal=dict(tail_clearance_m=terminal_clearance[row], door_open=terminal_open[row],
+                              middle_joint_error_rad=terminal_middle_error[row],
                               state_frame_index=terminal_frames[row]),
                 switches=[record for record in local_records if record['event'] in
                           ('stage_control', 'expert_reentry', 'panel_takeover', 'ee_handoff')])

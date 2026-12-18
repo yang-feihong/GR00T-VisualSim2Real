@@ -8,6 +8,8 @@ from types import MethodType, ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
+from gr00t.rl.startup_timing import startup_phase, timed_call, get_startup_timing
+from gr00t.rl.render_diagnostics import startup_render_diagnostics
 
 SOURCE = Path(__file__).resolve().parents[1] / (
     "third_party/visual_wholebody_lowlevel/legged_gym/envs/base/legged_robot.py"
@@ -60,7 +62,9 @@ def renderer(monkeypatch):
         for n in c.body
         if isinstance(n, ast.FunctionDef) and n.name == "_render_rgb_camera_frame"
     )
-    namespace = {"np": np}
+    namespace = dict(np=np, startup_phase=startup_phase, timed_call=timed_call,
+                     startup_render_diagnostics=startup_render_diagnostics,
+                     get_startup_timing=get_startup_timing)
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(SOURCE), "exec"), namespace)
     calls = []
     world = np.eye(4)
@@ -130,7 +134,9 @@ def renderer(monkeypatch):
 
 def test_stale_render_is_actively_flushed_before_readback(renderer):
     env, _, calls, state, _, _ = renderer
+    env._initial_camera_capture_pending = True
     env.render([0])
+    assert not env._initial_camera_capture_pending
     assert state["renders"] == 36
     assert not state["block"]
     assert calls[1:3] == [("block", True), ("forward",)]
@@ -148,11 +154,13 @@ def test_rgb_capture_follows_current_camera_configuration(renderer):
 
 def test_unsynchronized_camera_cannot_escape_to_encoder(renderer):
     env, _, _, state, _, _ = renderer
+    env._initial_camera_capture_pending = True
     state["lag"] = 100
     with pytest.raises(RuntimeError, match="did not synchronize"):
         env.render([0])
     assert state["renders"] == 8
     assert not state["block"]
+    assert env._initial_camera_capture_pending
 
 
 def test_failed_capture_restores_renderer_setting(renderer):
@@ -312,3 +320,21 @@ def test_first_use_warms_history_without_resetting_or_warming_each_frame(rendere
     assert not any(call[0] == "reset" for call in calls)
     env.render([0])
     assert state["renders"] == 36
+
+
+def test_online_resets_defer_both_render_and_sensor_readback_until_capture():
+    tree = ast.parse(SOURCE.read_text())
+    node = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                and n.name == 'synchronize_rgb_cameras_after_reset')
+    marks = []
+    namespace = {'get_startup_timing': lambda: SimpleNamespace(mark=marks.append)}
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(SOURCE), 'exec'), namespace)
+    env = SimpleNamespace(cfg=SimpleNamespace(defer_rgb_reset_sync=True),
+        _rgb_camera_rigs={'base': {}, 'wrist': {}}, _rgb_camera_requires_reset_sync=True)
+    synchronize = MethodType(namespace['synchronize_rgb_cameras_after_reset'], env)
+    # No sim.forward/render or Camera.update API is exposed: either eager call fails.
+    synchronize()
+    synchronize()
+    assert marks == ['camera.reset_sync_deferred'] * 2
+    assert env._rgb_camera_requires_reset_sync
+    assert all(rig['render_configuration_dirty'] for rig in env._rgb_camera_rigs.values())

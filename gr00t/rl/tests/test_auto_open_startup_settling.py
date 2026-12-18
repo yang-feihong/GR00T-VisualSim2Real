@@ -69,11 +69,12 @@ def test_unsupported_reset_does_not_silently_proceed_after_budget():
 
 
 def test_quiet_base_cannot_hide_unsettled_arm():
-    runner = Runner(falling_until=(0, 0), wobble=True)
+    # Use 2cm peak-to-peak motion: its window deviation exceeds the shared 5mm limit.
+    runner = Runner(falling_until=(0, 0), wobble=True, wobble_m=.02)
     _, report = settle_initial_robot(runner, max_steps=40,max_reinitializations=0)
     assert not report['ready']
     assert report['linear_speed_max_m_s'] == 0.
-    assert report['EE_position_span_max_m'] > .005
+    assert report['EE_position_span_max_m'] > report['EE_position_span_limit_m']
 
 
 def test_initialization_accepts_position_window_between_one_and_five_mm():

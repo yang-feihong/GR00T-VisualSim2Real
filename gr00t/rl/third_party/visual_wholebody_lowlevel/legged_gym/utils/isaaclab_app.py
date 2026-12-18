@@ -1,5 +1,5 @@
 from __future__ import annotations
-from gr00t.rl.startup_timing import startup_methods
+from gr00t.rl.startup_timing import startup_methods, enabled, get_startup_timing
 
 import os
 import sys
@@ -233,6 +233,25 @@ def _rgb_camera_config_has_enabled_cameras(config_path: str) -> bool:
     return bool(parsed and parsed["enabled"] and len(parsed["cameras"]) > 0)
 
 
+def _configure_render_diagnostic_backend(args):
+    """Route native scopes to CPU as well as the existing profiling backend."""
+    if not enabled() or os.environ.get('AUTO_OPEN_RENDER_DIAGNOSTICS', '1') != '1':
+        return
+    tokens = str(getattr(args, 'kit_args', '') or '').split()
+    prefix = '--/app/profilerBackend='
+    supplied = [value[len(prefix):] for value in list(sys.argv)+tokens if value.startswith(prefix)]
+    backends = supplied[-1].strip('[]').replace('"', '').replace("'", '').split(',') if supplied else ['nvtx']
+    backends = list(dict.fromkeys(['cpu']+[name for name in backends if name]))
+    tokens = [value for value in tokens if not value.startswith(prefix)]
+    tokens.append(prefix+'['+','.join(backends)+']')
+    for name in ('/app/profileFromStart', '/profiler/enabled', '/profiler/gpu'):
+        key='--'+name+'='
+        if not any(value.startswith(key) for value in list(sys.argv)+tokens):
+            tokens.append(key+'true')
+    args.kit_args = ' '.join(tokens)
+    get_startup_timing().mark('render_profiler_launch', backends=backends, kit_args=args.kit_args)
+
+
 def launch_app(args):
     global _simulation_app
     if _simulation_app is None:
@@ -250,6 +269,7 @@ def launch_app(args):
         _enable_required_camera_extension(args)
         _enable_viewport_performance_hud(args)
         _enable_renderer_multi_gpu(args)
+        _configure_render_diagnostic_backend(args)
         with startup_methods(((AppLauncher, ('_config_resolution','_create_app','_load_extensions',
                                 '_set_rendering_mode_settings'), 'kit.launcher'),)):
             _simulation_app = AppLauncher(args).app

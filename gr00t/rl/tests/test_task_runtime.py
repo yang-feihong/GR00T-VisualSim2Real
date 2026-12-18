@@ -221,3 +221,12 @@ def test_shared_stage_engine_orders_scene_capture_control_acceptance_and_plannin
         ]
         * 2
     )
+
+
+def test_shared_camera_snapshot_is_released_before_physics():
+    policy,calls=runner(1)
+    policy.rgb_camera_manager=SimpleNamespace(end_shared_capture=lambda:calls.append('release_images'))
+    loop=BatchedTaskLoop(policy,[0],max_steps=1,success_stage=9,failure_stage=10)
+    for _,_ in loop.ticks(torch.tensor([1])):
+        loop.step()
+    assert calls==['release_images','physics']

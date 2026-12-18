@@ -182,3 +182,24 @@ def test_deployed_history_policy_has_identical_seeded_single_and_mixed_outputs()
             "fixed_seed_batch_action_difference": 0.0,
         }
     )
+
+
+def test_initialization_step_once_does_not_request_rgb_or_preview_before_formal_capture():
+    runner=ManipLoco_Policy.__new__(ManipLoco_Policy)
+    runner.args=SimpleNamespace(debug_trace=False)
+    runner.timestamp=1;runner.obs=torch.zeros(2,5)
+    runner._policy_actions=lambda obs:obs[:,:3]
+    runner.env=SimpleNamespace(_initial_camera_capture_pending=True,
+        refresh_policy_command_observation=lambda obs:obs,
+        step=lambda action:(torch.zeros(2,5),))
+    runner.get_control_state=lambda:{}
+    calls=[]
+    runner.rgb_camera_manager=SimpleNamespace(enabled=False,
+        maybe_update_preview=lambda **kw:calls.append('preview'))
+    runner._read_rgb_frame=lambda:(calls.append('readback') or 'frame')
+    result=runner.step_once()
+    assert not calls and result['rgb_frames']=={} and result['rgb'] is None
+    runner._dump_rgb_cameras_once()  # Must return before even consulting dump args.
+    runner.env._initial_camera_capture_pending=False
+    result=runner.step_once()
+    assert calls==['preview','readback'] and result['rgb']=='frame'

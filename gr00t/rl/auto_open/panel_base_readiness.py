@@ -10,7 +10,7 @@ PANEL_FRAME_WIDTH_FAILURE_CODE = 63
 
 
 def measure_envelope(local, root, center, forward, half_width):
-    """Project the measured dog (no arm) into the fixed doorway frame."""
+    """Project the default-leg dog (no arm) into the fixed doorway frame."""
     yaw=_yaw_from_wxyz(root[:,3:7])
     error=yaw-torch.atan2(forward[:,1],forward[:,0])
     error=torch.atan2(error.sin(),error.cos())
@@ -27,25 +27,20 @@ def measure_envelope(local, root, center, forward, half_width):
            & (left>=PANEL_FRAME_SIDE_MARGIN_M-1e-6)
            & (right>=PANEL_FRAME_SIDE_MARGIN_M-1e-6))
     return dict(ready=ready,fits=fits&finite,yaw_error_rad=error,
-                left_clearance_m=left,right_clearance_m=right,
-                target_lateral_m=-(aligned_low+aligned_high)/2)
+                left_clearance_m=left,right_clearance_m=right)
 
 
 def panel_base_measurement(fsm,state,rows):
-    from gr00t.rl.auto_open.pull_station import robot_motion_envelope
-    root=state['root_states'][rows]
-    local=robot_motion_envelope(root,state['robot_body_state_w'][rows],
-        fsm.panel_dog_motion_points,fsm.panel_dog_motion_body_indices)
-    return measure_envelope(local,root,fsm.initial_door_root[rows],
+    """Check takeover admission once, using runtime default standing legs.
+
+    Keep the measured root pose, but ignore gait joint excursions. Subsequent
+    movement uses the existing panel-station execution and completion criteria.
+    """
+    from gr00t.rl.robot_control.locomotion_geometry import locomotion_state
+    from gr00t.rl.robot_control.pose_collision import RobotPoseCollision
+    from gr00t.rl.robot_control.robot_collision_model import arm_mask
+    local=locomotion_state(fsm.env,state,rows)
+    checker=RobotPoseCollision.from_env(fsm.env,local,None)
+    dog=checker.corners[:,~arm_mask(fsm.env._shared_robot_collision_model,fsm.env)]
+    return measure_envelope(dog,local['root_states'],fsm.initial_door_root[rows],
                             fsm.door_forward[rows,:2],fsm.door_frame_half_width[rows])
-
-
-def prepare_panel_base_alignment(fsm,state,rows):
-    """Aim the dog envelope at the frame center, without target yaw noise."""
-    measurement=panel_base_measurement(fsm,state,rows)
-    forward=fsm.door_forward[rows,:2];tangent=torch.stack((-forward[:,1],forward[:,0]),-1)
-    current=((fsm.panel_station_command_xy[rows]-fsm.initial_door_root[rows,:2])*tangent).sum(-1)
-    target=fsm.panel_station_command_xy[rows]+(measurement['target_lateral_m']-current)[:,None]*tangent
-    fsm.panel_station_command_xy[rows]=target
-    fsm.panel_station_xy[rows]=target
-    fsm.panel_station_command_yaw[rows]=torch.atan2(forward[:,1],forward[:,0])

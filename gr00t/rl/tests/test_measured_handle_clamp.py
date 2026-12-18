@@ -46,6 +46,8 @@ def test_oblique_clamp_does_not_require_parallel_ideal_pad_normals():
 
 
 def test_takeover_grasp_detection_never_queries_nearest_mesh_face(monkeypatch):
+    monkeypatch.setattr('gr00t.rl.auto_open.handle_constraints.fingertip_axis_coverage',
+        lambda f,s,r:(torch.zeros(len(r),dtype=torch.bool),torch.zeros(len(r),2,2)))
     from gr00t.rl.auto_open.joint_grasp_execution import handle_grasp_state
     monkeypatch.setattr('gr00t.rl.auto_open.grasp_capture.closed_handle_capture',
         lambda model, lever, rows, *args: torch.zeros(len(rows), dtype=torch.bool))

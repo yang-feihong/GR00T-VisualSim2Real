@@ -33,7 +33,7 @@ from gr00t.rl.auto_open.control import APPROACH_POST_ARRIVAL_HOLD_S
 from gr00t.rl.robot_control.execution import StageExecutionMixin, TensorCommandBuffers
 from gr00t.rl.auto_open.geometry import _quat_rotate_points_torch
 from gr00t.rl.robot_control.planning_geometry import align_vectors
-from gr00t.rl.robot_control.motion_math import _axis_angle_quat, _quat_conjugate, _quat_distance, _quat_multiply, _quat_rotate, _quat_rotate_inverse, _rotate_about_z, _signed_quat_rotation_about_axis, _slew_position, _yaw_from_wxyz, _yaw_quat
+from gr00t.rl.robot_control.motion_math import _axis_angle_quat, _quat_conjugate, _quat_distance, _quat_multiply, _quat_rotate, _quat_rotate_inverse, _rotate_about_z, _slew_position, _yaw_from_wxyz, _yaw_quat
 from gr00t.rl.robot_control.motion_targets import PaddedPathBank
 from gr00t.rl.auto_open.panel_motion import (
     PullPanelConfig,
@@ -280,12 +280,11 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         )
         self.pending_yaw_error = self.pending_station_distance.clone()
         self.panel_arrival_path = PaddedPathBank(self.num_envs, 384, device)
-        self.panel_arrival_joint_commands = torch.zeros((self.num_envs, 384, 6), device=device)
-        self.panel_joint_arrival_valid = torch.zeros(self.num_envs, dtype=torch.bool, device=device)
-        self.panel_joint_arrival_goal = torch.zeros((self.num_envs, 6), device=device)
-        self.panel_joint_arrival_settle = torch.zeros(self.num_envs, dtype=torch.int32, device=device)
-        self.panel_joint_arrival_budget = torch.zeros(self.num_envs, dtype=torch.int32, device=device)
-        self.panel_joint_arrival_visit = torch.full((self.num_envs,), -1, dtype=torch.int32, device=device)
+        self.panel_ee_recovery_valid = torch.zeros(self.num_envs, dtype=torch.bool, device=device)
+        self.panel_ee_recovery_goal = torch.zeros((self.num_envs, 6), device=device)
+        self.panel_ee_recovery_settle = torch.zeros(self.num_envs, dtype=torch.int32, device=device)
+        self.panel_ee_recovery_budget = torch.zeros(self.num_envs, dtype=torch.int32, device=device)
+        self.panel_ee_recovery_visit = torch.full((self.num_envs,), -1, dtype=torch.int32, device=device)
         from gr00t.rl.auto_open.joint_grasp_execution import initialize
         initialize(self)
         self.release_restore_path = PaddedPathBank(self.num_envs, 512, device)
@@ -333,18 +332,13 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.turn_axle_world = torch.zeros(vector_shape, device=device)
         self.turn_grasp_offset_world = torch.zeros(vector_shape, device=device)
         self.turn_grasp_orientation = torch.zeros(quat_shape, device=device)
-        self.turn_gap_gripper_angle = torch.zeros(scalar_shape, device=device)
+        self.turn_aligned_orientation = torch.zeros(quat_shape, device=device)
         self.turn_release_max_hinge_speed = stack("turn_release_max_hinge_speed")
         self.release_return_steps = torch.as_tensor(
             [controller.release_return_steps for controller in controllers],
             dtype=torch.int32,
             device=device,
         )
-        self.release_return_axle_world = torch.zeros(vector_shape, device=device)
-        self.release_return_axis_world = torch.zeros(vector_shape, device=device)
-        self.release_return_offset_world = torch.zeros(vector_shape, device=device)
-        self.release_return_start_quat = torch.zeros(quat_shape, device=device)
-        self.release_return_angle = torch.zeros(scalar_shape, device=device)
         self.reset_handle_command_complete = torch.zeros(self.num_envs,device=device,dtype=torch.bool)
         self.release_stable_steps = torch.zeros_like(self.stage_steps)
         self.release_endpoint_world = torch.zeros(vector_shape, device=device)
@@ -396,6 +390,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         through_points, through_bodies = robot_collider_cache(controllers[0], separate_colliders=True)
         self.through_collision_points = torch.as_tensor(through_points, device=device)
         self.through_collision_body_indices = torch.as_tensor(through_bodies, device=device)
+        self.through_dog_collider_mask = None
         if self.pull_door and self.terminal_stage not in (stage_enum.APPROACH_HANDLE, stage_enum.GRASP_HANDLE, stage_enum.STOW_ARM_AND_CLOSE_GRIPPER):
             self.pull_station_config = PullStationConfig()
             self.pull_motion_points = self.base_motion_points
@@ -522,12 +517,9 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         dog_ids = [i for i, body in enumerate(indices)
                    if env.body_names[body].lower() == "base_link"
                    or env.body_names[body].lower().startswith(("fl_", "fr_", "rl_", "rr_"))]
-        self.panel_dog_motion_points = self.base_motion_points[dog_ids]
-        self.panel_dog_motion_body_indices = self.base_motion_body_indices[dog_ids]
-        self.panel_takeover_alignment_required = torch.zeros(self.num_envs,device=device,dtype=torch.bool)
         dog = robot_motion_envelope(
             env.robot.data.root_state_w, env.robot.data.body_state_w,
-            self.panel_dog_motion_points, self.panel_dog_motion_body_indices,
+            self.base_motion_points[dog_ids], self.base_motion_body_indices[dog_ids],
         )
         robot_bounds = torch.stack((dog[..., 1].amin((1, 2)), dog[..., 1].amax((1, 2))), -1)
         self.dt = float(env.dt)
@@ -592,6 +584,9 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.through_no_progress_steps = torch.zeros_like(self.stage_steps)
         self.through_settle_steps = torch.zeros_like(self.stage_steps)
         self.through_middle_ready_steps = torch.zeros_like(self.stage_steps)
+        self.through_preset_start = torch.full((self.num_envs,),-1,device=device,dtype=torch.long)
+        self.through_reset_started = torch.zeros(self.num_envs,device=device,dtype=torch.bool)
+        self.through_arm_only = torch.zeros(self.num_envs,device=device,dtype=torch.bool)
         self.through_stop_latched = torch.zeros_like(self.grasp_bilateral_contact_seen)
         self.through_motion_ready = torch.zeros_like(self.grasp_bilateral_contact_seen)
         self.through_entry_stable_steps = torch.zeros_like(self.stage_steps)
@@ -785,7 +780,8 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         start, start_q = ee_command_start(state, rows, getattr(self, "env", None))
         self.turn_grasp_offset_world[rows] = start - handle_pose[:, :3]
         self.turn_grasp_orientation[rows] = start_q
-        self.turn_gap_gripper_angle[rows] = 0.0
+        from gr00t.rl.auto_open.handle_constraints import aligned_handle_orientation
+        self.turn_aligned_orientation[rows] = aligned_handle_orientation(self, state, rows, start_q)
 
     def begin_press_handle(self, state: dict[str, torch.Tensor], rows: torch.Tensor) -> None:
         self._initialize_handle_turn(state, rows)
@@ -899,10 +895,10 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         path = axle + _quat_rotate(rotation.reshape(-1, 4), offset.reshape(-1, 3)).reshape(
             len(rows), max_count, 3
         )
-        orientation = _quat_multiply(
-            rotation,
-            self.turn_grasp_orientation[rows, None, :].expand(-1, max_count, -1),
-        )
+        from gr00t.rl.auto_open.handle_constraints import handle_orbit_orientations
+        orientation = handle_orbit_orientations(
+            self.turn_grasp_orientation[rows], self.turn_aligned_orientation[rows],
+            rotation, fraction)
         self.turn_path.positions[rows, :max_count] = path
         self.turn_path.orientations[rows, :max_count] = orientation
         self.turn_path.length[rows] = counts
@@ -911,11 +907,6 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
     def _build_turn_gap_path(self, state: dict[str, torch.Tensor], rows: torch.Tensor) -> None:
         from gr00t.rl.robot_control.ee_commands import ee_command_start
         start, start_q = ee_command_start(state, rows, getattr(self, "env", None))
-        self.turn_gap_gripper_angle[rows] = self.turn_start_handle_angle[rows] + _signed_quat_rotation_about_axis(
-            self.turn_grasp_orientation[rows],
-            start_q,
-            self.turn_handle_axis_world[rows],
-        )
         current_hinge = state["door_joint_position"][rows, self.hinge_idx]
         current_hinge_delta = self.hinge_axis_sign[rows] * (
             current_hinge - self.turn_start_hinge_angle[rows]
@@ -957,10 +948,10 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             self.hinge_world[rows, None, :],
             hinge_rotation,
         )
-        orientation = _quat_multiply(
-            _yaw_quat(hinge_rotation),
-            start_q[:, None, :].expand(-1, max_count, -1),
-        )
+        from gr00t.rl.auto_open.handle_constraints import aligned_handle_orientation, handle_orbit_orientations
+        orientation = handle_orbit_orientations(start_q,
+            aligned_handle_orientation(self, state, rows, start_q),
+            _yaw_quat(hinge_rotation), fraction)
         self.turn_path.positions[rows, :max_count] = path
         self.turn_path.orientations[rows, :max_count] = orientation
         self.turn_path.length[rows] = counts
@@ -1047,34 +1038,28 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         axis = fixed_normalize(axis, eps=1e-8)
         from gr00t.rl.robot_control.ee_commands import ee_command_start
         start, start_q = ee_command_start(state, rows, getattr(self, "env", None))
-        self.release_return_axle_world[rows] = handle_pose[:, :3]
-        self.release_return_axis_world[rows] = axis
-        self.release_return_offset_world[rows] = start - handle_pose[:, :3]
-        self.release_return_start_quat[rows] = start_q
-        self.release_return_angle[rows] = -self.turn_gap_gripper_angle[rows]
+        axle = handle_pose[:, :3]
+        offset = start - axle
         self.reset_handle_command_complete[rows] = False
         self.turn_path.clear(rows)
         counts = self.release_return_steps[rows].to(torch.int32) + 1
         max_count = int(counts.max().item())
         sample = torch.arange(max_count, device=self.device, dtype=torch.float32)
         fraction = (sample[None, :] / (counts[:, None] - 1).clamp_min(1)).clamp(max=1.0)
-        delta = fraction * self.release_return_angle[rows, None]
+        delta = -fraction * state["door_joint_position"][rows, self.handle_joint_idx, None]
         rotation = _axis_angle_quat(
-            self.release_return_axis_world[rows, None, :].expand(-1, max_count, -1),
+            axis[:, None, :].expand(-1, max_count, -1),
             delta,
         )
-        self.turn_path.positions[rows, :max_count] = self.release_return_axle_world[
-            rows, None, :
-        ] + _quat_rotate(
+        self.turn_path.positions[rows, :max_count] = axle[:, None, :] + _quat_rotate(
             rotation.reshape(-1, 4),
-            self.release_return_offset_world[rows, None, :]
+            offset[:, None, :]
             .expand(-1, max_count, -1)
             .reshape(-1, 3),
         ).reshape(len(rows), max_count, 3)
-        self.turn_path.orientations[rows, :max_count] = _quat_multiply(
-            rotation,
-            self.release_return_start_quat[rows, None, :].expand(-1, max_count, -1),
-        )
+        from gr00t.rl.auto_open.handle_constraints import aligned_handle_orientation, handle_orbit_orientations
+        self.turn_path.orientations[rows, :max_count] = handle_orbit_orientations(
+            start_q, aligned_handle_orientation(self, state, rows, start_q), rotation, fraction)
         self.turn_path.length[rows] = counts
         self.turn_path.index[rows] = 0
         self.transition(rows, self.Stage.RESET_HANDLE)
@@ -1894,15 +1879,16 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         if not len(rows):
             return
         self._base_hold_command(state, rows, buffers)
-        joint = getattr(self, 'panel_joint_arrival_valid', torch.zeros_like(self.panel_contact_plan_valid))[rows]
-        joint_rows = rows[joint]
-        if len(joint_rows):
-            index = torch.minimum(self.panel_arrival_path.index[joint_rows],
-                                  self.panel_arrival_path.length[joint_rows]-1).long()
-            self.arm_joint_target(joint_rows, self.panel_arrival_joint_commands[joint_rows,index], buffers)
-            self.gripper_target(joint_rows, self.q_closed[joint_rows], buffers)
-            self.panel_arrival_path.current(joint_rows, advance=True)
-        rows = rows[~joint]
+        recovering = getattr(self, 'panel_ee_recovery_valid', torch.zeros_like(self.panel_contact_plan_valid))[rows]
+        recovery_rows = rows[recovering]
+        if len(recovery_rows):
+            index = torch.minimum(self.panel_arrival_path.index[recovery_rows],
+                                  self.panel_arrival_path.length[recovery_rows]-1).long()
+            self.arm_pose_target(recovery_rows, self.panel_arrival_path.positions[recovery_rows,index],
+                                 self.panel_arrival_path.orientations[recovery_rows,index], buffers)
+            self.gripper_target(recovery_rows, self.q_closed[recovery_rows], buffers)
+            self.panel_arrival_path.current(recovery_rows, advance=True)
+        rows = rows[~recovering]
         if not len(rows):
             return
         position, orientation = self.panel_arrival_path.current(rows, advance=True)
@@ -1926,25 +1912,25 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         )[0]
         if not len(rows):
             return torch.empty(0, dtype=torch.int64, device=self.device)
-        joint = getattr(self, 'panel_joint_arrival_valid', torch.zeros_like(self.panel_contact_plan_valid))[rows]
-        joint_rows = rows[joint]
-        if len(joint_rows):
+        recovering = getattr(self, 'panel_ee_recovery_valid', torch.zeros_like(self.panel_contact_plan_valid))[rows]
+        recovery_rows = rows[recovering]
+        if len(recovery_rows):
             ids = self.env.arm_joint_ids.long()
-            error = (state['dof_pos'][joint_rows][:,ids]-self.panel_joint_arrival_goal[joint_rows]).abs().amax(-1)
-            speed = self.control_joint_speed(state, joint_rows, ids).abs().amax(-1)
-            reached = self.panel_arrival_path.complete(joint_rows) & (error < .05) & (speed < .05)
-            self.panel_joint_arrival_settle[joint_rows] = consecutive_steps(
-                reached, self.panel_joint_arrival_settle[joint_rows])
-            prepared = joint_rows[self.panel_joint_arrival_settle[joint_rows] >= 10]
+            error = (state['dof_pos'][recovery_rows][:,ids]-self.panel_ee_recovery_goal[recovery_rows]).abs().amax(-1)
+            speed = self.control_joint_speed(state, recovery_rows, ids).abs().amax(-1)
+            reached = self.panel_arrival_path.complete(recovery_rows) & (error < .05) & (speed < .05)
+            self.panel_ee_recovery_settle[recovery_rows] = consecutive_steps(
+                reached, self.panel_ee_recovery_settle[recovery_rows])
+            prepared = recovery_rows[self.panel_ee_recovery_settle[recovery_rows] >= 10]
             if len(prepared):
-                # Joint control was already active on entry. The following
-                # normal EE plan uses the permitted joint-to-EE handoff from
-                # the current pose; no active Cartesian path is re-anchored.
-                self.panel_joint_arrival_valid[prepared] = False
+                # Recovery itself uses a continuous EE reference. Replan
+                # the normal panel approach from that inherited command;
+                # never re-anchor an active Cartesian path to measurement.
+                self.panel_ee_recovery_valid[prepared] = False
                 self.panel_contact_plan_valid[prepared] = False
                 self.panel_arrival_path.clear(prepared)
-            self.stage_steps[joint_rows] += 1
-        rows = rows[~joint]
+            self.stage_steps[recovery_rows] += 1
+        rows = rows[~recovering]
         if not len(rows):
             return torch.empty(0, dtype=torch.int64, device=self.device)
         from gr00t.rl.auto_open.panel_readiness import panel_standoff_measurement
@@ -2516,28 +2502,6 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         )
         physical, physical_conditions = self._terminal_physical_conditions(state, rows)
         recontact_station_ready = prefix_done & (reachable | closest_arrived) & physical
-        alignment_required = getattr(self,'panel_takeover_alignment_required',None)
-        if alignment_required is not None and first:
-            selected=rows[alignment_required[rows]]
-            if len(selected):
-                from gr00t.rl.auto_open.panel_base_readiness import (
-                    panel_base_measurement,PANEL_FRAME_WIDTH_FAILURE_CODE,
-                    PANEL_BASE_YAW_TOLERANCE_RAD,PANEL_FRAME_SIDE_MARGIN_M,
-                )
-                admission=panel_base_measurement(self,state,selected)
-                failed=selected[~admission['fits']]
-                if len(failed):self.fail(failed,PANEL_FRAME_WIDTH_FAILURE_CODE)
-                allowed=torch.ones(len(rows),device=rows.device,dtype=torch.bool)
-                allowed[alignment_required[rows]]=admission['ready']&admission['fits']
-                recontact_station_ready &= allowed
-                self.record_acceptance(stage,selected,{
-                    'panel_base_yaw_error_rad':(admission['yaw_error_rad'].abs()<=PANEL_BASE_YAW_TOLERANCE_RAD+1e-6,
-                        admission['yaw_error_rad'].abs(),'<=',PANEL_BASE_YAW_TOLERANCE_RAD),
-                    'panel_frame_left_clearance_m':(admission['left_clearance_m']>=PANEL_FRAME_SIDE_MARGIN_M-1e-6,
-                        admission['left_clearance_m'],'>=',PANEL_FRAME_SIDE_MARGIN_M),
-                    'panel_frame_right_clearance_m':(admission['right_clearance_m']>=PANEL_FRAME_SIDE_MARGIN_M-1e-6,
-                        admission['right_clearance_m'],'>=',PANEL_FRAME_SIDE_MARGIN_M),
-                },required_streak=10)
         _, settled, stable = update_robot_stability(
             state["root_states"][rows],
             self.push_recovery_settle_steps[rows],
@@ -2611,8 +2575,6 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             return torch.empty(0, dtype=torch.int64, device=self.device)
         completed = rows[self.push_recovery_settle_steps[rows] >= 10]
         if len(completed):
-            if hasattr(self,'panel_takeover_alignment_required'):
-                self.panel_takeover_alignment_required[completed]=False
             hinge = state["door_joint_position"][completed, self.hinge_idx]
             delta = self.hinge_axis_sign[completed] * (
                 hinge - self.push_start_hinge_angle[completed]
@@ -2640,10 +2602,32 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         self.through_settle_steps[rows] = 0
         self.through_middle_ready_steps[rows] = 0
         self.through_stop_latched[rows] = False
+        self.through_arm_only[rows] = False
+        self.through_reset_started[rows] = False
         self.through_motion_ready[rows] = rolling
         self.through_entry_stable_steps[rows] = 0
         self.transition(rows, self.Stage.PASS_THROUGH_DOORWAY)
         self.stage_steps[rows] = 1
+
+    def begin_middle_after_crossing(self, rows: torch.Tensor) -> None:
+        """Reuse the terminal preset and acceptance at a stationary crossed base.
+
+        No coupled route is needed after dog crossing. Actual joint
+        feedback must still pass the ordinary middle and stability gates.
+        """
+        self.begin_pass_through_doorway(rows)
+        self.through_arm_only[rows] = True
+        self.through_reset_started[rows] = True
+
+    def _middle_reset_front_clear(self,state,rows):
+        from types import SimpleNamespace
+        from gr00t.rl.auto_open.traversal_reference import front_space_clear
+        self.through_reset_scene.update(state)
+        request=SimpleNamespace(env=self.env,model=self.env._shared_robot_collision_model,
+            state=state,target=self.middle_arm_joint_target,fullscene=self.through_reset_scene)
+        pose=torch.cat((state['root_states'][rows,:2],
+                        _yaw_from_wxyz(state['root_states'][rows,3:7])[:,None]),-1)
+        return front_space_clear(request,pose[:,None],rows)[:,0]
 
     def command_pass_through_doorway(
         self, state: dict[str, torch.Tensor], buffers: TensorCommandBuffers
@@ -2657,35 +2641,40 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         if not len(rows):
             return
         through = self.stage[rows] == int(self.Stage.PASS_THROUGH_DOORWAY)
+        arm_only = self.through_arm_only[rows]
         motion_ready = ~through | self.through_motion_ready[rows]
         # A stage-entry planning event installs the goal and collision-checked route.
         planned = self.through_trajectory.length[rows] > 0
         motion_ready &= planned
         clock = self.through_trajectory.index[rows].clone()
+        switches=self.through_preset_start[rows]
+        due=through & planned & ~self.through_reset_started[rows] & (clock>=switches) & (switches>=0)
+        if due.any():
+            ready=self._middle_reset_front_clear(state,rows[due])
+            self.through_reset_started[rows[due][ready]]=True
+        waiting=due & ~self.through_reset_started[rows]
+
         tail_clearance = self._tail_clearance(state, rows)
         latched = tail_clearance >= 0.
         arm_ids = self.env.arm_joint_ids.to(device=self.device, dtype=torch.int64)
         middle_reached = ((state["dof_pos"][rows[:, None], arm_ids[None]]
                            - self.middle_arm_joint_target[rows]).abs().amax(-1)
                           < MIDDLE_PRESET_POSITION_TOLERANCE_RAD)
-        commanded_middle = torch.zeros_like(middle_reached)
-        if planned.any():
-            commanded_middle[planned] = (
-                (self.through_arm_joint_commands[rows[planned], clock[planned]]
-                 - self.middle_arm_joint_target[rows[planned]]).abs().amax(-1) <= 1e-6)
-        # Middle must be reached before the FIRST stop. Once stopped, keep
+        commanded_middle=(planned | arm_only) & self.through_reset_started[rows]
+        # Planned traversal reaches middle before the FIRST stop. The already
+        # crossed arm-only entry holds the base immediately. Once stopped, keep
         # the base still while the arm settles; restarting navigation whenever
         # arm tracking error crosses its tolerance creates velocity pulses.
         # Actual whole-robot clearance still releases the latch if needed,
         # and terminal acceptance separately requires stable middle tracking.
         # Measured tolerance must not skip the remaining certified commands.
-        latched &= self.through_stop_latched[rows] | (middle_reached & commanded_middle)
+        latched &= arm_only | self.through_stop_latched[rows] | (middle_reached & commanded_middle)
         self.through_stop_latched[rows] = latched
         reference = torch.cat(
             (state["root_states"][rows, :2], _yaw_from_wxyz(state["root_states"][rows, 3:7])[:, None]), -1)
         velocity = torch.zeros_like(reference)
         reference[planned] = self.through_trajectory.poses[rows[planned], clock[planned]]
-        moving = motion_ready & ~latched
+        moving = motion_ready & ~latched & ~waiting & ~arm_only
         if moving.any():
             reference[moving], velocity[moving], _ = self.through_trajectory.sample(rows[moving])
         _, distance, yaw_error = self.base_target(
@@ -2697,34 +2686,51 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             acceptance_xy=self.through_command_xy[rows],
             acceptance_yaw=self.through_command_yaw[rows],
             reference_velocity_world=velocity,
-            task_stop=through & latched,
-            motion_allowed=motion_ready,
+            task_stop=through & (latched | arm_only),
+            motion_allowed=motion_ready & ~arm_only,
             final_allowed=through,
             toward_target_only=True,
             zero_crossing=True,
         )
         self.pending_station_distance[rows] = distance
         self.pending_yaw_error[rows] = yaw_error
-        arm_target = self.middle_arm_joint_target[rows].clone()
-        active_path = through & (self.through_trajectory.length[rows] > 0) & ~latched
-        if active_path.any():
-            selected = rows[active_path]
-            arm_target[active_path] = self.through_arm_joint_commands[selected, clock[active_path]]
-        unplanned = through & (self.through_trajectory.length[rows] == 0)
-        arm_target[unplanned] = self.through_retracted_joint_target[rows[unplanned]]
-        self.arm_joint_target(rows, arm_target, buffers)
+        # Before the preset, publish only the certified continuous EE reference.
+        # At/after its invocation publish the SAME preset, letting the existing
+        # joint limiters execute their fixed move-to-preset process.
+        ee=through & planned & ~latched & ~self.through_reset_started[rows]
+        if ee.any():
+            rr=rows[ee];tt=torch.where(waiting[ee],(switches[ee]-1).clamp_min(0),clock[ee])
+            self.arm_pose_target(rr,self.through_ee_positions[rr,tt],
+                                 self.through_ee_orientations[rr,tt],buffers)
+        preset=(planned & ~ee) | arm_only
+        if preset.any():
+            self.arm_joint_target(rows[preset],self.middle_arm_joint_target[rows[preset]],buffers)
+        unplanned=through & ~planned & ~arm_only
+        if unplanned.any():
+            self.arm_joint_target(rows[unplanned],self.through_retracted_joint_target[rows[unplanned]],buffers)
         self.gripper_target(rows, self.q_closed[rows], buffers)
 
 
 
-    def _tail_clearance(self, state: dict[str, torch.Tensor], rows: torch.Tensor) -> torch.Tensor:
+    def _dog_tail_clearance(self, state, rows):
+        """Crossing for takeover routing excludes the independently moving arm."""
+        if self.through_dog_collider_mask is None:
+            from gr00t.rl.robot_control.robot_collision_model import arm_mask
+            model = self.env._shared_robot_collision_model
+            arm_bodies = model.body_indices[arm_mask(model, self.env)]
+            self.through_dog_collider_mask = ~torch.isin(self.through_collision_body_indices, arm_bodies)
+        return self._tail_clearance(state, rows, collider_mask=self.through_dog_collider_mask)
+
+    def _tail_clearance(self, state: dict[str, torch.Tensor], rows: torch.Tensor,
+                        *, collider_mask=None) -> torch.Tensor:
         from gr00t.rl.auto_open.traversal_planning import crossing_clearance
         body = state["robot_body_state_w"][rows[:, None], self.through_collision_body_indices[None]]
         local = self.through_collision_points[None].expand(len(rows), -1, -1, -1)
         quaternion = body[:, :, None, 3:7].expand(*local.shape[:-1], 4)
         corners = (_quat_rotate(quaternion.reshape(-1, 4), local.reshape(-1, 3)).reshape_as(local)
                    + body[:, :, None, :3])
-        return crossing_clearance(corners, self.through_plane_origin[rows], self.door_forward[rows])
+        return crossing_clearance(corners, self.through_plane_origin[rows], self.door_forward[rows],
+                                  active=None if collider_mask is None else collider_mask[None])
 
     def advance_pass_through_doorway(self, state: dict[str, torch.Tensor]) -> torch.Tensor:
         rows = torch.where(self.mask(self.Stage.PASS_THROUGH_DOORWAY))[0]
@@ -2789,8 +2795,10 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         )
         self.through_middle_ready_steps[rows] = middle_ready_steps
         middle_ready = middle_ready_steps >= MIDDLE_PRESET_STABLE_FRAMES
+        tail = self._tail_clearance(state, rows)
         terminal_extra = (
-            self.through_stop_latched[rows]
+            (tail >= 0.)
+            & self.through_stop_latched[rows]
             & middle_ready
             & middle_reached
             & (gripper_speed < TERMINAL_GRIPPER_SPEED_RAD_S)
@@ -2813,8 +2821,8 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             rows,
             {
                 "tail_clearance_reached": (
-                    self.through_stop_latched[rows],
-                    self._tail_clearance(state, rows),
+                    (tail >= 0.) & self.through_stop_latched[rows],
+                    tail,
                     ">=hysteresis_threshold",
                     0.,
                 ),
@@ -2873,7 +2881,6 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             },
             required_streak=TERMINAL_STABILITY_FRAMES + 1,
         )
-        tail = self._tail_clearance(state, rows)
         fallen = (up < 0.75) | (base[:, 2] < 0.30)
         swingback = (hinge < math.radians(65.0)) & (tail < 0.)
         stalled = (distance >= BASE_STATION_TOLERANCE_M) & (no_progress > 150)
@@ -2898,12 +2905,12 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                       self.mask(self.Stage.STOW_ARM_AFTER_PULL) | self.mask(self.Stage.STOW_ARM_AFTER_PUSH))
         retract_ticks = self.release_restore_path.length+100
         limits = torch.where(retracting,torch.maximum(limits,retract_ticks),limits)
-        if hasattr(self, 'panel_joint_arrival_budget'):
+        if hasattr(self, 'panel_ee_recovery_budget'):
             panel = self.mask(self.Stage.MOVE_TO_PANEL_STANDOFF)
-            same_visit = self.panel_joint_arrival_visit == self.stage_visit[:,int(self.Stage.MOVE_TO_PANEL_STANDOFF)]
+            same_visit = self.panel_ee_recovery_visit == self.stage_visit[:,int(self.Stage.MOVE_TO_PANEL_STANDOFF)]
             # The original EE arrival budget remains intact after the certified
-            # joint preparation and its ten-frame stability handoff.
-            limits += torch.where(panel & same_visit,self.panel_joint_arrival_budget,0)
+            # EE recovery and its ten-frame stability handoff.
+            limits += torch.where(panel & same_visit,self.panel_ee_recovery_budget,0)
         if hasattr(self, 'through_trajectory'):
             passing = self.mask(self.Stage.PASS_THROUGH_DOORWAY)
             limits = torch.where(passing, torch.maximum(limits, self.through_trajectory.length+250), limits)

@@ -75,7 +75,6 @@ def _turn_gap_endpoint_x(hinge_axis_sign: float) -> tuple[float, float]:
     fsm.hinge_axis_sign = torch.tensor([hinge_axis_sign])
     fsm.turn_handle_axis_world = torch.tensor([[0.0, 1.0, 0.0]])
     fsm.turn_grasp_orientation = torch.tensor([[1.0, 0.0, 0.0, 0.0]])
-    fsm.turn_gap_gripper_angle = torch.zeros(1)
     fsm.hinge_world = torch.zeros((1, 3))
     fsm.turn_path = PaddedPathBank(1, 512, "cpu")
     state = {
@@ -86,6 +85,9 @@ def _turn_gap_endpoint_x(hinge_axis_sign: float) -> tuple[float, float]:
         "ee_goal_orn_quat_world": torch.tensor([[1.0, 0.0, 0.0, 0.0]]),
     }
 
+    fsm.handle_body_idx=0
+    fsm.handle_axis_local=torch.tensor([[0.,1.,0.]])
+    state['door_body_state_w']=torch.tensor([[[0.,0.,0.,1.,0.,0.,0.]]])
     fsm._build_turn_gap_path(state, torch.tensor([0]))
     endpoint_x = fsm.turn_path.positions[0, fsm.turn_path.length[0] - 1, 0]
     return (

@@ -266,7 +266,7 @@ def test_forecast_batches_uniform_candidates_when_full_arc_is_safe(radius,expand
     def recover(planner,fsm,state,rows,bank,original,*,force=False):
         force_calls.append(force)
         return original
-    monkeypatch.setattr('gr00t.rl.auto_open.panel_joint_arrival.recover_joint_goals',recover)
+    monkeypatch.setattr('gr00t.rl.auto_open.panel_ee_recovery.recover_ee_goals',recover)
 
     class Coordinator(GPUStagePlanningMixin):
         def _stage_candidate_ik(self, fsm, state, rows, positions, orientations):

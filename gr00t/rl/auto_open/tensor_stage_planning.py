@@ -708,8 +708,8 @@ class GPUStagePlanningMixin:
         )
         static_valid = reachable.reshape(bucket, count)[: len(rows)]
         original_endpoint = (static_valid & candidate_valid).any(-1)
-        from gr00t.rl.auto_open.panel_joint_arrival import recover_joint_goals
-        static_valid = recover_joint_goals(self, fsm, state, rows, bank, static_valid,
+        from gr00t.rl.auto_open.panel_ee_recovery import recover_ee_goals
+        static_valid = recover_ee_goals(self, fsm, state, rows, bank, static_valid,
                                           force=recover_arc_branches)
         start = state["door_joint_position"][rows, fsm.hinge_idx].double()
         goal = torch.maximum(start, fsm.through_goal_hinge[rows].double())
@@ -746,9 +746,9 @@ class GPUStagePlanningMixin:
         positions = torch.cat((targets[:, :, None], arc), dim=2).flatten(0, 1)
         orientations = quats[:, :, None].expand(-1, -1, positions.shape[1], -1).flatten(0, 1)
         inverse_options = {}
-        if 'joint_arrival_mask' in bank:
+        if 'ee_recovery_mask' in bank:
             initial = state['dof_pos'][rows][:,self.arm_joint_ids].double()[:,None].expand(-1,count,-1)
-            initial = torch.where(bank['joint_arrival_mask'][...,None],bank['joint_arrival_goals'],initial)
+            initial = torch.where(bank['ee_recovery_mask'][...,None],bank['ee_recovery_goals'],initial)
             inverse_options['initial_arm_joint_positions'] = initial.flatten(0,1)[:,None].expand(-1,positions.shape[1],-1)
         result, owner, sample = self._inverse_pose_bank(
             fsm, state, rows.repeat_interleave(count), positions, orientations, lengths.flatten(), **inverse_options
@@ -850,8 +850,8 @@ class GPUStagePlanningMixin:
         joint_mode = state.get('arm_joint_control_mask')
         if not recover_arc_branches and joint_mode is not None:
             branch_retry = ~accepted & ~retry & original_endpoint & joint_mode[rows]
-            if hasattr(fsm,'panel_joint_arrival_visit'):
-                branch_retry &= fsm.panel_joint_arrival_visit[rows] != fsm.stage_visit[rows,int(fsm.Stage.MOVE_TO_PANEL_STANDOFF)]
+            if hasattr(fsm,'panel_ee_recovery_visit'):
+                branch_retry &= fsm.panel_ee_recovery_visit[rows] != fsm.stage_visit[rows,int(fsm.Stage.MOVE_TO_PANEL_STANDOFF)]
         # The fast bank is a support subset, not a stricter workspace gate.
         # Preserve successes; retry misses on the actual workspace, then only
         # joint-controlled failed arcs on alternative IK branches, each once.

@@ -179,6 +179,8 @@ def qualify_grasp(planner,fsm,state,rows):
     from gr00t.rl.auto_open.joint_grasp import JointGraspPlan
     from gr00t.rl.auto_open.ee_initial_route import GRASP_ROUTE_CANDIDATE_COUNT, GRASP_ROUTE_EVALUATIONS
     max_evaluations=GRASP_ROUTE_CANDIDATE_COUNT*GRASP_ROUTE_EVALUATIONS
+    from gr00t.rl.auto_open.handle_constraints import horizontal_handle_reference
+    state=horizontal_handle_reference(fsm,state)
     scene=planner.joint_grasp_scene
     scene.update(state);planner.joint_grasp_lever.update(state)
     planner.joint_grasp_lever.outer_scene=scene
