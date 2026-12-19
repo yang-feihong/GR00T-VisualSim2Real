@@ -1,9 +1,12 @@
 from types import SimpleNamespace as NS
 import torch
+import pytest
 from gr00t.rl.auto_open import grasp_connection_search as module
 
 
-def test_sampled_connections_keep_boundaries_joint_limits_and_published_witness(monkeypatch):
+@pytest.mark.parametrize("deduplicate", [False, True])
+@pytest.mark.parametrize("local_departure", [False, True])
+def test_sampled_connections_keep_boundaries_joint_limits_and_published_witness(monkeypatch,local_departure,deduplicate):
     from gr00t.rl.robot_control import kinematics
     def fk(root,quat,joints):
         return root+joints[:,:3],torch.eye(3,dtype=root.dtype)[None].expand(len(root),-1,-1),torch.eye(6,dtype=root.dtype)[None].expand(len(root),-1,-1)
@@ -27,14 +30,17 @@ def test_sampled_connections_keep_boundaries_joint_limits_and_published_witness(
     owner,eligible,seeds,values=module.configuration_connection_bank(start,q,end,q,roots,joints,goal,
         torch.full((2,),-.8),torch.full((2,),-1.),torch.full((2,),-.2),
         torch.tensor([[-1.,1.]]*6,dtype=start.dtype),dt=.02,capacity=1024,
-        model=None,lever=Lever(),rows=torch.tensor([4,1]))
+        model=None,lever=Lever(),rows=torch.tensor([4,1]),local_departure=local_departure,deduplicate=deduplicate)
     p,qq,a,length,guide=values
     # Short correction proposals stay local; a long reach keeps the original
     # broad corridor coverage, without a contact-state or episode branch.
     capture=inverse_targets[1].reshape(2,-1,3)
-    offset=(capture-end[:,None]).norm(dim=-1).amax(-1)
-    assert offset[0]<.015 and offset[1]>.07
-    assert len(owner)==2*module.MAX_CONNECTION_CANDIDATES and eligible.all()
+    offset=(capture-(start if local_departure else end)[:,None]).norm(dim=-1).amax(-1)
+    if local_departure:
+        assert (offset>.07).all()  # start-anchored full neighborhood even near goal
+    else:
+        assert offset[0]<.015 and offset[1]>.07
+    assert len(owner)==2*(module.MAX_CONNECTION_CANDIDATES//2 if deduplicate else module.MAX_CONNECTION_CANDIDATES) and eligible.all()
     torch.testing.assert_close(p[:,0],start[owner].to(p));torch.testing.assert_close(qq[:,0],q[owner].to(qq))
     torch.testing.assert_close(p[torch.arange(len(p)),length-1],end[owner].to(p))
     for i,l in enumerate(length):
@@ -68,7 +74,7 @@ def test_connection_recovery_cannot_bypass_dense_inverse_gate(monkeypatch):
         torch.zeros(1),-torch.ones(1),torch.zeros(1),torch.tensor([[-1.,1.]]*6),
         dt=.02,capacity=width,model=None,lever=None,scene=None,rows=torch.tensor([0]),
         center=xyz,axis=xyz,half=torch.ones(1),radius=torch.ones(1),panel_index=1)
-    assert len(calls)==3 and len(geometries)==1
+    assert len(calls)==5 and len(geometries)==1
     assert not result[4].any() and result[5]['geometry_routes'].item()==0
 
 
@@ -151,7 +157,7 @@ def test_local_search_preserves_legacy_coverage_for_only_unresolved_rows(monkeyp
         p=start[:,None].expand(n,width,3).clone()+(.5 if legacy else 0.)
         q=start_q[:,None].expand(n,width,4).clone();a=start.new_zeros(n,width)
         lengths=torch.full((n,),width,dtype=torch.long)
-        found=torch.ones(n,dtype=torch.bool) if legacy else torch.tensor([True,False])
+        found=torch.ones(n,dtype=torch.bool) if legacy else (torch.tensor([True,False]) if n==2 else torch.zeros(n,dtype=torch.bool))
         count=torch.full((n,),16 if legacy else 8,dtype=torch.long)
         detail={k:count.clone() for k in ['attempts','inverse_routes','geometry_routes','inverse_queries','geometry_queries']}
         detail['selected']=torch.full((n,),3 if legacy else 2,dtype=torch.long)
@@ -163,8 +169,43 @@ def test_local_search_preserves_legacy_coverage_for_only_unresolved_rows(monkeyp
         angles,-torch.ones(2),angles,torch.tensor([[-1.,1.]]*6),dt=.02,capacity=4,
         model=None,lever=None,scene=None,rows=torch.tensor([4,1]),center=p,axis=p,
         half=torch.ones(2),radius=torch.ones(2),panel_index=1)
-    assert len(calls)==2 and calls[1]['rows'].tolist()==[1]
-    assert calls[1]['continuous_clock'] is False
+    assert len(calls)==4 and all(c['rows'].tolist()==[1] for c in calls[1:])
+    assert calls[-1]['continuous_clock'] is False
     assert out[4].all() and (out[0][0]==0).all() and (out[0][1]==.5).all()
-    assert out[5]['attempts'].tolist()==[8,24]
+    assert out[5]['attempts'].tolist()==[8,40]
     assert out[5]['selected'].tolist()==[2,module.MAX_CONNECTION_CANDIDATES+3]
+
+
+def test_departure_retry_preserves_existing_successes(monkeypatch):
+    calls=[]
+    def fake(start,*args,rows,**kw):
+        calls.append((rows.tolist(),kw.get('local_departure',False)))
+        turn=len(calls);n=len(start)
+        valid=torch.tensor([True,False,False]) if turn==1 else (torch.tensor([True,False]) if turn==2 else torch.tensor([True]))
+        stats={k:torch.ones(n,dtype=torch.long) for k in ('attempts','inverse_routes','geometry_routes','inverse_queries','geometry_queries','selected')}
+        return torch.full((n,2,3),float(turn)),torch.full((n,2,4),float(turn)),torch.full((n,2),float(turn)),torch.full((n,),2),valid,stats
+    monkeypatch.setattr(module,'_search_configuration_bank',fake)
+    p=torch.zeros(3,3);q=torch.zeros(3,4);root=torch.zeros(3,13);j=torch.zeros(3,6);a=torch.zeros(3)
+    result=module.search_configuration_connections(p,q,p,q,root,j,j,a,a,a,torch.zeros(6,2),dt=.02,capacity=2,model=None,lever=None,scene=None,rows=torch.tensor([7,2,9]),center=p,axis=p,half=a,radius=a,panel_index=1)
+    assert calls==[([7,2,9],False),([2,9],True),([9],False)]
+    assert result[4].all()
+    assert result[0][:,0,0].tolist()==[1.,2.,3.]
+    assert result[5]['selected'].tolist()==[1,33,49]
+    assert result[5]['attempts'].tolist()==[1,2,3]
+
+
+def test_expansion_preserves_row_owners_and_selected_joint_witness(monkeypatch):
+    calls=[]
+    def fake(start,*args,rows,**kw):
+        turn=len(calls)+1;n=len(start);calls.append((rows.tolist(),kw.get('corridor_scale'),kw.get('local_departure',False)))
+        valid=torch.zeros(n,dtype=torch.bool);valid[0]=True
+        stats={k:torch.ones(n,dtype=torch.long) for k in ('attempts','inverse_routes','geometry_routes','inverse_queries','geometry_queries','selected')}
+        stats['joint_witness']=torch.full((n,2,6),float(turn))
+        return torch.full((n,2,3),float(turn)),torch.full((n,2,4),float(turn)),torch.full((n,2),float(turn)),torch.full((n,),2),valid,stats
+    monkeypatch.setattr(module,'_search_configuration_bank',fake)
+    p=torch.zeros(4,3);q=torch.zeros(4,4);root=torch.zeros(4,13);j=torch.zeros(4,6);a=torch.zeros(4)
+    result=module.search_configuration_connections(p,q,p,q,root,j,j,a,a,a,torch.zeros(6,2),dt=.02,capacity=2,model=None,lever=None,scene=None,rows=torch.tensor([7,2,9,4]),center=p,axis=p,half=a,radius=a,panel_index=1)
+    assert calls==[([7,2,9,4],None,False),([2,9,4],None,True),([9,4],2.,False),([4],1.,False)]
+    assert result[4].all() and result[0][:,0,0].tolist()==[1.,2.,3.,4.]
+    assert result[5]['joint_witness'][:,0,0].tolist()==[1.,2.,3.,4.]
+    assert result[5]['selected'].tolist()==[1,33,49,17]

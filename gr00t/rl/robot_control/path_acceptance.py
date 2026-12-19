@@ -186,9 +186,13 @@ class SceneContactDeparture:
             pairs = strict.new_ones((*strict.shape, 0))
         return pairs.reshape(len(owners), -1), strict.reshape(len(owners), -1).all(-1)
 
-    def screen(self, owners, corners, margin, times_s):
+    def screen(self, owners, corners, margin, times_s, *, remaining_s=None):
         pairs, strict = self._query(owners, corners, margin)
         inherited = ~self.initial_pairs[owners] & (times_s[:, None] < INITIAL_CONTACT_GRACE_S-1e-9)
+        if remaining_s is not None and self.terminal_pairs is not None:
+            # A conservative screen does not infer separation from unsampled
+            # times. Dense validation still certifies departure and recontact.
+            inherited |= ~self.terminal_pairs[owners] & (remaining_s[:,None] < INITIAL_CONTACT_GRACE_S-1e-9)
         return strict & (pairs | inherited).all(-1)
 
     def record(self, owners, samples, pairs, strict, *, separations=None):

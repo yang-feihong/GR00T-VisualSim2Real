@@ -29,7 +29,8 @@ def single_open_close(raw, initial, terminal, opened, *, preserve_future=False):
 
 @torch.no_grad()
 def aperture_comfort(p, q, original, rows, model, lever, opened, closed, *, grasp,
-                     low_m=CLEARANCE_LOW_M, high_m=CLEARANCE_HIGH_M, grid_size=APERTURE_GRID):
+                     low_m=CLEARANCE_LOW_M, high_m=CLEARANCE_HIGH_M, grid_size=APERTURE_GRID,
+                     initial_contact_fade_m=None):
     """Invert real moving-jaw/selected-handle gaps at the initial EE corridor.
 
     The band has zero cost throughout, rather than preferring minimum opening.
@@ -45,13 +46,28 @@ def aperture_comfort(p, q, original, rows, model, lever, opened, closed, *, gras
     owner = torch.arange(n, device=p.device)[:, None, None].expand(n, width, grid_size).reshape(-1)
     pose = torch.arange(width, device=p.device)[None, :, None].expand(n, width, grid_size).reshape(-1)
     angles = aa[:, None].expand(n, width, grid_size).reshape(-1)
-    _, moving, *_ = lever.gaps(rows[owner], model, p[owner, pose], q[owner, pose],
-                              angles, maximum_distance=.08)
+    moving_query=getattr(lever,'moving_gap',None)
+    if moving_query is None:
+        _,moving,*_=lever.gaps(rows[owner],model,p[owner,pose],q[owner,pose],angles,maximum_distance=.08)
+    else:
+        moving=moving_query(rows[owner],model,p[owner,pose],q[owner,pose],angles,maximum_distance=.08)
     moving = moving.reshape(n, width, grid_size)
     remaining = torch.cat(((p[:, 1:]-p[:, :-1]).norm(dim=-1).flip(-1).cumsum(-1).flip(-1),
                            p.new_zeros(n, 1)), -1)
     fade = (remaining/.03).clamp(0, 1) if grasp else torch.ones_like(remaining)
     lower_gap, upper_gap = low_m*fade, high_m*fade
+
+    if initial_contact_fade_m is not None:
+        from gr00t.rl.robot_control.path_acceptance import prefix_weight
+        _,initial_gap,*_=lever.gaps(rows,model,p[:,0],q[:,0],original[:,0],maximum_distance=.08)
+        initial_gap=initial_gap.to(lower_gap)
+        weight=prefix_weight(p,q,initial_contact_fade_m).to(lower_gap)
+        inherited=(initial_gap<0)&torch.isfinite(initial_gap)
+        # An inherited contact cannot achieve the comfortable band instantly.
+        # Fade that soft deficit as the EE departs; the independent hard scene
+        # and one-second contact history still decide whether motion is valid.
+        lower_gap=torch.where(inherited[:,None],torch.lerp(lower_gap,initial_gap[:,None].expand_as(lower_gap),weight),lower_gap)
+        upper_gap=torch.where(inherited[:,None],torch.lerp(upper_gap,initial_gap[:,None].expand_as(upper_gap),weight),upper_gap)
 
     def crossing(target):
         qualifies = (moving >= target[..., None]) & torch.isfinite(moving)

@@ -218,6 +218,11 @@ def test_full_certificate_checks_arrival_without_readmitting_endpoint(device, mo
         pytest.fail('trajectory certificate readmitted the endpoint')
     monkeypatch.setattr(cert, 'grasp_route_geometry', geometry)
     monkeypatch.setattr(cert, 'validate_pose_path', inverse)
+    def continuation(pp, qq, lengths, *args, **kwargs):
+        assert failure == 'ik'
+        assert torch.equal(kwargs['checked_mask'], expected[:1])
+        return torch.zeros(len(pp), device=device, dtype=torch.bool), {}
+    monkeypatch.setattr(cert, 'validate_grasp_continuation', continuation)
     monkeypatch.setattr(grasp_kinematics, 'endpoint_inverse', forbidden)
     monkeypatch.setattr(joint_grasp_precheck, 'grasp_followup_inverse', forbidden)
     monkeypatch.setattr(joint_grasp_endpoint, 'endpoint_clearances', forbidden)

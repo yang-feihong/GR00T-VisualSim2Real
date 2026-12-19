@@ -176,3 +176,34 @@ def test_coarse_proposal_aperture_grid_retains_physical_clearance_band():
     torch.testing.assert_close(cb['high'],fb['high'],atol=1e-7,rtol=0)
     with pytest.raises(ValueError):
         aperture_comfort(p,q,a,rows,None,Lever(),opened,closed,grasp=True,grid_size=1)
+
+
+def test_initial_contact_comfort_fade_preserves_boundary_and_noncontact():
+    p,q,a,rows,opened,closed=fixture(1)
+    p[0,:,1]=torch.linspace(0,.12,65)
+    old,_=aperture_comfort(p,q,a,rows,None,Lever(),opened,closed,grasp=True)
+    faded,_=aperture_comfort(p,q,a,rows,None,Lever(),opened,closed,grasp=True,initial_contact_fade_m=.03)
+    assert faded[0,0]==a[0,0] and faded[0,-1]==closed[0]
+    assert faded[0,1]>old[0,1]
+    torch.testing.assert_close(faded[:,20:],old[:,20:])
+    p[:,:,0]=1
+    normal,nb=aperture_comfort(p,q,a,rows,None,Lever(),opened,closed,grasp=True)
+    same,sb=aperture_comfort(p,q,a,rows,None,Lever(),opened,closed,grasp=True,initial_contact_fade_m=.03)
+    assert torch.equal(normal,same)
+    assert all(torch.equal(nb[k],sb[k]) for k in ('low','high'))
+
+
+def test_moving_only_query_matches_full_cad_gap_exactly():
+    from gr00t.rl.tests.test_joint_grasp_geometry import robot_model
+    from gr00t.rl.auto_open.joint_grasp_lever import LeverSurfaces
+    model=robot_model();device=model.pivot.device
+    random=torch.rand((2,41,3),generator=torch.Generator().manual_seed(718))*.24-.12
+    lever=LeverSurfaces([v.numpy() for v in random],0,device)
+    lever.pose=torch.zeros((2,7),device=device,dtype=torch.float64);lever.pose[:,3]=1
+    rows=torch.tensor([1,0,1,1,0],device=device)
+    p=torch.zeros((5,3),device=device,dtype=torch.float64)
+    q=torch.zeros((5,4),device=device,dtype=torch.float64);q[:,0]=1
+    angles=torch.linspace(-torch.pi/3,0,5,device=device,dtype=torch.float64)
+    both=lever.gaps(rows,model,p,q,angles,maximum_distance=.08)[1]
+    only=lever.moving_gap(rows,model,p,q,angles,maximum_distance=.08)
+    assert torch.equal(only,both)

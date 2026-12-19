@@ -14,7 +14,7 @@ MAX_CONNECTION_CANDIDATES = 2*len(CAPTURE_OFFSETS)
 
 def configuration_connection_bank(start,start_q,end,end_q,roots,joints,goal_joints,
                                    initial,opened,closed,limits,*,dt,capacity,
-                                   model,lever,rows,corridor_scale=None,continuous_clock=True):
+                                   model,lever,rows,corridor_scale=None,continuous_clock=True,local_departure=False,deduplicate=False):
     """Sample at most sixteen joint guides, with no per-curve optimizer.
 
     Start inverse alternatives and capture IK run in batches. FK provides the
@@ -37,8 +37,10 @@ def configuration_connection_bank(start,start_q,end,end_q,roots,joints,goal_join
     # the fixed centimetre-scale entry offsets intended for a long approach.
     scale=(((end-start).norm(dim=-1)*.2/.06).clamp_max(1.) if corridor_scale is None
            else start.new_full((n,),corridor_scale))
-    capture=end[:,None]+_quat_rotate(end_q[:,None],offsets[None]*scale[:,None,None])
-    cq=end_q[:,None].expand(-1,c,-1)
+    if local_departure:scale=torch.ones_like(scale)
+    anchor,anchor_q=(start,start_q) if local_departure else (end,end_q)
+    capture=anchor[:,None]+_quat_rotate(end_q[:,None],offsets[None]*scale[:,None,None])
+    cq=anchor_q[:,None].expand(-1,c,-1)
     captured,capture_joints=endpoint_inverse(capture.reshape(-1,3),cq.reshape(-1,4),
         roots[:,None].expand(-1,c,-1).reshape(-1,13),
         goal_joints[:,None].expand(-1,c,-1).reshape(-1,6),limits)
@@ -57,28 +59,38 @@ def configuration_connection_bank(start,start_q,end,end_q,roots,joints,goal_join
     capture_joints=torch.where(captured[...,None],capture_joints,proposal)
     capture_joints[:,0]=goal_joints
     clock=torch.linspace(0,1,65,device=device,dtype=start.dtype)
-    u=((clock-.125)/.875).clamp(0,1)[None,None,None,:,None]
-    begin=starts[:,:,None,None,:].expand(n,2,c,65,6)
-    via=capture_joints[:,None,:,None,:].expand_as(begin)
-    terminal=goal_joints[:,None,None,None,:].expand_as(begin)
-    guide=torch.where(u<=.65,torch.lerp(begin,via,(u/.65).clamp_max(1)),
-                      torch.lerp(via,terminal,((u-.65)/.35).clamp(0,1)))
-    guide[:,:,0]=torch.lerp(begin[:,:,0],terminal[:,:,0],u[:,:,0])
-    guide=guide.flatten(0,2);owners=torch.arange(n,device=device).repeat_interleave(2*c)
+    prefix_fraction=.125
+    u=((clock-prefix_fraction)/(1-prefix_fraction)).clamp(0,1)[None,None,None,:,None]
+    branches=torch.ones((n,2),device=device,dtype=torch.bool)
+    if deduplicate:
+        # Equal joint boundaries produce exactly the same FK/aperture curves.
+        # Skip only bit-identical alternatives; keep distinct inverse branches.
+        branches[:,1]=exact & (starts[:,0]!=starts[:,1]).any(-1)
+    branch_owner,branch_id=torch.where(branches)
+    b=len(branch_owner)
+    begin=starts[branch_owner,branch_id,None,None,:].expand(b,c,65,6)
+    via=capture_joints[branch_owner,:,None,:].expand_as(begin)
+    terminal=goal_joints[branch_owner,None,None,:].expand_as(begin)
+    phase=u.reshape(1,1,65,1)
+    guide=torch.where(phase<=.65,torch.lerp(begin,via,(phase/.65).clamp_max(1)),
+                      torch.lerp(via,terminal,((phase-.65)/.35).clamp(0,1)))
+    guide[:,0]=torch.lerp(begin[:,0],terminal[:,0],phase[:,0])
+    guide=guide.flatten(0,1);owners=branch_owner.repeat_interleave(c)
     body=roots[owners,None].expand(-1,65,-1).reshape(-1,13)
     p,r,_=b2z1_gripper_pose_and_jacobian(body[:,:3],body[:,[4,5,6,3]],guide.reshape(-1,6))
     p=p.reshape(-1,65,3);q=_matrix_to_quaternion_wxyz(r).reshape(-1,65,4)
     # First remove inherited command residual while keeping its inverse branch
     # fixed. This is the command's FK realization, never a measured waypoint.
     from gr00t.rl.robot_control.planning_geometry import _slerp
-    phase=(clock/.125).clamp(0,1)[None]
-    prefix=clock<=.125
+    phase=(clock/max(prefix_fraction,1e-12)).clamp(0,1)[None]
+    prefix=clock<=prefix_fraction
     p[:,prefix]=torch.lerp(start[owners,None],p[:,:1],phase[:,prefix,None])
     q[:,prefix]=_slerp(start_q[owners,None],q[:,:1],phase[:,prefix])
     p[:,0],q[:,0]=start[owners],start_q[owners]
     p[:,-1],q[:,-1]=end[owners],end_q[owners]
     baseline=initial[owners,None].expand(-1,65).clone();baseline[:,-1]=closed[owners]
-    angles,_=aperture_comfort(p,q,baseline,rows[owners],model,lever,opened[owners],closed[owners],grasp=True,grid_size=33)
+    angles,_=aperture_comfort(p,q,baseline,rows[owners],model,lever,opened[owners],closed[owners],grasp=True,grid_size=9,
+        initial_contact_fade_m=.03 if local_departure else None)
     angles=single_open_close(angles,initial[owners],closed[owners],opened[owners],preserve_future=True)
     values=retime_grasp_knots(p,q,initial[owners],opened[owners],closed[owners],
         dt=dt,capacity=capacity,aperture_knots=angles,joint_knots=guide,continuous_clock=continuous_clock)
@@ -94,9 +106,8 @@ def configuration_connection_bank(start,start_q,end,end_q,roots,joints,goal_join
     pp=torch.where(last[...,None],published_tensor(end[owners,None]),pp)
     qq=torch.where(last[...,None],published_tensor(end_q[owners,None]),qq)
     values=pp,qq,aa,ll,dense_guide
-    valid=torch.ones((n,2,c),device=device,dtype=torch.bool)
-    valid[:,1]&=exact[:,None]
-    return owners,valid.flatten(),starts[:,:,None,:].expand(n,2,c,6).reshape(-1,6),values
+    valid=(branch_id==0)|exact[branch_owner]
+    return owners,valid.repeat_interleave(c),starts[branch_owner,branch_id].repeat_interleave(c,dim=0),values
 
 
 
@@ -147,14 +158,14 @@ def check_configuration_witness(p,q,length,roots,seeds,limits,*,sample_seeds,che
 def _search_configuration_bank(start,start_q,end,end_q,roots,joints,goal_joints,
                                       initial,opened,closed,limits,*,dt,capacity,
                                       model,lever,scene,rows,center,axis,half,radius,panel_index,
-                                      corridor_scale=None,continuous_clock=True):
+                                      corridor_scale=None,continuous_clock=True,local_departure=False):
     """Bounded batched proposals, followed by unchanged original certificates."""
     from .joint_grasp import grasp_route_geometry
     from .gripper_soft_region import GripperSoftRegion,trajectory_red_cost,select_red_routes
     n=len(rows);device=rows.device
     owner,eligible,seeds,values=configuration_connection_bank(start,start_q,end,end_q,
         roots,joints,goal_joints,initial,opened,closed,limits,dt=dt,capacity=capacity,
-        model=model,lever=lever,rows=rows,corridor_scale=corridor_scale,continuous_clock=continuous_clock)
+        model=model,lever=lever,rows=rows,corridor_scale=corridor_scale,continuous_clock=continuous_clock,local_departure=local_departure,deduplicate=True)
     p,q,a,length,guide=values
     eligible &= (length>0)&(length<=capacity)
     active=torch.arange(capacity,device=device)[None]<(length-1)[:,None]
@@ -177,7 +188,7 @@ def _search_configuration_bank(start,start_q,end,end_q,roots,joints,goal_joints,
     if len(ix):
         clear,_=grasp_route_geometry(model,scene,rows[owner[ix]],p[ix],q[ix],a[ix],
             center[owner[ix]],axis[owner[ix]],half[owner[ix]],radius[owner[ix]],length[ix],dt,
-            lever=lever,query_mask=probe[ix])
+            lever=lever,query_mask=probe[ix],screen_only=True)
         geometry_queries.index_add_(0,owner[ix],probe[ix].sum(-1));ix=ix[clear.all(-1)]
     if len(ix):
         valid,_=check_configuration_witness(p[ix],q[ix],length[ix],roots[owner[ix]],seeds[ix],limits,
@@ -199,39 +210,48 @@ def _search_configuration_bank(start,start_q,end,end_q,roots,joints,goal_joints,
         scores[ix]=red.to(scores)
     selected=select_red_routes(owner,scores,length,n)
     found=selected<len(p);take=selected.clamp_max(len(p)-1)
+    counts=torch.bincount(owner,minlength=n);offsets=counts.cumsum(0)-counts
     attempts=torch.zeros(n,device=device,dtype=torch.long).index_add_(0,owner,eligible.long())
     ik_count=torch.zeros_like(attempts).index_add_(0,owner,inverse_pass.long())
     geometry_count=torch.zeros_like(attempts).index_add_(0,owner,geometry_pass.long())
     return p[take],q[take],a[take],length[take],found,dict(
         attempts=attempts,inverse_routes=ik_count,geometry_routes=geometry_count,
         inverse_queries=inverse_queries,geometry_queries=geometry_queries,
-        selected=torch.where(found,take%MAX_CONNECTION_CANDIDATES,-1))
+        selected=torch.where(found,take-offsets[owner[take]],-1),
+        joint_witness=guide[take])
 
 
 def search_configuration_connections(start,start_q,end,end_q,roots,joints,goal_joints,
                                       initial,opened,closed,limits,*,dt,capacity,
                                       model,lever,scene,rows,center,axis,half,radius,panel_index):
-    """Try local curves first, preserving every legacy proposal if unresolved.
+    """Preserve successes, then expand the start and task-pose neighborhoods.
 
-    Expansion depends only on failure of the same full certificates, never on
-    an episode/contact classification. No previously feasible corridor or
-    publication schedule is removed by the near-goal search improvement.
+    The extra control points vary both their position anchor and wrist frame;
+    no contact classification or prescribed recovery sequence is involved.
+    Every candidate retains the same hard certificates and red cost ranking.
     """
     result=list(_search_configuration_bank(start,start_q,end,end_q,roots,joints,goal_joints,
         initial,opened,closed,limits,dt=dt,capacity=capacity,model=model,lever=lever,
         scene=scene,rows=rows,center=center,axis=axis,half=half,radius=radius,panel_index=panel_index))
-    pending=torch.where(~result[4])[0]
-    if len(pending):
-        legacy=_search_configuration_bank(start[pending],start_q[pending],end[pending],end_q[pending],
+    # Prefer the continuous-clock families. The old segmented timing is a
+    # compatibility fallback, not an obligatory repeat before a wider route.
+    for scale,clock,departure,offset in ((None,True,True,2*MAX_CONNECTION_CANDIDATES),
+                                       (2.,True,False,3*MAX_CONNECTION_CANDIDATES),
+                                       (1.,False,False,MAX_CONNECTION_CANDIDATES)):
+        pending=torch.where(~result[4])[0]
+        if not len(pending):break
+        extra=_search_configuration_bank(start[pending],start_q[pending],end[pending],end_q[pending],
             roots[pending],joints[pending],goal_joints[pending],initial[pending],opened[pending],closed[pending],limits,
             dt=dt,capacity=capacity,model=model,lever=lever,scene=scene,rows=rows[pending],
             center=center[pending],axis=axis[pending],half=half[pending],radius=radius[pending],panel_index=panel_index,
-            corridor_scale=1.,continuous_clock=False)
-        accepted=pending[legacy[4]]
-        for i in range(5):result[i][accepted]=legacy[i][legacy[4]]
+            corridor_scale=scale,continuous_clock=clock,local_departure=departure)
+        accepted=pending[extra[4]]
+        for i in range(5):result[i][accepted]=extra[i][extra[4]]
         for key in ('attempts','inverse_routes','geometry_routes','inverse_queries','geometry_queries'):
-            result[5][key][pending]+=legacy[5][key]
-        result[5]['selected'][accepted]=MAX_CONNECTION_CANDIDATES+legacy[5]['selected'][legacy[4]]
+            result[5][key][pending]+=extra[5][key]
+        result[5]['selected'][accepted]=offset+extra[5]['selected'][extra[4]]
+        if 'joint_witness' in extra[5]:
+            result[5]['joint_witness'][accepted]=extra[5]['joint_witness'][extra[4]]
     return tuple(result)
 
 

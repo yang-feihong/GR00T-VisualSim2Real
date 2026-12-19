@@ -136,6 +136,15 @@ class LeverSurfaces:
             self.pose.new_zeros((len(rows),3)).float(),self.pose[rows,3:7].float())
 
     def gaps(self,rows,model,positions,orientations,angles,*,return_points=False,maximum_distance=2.0):
+        return self._query_gaps(rows,model,positions,orientations,angles,
+            return_points=return_points,maximum_distance=maximum_distance)
+
+    def moving_gap(self,rows,model,positions,orientations,angles,*,maximum_distance=2.0):
+        """Same signed moving-jaw distance; skip unused fixed and normal queries."""
+        return self._query_gaps(rows,model,positions,orientations,angles,
+            maximum_distance=maximum_distance,moving_only=True)[1]
+
+    def _query_gaps(self,rows,model,positions,orientations,angles,*,return_points=False,maximum_distance=2.0,moving_only=False):
         """Signed physical contact distances and original surface normals."""
         if not hasattr(self,'_query_points'):
             self._query_points=self.points.float().reshape(-1,3).contiguous()
@@ -161,10 +170,13 @@ class LeverSurfaces:
             common=[wp.from_torch(self._query_points,dtype=wp.vec3),wp.from_torch(self._query_lengths),width,
                     wp.from_torch(owners),wp.from_torch(offsets,dtype=wp.vec3),wp.from_torch(turns,dtype=wp.vec4),
                     wp.from_torch(moving,dtype=wp.vec4),pivot,model.fixed.mesh.id,model.moving.mesh.id]
-            for side,mesh in enumerate((model.fixed,model.moving)):
+            for side,mesh in ((1,model.moving),) if moving_only else enumerate((model.fixed,model.moving)):
                 args=[*common,*fixed_bounds,*moving_bounds,maximum_distance,wp.from_torch(values),mesh.solids,side]
                 wp.launch(_surface_point_gaps,
                     dim=values.shape[:2],inputs=args,device=str(positions.device),stream=query_stream)
+            if moving_only:
+                output[1][begin:end]=values[:,:,1].amin(1)
+                continue
             distance,indices=values.min(1)
             normals=torch.empty((len(owners),2,3),device=positions.device,dtype=torch.float32)
             contacts=torch.empty_like(normals)

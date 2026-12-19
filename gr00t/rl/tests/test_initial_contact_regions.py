@@ -257,3 +257,25 @@ def test_physical_obstacle_ids_follow_pair_order_through_owner_and_distance_wrap
     ids=authored_obstacle_bodies(selected,rows)
     assert ids.tolist()==[[0,5,5,10,5]]*3
     assert authored_obstacle_bounds(selected,rows).shape==(3,5,2,3)
+
+
+def test_boundary_screen_is_conservative_and_never_replaces_history():
+    generator=torch.Generator().manual_seed(914)
+    n,t=32,9
+    gaps=torch.rand(n,t,2,generator=generator,dtype=torch.float64)*.03-.003
+    gaps[:8]=torch.linspace(-.002,.02,t)[None,:,None]
+    gaps[8:16]=torch.linspace(.02,-.002,t)[None,:,None]
+    path=corners(gaps);rows=torch.arange(n)
+    history=SceneContactDeparture(Planes(),rows,path[:,0],0.,t,
+        terminal_corners=path[:,-1],allow_arrival=torch.ones(n,dtype=torch.bool))
+    for k in range(t):history.observe(rows,torch.full((n,),k),path[:,k],0.,.2)
+    dense=history.sample_acceptance(torch.full((n,),t),.2)
+    assert dense.all(-1).sum()>=8
+    for k in (0,2,4,6,8):
+        screen=history.screen(rows,path[:,k],0.,torch.full((n,),k*.2),remaining_s=torch.full((n,),(t-1-k)*.2))
+        assert not ((~screen)&dense.all(-1)).any()
+    # Initial contact grace does not cover a different obstacle, even in a screen.
+    initial=corners([[-.002,.0006]])
+    h=SceneContactDeparture(Planes(),torch.tensor([0]),initial,0.,4)
+    new=corners([[-.001,-.001]],y=[1.1,1.1])
+    assert not h.screen(torch.tensor([0]),new,0.,torch.tensor([.1])).item()

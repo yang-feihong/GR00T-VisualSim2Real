@@ -113,6 +113,7 @@ def _search_grasp(planner,fsm,state,rows,model,scene):
         torch.zeros((len(rows),capacity,4),device=device,dtype=torch.float64),
         torch.zeros((len(rows),capacity),device=device,dtype=torch.float64),
         torch.ones(len(rows),device=device,dtype=torch.long),found.clone(),{})
+    selected.joint_witness=selected.positions.new_full((len(rows),capacity,6),torch.nan)
     # No pregrasp inverse gate: an unreachable historical pregrasp must not
     # reject a reachable side grasp. Errors below describe only actual followup.
     errors=dict(candidate=torch.empty(0,device=device,dtype=torch.long),
@@ -162,6 +163,8 @@ def _search_grasp(planner,fsm,state,rows,model,scene):
             followup_ok[dest,pitch]=True
             for key in ('positions','orientations','apertures','lengths'):
                 getattr(selected,key)[dest]=getattr(plan,key)[good].to(getattr(selected,key))
+            if getattr(plan,'joint_witness',None) is not None:
+                selected.joint_witness[dest]=plan.joint_witness[good]
             selected.valid[dest]=True
             found[dest]=True
         planner._record_stats('coupled_grasp',len(ix),errors=(~plan.valid).sum())
@@ -193,6 +196,8 @@ def qualify_grasp(planner,fsm,state,rows):
     if len(ix):
         bank=JointGraspPlan(*(getattr(result['plan'],key)[ix] for key in
             ('positions','orientations','apertures','lengths','valid')),diagnostics={})
+        if result["plan"].joint_witness is not None:
+            bank.joint_witness=result["plan"].joint_witness[ix]
         admitted=certify_grasp(planner,fsm,state,rows[ix],bank)
         result['plan'].valid[ix]=admitted
         result['valid'][ix]&=admitted[:,None]

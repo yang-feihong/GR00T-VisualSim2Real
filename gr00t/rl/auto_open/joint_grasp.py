@@ -342,6 +342,7 @@ class JointGraspPlan:
     lengths: torch.Tensor
     valid: torch.Tensor
     diagnostics: dict
+    joint_witness: torch.Tensor | None = None
 
 
 def _trajectory_geometry_chunk(model,scene,rows,positions,orientations,angles,center,axis,half,radius,margin=.003,lever=None):
@@ -393,7 +394,7 @@ def trajectory_geometry(model,scene,rows,positions,orientations,angles,center,ax
     return torch.cat(values),{k:torch.cat(v) for k,v in records.items()}
 
 
-def grasp_route_geometry(model,scene,rows,p,q,a,center,axis,half,radius,lengths,dt,*,lever,query_mask):
+def grasp_route_geometry(model,scene,rows,p,q,a,center,axis,half,radius,lengths,dt,*,lever,query_mask,screen_only=False):
     """Shared geometry gate, preserving the common real-start contact rule."""
     requested=query_mask.clone()
     if requested.any():
@@ -460,13 +461,23 @@ def grasp_route_geometry(model,scene,rows,p,q,a,center,axis,half,radius,lengths,
         initial_boxes=world_boxes(model,p[ix,0],q[ix,0],a[ix,0])
         history=SceneContactDeparture(scene,rows[ix],initial_boxes,p.new_tensor(.003),p.shape[1],
             terminal_corners=None if terminal_boxes is None else terminal_boxes[ix],allow_arrival=admitted[ix])
+        if screen_only:
+            # Only definite boundary-window/new-pair failures can reject this
+            # sparse screen. Full history remains mandatory before admission.
+            own,time=torch.where(query_mask[ix])
         chunk=max(1,4194304//max(1,history.initial_pairs.shape[-1]))
         for begin in range(0,len(own),chunk):
             oo,tt=own[begin:begin+chunk],time[begin:begin+chunk]
             boxes=world_boxes(model,p[ix[oo],tt],q[ix[oo],tt],a[ix[oo],tt])
-            history.observe(oo,tt,boxes,p.new_tensor(.003),dt)
-        okay=history.sample_acceptance(lengths[ix],dt)
-        clear[ix]=torch.where(query_mask[ix],okay&contact[ix],clear[ix])
+            if screen_only:
+                okay=history.screen(oo,boxes,p.new_tensor(.003),tt*dt,
+                    remaining_s=(lengths[ix[oo]]-1-tt)*dt)
+                clear[ix[oo],tt]=okay&contact[ix[oo],tt]
+            else:
+                history.observe(oo,tt,boxes,p.new_tensor(.003),dt)
+        if not screen_only:
+            okay=history.sample_acceptance(lengths[ix],dt)
+            clear[ix]=torch.where(query_mask[ix],okay&contact[ix],clear[ix])
     return clear,checks
 
 
@@ -534,6 +545,7 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     out_p=published_tensor(start[:,None].expand(n,capacity,3).clone())
     out_q=published_tensor(start_q[:,None].expand(n,capacity,4).clone())
     out_a=published_tensor(q0[:,None].expand(n,capacity).clone())
+    witness=start.new_full((n,capacity,6),torch.nan)
     lengths=torch.ones(n,device=rows.device,dtype=torch.long)
     valid=torch.zeros(n,device=rows.device,dtype=torch.bool)
     attempted=torch.zeros(n,device=rows.device,dtype=torch.long)
@@ -565,6 +577,7 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         good=pending[okay]
         out_p[good],out_q[good],out_a[good]=cp[okay],cq[okay],ca[okay]
         lengths[good]=cl[okay];valid[good]=True
+        if "joint_witness" in cd:witness[good]=cd["joint_witness"][okay]
         selected_route[good]=GRASP_ROUTE_CANDIDATE_COUNT+1+cd['selected'][okay]
         connection_selected[pending]=cd['selected']
     # The ranked target is fixed before trajectory optimization. All initial
@@ -718,4 +731,4 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         selected_target_position_world_m=chosen[:,0],selected_target_orientation_world_wxyz=chosen_q[:,0],
         selected_target_aperture_rad=chosen_angle[:,0],
         closure_monotone=monotone,
-        final_backstop_gap_m=final_stop_gap,final_tip_panel_6mm_clear=final_tip_clear))
+        final_backstop_gap_m=final_stop_gap,final_tip_panel_6mm_clear=final_tip_clear),joint_witness=witness)
