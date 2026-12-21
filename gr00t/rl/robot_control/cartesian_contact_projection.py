@@ -34,8 +34,11 @@ def project_contact_increment(delta, normals, *, speed_step, axis, transverse_st
         # after projection could rotate the increment into a loaded contact.
         eye = torch.eye(3, device=d.device, dtype=d.dtype)
         box_normals = torch.cat((eye, -eye))[None].expand(len(d), -1, -1)
-        box_bounds = torch.cat((-correction_limit_m - previous.double(),
-                                previous.double() - correction_limit_m), -1)
+        # Keep zero increment feasible for an out-of-box handoff anchor; the
+        # inherited offset must unwind continuously, including under contact.
+        lower = previous.double().clamp_max(-correction_limit_m)
+        upper = previous.double().clamp_min(correction_limit_m)
+        box_bounds = torch.cat((lower-previous.double(), previous.double()-upper), -1)
         normals = torch.cat((normals, box_normals), 1)
         bounds = torch.cat((bounds, box_bounds), 1)
     candidates = [torch.zeros_like(d)[:, None], d[:, None]]

@@ -107,7 +107,7 @@ class StageExecutionMixin:
         if feedback is None:
             return
         active = (self.stage != int(self.Stage.SUCCESS)) & (self.stage != int(self.Stage.FAILURE))
-        rows = feedback.rows[active & ~buffers.arm_joint_mode
+        rows = feedback.rows[active & ~feedback.bypassed & ~buffers.arm_joint_mode
                              & (feedback.publish_count == 0)]
         if not len(rows):
             return
@@ -120,16 +120,32 @@ class StageExecutionMixin:
         if feedback is not None:
             position = feedback.publish(rows, position, orientation, self.env, physical=physical)
             buffers.cartesian_execution = feedback
-        buffers.ee_cart[rows] = position
-        buffers.ee_quat[rows] = orientation
+            orientation = feedback.command_orientation[rows].to(orientation)
+        self._write_local_arm_target(rows, position, orientation, buffers)
+
+    def _write_local_arm_target(self, rows, position, orientation, buffers):
+        """Write low-level EE inputs without feedback or inverse conditioning."""
+        buffers.ee_cart[rows] = position.to(buffers.ee_cart)
+        buffers.ee_quat[rows] = orientation.to(buffers.ee_quat)
         buffers.ee_quat_enabled[rows] = True
         buffers.ee_rpy[rows] = _orientation_delta(
             position,
             orientation,
             self.env.get_goal_reference_quat()[rows],
             self.arm_induced_pitch[rows],
-        )
+        ).to(buffers.ee_rpy)
         buffers.arm_joint_mode[rows] = False
+
+    def arm_raw_pose_target(self, rows, target_world, orientation_world, buffers):
+        """Publish an already-compensated model action in the low-level frame."""
+        feedback = getattr(self, "cartesian_execution", None)
+        if feedback is not None:
+            feedback.bypass(rows)
+        origin = self.env.get_goal_reference_origin()[rows]
+        reference = self.env.get_goal_reference_quat()[rows]
+        offset = self.env.get_goal_center_offset_local()[rows]
+        local = _quat_rotate_inverse(reference, target_world - origin) - offset
+        self._write_local_arm_target(rows, local, orientation_world, buffers)
 
     def arm_trajectory(self, rows, path, buffers, *, advance=True, command_offset_world=None):
         position, orientation = path.current(rows, advance=advance)

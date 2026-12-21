@@ -42,7 +42,7 @@ def test_stage_timeout_is_hard_at_budget_even_with_long_approach_path():
     fsm.stage = torch.tensor([1, 1, 2, 3, 4])
     fsm.stage_limits = torch.tensor([0, 1000, 500, 0, 0])
     fsm.stage_steps = torch.tensor([999, 1000, 500, 9999, 9999])
-    fsm.release_restore_path = SimpleNamespace(length=torch.zeros(5,dtype=torch.int32))
+    fsm.release_restore_path = SimpleNamespace(length=torch.ones(5,dtype=torch.int32), complete=lambda rows: torch.ones(len(rows),dtype=torch.bool))
     fsm.approach_trajectory = SimpleNamespace(length=torch.full((5,), 2000))
     failed = []
 
@@ -230,28 +230,6 @@ def test_acceptance_diagnostics_preserves_unobserved_rows_without_nan_conversion
     assert fsm.acceptance_diagnostics(0, 1)["position"]["observed"] is False
 
 
-@pytest.mark.parametrize("blocking", [False, True])
-def test_open_gripper_release_ignores_contact_and_height(blocking):
-    from enum import IntEnum
-    fsm = TensorDoorFSM.__new__(TensorDoorFSM)
-    fsm.device = torch.device("cpu")
-    fsm.Stage = IntEnum("Stage", {"RELEASE_HANDLE": 1})
-    fsm.mask = lambda stage: torch.tensor([True])
-    fsm.q_open = torch.tensor([-1.0])
-    fsm.release_restore_aperture_path = torch.tensor([[-1.]])
-    fsm.release_handoff = torch.zeros(1,dtype=torch.long)
-    fsm.release_restore_path = SimpleNamespace(index=torch.zeros(1,dtype=torch.long))
-    fsm.stage_steps = torch.ones(1, dtype=torch.int32)
-    fsm._release_blocking_handle_contacts = lambda *_: pytest.fail('release must not inspect contacts')
-    recorded = []
-    fsm.record_acceptance = lambda stage, rows, conditions, **kwargs: recorded.append((conditions,kwargs))
-    state = {"gripper_position": torch.tensor([[-1.0]]), "ee_pos": torch.tensor([[0.,0.,50.]]),
-             'release_interval_blocking_handle_contacts':torch.tensor([[blocking,blocking]])}
-    assert fsm.advance_release_handle(state).tolist() == [0]
-    assert set(recorded[-1][0]) == {'gripper_open_error_rad'}
-    assert recorded[-1][1]['required_streak']==1
-    state["gripper_position"][:] = -0.5
-    assert fsm.advance_release_handle(state).numel() == 0
 
 
 def _numpy_reference(
@@ -380,7 +358,9 @@ def test_turn_gap_path_is_only_a_rigid_rotation_about_the_door_hinge():
         "door_joint_position": torch.tensor([[0.0, 0.83, 0.0]]),
     }
 
-    fsm.handle_body_idx=0
+    fsm.handle_body_idx=0;fsm.panel_body_idx=0
+    fsm.handle_joint_axis_panel_local=torch.tensor([[1.,0.,0.]])
+    state['door_latch_locked']=torch.zeros(1,dtype=torch.bool)
     fsm.handle_axis_local=torch.tensor([[0.,1.,0.]])
     state['door_body_state_w']=torch.tensor([[[0.,0.,0.,1.,0.,0.,0.]]])
     fsm._build_turn_gap_path(state, torch.tensor([0]))
@@ -428,21 +408,32 @@ def test_turn_gap_accounts_for_reference_lag_without_reanchoring_commands(device
         torch.cos(reference_yaw), torch.sin(reference_yaw),
         torch.full_like(reference_yaw, .25)), dim=-1)
     # A different measured radius/height must not replace commanded geometry.
+    # Orientations encode the SAME hinge lead as positions, as a rigid joint
+    # requires. The handle axis passes through the EE to isolate hinge phase.
     measured = fsm.hinge_world + torch.stack((
         1.01 * torch.cos(actual_yaw), 1.01 * torch.sin(actual_yaw),
         torch.full_like(actual_yaw, .28)), dim=-1)
+    axis = torch.tensor([[0.,0.,1.]]*6, device=device)
+    actual_q = _axis_angle_quat(axis, actual_yaw)
+    command_q = _axis_angle_quat(axis, reference_yaw)
+    fsm.turn_grasp_orientation = command_q
     state = {
-        "ee_pos": measured, "ee_orn": fsm.turn_grasp_orientation,
+        "ee_pos": measured, "ee_orn": actual_q,
         "ee_goal_cart_world": start + .1,
-        "ee_goal_orn_quat_world": fsm.turn_grasp_orientation,
+        "ee_goal_orn_quat_world": command_q,
         "ee_reference_cart_world": start,
-        "ee_reference_orn_quat_world": fsm.turn_grasp_orientation,
+        "ee_reference_orn_quat_world": command_q,
         "ee_reference_valid": torch.ones(6, dtype=torch.bool, device=device),
         "door_joint_position": hinge[:, None],
+        "door_latch_locked": torch.zeros(6, dtype=torch.bool, device=device),
     }
-    fsm.handle_body_idx=0
-    fsm.handle_axis_local=torch.tensor([[0.,1.,0.]]*6,device=device)
-    state['door_body_state_w']=torch.tensor([[[0.,0.,0.,1.,0.,0.,0.]]]*6,device=device)
+    fsm.handle_body_idx=1; fsm.panel_body_idx=0
+    fsm.handle_joint_axis_panel_local=torch.tensor([[1.,0.,0.]]*6,device=device)
+    body=torch.zeros(6,2,7,device=device);body[:,:,3]=1
+    body[:,0,3:7]=actual_q
+    radial=torch.stack((torch.cos(actual_yaw),torch.sin(actual_yaw),torch.zeros_like(actual_yaw)),-1)
+    body[:,1,:3]=measured-.1*radial
+    state['door_body_state_w']=body
     fsm._build_turn_gap_path(state, rows)
     length = fsm.turn_path.length[rows].long()
     end = fsm.turn_path.positions[rows, length - 1]
@@ -455,9 +446,8 @@ def test_turn_gap_accounts_for_reference_lag_without_reanchoring_commands(device
     torch.testing.assert_close(
         fsm.turn_path.orientations[rows, 0], fsm.turn_grasp_orientation[rows])
     # The final orientation uses the same corrected sweep as the positions.
-    sweep = target_yaw - reference_yaw[rows]
     expected_q = _axis_angle_quat(
-        torch.tensor([[0., 0., 1.]] * len(rows), device=device), sweep)
+        torch.tensor([[0., 0., 1.]] * len(rows), device=device), target_yaw)
     torch.testing.assert_close(fsm.turn_path.orientations[rows, length - 1], expected_q)
     assert not fsm.turn_path.length[torch.tensor([1, 4], device=device)].any()
 
@@ -478,6 +468,7 @@ def test_press_handle_keeps_non_nominal_grasp_position_and_orientation():
     fsm.turn_grasp_offset_world = torch.zeros(1, 3)
     fsm.turn_grasp_orientation = torch.zeros(1, 4)
     fsm.hinge_axis_sign = torch.ones(1)
+    fsm.hinge_world = torch.zeros(1,3)
     fsm.turn_gap_angle = torch.tensor([.16])
     fsm.handle_joint_axis_panel_local = torch.tensor([[1., 0., 0.]])
     fsm.turn_path = PaddedPathBank(1, 512, 'cpu')
@@ -486,10 +477,10 @@ def test_press_handle_keeps_non_nominal_grasp_position_and_orientation():
     body = torch.tensor([[[0., 0., 0., 1., 0., 0., 0.],
                           [.2, 0., .8, 1., 0., 0., 0.]]])
     state = dict(door_joint_position=torch.tensor([[0., .1]]), door_body_state_w=body,
+        door_latch_locked=torch.ones(1,dtype=torch.bool),
         ee_pos=start + .02, ee_orn=torch.tensor([[1., 0., 0., 0.]]),
         ee_goal_cart_world=start, ee_goal_orn_quat_world=q)
     fsm.handle_axis_local=torch.tensor([[0.,1.,0.]])
-    fsm.turn_aligned_orientation=torch.zeros(1,4)
     fsm.begin_press_handle(state, torch.tensor([0]))
     length = int(fsm.turn_path.length[0])
     positions = fsm.turn_path.positions[:, :length]
@@ -728,152 +719,120 @@ def test_push_retract_executes_installed_obstacle_avoiding_path():
     torch.testing.assert_close(buffers.ee_quat, turn)
 
 
-def test_terminal_hold_dispatches_exact_zero_after_reversal_filter(monkeypatch):
+def _through_command_fixture():
     from gr00t.rl.robot_control.base_trajectory import BasePoseTrajectory
+    from gr00t.rl.auto_open.control import THROUGH_ARRIVAL
 
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
-    fsm.through_preset_start=torch.tensor([2])
-    fsm.through_reset_started=torch.tensor([False])
-    fsm.through_arm_only=torch.zeros(1,dtype=torch.bool)
-    fsm._middle_reset_front_clear=lambda state,rows:torch.ones(len(rows),dtype=torch.bool)
-    fsm.pull_door = False
-    fsm.through_trajectory = BasePoseTrajectory(1, "cpu")
-    fsm.through_trajectory.length[:] = 1
-    fsm.through_ee_positions=torch.zeros(1,fsm.through_trajectory.capacity,3)
-    fsm.through_ee_orientations=torch.tensor([1.,0.,0.,0.]).expand(1,fsm.through_trajectory.capacity,4)
-    sent_ee=[]
-    fsm.arm_pose_target=lambda rows,p,q,buffers:sent_ee.append((p,q))
     fsm.device = torch.device("cpu")
     fsm.Stage = SimpleNamespace(PASS_THROUGH_DOORWAY=16, SUCCESS=17)
-    fsm.stage = torch.tensor([16], dtype=torch.int64)
-    fsm.stage_steps = torch.zeros(1, dtype=torch.int32)
-    fsm.through_command_xy = torch.zeros((1, 2))
+    fsm.stage = torch.tensor([16])
+    fsm.through_trajectory = BasePoseTrajectory(1, "cpu")
+    fsm.through_trajectory.length[:] = 3
+    fsm.through_trajectory.poses[0, :3, 0] = torch.tensor([.2, .4, .6])
+    fsm.through_ee_positions = torch.zeros(1, fsm.through_trajectory.capacity, 3)
+    fsm.through_ee_orientations = torch.tensor([1.,0.,0.,0.]).expand(1,fsm.through_trajectory.capacity,4)
+    fsm.through_preset_start = torch.tensor([1])
+    fsm.through_reset_started = torch.tensor([False])
+    fsm.through_arm_only = torch.tensor([False])
+    fsm.through_motion_ready = torch.tensor([True])
+    fsm._middle_reset_front_clear = lambda state,rows: torch.ones(len(rows),dtype=torch.bool)
+    fsm.through_command_xy = torch.tensor([[.6, 0.]])
     fsm.through_command_yaw = torch.zeros(1)
-    fsm.through_stop_latched = torch.zeros(1, dtype=torch.bool)
-    fsm.base_arrival_confirmed = torch.ones(1, dtype=torch.bool)
-    fsm.base_arrival_settle_steps = torch.full((1,), 25, dtype=torch.int32)
-    fsm.base_arrival_max_settle_steps = torch.zeros(1, dtype=torch.int32)
-    fsm.base_arrival_required_frames = torch.full((1,), 25, dtype=torch.int32)
-    fsm.base_arrival_inner_distance = torch.full((1,), 0.08)
-    fsm.base_arrival_outer_distance = torch.full((1,), 0.30)
-    fsm.base_arrival_inner_yaw = torch.full((1,), 0.08)
-    fsm.base_arrival_outer_yaw = torch.full((1,), 0.20)
-    fsm.initial_door_root = torch.tensor([[-1.284, 0.0, 0.0]])
-    fsm.door_forward = torch.tensor([[1.0, 0.0, 0.0]])
-    fsm.through_motion_ready = torch.ones(1, dtype=torch.bool)
-    fsm.base_command_previous = torch.tensor([[0.2, -0.2, 0.2]])
-    fsm.base_reversal_pending_sign = torch.zeros((1, 3), dtype=torch.int8)
-    fsm.base_reversal_pending_steps = torch.zeros((1, 3), dtype=torch.int32)
-    fsm.base_reversal_lock_steps = torch.full((1, 3), 5, dtype=torch.int32)
+    fsm.middle_arm_joint_target = torch.zeros(1,6)
+    fsm.through_retracted_joint_target = torch.full((1,6), .3)
+    fsm.base_command_previous = torch.zeros(1,3)
     fsm.pending_station_distance = torch.zeros(1)
     fsm.pending_yaw_error = torch.zeros(1)
-    fsm.middle_arm_joint_target = torch.zeros((1, 6))
-    fsm.through_retracted_joint_target = torch.zeros((1, 6))
-    fsm._tail_clearance = lambda state, rows: torch.full((len(rows),), .01)
-    fsm.q_closed = torch.zeros(1)
+    fsm.through_min_base_height = torch.tensor([.3])
+    for name in ('base_arrival_confirmed','base_stability_confirmed'):
+        setattr(fsm,name,torch.zeros(1,dtype=torch.bool))
+    for name in ('base_arrival_settle_steps','base_arrival_max_settle_steps',
+                 'base_arrival_required_frames','base_stability_steps'):
+        setattr(fsm,name,torch.zeros(1,dtype=torch.int32))
+    for name in ('base_arrival_inner_distance','base_arrival_outer_distance',
+                 'base_arrival_inner_yaw','base_arrival_outer_yaw',
+                 'base_arrival_max_linear_speed','base_arrival_max_angular_speed'):
+        setattr(fsm,name,torch.zeros(1))
+    fsm.reset_base_arrival(torch.tensor([0]),THROUGH_ARRIVAL)
     fsm.env = SimpleNamespace(arm_joint_ids=torch.arange(6))
-    state = {"root_states": torch.tensor([[0.0, 0.0, 0.5, 1.0] + [0.0] * 9]),
-             "dof_pos": torch.zeros(1, 6)}
-    buffers = SimpleNamespace(
-        base=torch.ones((1, 3)),
-        arm_joint_mode=torch.zeros(1, dtype=torch.bool),
-        arm_joint=torch.ones((1, 6)),
-        gripper=torch.ones((1, 1)),
-    )
+    fsm.q_closed = torch.zeros(1)
+    fsm.arm_pose_target = lambda *args: None
+    # Commands must never consult door-plane clearance to stop navigation.
+    fsm._tail_clearance = lambda *args: pytest.fail("clearance must not stop the planned route")
+    state = {"root_states":torch.tensor([[0.,0.,.5,1.] + [0.]*9]),
+             "dof_pos":torch.zeros(1,6)}
+    buffers = SimpleNamespace(base=torch.zeros(1,3), arm_joint_mode=torch.zeros(1,dtype=torch.bool),
+                              arm_joint=torch.zeros(1,6),gripper=torch.zeros(1,1))
+    return fsm,state,buffers
 
-    original_base_target=fsm.base_target
-    tracking_options={}
-    def capture_tracking(*args,**kwargs):
-        tracking_options.update(kwargs)
-        return original_base_target(*args,**kwargs)
-    fsm.base_target=capture_tracking
-    # Reaching middle physically must not skip the remaining EE prefix
-    # before the scheduled front-clear reset.
-    fsm.through_trajectory.length[:] = 3
-    fsm.command_pass_through_doorway(state, buffers)
-    assert not fsm.through_stop_latched.item()
-    assert sent_ee and not buffers.arm_joint_mode.any()
+
+def test_through_executes_entire_route_before_normal_endpoint_arrival():
+    fsm,state,buffers = _through_command_fixture()
+    # Even at the final station, an unfinished trajectory cannot enter arrival.
+    state['root_states'][0,0] = .6
+    fsm.command_pass_through_doorway(state,buffers)
     assert fsm.through_trajectory.index.item() == 1
-    fsm.through_trajectory.index[:] = 2
-    # A lagging actual base must not trigger reset just because its plan clock
-    # reached the switch. Keep the clock and last EE reference until front-clear.
-    fsm._middle_reset_front_clear=lambda state,rows:torch.zeros(len(rows),dtype=torch.bool)
+    assert not fsm.base_arrival_settle_steps.any()
+    assert buffers.base.any()
+    state['root_states'][0,0] = 0.
+    fsm.stop_base(torch.tensor([0]),None)
     fsm.command_pass_through_doorway(state,buffers)
-    assert not fsm.through_reset_started.any()
-    assert fsm.through_trajectory.index.item()==2
-    assert not fsm.through_stop_latched.any()
-    fsm._middle_reset_front_clear=lambda state,rows:torch.ones(len(rows),dtype=torch.bool)
-    fsm.command_pass_through_doorway(state, buffers)
-
-    torch.testing.assert_close(buffers.base, torch.zeros((1, 3)))
-    assert fsm.through_stop_latched.tolist() == [True]
-    torch.testing.assert_close(fsm.pending_station_distance, torch.zeros(1))
-    torch.testing.assert_close(fsm.pending_yaw_error, torch.zeros(1))
-    assert tracking_options.get('toward_target_only') is True
-    fsm.through_trajectory.length[:] = 1
-    fsm.through_trajectory.index[:] = 0
-    fsm.through_preset_start[:]=0
-
-    # Recorded push seed7: after a valid stop, middle error oscillated across
-    # .05rad while the entire robot remained >.15m beyond the plane. That must
-    # delay final acceptance, not restart the base for one-frame corrections.
-    fsm.through_trajectory.poses[0,0] = torch.tensor([.1,0.,.25])
+    assert fsm.through_reset_started.all()
+    assert fsm.through_trajectory.index.item() == 2
+    assert buffers.base.any()
+    # Reaching the last reference alone is not physical endpoint arrival.
+    fsm.command_pass_through_doorway(state,buffers)
+    assert buffers.base.any() and not fsm.base_arrival_confirmed.any()
+    state['root_states'][0,0] = .6
+    for _ in range(25):
+        fsm.command_pass_through_doorway(state,buffers)
+        assert not buffers.base.any()
+    assert fsm.base_arrival_confirmed.all()
+    # Normal station hysteresis holds while arm tracking error oscillates.
+    state['root_states'][0,0] = .56
     state['dof_pos'][0,0] = .061
-    buffers.base.fill_(1.)
     fsm.command_pass_through_doorway(state,buffers)
-    assert fsm.through_stop_latched.item()
-    assert not buffers.base.any()
-    # The latch does not hide a real crossing-clearance loss, and cannot be
-    # reacquired before middle has actually been reached again.
-    fsm._tail_clearance = lambda state,rows: torch.full((len(rows),),-.01)
+    assert not buffers.base.any() and not fsm.base_command_previous.any()
+    # Leaving the station's outer region resumes tracking the same endpoint.
+    state['root_states'][0,0] = .4
     fsm.command_pass_through_doorway(state,buffers)
-    assert not fsm.through_stop_latched.item() and buffers.base.any()
-    fsm._tail_clearance = lambda state,rows: torch.full((len(rows),),.16)
-    fsm.command_pass_through_doorway(state,buffers)
-    assert not fsm.through_stop_latched.item()
+    assert buffers.base.any() and not fsm.base_arrival_confirmed.any()
 
-    # Seed187 reversed a small lateral correction into a large command just
-    # before the mandatory terminal stop. Match approach's zero-crossing
-    # dispatch instead of holding the old sign and releasing a late pulse.
-    from gr00t.rl.robot_control import execution
-    desired = torch.tensor([[.1, -.01, -.2]])
-    monkeypatch.setattr(execution, 'track_base_pose', lambda roots, *a, **kw:
-        (desired.clone(), torch.ones(1), torch.zeros(1)))
-    fsm._tail_clearance = lambda state, rows: torch.full((len(rows),), -.1)
-    fsm.stop_base(torch.tensor([0]), None)
-    fsm.command_pass_through_doorway(state, buffers)
-    assert buffers.base[0, 1] == -.01
-    desired[0, 1] = .24
-    fsm.command_pass_through_doorway(state, buffers)
-    assert buffers.base[0, 1] == 0.
-    fsm.command_pass_through_doorway(state, buffers)
-    assert buffers.base[0, 1] == .24
-    state['dof_pos'].zero_()
-    fsm._tail_clearance = lambda state, rows: torch.full((len(rows),), .16)
-    fsm.command_pass_through_doorway(state, buffers)
-    assert not buffers.base.any()
-    assert not fsm.base_command_previous.any()
-    # Before planning installs a bank, keep the previous actuator command.
-    fsm.through_trajectory.length.zero_()
-    fsm.through_stop_latched.zero_()
-    fsm.command_pass_through_doorway(state, buffers)
-    assert not fsm.through_stop_latched.item()
-    torch.testing.assert_close(buffers.arm_joint, fsm.through_retracted_joint_target)
-    # Already crossed with a large arm error: no trajectory, no base pulse,
-    # dispatch the existing middle joint preset immediately.
-    fsm.through_arm_only[:]=True
-    fsm.through_reset_started[:]=True
-    state['dof_pos'][:]=.4
-    buffers.base.fill_(1.)
-    fsm.middle_arm_joint_target[:]=.02
+
+def test_through_front_clear_reset_wait_and_already_crossed_hold():
+    fsm,state,buffers = _through_command_fixture()
+    fsm.through_trajectory.index[:] = 1
+    fsm._middle_reset_front_clear = lambda state,rows:torch.zeros(len(rows),dtype=torch.bool)
     fsm.command_pass_through_doorway(state,buffers)
-    assert not buffers.base.any()
-    assert not fsm.base_command_previous.any()
-    assert fsm.through_stop_latched.item()
-    assert buffers.arm_joint_mode.all()
+    assert fsm.through_trajectory.index.item() == 1
+    assert not fsm.through_reset_started.any() and not buffers.arm_joint_mode.any()
+    fsm._middle_reset_front_clear = lambda state,rows:torch.ones(len(rows),dtype=torch.bool)
+    fsm.command_pass_through_doorway(state,buffers)
+    assert fsm.through_trajectory.index.item() == 2
+    assert fsm.through_reset_started.all() and buffers.arm_joint_mode.all()
+    # Already-crossed takeover has no planned base route; only reset and hold.
+    fsm.through_trajectory.length.zero_()
+    fsm.through_arm_only[:] = True
+    state['dof_pos'][:] = .4
+    fsm.command_pass_through_doorway(state,buffers)
+    assert not buffers.base.any() and not fsm.base_command_previous.any()
     torch.testing.assert_close(buffers.arm_joint,fsm.middle_arm_joint_target)
 
 
+def test_through_zero_crossing_filter_still_blocks_reversal_pulse(monkeypatch):
+    from gr00t.rl.robot_control import execution
+    fsm,state,buffers = _through_command_fixture()
+    desired = torch.tensor([[.1,-.01,-.2]])
+    monkeypatch.setattr(execution,'track_base_pose',lambda *a,**kw:
+                        (desired.clone(),torch.ones(1),torch.zeros(1)))
+    fsm.command_pass_through_doorway(state,buffers)
+    assert buffers.base[0,1] == -.01
+    desired[0,1] = .24
+    fsm.command_pass_through_doorway(state,buffers)
+    assert buffers.base[0,1] == 0.
+    fsm.command_pass_through_doorway(state,buffers)
+    assert buffers.base[0,1] == .24
 
 
 def test_approach_checks_random_station_instead_of_nominal_station():
@@ -919,7 +878,7 @@ def test_control_joint_speed_uses_control_frame_displacement_not_physx_spike():
 
 
 @pytest.mark.parametrize("pull_door", [False, True])
-def test_release_completion_dispatches_directly_to_restore_planner(pull_door):
+def test_reset_completion_dispatches_one_combined_restore_plan(pull_door):
     from gr00t.rl.scripts.doorman_auto_open import Stage
     from gr00t.rl.auto_open.tensor_planning import TensorPlanningCoordinator
 
@@ -927,7 +886,7 @@ def test_release_completion_dispatches_directly_to_restore_planner(pull_door):
     fsm.Stage = Stage
     fsm.pull_door = pull_door
     fsm.terminal_stage = None
-    fsm.stage = torch.tensor([int(Stage.RELEASE_HANDLE)] * 3)
+    fsm.stage = torch.tensor([int(Stage.RESET_HANDLE)] * 3)
     fsm.stage_steps = torch.zeros(3, dtype=torch.int64)
     fsm.through_motion_ready = torch.zeros(3, dtype=torch.bool)
     fsm.through_trajectory = SimpleNamespace(length=torch.zeros(3, dtype=torch.int64))
@@ -947,7 +906,7 @@ def test_release_completion_dispatches_directly_to_restore_planner(pull_door):
     ):
         setattr(fsm, name, lambda *args: empty)
     ready = torch.tensor([2, 0])
-    fsm.advance_release_handle = lambda state: ready
+    fsm.advance_reset_handle = lambda state: ready
     state = {"measured_release_snapshot": object()}
     events = fsm.advance(state, finger_clearance=torch.ones(3))
     assert "retreat_plan" not in events
@@ -963,21 +922,6 @@ def test_release_completion_dispatches_directly_to_restore_planner(pull_door):
     torch.testing.assert_close(rows, ready)
 
 
-def test_release_interval_contact_cannot_block_open_gripper_before_stow():
-    from enum import IntEnum
-    fsm=TensorDoorFSM.__new__(TensorDoorFSM)
-    fsm.device=torch.device('cpu')
-    fsm.Stage=IntEnum('Stage',{'RELEASE_HANDLE':1})
-    fsm.mask=lambda stage:torch.tensor([True])
-    fsm.q_open=torch.tensor([-1.])
-    fsm.release_restore_aperture_path=torch.tensor([[-1.]])
-    fsm.release_handoff=torch.zeros(1,dtype=torch.long)
-    fsm.release_restore_path=SimpleNamespace(index=torch.zeros(1,dtype=torch.long))
-    fsm.stage_steps=torch.ones(1,dtype=torch.int32)
-    fsm.record_acceptance=lambda *a,**k:None
-    state=dict(gripper_position=torch.tensor([[-1.]]),
-               release_interval_blocking_handle_contacts=torch.tensor([[True,True]]))
-    assert fsm.advance_release_handle(state).tolist()==[0]
 
 
 @pytest.mark.parametrize('device',['cpu','cuda'])

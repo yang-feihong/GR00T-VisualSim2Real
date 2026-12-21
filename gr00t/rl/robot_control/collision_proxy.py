@@ -147,17 +147,19 @@ class ProxyBatch:
 
     def volume_gaps(self, points):
         """Query every point with bounded temporary and autograd workspaces."""
-        from torch.utils.checkpoint import checkpoint
+        use_checkpoint=getattr(self,"checkpoint_volume_queries",True)
+        if use_checkpoint:
+            from torch.utils.checkpoint import checkpoint
 
         e,h,t,p,_=points.shape
         flat=points.reshape(e,1,1,-1,3)
         # Point queries are independent. Retain their order and height-layer
         # reduction, but recompute each small workspace during backward rather
         # than retaining all layer grids for every trajectory hypothesis.
-        width=max(1,262144//(e*self.layers))
+        width=max(1,getattr(self,"volume_workspace_elements",262144)//(e*self.layers))
         chunks=[]
         for part in flat.split(width,dim=3):
-            if torch.is_grad_enabled() and part.requires_grad:
+            if use_checkpoint and torch.is_grad_enabled() and part.requires_grad:
                 value=checkpoint(self._volume_gaps,part,use_reentrant=False)
             else:
                 value=self._volume_gaps(part)

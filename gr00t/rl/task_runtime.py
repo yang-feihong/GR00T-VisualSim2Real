@@ -247,6 +247,8 @@ class BatchedTaskLoop:
                     stage_before=fsm.stage.clone()
                     started=time.perf_counter()
                     fsm.prepare_cartesian_feedback(state)
+                    from gr00t.rl.data_collection.dagger_actions import bypass_model_feedback
+                    bypass_model_feedback(fsm, torch.where(model_mask | held)[0])
                     with fsm.control_rows(expert_mask):
                         fsm.command(state,buffers,manage_cartesian=False,**context)
                     dagger.command(step,state,fsm,buffers,manage_cartesian=False)

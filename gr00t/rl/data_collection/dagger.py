@@ -137,10 +137,12 @@ def physical_state(env, state, row):
 
 
 def apply_target(env, fsm, state, buffers, row, target, catalog=None):
-    """Publish public physical targets through the existing execution layer."""
+    """Publish model actions as raw inputs, without expert compensation."""
     from scipy.spatial.transform import Rotation
 
     rows = torch.tensor([row], dtype=torch.long, device=env.device)
+    from .dagger_actions import bypass_model_feedback
+    bypass_model_feedback(fsm, rows)
     velocity = finite_vector(target["base_velocity"], 3)
     buffers.base[row] = torch.as_tensor(
         velocity if target["base_enabled"] else np.zeros(3),
@@ -181,7 +183,7 @@ def apply_target(env, fsm, state, buffers, row, target, catalog=None):
             device=env.device,
             dtype=buffers.base.dtype,
         )[None]
-        fsm.arm_pose_target(
+        fsm.arm_raw_pose_target(
             rows,
             torch.as_tensor(position, device=env.device, dtype=buffers.base.dtype)[None],
             xyzw[:, [3, 0, 1, 2]],
@@ -485,6 +487,8 @@ class DaggerSession:
         rows = list(range(len(self.seeds))) if rows is None else list(rows)
         if manage_cartesian and hasattr(fsm, 'prepare_cartesian_feedback'):
             fsm.prepare_cartesian_feedback(state)
+        from .dagger_actions import bypass_model_feedback
+        bypass_model_feedback(fsm, torch.tensor(rows, device=self.env.device, dtype=torch.long))
         initial = [row for row in rows if self.initial_observation_rows[row]]
         if initial:
             self.observe(step, state, initial)

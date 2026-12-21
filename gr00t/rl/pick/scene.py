@@ -206,6 +206,7 @@ def run_shared_rank(args):
     env = runner.env
     env.pick_geometry_backend = getattr(args, "pick_geometry_backend", "native")
     audit, encoders = None, {}
+    instance_recorders = {}
     initialization_recorder = None
     try:
         if args.replay_source_dataset_dir is not None:
@@ -334,6 +335,10 @@ def run_shared_rank(args):
             audit = create_pick_contact_audit(env)
             audit.attach()
         for row, seed in enumerate(seeds):
+            from gr00t.rl.data_collection.instance_segmentation import InstanceSegmentationRecorder
+            instance_recorders[row] = InstanceSegmentationRecorder(
+                args.output_dir/f'seed_{seed}/.instance_staging', layout,
+                enabled=bool(getattr(env.cfg, 'rgb_camera_instance_ids', False)))
             encoders[row] = {
                 stream["key"]: StreamingVideoEncoder(
                     args.output_dir / f"seed_{seed}/.video_staging/{name}.mp4", stream["shape"]
@@ -373,6 +378,8 @@ def run_shared_rank(args):
                     ))
                 for row in rows:
                     rendered = frames[row]
+                    instance_recorders[row].append(rendered, instance_recorders[row].frame_count,
+                        round(float(state['sim_time'])*1e9))
                     images = {name: rendered[name][0] for name in layout}
                     images = transform_collection_images(
                         images, args.collection_camera_mode, task_kind=args.task_kind
@@ -562,6 +569,7 @@ def run_shared_rank(args):
                     contact_audit={} if audit is None else audit.description,
                     planning_records=getattr(controller, "planning_records", ()),
                 )
+                episode_data.instance_segmentation = instance_recorders[row].finish()
                 episode_data.diagnostics = {**episode_data.diagnostics, "geometry": collision_model,
                     "trace": {"acceptance": traces[row], "events": transitions[row]},
                     "initialization_history": env.pick_initialization_history[row],
@@ -618,6 +626,8 @@ def run_shared_rank(args):
             },
         )
     finally:
+        for recorder in instance_recorders.values():
+            recorder.finish()
         if audit is not None:
             audit.detach()
         for group in encoders.values():

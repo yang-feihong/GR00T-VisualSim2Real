@@ -1,5 +1,7 @@
 # 文档入口
 
+VLNVerse 资产任务先读[当前资产使用规则](vlnverse_current_asset_policy_zh.md)：分析与部署统一使用当前修复资产，机器规则见 [JSON](vlnverse_asset_policy.json)。
+
 日常查看下方5份报告；具体实现规则集中在5份手册中。
 
 ## 主线报告
@@ -23,3 +25,5 @@
 |[共用控制与数据接口](auto_open_standard_interfaces_zh.md)|阶段接口、4mm规划标准、EE记录、夹爪限速、动力学、相机补图和鱼眼边缘增强|
 |[抓取资产与准入](grasp_clearance_zh.md)|137资产、统一6mm准入、物体图册、Lightwheel及Extwin来源与材质|
 |[运行环境与场景接入](vlnverse_scene_integration_zh.md)|VLNVerse场景、挂载、环境配置与运行依赖|
+
+[VLNVerse 全量门开角离线结果](vlnverse_door_open_angle_offline_20261221_zh.md)：1187扇全量计算及247扇小于90°专项PDF；结果未应用。

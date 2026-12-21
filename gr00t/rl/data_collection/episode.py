@@ -73,6 +73,7 @@ class EpisodeData:
     planning: Sequence[Mapping[str, Any]] = field(default_factory=tuple)
     diagnostics: Mapping[str, Any] = field(default_factory=dict)
     availability: Mapping[str, str] = field(default_factory=dict)
+    instance_segmentation: Mapping[str, Path] = field(default_factory=dict)
 
 
 def normalize_audit(audit):
@@ -97,7 +98,7 @@ class EpisodeWriter:
         self.root = Path(root)
 
     def attach_replay_cameras(self, *, videos, camera_shapes, camera_timing,
-                              provenance, episode_index=0):
+                              provenance, episode_index=0, instance_segmentation=None):
         """Register validated replay outputs without rewriting canonical traces."""
         reader = EpisodeReader(self.root, episode_index)
         manifest = dict(reader.manifest)
@@ -123,6 +124,15 @@ class EpisodeWriter:
         atomic_json(timing_path, camera_timing)
         manifest['files'] = {**manifest['files'], 'camera_timing': str(timing_path.relative_to(self.root))}
         manifest['videos'] = registered
+        from .instance_segmentation import publish_instance_streams
+        source_times = [row['source_sim_time_ns'] for row in camera_timing
+                        if row.get('camera') == next(iter(videos)) and 'source_sim_time_ns' in row]
+        manifest['instance_segmentation'] = publish_instance_streams(self.root,
+            instance_segmentation or {}, camera_shapes, manifest['frames'],
+            reader.directory/'instance_segmentation',
+            sim_time_ns=source_times if len(source_times) == manifest['frames'] else None)
+        manifest.setdefault('availability', {})['instance_segmentation'] = (
+            'recorded' if manifest['instance_segmentation'] else 'not_recorded')
         from .provenance import ProvenanceStore
         manifest['provenance'] = ProvenanceStore(self.root).pack({
             **manifest['provenance'], **provenance, 'images_enabled': True,
@@ -203,6 +213,10 @@ class EpisodeWriter:
             else:
                 _encode_and_verify_video(destination, images, shape)
             videos[key] = relative(destination)
+        from .instance_segmentation import publish_instance_streams
+        instance_segmentation = publish_instance_streams(self.root,
+            episode.instance_segmentation, camera_shapes or {}, frames,
+            raw_root/'instance_segmentation'/chunk/name, sim_time_ns=audit.get('sim_time_ns'))
         if episode.camera_timing:
             path = directory / "camera_timing.json"
             atomic_json(path, episode.camera_timing)
@@ -271,7 +285,9 @@ class EpisodeWriter:
                             "root_state_quaternion": "wxyz", "interval": "[start,stop)"},
             "timing": TIMING_SEMANTICS, "stage_instances": stage_instances,
             "files": files, "videos": videos, "provenance": episode.provenance,
+            "instance_segmentation": instance_segmentation,
             "availability": {"planning": "recorded" if planning else "not_recorded",
+                             "instance_segmentation": "recorded" if instance_segmentation else "not_recorded",
                              "states": "recorded" if frames else "not_recorded",
                              "contacts": "recorded" if episode.raw_contacts or episode.provenance.get("contact_audit") else "not_recorded",
                              "post_state": "recorded" if "post_root_state" in audit else "not_recorded",
@@ -327,3 +343,9 @@ class EpisodeReader:
     def execution(self):
         with np.load(self.root / self.manifest["files"]["execution"], allow_pickle=False) as values:
             return {key: values[key] for key in values.files}
+
+    def instance_frame(self, camera_key, frame_index):
+        """Return lossless IDs, validity mask, and that frame's native ID mapping."""
+        from .instance_segmentation import read_instance_frame
+        index = self.manifest.get('instance_segmentation', {})[camera_key]
+        return read_instance_frame(self.root/index, frame_index)

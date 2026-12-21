@@ -85,7 +85,9 @@ def _turn_gap_endpoint_x(hinge_axis_sign: float) -> tuple[float, float]:
         "ee_goal_orn_quat_world": torch.tensor([[1.0, 0.0, 0.0, 0.0]]),
     }
 
-    fsm.handle_body_idx=0
+    fsm.handle_body_idx=0;fsm.panel_body_idx=0
+    fsm.handle_joint_axis_panel_local=torch.tensor([[1.,0.,0.]])
+    state['door_latch_locked']=torch.zeros(1,dtype=torch.bool)
     fsm.handle_axis_local=torch.tensor([[0.,1.,0.]])
     state['door_body_state_w']=torch.tensor([[[0.,0.,0.,1.,0.,0.,0.]]])
     fsm._build_turn_gap_path(state, torch.tensor([0]))
@@ -117,7 +119,7 @@ def test_restore_completion_can_be_the_terminal_stage():
     fsm.release_endpoint_world = torch.zeros((1, 3))
     fsm.release_endpoint_quat = torch.tensor([[1.0, 0.0, 0.0, 0.0]])
     fsm.release_stable_steps = torch.tensor([9], dtype=torch.int32)
-    fsm.release_restore_path = SimpleNamespace(length=torch.zeros(1, dtype=torch.int32))
+    fsm.release_restore_path = SimpleNamespace(length=torch.ones(1, dtype=torch.int32), complete=lambda rows: torch.ones(len(rows),dtype=torch.bool))
     fsm.release_handoff=torch.zeros(1,dtype=torch.long)
     fsm.arm_stability = SimpleNamespace(
         update=lambda state, rows: (

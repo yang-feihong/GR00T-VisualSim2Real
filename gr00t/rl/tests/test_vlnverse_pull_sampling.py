@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from gr00t.rl.vlnverse_doors import pull_sampling, runtime, room_geometry
+from gr00t.rl.vlnverse_doors.exclusions import EXCLUDED_DOORS
 
 
 @pytest.fixture
@@ -26,10 +27,10 @@ def test_direction_pools_are_exact_and_catalog_is_not_mutated(policy):
                  task_environment=dict(classification='interior')) for k in ids]
     data = dict(selection_contract='user_final_1187_v1', doorways=rows)
     before = json.dumps(data)
-    for motion, count in [('push', 562), ('pull', 474)]:
+    for motion, count in [('push', 560), ('pull', 474)]:
         selected = runtime.catalog_candidates(data, motion)
         assert len(selected) == count
-        assert {r['asset_id'] for r in selected} == set(payload['motions'][motion])
+        assert {r['asset_id'] for r in selected} == set(payload['motions'][motion]) - set(EXCLUDED_DOORS)
         assert runtime.catalog_candidates(data, motion, doorway_id='blocked_wall') == []
         for record in selected:
             paths = payload['motions'][motion][record['asset_id']]

@@ -36,4 +36,5 @@ def door_sampling_policy(motion):
                                         part.lower()) for part in parts[3:])
                     or any(part in ('.', '..') for part in path.split('/'))):
                 raise ValueError('Invalid furniture instance path: ' + path)
-    return {asset: tuple(paths) for asset, paths in policy.items()}
+    from .exclusions import EXCLUDED_DOORS
+    return {asset: tuple(paths) for asset, paths in policy.items() if asset not in EXCLUDED_DOORS}

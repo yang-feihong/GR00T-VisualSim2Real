@@ -26,7 +26,6 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
 
     planning_target_stages = {
         "plan_grasp": "GRASP_HANDLE",
-        "plan_release_open": "RELEASE_HANDLE",
         "plan_initial_pull_station": "MOVE_TO_GAP_STATION",
         "plan_first_pull_insert": "INSERT_INTO_DOOR_GAP",
         "plan_pull_insert": "INSERT_INTO_DOOR_GAP",
@@ -39,7 +38,7 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         targets = super().planning_failure_stages(fsm, method, label)
         if method == "plan_restore":
             # Preserve explicit post-pull/post-push consumers; default restore
-            # requests are emitted while releasing the handle.
+            # requests include releasing the handle.
             keep = (targets == int(fsm.Stage.STOW_ARM_AFTER_PULL)) | (targets == int(fsm.Stage.STOW_ARM_AFTER_PUSH))
             targets[~keep] = int(fsm.Stage.STOW_ARM_AND_CLOSE_GRIPPER)
         elif method == "plan_push_retract":
@@ -55,7 +54,6 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         "pull_insert_plan": "plan_pull_insert",
         "pull_open_plan": "plan_pull_open",
         "through_plan": "plan_doorway_traversal",
-        "release_open_plan": "plan_release_open",
         "restore_plan": "plan_restore",
         # These requests are consumed before command publication on the next tick.
         "contact_plan": None,
@@ -115,6 +113,12 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
     ):
         if not len(rows):
             return
+        if bank_name == 'turn_path':
+            recovery = getattr(fsm, 'handle_command_recovery', None)
+            if recovery is not None:
+                rows = rows[~recovery.active[rows]]
+                if not len(rows):
+                    return
         bank = getattr(fsm, bank_name)
         lengths = bank.length[rows].clone()
         from gr00t.rl.robot_control.ee_commands import ee_command_start, prepare_ee_command_path

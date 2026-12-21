@@ -72,3 +72,30 @@ def test_takeover_uses_runtime_default_legs_and_measured_root_without_changing_s
     state['root_states'][:,1]=0.
     state['root_states'][:,3:7]=torch.tensor([1.,0.,0.,0.])
     assert panel_base_measurement(fsm,state,rows)['ready'].all()
+    # Default pose has 20cm per side. A later 14cm lateral drift leaves
+    # 6cm on one side: retain it, but do not newly accept that edge pose.
+    state['root_states'][:,1]=.14
+    assert panel_base_measurement(fsm,state,rows)['ready'].all()
+    state['root_states'][:,1]=.151
+    assert not panel_base_measurement(fsm,state,rows)['ready'].any()
+    state['root_states'][:,1]=.14
+    assert not panel_base_measurement(fsm,state,rows)['ready'].any()
+    state['root_states'][:,1]=.12
+    assert panel_base_measurement(fsm,state,rows)['ready'].all()
+    state['root_states'][:,1]=0.
+    for degrees,expected in [(9.,True),(10.1,False),(9.,False),(6.,True)]:
+        angle=math.radians(degrees)
+        state['root_states'][:,3]=math.cos(angle/2)
+        state['root_states'][:,6]=math.sin(angle/2)
+        assert panel_base_measurement(fsm,state,rows)['ready'].all().item()==expected
+    # A subset update must not overwrite the unqueried row's approval.
+    assert not fsm.panel_base_approved[1]
+    # A feasible narrow doorway must not gain an impossible 7cm requirement.
+    fsm.door_frame_half_width=torch.full((3,),.26)
+    fsm.panel_base_approved[:]=False
+    state['root_states'][:,3:7]=torch.tensor([1.,0.,0.,0.])
+    assert panel_base_measurement(fsm,state,rows)['ready'].all()
+    state['root_states'][:,1]=.011
+    assert not panel_base_measurement(fsm,state,rows)['ready'].any()
+    state['root_states'][:,1]=.005
+    assert not panel_base_measurement(fsm,state,rows)['ready'].any()

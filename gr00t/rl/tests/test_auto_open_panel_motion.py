@@ -484,10 +484,10 @@ def test_through_entry_motion_ready_matches_handoff(rolling):
         "through_reset_started",
     ):
         setattr(fsm, name, torch.zeros(1))
-    fsm.through_stop_latched = torch.ones(1, dtype=torch.bool)
     fsm.env = SimpleNamespace(arm_joint_safety_targets=torch.tensor([[.1, .2, .3, .4, .5, .6]]))
     fsm.through_retracted_joint_target = torch.zeros(1, 6)
     fsm.through_motion_ready = torch.zeros(1, dtype=torch.bool)
+    fsm.reset_base_arrival = lambda rows,profile: None
     fsm.begin_pass_through_doorway(torch.tensor([0]), rolling=rolling)
     assert fsm.through_motion_ready.item() == rolling
     assert fsm.stage.item() == int(Stage.PASS_THROUGH_DOORWAY)

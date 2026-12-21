@@ -94,6 +94,13 @@ class TensorSE2Controller:
         return command
 
 
+def bypass_model_feedback(fsm, rows):
+    """Model targets and chunk waits retain raw low-level command semantics."""
+    execution = getattr(fsm, 'cartesian_execution', None)
+    if execution is not None:
+        execution.bypass(rows)
+
+
 class TensorActionBank:
     def __init__(self,n,device,capacity=1024):
         self.rows=torch.arange(n,device=device)
@@ -146,6 +153,7 @@ class TensorActionBank:
     def apply(self,step,state,fsm,buffers,model_mask):
         self.completed.zero_()
         self.executed.zero_()
+        bypass_model_feedback(fsm, self.rows[model_mask])
         rows=self.rows[model_mask & (self.index<self.length)]
         buffers.base[model_mask]=0.
         current={key:value[rows,self.index[rows]] for key,value in self.fields.items()}
@@ -167,7 +175,7 @@ class TensorActionBank:
             origin=state['root_states'][ee,:3].double().clone();origin[:,2]=0.
             a,b=pose[:,:3],pose[:,3:6]
             q=_matrix_to_quaternion_wxyz(torch.stack((a,b,torch.cross(a,b,dim=-1)),-1))
-            fsm.arm_pose_target(ee,(p+origin).to(buffers.ee_cart),
+            fsm.arm_raw_pose_target(ee,(p+origin).to(buffers.ee_cart),
                                 _quat_multiply(yaw,q).to(buffers.ee_quat),buffers)
         joints=rows[kind>=2]
         if len(joints):

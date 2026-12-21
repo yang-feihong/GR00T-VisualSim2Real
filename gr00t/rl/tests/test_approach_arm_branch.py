@@ -66,7 +66,11 @@ def test_shoulder_seed_keeps_owned_start_and_uses_interior_elbow_wrist():
     assert (seed[:,-1,0]-target[:,-1]).abs().max()<1e-5
     limits=f.env.dof_pos_limits
     assert ((seed>=limits[:,0])&(seed<=limits[:,1])).all()
-    assert (seed[:,-1,[1,3,4,5]]-limits[[1,3,4,5]].mean(-1)).abs().max()<1e-5
+    # Prefer the lower elbow branch with room from both joint limits. Either
+    # pitch joint may aim the camera; wrist yaw/roll remain neutral seeds.
+    elbow=(seed[:,-1,1]-limits[1,0])/(limits[1,1]-limits[1,0])
+    assert ((elbow>=.1)&(elbow<=.5)).all()
+    assert (seed[:,-1,[4,5]]-limits[[4,5]].mean(-1)).abs().max()<1e-5
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(),reason='CUDA unavailable')

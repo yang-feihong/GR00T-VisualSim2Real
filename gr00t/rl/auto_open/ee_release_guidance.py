@@ -14,11 +14,10 @@ from gr00t.rl.robot_control.pose_planning import validate_pose_path
 
 
 class ReleaseGuide:
-    def __init__(self,model,scene,nonhandle,lever,rows,opened,closed,dt,roots,joints,limits,*,eligible=None):
+    def __init__(self,model,scene,nonhandle,lever,rows,opened,closed,dt,roots,joints,limits):
         self.model,self.scene,self.nonhandle,self.lever=model,scene,nonhandle,lever
         self.rows,self.opened,self.closed,self.dt=rows,opened,closed,dt
         self.roots,self.joints,self.limits=roots,joints,limits
-        self.eligible=torch.ones_like(rows,dtype=torch.bool) if eligible is None else eligible
         self.comfort_history=[]
         self.certificate_attempts=torch.zeros_like(rows)
         self.mesh_valid=torch.zeros_like(rows,dtype=torch.bool)

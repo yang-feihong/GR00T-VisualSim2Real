@@ -21,13 +21,20 @@ def inverse_position(desired, root, filtered, correction, follow):
 
 
 def bounded_proposal(reference, desired_raw, previous_raw_correction, *, speed, limit, axis, transverse_speed, dt):
-    """Bound raw correction independently of the residual feedback state."""
+    """Bound raw correction independently of the residual feedback state.
+
+    A discontinuous ownership handoff can put the retained output outside the
+    correction box relative to the new reference. Unwind it at bounded speed;
+    an immediate magnitude clamp would itself produce an output jump.
+    """
     proposed=(desired_raw-reference).clamp(-limit,limit)
     delta=(proposed-previous_raw_correction).clamp(-speed*dt,speed*dt)
     transverse=delta-(delta*axis).sum(-1,keepdim=True)*axis
     fraction=(transverse_speed[:,None]*dt/transverse.norm(dim=-1,keepdim=True).clamp_min(1e-12)).clamp_max(1)
     fraction=torch.where((transverse_speed<.02)[:,None],fraction,torch.ones_like(fraction))
-    return (previous_raw_correction+fraction*delta).clamp(-limit,limit)
+    return (previous_raw_correction+fraction*delta).clamp(
+        min=previous_raw_correction.clamp_max(-limit),
+        max=previous_raw_correction.clamp_min(limit))
 
 
 def select_conditioned(scores, conditioned_positions, desired, *, tolerance=1e-5,
@@ -60,8 +67,9 @@ SIGNED_FRACTIONS = (1., .75, .5, .25, .125, 0., -.125, -.25, -.5, -.75, -1.)
 def bounded_candidates(previous,proposed,*,speed_m_s,limit_m,axis,transverse_speed,dt,grid_levels=3):
     """Allow bounded withdrawal/search when the retained input became irregular.
 
-    Every candidate is inside the original correction magnitude, per-axis slew
-    and caller's transverse limit. Only the command correction is searched.
+    Every candidate respects per-axis slew and caller's transverse limit. The
+    magnitude box includes an out-of-bound retained handoff correction, allowing
+    continuous withdrawal without increasing its bound. Only correction is searched.
     """
     fractions=previous.new_tensor(SIGNED_FRACTIONS)
     signed=previous[:,None]+fractions[None,:,None]*(proposed-previous)[:,None]
@@ -71,7 +79,8 @@ def bounded_candidates(previous,proposed,*,speed_m_s,limit_m,axis,transverse_spe
     grid=torch.cartesian_prod(coordinates,coordinates,coordinates)
     nearby=previous[:,None]+step*grid[None]
     toward_zero=previous+(-previous).clamp(-step,step)
-    offsets=torch.cat((signed,nearby,toward_zero[:,None]),1).clamp(-limit_m,limit_m)
+    offsets=torch.cat((signed,nearby,toward_zero[:,None]),1).clamp(
+        min=previous[:,None].clamp_max(-limit_m), max=previous[:,None].clamp_min(limit_m))
     delta=offsets-previous[:,None]
     ratio=(step/delta.abs().amax(-1,keepdim=True).clamp_min(1e-12)).clamp_max(1)
     transverse=delta-(delta*axis[:,None]).sum(-1,keepdim=True)*axis[:,None]
@@ -149,7 +158,7 @@ class CartesianInputConditioner:
         residual = execution.feedback.offset[rows].double().clone()
         desired = reference + residual
         raw_dtype = getattr(env, "teleop_raw_ee_goal_cart", requested).dtype
-        quaternion = orientation.to(env.teleop_world_ee_goal_orn_quat.dtype)
+        quaternion = execution.command_orientation[rows].to(env.teleop_world_ee_goal_orn_quat.dtype)
         selector = getattr(model, "follow_mask", None)
         if selector is None:
             _, _, _, follow = model.goals(rows, requested[:, None], quaternion[:, None])
@@ -168,7 +177,7 @@ class CartesianInputConditioner:
             else:
                 inverse, intended_goal = reference_mapper(
                     model, rows, reference, desired, follow[:, 0], inverse)
-        previous = self.raw_correction[rows].clone()
+        previous = execution.handoff_previous(rows, reference, self.raw_correction[rows]).clone()
         cfg = execution.feedback.config
         proposal = bounded_proposal(
             reference, inverse, previous, speed=self.raw_speed_m_s,
@@ -185,6 +194,7 @@ class CartesianInputConditioner:
             limit_m=cfg.correction_limit_m, axis=execution.feedback.axis[rows].double(),
             transverse_speed=execution.transverse_speed[rows], dt=float(env.dt),
         )
+        offsets = execution.handoff_candidates(rows, offsets, previous)
         input_origin = env.get_goal_reference_origin()[rows].double()
         center = env.get_goal_center_offset_local()[rows].double()
         frame = execution.input_quaternion[rows]
@@ -233,6 +243,7 @@ class CartesianInputConditioner:
                 transverse_speed=execution.transverse_speed[selected_rows],
                 dt=float(env.dt), grid_levels=17,
             )
+            dense = execution.handoff_candidates(selected_rows, dense, previous[retry])
             dl, dt, ds, dg = evaluate(
                 selected_rows, reference[retry], dense, input_origin[retry],
                 center[retry], frame[retry], quaternion[retry],
@@ -256,6 +267,7 @@ class CartesianInputConditioner:
             selected_labels[retry] = dense_labels[dc]
             selected_kinds[retry] = dense_kinds[dc]
             no_safe[retry] = unhandled
+        execution.finish_handoff(rows, inverse, reference+correction)
         self.raw_correction[rows] = correction
         if cfg.integral_gain > 0:
             difference = selected_goals[0].double() - intended_goal

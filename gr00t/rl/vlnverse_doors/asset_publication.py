@@ -122,6 +122,10 @@ def build_and_publish(root, *, workers=8):
     root = Path(root)
     accepted = load_accepted_roster(root / 'accepted_selection.json')
     pending = json.loads((root / 'runtime_doorways.pending.json').read_text())
+    from .revision_publication import require_revision_preserved
+    current = root / 'runtime_doorways.json'
+    if current.exists():
+        require_revision_preserved(json.loads(current.read_text()), pending)
     if ({r['asset_id'] for r in pending['doorways']} != {r['asset_id'] for r in accepted}
             or pending.get('initial_clearance_rule') != INITIAL_CLEARANCE_RULE):
         raise ValueError('Pending runtime scope mismatch')
@@ -152,6 +156,8 @@ def build_and_publish(root, *, workers=8):
             if _sha(path) != expected:
                 raise ValueError('Asset changed during grid build:' + str(path))
     temporary = root / 'runtime_doorways.json.tmp'
+    from .exclusions import annotate_catalog
+    pending = annotate_catalog(pending)
     temporary.write_text(json.dumps(pending, indent=2) + '\n')
     temporary.replace(root / 'runtime_doorways.json')
     progress.update(runtime_published=True)

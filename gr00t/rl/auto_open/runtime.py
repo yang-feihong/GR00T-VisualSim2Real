@@ -453,9 +453,10 @@ def _run_tensor_fsm_loop(
         standard_complete_start = time.perf_counter()
         contacts_by_env = standard_collectors[0].contact_audit.end_tick_by_env()
         post_state = dict(result["state"])
+        post_state["release_opening"] = fsm.release_opening_mask(published=True)
         separating = torch.zeros((num_envs, 2), dtype=torch.bool, device=env.device)
         release_rows = torch.where(
-            fsm.mask(Stage.RELEASE_HANDLE) | fsm.mask(Stage.STOW_ARM_AND_CLOSE_GRIPPER)
+            fsm.mask(Stage.STOW_ARM_AND_CLOSE_GRIPPER)
         )[0]
         if len(release_rows):
             from gr00t.rl.auto_open.contact_surface import audit_separating_rear_contacts
@@ -1103,7 +1104,9 @@ def _run_batched(args, *, controller_cls, stage_enum):
             'initial_root_state': settling['initial_root_states'][env_id],
             'settled_root_state': settling['settled_root_states'][env_id],
         }
-        from gr00t.rl.auto_open.scene_adapters import opening_goal_from_asset
+        from gr00t.rl.auto_open.scene_adapters import opening_goal_from_asset, hinge_upper_limit_from_asset
+        controller.hinge_upper_limit_rad=hinge_upper_limit_from_asset(
+            env.sim.stage,controller._door_prim_path())
         controller.push_goal_hinge_angle=opening_goal_from_asset(
             env.sim.stage,controller._door_prim_path(),controller.push_goal_hinge_angle)
         controllers.append(controller)

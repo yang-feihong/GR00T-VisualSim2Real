@@ -56,7 +56,7 @@ def test_factory_rejects_missing_or_unsupported_inference_cameras(camera_mode,di
 
 class Stage(IntEnum):
     APPROACH_HANDLE=1; GRASP_HANDLE=5; PRESS_HANDLE=6; OPEN_DOOR_WITH_HANDLE=7
-    RESET_HANDLE=8; RELEASE_HANDLE=9; STOW_ARM_AND_CLOSE_GRIPPER=11
+    RESET_HANDLE=8; STOW_ARM_AND_CLOSE_GRIPPER=11
     MOVE_TO_PANEL_STATION=12; MOVE_TO_PANEL_STANDOFF=13; PUSH_PANEL_OPEN=14
     PASS_THROUGH_DOORWAY=17; SUCCESS=18; FAILURE=19
 
@@ -185,9 +185,10 @@ def task_fixture(monkeypatch, phase, held, at_handle=True, latch=False):
     fsm.begin_handle_operation=MethodType(TensorDoorFSM.begin_handle_operation,fsm)
     fsm._initialize_handle_turn=lambda state,rows:None
     fsm.hinge_axis_sign=torch.ones(1)
-    fsm._begin_handle_recovery=lambda state,rows:events.append('recover_handle')
+    fsm._begin_handle_recovery=lambda state,rows,stage:(events.append('recover_handle')
+        if stage==Stage.PRESS_HANDLE else transition(rows,stage))
     fsm.begin_open_door_with_handle=lambda state,rows:transition(rows,Stage.OPEN_DOOR_WITH_HANDLE)
-    fsm.begin_reset_handle=lambda state,rows:transition(rows,Stage.RESET_HANDLE)
+    fsm.begin_reset_handle=lambda state,rows,**kwargs:transition(rows,Stage.RESET_HANDLE)
     fsm.begin_pass_through_doorway=lambda rows:transition(rows,Stage.PASS_THROUGH_DOORWAY)
     def middle(rows):
         fsm.through_arm_only[rows]=True
@@ -201,6 +202,7 @@ def task_fixture(monkeypatch, phase, held, at_handle=True, latch=False):
     task.panel_base=lambda fsm,state,rows:dict(ready=torch.ones(len(rows),dtype=torch.bool),
                                              fits=torch.ones(len(rows),dtype=torch.bool))
     task._approach=lambda *args:events.append('approach')
+    task._stowed=lambda f,s,r:torch.ones(len(r),dtype=torch.bool)
     monkeypatch.setattr('gr00t.rl.auto_open.joint_grasp_execution.handle_grasp_state',
                         lambda *args:(torch.tensor([held]),None,None))
     def cleanup_state(fsm,state,rows):
@@ -212,34 +214,23 @@ def task_fixture(monkeypatch, phase, held, at_handle=True, latch=False):
     return task,fsm,planner,state,events
 
 
-def test_seed34_reentry_replans_release_tail_but_expert_transition_reuses_it(monkeypatch):
+def test_reentry_replans_complete_release_stow_from_current_state(monkeypatch):
     from types import MethodType
     from gr00t.rl.auto_open.tensor_stage_planning import GPUStagePlanningMixin
     from gr00t.rl.robot_control.motion_targets import PaddedPathBank
     task,fsm,planner,state,events=task_fixture(monkeypatch,1,False)
     fsm.stage_steps=torch.zeros(1,dtype=torch.long)
-    fsm.panel_arrival_path=PaddedPathBank(1,4,'cpu')
     fsm.release_restore_path=PaddedPathBank(1,4,'cpu')
     fsm.release_restore_path.length[:]=4
     fsm.release_restore_path.index[:]=2
-    fsm.release_restore_ready=torch.tensor([True])
-    fsm.stage[:]=int(Stage.RELEASE_HANDLE)
-    planner._enter_joint_stow=lambda f,r:f.transition(r,Stage.STOW_ARM_AND_CLOSE_GRIPPER)
-    def new_restore(f,s,r,*,release):
+    fsm.stage[:]=int(Stage.STOW_ARM_AND_CLOSE_GRIPPER)
+    def new_restore(f,s,r):
         if not len(r):return
         events.append(('new_restore',s['door_joint_position'][r].clone()))
         f.release_restore_path.length[r]=3
-        planner._enter_joint_stow(f,r)
+        f.transition(r,Stage.STOW_ARM_AND_CLOSE_GRIPPER)
     planner._plan_joint_restore=new_restore
     planner.plan_restore=MethodType(GPUStagePlanningMixin.plan_restore,planner)
-    # Uninterrupted expert RELEASE -> STOW keeps the certified common path.
-    planner.plan_restore(fsm,state,torch.tensor([0]))
-    assert fsm.release_restore_path.index.item()==2
-    assert not any(isinstance(e,tuple) for e in events)
-    # Recreate the 822 plan, then return from model control at 836.
-    fsm.release_restore_ready[:]=True
-    fsm.stage[:]=int(Stage.RELEASE_HANDLE)
-    events.clear()
     monkeypatch.setattr('gr00t.rl.auto_open.dagger_panel.plan_takeover_panel',
         lambda *a,**k:(torch.tensor([False]),torch.tensor([0]),torch.tensor([0.])))
     task._stowed=lambda *a:torch.tensor([False])
@@ -306,21 +297,18 @@ def test_reentry_registry_covers_every_fsm_motion_bank():
     (0,True,True,False,.3,'recover_handle'),
     (0,True,True,True,.3,'plan_pose_path'),
     (1,True,True,True,.3,'plan_pose_path'),
-    (1,True,True,True,0.,'plan_release_open'),
+    (1,True,True,True,0.,'plan_restore'),
     (2,False,False,True,0.,'plan_doorway_traversal'),
 ])
 def test_repeated_takeover_reenters_each_planner_even_when_stage_unchanged(
         monkeypatch,phase,held,station,latch,handle_angle,expected):
     task,fsm,planner,state,events=task_fixture(monkeypatch,phase,held,station,latch)
     state['door_joint_position'][:,1]=handle_angle
-    fsm.release_restore_ready=torch.tensor([True])
     task.resume(822,fsm,planner,state)
     assert events.count(expected)==1
-    # Simulate stale pre-model permission regardless of the chosen branch.
-    fsm.release_restore_ready[:]=True
     task.resume(836,fsm,planner,state)
     assert events.count(expected)==2
-    assert not fsm.release_restore_ready.any()
+    assert not hasattr(fsm, "release_restore_ready")
 
 
 @pytest.mark.parametrize('held,latch,expected',[(False,False,'plan_grasp'),
@@ -329,7 +317,7 @@ def test_handle_entry_uses_current_grasp_and_latch(monkeypatch,held,latch,expect
     task,fsm,planner,state,events=task_fixture(monkeypatch,0,held,latch=latch)
     task.resume(5,fsm,planner,state)
     assert expected in events
-    assert 'plan_release_open' not in events
+    assert 'plan_restore' not in events
     if held:
         assert ('plan_pose_path' in events)==latch
 
@@ -340,7 +328,7 @@ def test_non_nominal_station_with_grasp_continues_handle_operation(monkeypatch, 
     task.resume(5,fsm,planner,state)
     assert ('recover_handle' in events)==(not latch)
     assert ('plan_pose_path' in events)==latch
-    assert 'plan_release_open' not in events and 'plan_grasp' not in events
+    assert 'plan_restore' not in events and 'plan_grasp' not in events
     assert 'approach' not in events and not task.cleanup.any()
 
 
@@ -352,7 +340,7 @@ def test_positive_gap_with_grasp_finishes_opening_margin(monkeypatch, latch):
     task.resume(5,fsm,planner,state)
     assert ('recover_handle' in events)==(not latch)
     assert ('plan_pose_path' in events)==latch
-    assert 'plan_release_open' not in events and not task.cleanup.any()
+    assert 'plan_restore' not in events and not task.cleanup.any()
     assert ('OPEN_DOOR_WITH_HANDLE' in events)==latch
 
 
@@ -370,7 +358,7 @@ def test_positive_gap_without_grasp_does_not_regrab_for_margin(monkeypatch):
     assert not task.cleanup.any()
 
 
-@pytest.mark.parametrize('handle_angle,expected',[(.3,'RESET_HANDLE'),(0.,'plan_release_open')])
+@pytest.mark.parametrize('handle_angle,expected',[(.3,'RESET_HANDLE'),(0.,'plan_restore')])
 def test_grasp_at_completion_margin_uses_existing_handle_cleanup(monkeypatch,handle_angle,expected):
     task,fsm,planner,state,events=task_fixture(monkeypatch,1,True)
     state['door_joint_position'][:,1]=handle_angle
@@ -509,7 +497,7 @@ def test_reentry_approach_rejections_are_attributed_to_planning(monkeypatch):
     assert fsm._planning_failure_stages is None
 
 
-@pytest.mark.parametrize('angle,expected',[(0.,['plan_release_open']),
+@pytest.mark.parametrize('angle,expected',[(0.,['plan_restore']),
     (.3,['RESET_HANDLE','plan_pose_path'])])
 def test_passage_entry_finishes_handle_cleanup_before_traversal(monkeypatch,angle,expected):
     task,fsm,planner,state,events=task_fixture(monkeypatch,2,True)
@@ -535,14 +523,14 @@ def test_flat_handle_with_residual_contact_requires_release_before_next_task(mon
     state['door_joint_position'][:,1]=0.
     state['handle_finger_contact_forces_w']=torch.tensor([[[0.,0.,0.],[0.,0.,5.]]])
     task.resume(5,fsm,planner,state)
-    assert events==['plan_release_open'] and task.cleanup.item()
+    assert events==['plan_restore'] and task.cleanup.item()
 
 
 def test_open_occupied_pocket_requires_release_without_inventing_a_grasp(monkeypatch):
     task,fsm,planner,state,events=task_fixture(monkeypatch,1,False)
     state['test_pocket_occupied']=torch.tensor([True])
     task.resume(5,fsm,planner,state)
-    assert events==['plan_release_open'] and task.cleanup.item()
+    assert events==['plan_restore'] and task.cleanup.item()
 
 
 def test_completion_boundary_waits_for_existing_cleanup(monkeypatch):
@@ -550,7 +538,8 @@ def test_completion_boundary_waits_for_existing_cleanup(monkeypatch):
     task._initialize(fsm);task.cleanup[:]=True;fsm.stage[:]=int(Stage.RESET_HANDLE)
     task.expert_boundary(5,fsm,planner,state)
     assert not events and fsm.stage.item()==int(Stage.RESET_HANDLE)
-    fsm.stage[:]=int(Stage.MOVE_TO_PANEL_STATION)
+    fsm.stage[:]=int(Stage.STOW_ARM_AND_CLOSE_GRIPPER)
+    fsm.release_stable_steps=torch.tensor([10])
     task.expert_boundary(6,fsm,planner,state)
     assert events==['PASS_THROUGH_DOORWAY','middle_preset']
 
@@ -576,7 +565,7 @@ def test_mixed_takeover_batch_keeps_residual_handle_rows_out_of_panel_and_passag
     calls=[]
     planner.execute_plan=lambda method,f,s,r:calls.append((method,r.tolist()))
     task.resume(1714,fsm,planner,state,torch.tensor([0,1,2,3,4,6,7]))
-    assert calls==[('plan_pose_path',[0,2,6]),('plan_release_open',[4]),('plan_doorway_traversal',[3])]
+    assert calls==[('plan_pose_path',[0,2,6]),('plan_restore',[4]),('plan_doorway_traversal',[3])]
     assert fsm.stage[[0,2,6]].tolist()==[int(Stage.RESET_HANDLE)]*3
     assert fsm.stage[1].item()==int(Stage.MOVE_TO_PANEL_STATION)
     assert fsm.stage[3].item()==int(Stage.PASS_THROUGH_DOORWAY)
@@ -838,10 +827,10 @@ def test_all_takeover_dispatches_keep_the_previous_physical_command(monkeypatch,
     torch.testing.assert_close(state['ee_reference_cart_world'],previous)
     assert fsm.ee_command_valid.item()
     expected=dict(approach='approach',grasp='plan_grasp',press_recovery='recover_handle',
-        continue_open='plan_pose_path',reset='plan_pose_path',release='plan_release_open',
+        continue_open='plan_pose_path',reset='plan_pose_path',release='plan_restore',
         panel_keep='push_panel',panel_adjust='MOVE_TO_PANEL_STANDOFF',
         panel_reposition='plan_restore',panel_stowed='panel_station',
-        through='plan_doorway_traversal',through_release='plan_release_open',complete='middle_preset')
+        through='plan_doorway_traversal',through_release='plan_restore',complete='middle_preset')
     assert expected[branch] in events
 
 
@@ -859,7 +848,8 @@ def test_unaligned_a_not_b_cannot_try_retaining_or_adjusting_arm_point(monkeypat
         assert len(events)==1  # Do not restart station movement every control tick.
     else:
         assert task.cleanup.item()
-        fsm.stage[:]=int(Stage.MOVE_TO_PANEL_STATION)
+        fsm.stage[:]=int(Stage.STOW_ARM_AND_CLOSE_GRIPPER)
+        fsm.release_stable_steps=torch.tensor([10])
         task._stowed=lambda *a:torch.tensor([True])
         task.expert_boundary(1200,fsm,planner,state)
         assert events[-1]=='MOVE_TO_PANEL_STATION'
@@ -935,3 +925,65 @@ def test_dagger_dataset_acceptance_independently_checks_measured_middle(monkeypa
         diagnostics=dict(dagger=dict(control_sources=['expert'],terminal=terminal)))
     reasons,_,_=evaluate_push_dagger_episode(episode,ee_recording_mode='physical')
     assert ('dagger_middle_preset_not_reached' not in reasons)==valid
+
+
+@pytest.mark.parametrize('clearance,expected',[
+    (-.001,['PASS_THROUGH_DOORWAY','plan_doorway_traversal']),
+    (0.,['PASS_THROUGH_DOORWAY','middle_preset']),
+    (.001,['PASS_THROUGH_DOORWAY','middle_preset']),
+])
+def test_takeover_zero_clearance_selects_hold_or_full_traversal(monkeypatch,clearance,expected):
+    task,fsm,planner,state,events = task_fixture(monkeypatch,2,False)
+    fsm.pull_door = False
+    fsm._doorway_open = lambda state,rows: torch.ones(len(rows),dtype=torch.bool)
+    fsm._dog_tail_clearance = lambda state,rows: torch.full((len(rows),),clearance)
+    task.objective = lambda f,s: PushTakeover.objective(task,f,s)
+    task.resume(5,fsm,planner,state)
+    assert events == expected
+
+
+def test_expert_boundary_does_not_cut_short_active_traversal_after_crossing(monkeypatch):
+    task,fsm,planner,state,events = task_fixture(monkeypatch,2,False)
+    task.resume(5,fsm,planner,state)
+    assert events == ['PASS_THROUGH_DOORWAY','plan_doorway_traversal']
+    events.clear()
+    task.objective = lambda *args: 3
+    for step in range(6,70):
+        task.expert_boundary(step,fsm,planner,state)
+    assert not events
+    assert not fsm.through_arm_only.any()
+
+
+@pytest.mark.parametrize('contact', ['bearing', 'pocket'])
+@pytest.mark.parametrize('angle', [0., .3])
+def test_locked_reapproach_waits_for_release_and_stow(monkeypatch, contact, angle):
+    task,fsm,planner,state,events=task_fixture(monkeypatch,0,False,at_handle=False)
+    state['door_joint_position'][:,1]=angle
+    if contact=='bearing':
+        state['handle_finger_contact_forces_w']=torch.tensor([[[0.,0.,0.],[0.,0.,60.]]])
+    else:
+        state['test_pocket_occupied']=torch.tensor([True])
+    task.resume(1068,fsm,planner,state)
+    reset=contact=='bearing' and angle>=.05
+    assert events==(['RESET_HANDLE','plan_pose_path'] if reset else ['plan_restore'])
+    assert task.cleanup.item() and fsm.dagger_cleanup_pending.item()
+    assert 'approach' not in events and 'plan_grasp' not in events
+    # The shared release stage has not completed; no redispatch is allowed.
+    fsm.stage[:]=int(Stage.STOW_ARM_AND_CLOSE_GRIPPER)
+    fsm.release_stable_steps=torch.tensor([9])
+    task.expert_boundary(1100,fsm,planner,state)
+    assert 'approach' not in events
+    # Release and stow have both been accepted. Re-evaluate the current phase
+    # before choosing the next planner, without an intermediate panel move.
+    state.pop('handle_finger_contact_forces_w',None)
+    state.pop('test_pocket_occupied',None)
+    fsm.release_stable_steps[:]=10
+    task.expert_boundary(1101,fsm,planner,state)
+    assert events[-1]=='approach' and not task.cleanup.item()
+
+
+def test_reapproach_after_handle_release_does_not_require_stowing(monkeypatch):
+    task,fsm,planner,state,events=task_fixture(monkeypatch,0,False,at_handle=False)
+    task._stowed=lambda *args:pytest.fail('released handle reapproach must not check stow readiness')
+    task.resume(7,fsm,planner,state)
+    assert events==['approach'] and not task.cleanup.item()

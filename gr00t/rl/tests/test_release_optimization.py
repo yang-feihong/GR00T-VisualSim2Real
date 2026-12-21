@@ -57,7 +57,7 @@ def test_batch_ranks_each_environments_own_iterates_and_stops_certifying_accepte
     monkeypatch.setattr(module,'GripperSoftRegion',Soft)
     class Guide:
         def __init__(self,identities):
-            self.identities=identities;self.eligible=identities!=2
+            self.identities=identities
             self.certificate_attempts=torch.zeros_like(identities)
             self.comfort_history=[];self.calls=[]
         def __call__(self,p,q,a):
@@ -66,7 +66,7 @@ def test_batch_ranks_each_environments_own_iterates_and_stops_certifying_accepte
             return cost,cost,torch.ones(len(p),dtype=torch.bool)
         def certify(self,p,q,a,length,*,owners):
             self.calls.append(owners.tolist());self.certificate_attempts[owners]+=1
-            return self.certificate_attempts[owners]>=torch.where(self.identities[owners]==0,2,1)
+            return (self.identities[owners]!=2) & (self.certificate_attempts[owners]>=torch.where(self.identities[owners]==0,2,1))
     u=torch.linspace(0,1,65,dtype=torch.float64)
     p=torch.stack((u*.2,u*0,.85+u*.02),-1)[None].expand(3,-1,-1).clone()
     q=p.new_tensor([1.,0.,0.,0.]).expand(3,65,4).clone();a=p.new_full((3,65),-.4)
@@ -79,8 +79,8 @@ def test_batch_ranks_each_environments_own_iterates_and_stops_certifying_accepte
         return result,guide,scene
     batch,guide,scene=run(torch.arange(3))
     singles=[run(torch.tensor([i]))[0] for i in range(3)]
-    assert guide.calls==[[0,1],[0]]
-    assert guide.certificate_attempts.tolist()==[2,1,0]
+    assert guide.calls==[[0,1,2],[0,2],[2],[2]]
+    assert guide.certificate_attempts.tolist()==[2,1,4]
     assert guide.selected_objective_evaluation[2]==-1
     assert len(guide.comfort_history)==4
     for key,value in enumerate(batch):
@@ -91,7 +91,8 @@ def test_batch_ranks_each_environments_own_iterates_and_stops_certifying_accepte
             dt=.02,capacity=1,panel_index=1,iterations=20)
 
 
-def test_formal_release_uses_selected_certificates_and_keeps_frontend_gates(monkeypatch):
+@pytest.mark.parametrize('reject',[None,'mesh','inverse','overflow'])
+def test_release_initializers_do_not_override_full_certificates(monkeypatch,reject):
     from gr00t.rl.auto_open import ee_release as module, ee_gradient_route, retract_guidance
     from gr00t.rl.robot_control import ee_commands, ee_planning
     rows=torch.tensor([7,2,5]);n=len(rows)
@@ -110,19 +111,33 @@ def test_formal_release_uses_selected_certificates_and_keeps_frontend_gates(monk
     monkeypatch.setattr(ee_planning,'plan_ee_path',lambda *args,**kwargs:
         (p,qq,torch.full((n,),2),torch.tensor([True,False,True])))
     monkeypatch.setattr(module,'aperture_comfort',lambda p,q,a,*args,**kwargs:(a,{}))
-    monkeypatch.setattr(module,'release_aperture_seed',lambda p,q,a,*args,**kwargs:
-        (a,torch.tensor([True,True,False])))
+    initializers={}
+    def aperture_seed(p,q,a,*args,**kwargs):
+        initializers['original']=args[-1].clone()
+        candidate=a.clone();candidate[:,1:-1]-=.1
+        return candidate,torch.tensor([True,True,False])
+    monkeypatch.setattr(module,'release_aperture_seed',aperture_seed)
     calls=[]
     def optimized(p,q,a,length,owners,*args,**kwargs):
         guide=kwargs['release_guide'];calls.append(owners.tolist())
-        assert guide.eligible.tolist()==[True,False,False]
+        assert not hasattr(guide,'eligible')
+        # A disconnected DP has no certified backtracking solution to retain.
+        torch.testing.assert_close(a[2],initializers['original'][2])
         assert kwargs['fixed_prefix_fraction']==.25
         guide.mesh_valid[:]=True;guide.inverse_checked[:]=True;guide.inverse_valid[:]=True
+        length=length.clone()
+        if reject=='mesh':guide.mesh_valid[0]=False
+        if reject=='inverse':guide.inverse_valid[1]=False
+        if reject=='overflow':length[2]=p.shape[1]+1
         return p,q,a,length
     monkeypatch.setattr(ee_gradient_route,'optimize_route',optimized)
     def duplicate(*args,**kwargs):raise AssertionError('duplicate certification outside iterate selection')
     monkeypatch.setattr(module,'release_path_clear',duplicate)
     result=module.plan_release_route(planner,fsm,state,rows,p[:,1],q[rows])
-    assert calls==[[7,2,5]] and result[4].tolist()==[True,False,False]
+    expected=[True,True,True]
+    if reject is not None:expected[{'mesh':0,'inverse':1,'overflow':2}[reject]]=False
+    assert calls==[[7,2,5]] and result[4].tolist()==expected
+    assert scene._ee_release_last_metrics['route_found']==[True,False,True]
+    assert scene._ee_release_last_metrics['configured']==[True,True,False]
     assert set(scene._ee_release_last_metrics)=={'route_found','configured','fits_capacity',
         'mesh_clear','inverse_checked','inverse_valid','admitted'}

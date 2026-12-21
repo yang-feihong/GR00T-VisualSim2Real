@@ -151,6 +151,10 @@ def _parser() -> argparse.ArgumentParser:
         help="Camera set recorded by the sole data-collection path.",
     )
     parser.add_argument(
+        "--collection_instance_ids", choices=("on", "off"), default="on",
+        help="Record native lossless per-pixel geometry IDs alongside every collected RGB stream.",
+    )
+    parser.add_argument(
         "--ee_recording_mode", choices=EE_RECORDING_MODES, default=DEFAULT_EE_RECORDING_MODE,
         help="Dataset EE axes: physical uses URDF axes; legacy applies local-X +90 degrees.",
     )

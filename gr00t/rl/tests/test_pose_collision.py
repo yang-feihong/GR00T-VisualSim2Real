@@ -254,6 +254,7 @@ def test_approach_terminal_stops_without_requesting_pregrasp():
 
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.Stage, fsm.device, fsm.terminal_stage = Stage, "cpu", Stage.APPROACH_HANDLE
+    fsm.num_envs = 2
     fsm.stage = torch.tensor([int(Stage.APPROACH_HANDLE)] * 2)
     fsm.stage_steps = torch.zeros(2, dtype=torch.int32)
     fsm.dt = .02

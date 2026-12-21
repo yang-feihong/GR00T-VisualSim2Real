@@ -6,6 +6,8 @@ from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
 
 PANEL_BASE_YAW_TOLERANCE_RAD = math.radians(10.)
 PANEL_FRAME_SIDE_MARGIN_M = .05
+PANEL_BASE_ENTRY_YAW_RAD = math.radians(7.)
+PANEL_FRAME_ENTRY_MARGIN_M = .07
 PANEL_FRAME_WIDTH_FAILURE_CODE = 63
 
 
@@ -42,5 +44,19 @@ def panel_base_measurement(fsm,state,rows):
     local=locomotion_state(fsm.env,state,rows)
     checker=RobotPoseCollision.from_env(fsm.env,local,None)
     dog=checker.corners[:,~arm_mask(fsm.env._shared_robot_collision_model,fsm.env)]
-    return measure_envelope(dog,local['root_states'],fsm.initial_door_root[rows],
-                            fsm.door_forward[rows,:2],fsm.door_frame_half_width[rows])
+    measured = measure_envelope(dog,local['root_states'],fsm.initial_door_root[rows],
+                               fsm.door_forward[rows,:2],fsm.door_frame_half_width[rows])
+    if not hasattr(fsm, 'panel_base_approved'):
+        fsm.panel_base_approved = torch.zeros(len(state['root_states']), device=rows.device, dtype=torch.bool)
+    # Never relax the required 5cm physical clearance. The entry region is
+    # narrower; repeated takeovers use the outer region until approval is lost.
+    span = dog[..., 1].amax((-1, -2)) - dog[..., 1].amin((-1, -2))
+    centered_margin = fsm.door_frame_half_width[rows] - span / 2
+    entry_margin = centered_margin.clamp_max(PANEL_FRAME_ENTRY_MARGIN_M)
+    inner = (measured['ready'] & (measured['yaw_error_rad'].abs() <= PANEL_BASE_ENTRY_YAW_RAD)
+             & (measured['left_clearance_m'] >= entry_margin - 1e-6)
+             & (measured['right_clearance_m'] >= entry_margin - 1e-6))
+    ready = torch.where(fsm.panel_base_approved[rows], measured['ready'], inner) & measured['fits']
+    fsm.panel_base_approved[rows] = ready
+    measured.update(ready=ready, entry_ready=inner, entry_margin_m=entry_margin)
+    return measured

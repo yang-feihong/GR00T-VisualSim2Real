@@ -258,7 +258,10 @@ def test_shared_panel_clearance_uses_selected_contact_side(device):
     torch.testing.assert_close(fitted, torch.full((2,), .04, device=device))
 
 
-def test_push_angle_guard_remains_active(device):
+@pytest.mark.parametrize('upper,angle,expected_failures,expected_opened', [
+    (90.,95.,[(0,22)],[1]), (167.9,120.,[],[0,1]), (60.,65.,[(0,22)],[1]),
+])
+def test_push_angle_guard_remains_active(device,upper,angle,expected_failures,expected_opened):
     from gr00t.rl.scripts.doorman_auto_open import Stage
 
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
@@ -267,6 +270,7 @@ def test_push_angle_guard_remains_active(device):
     fsm.device, fsm.Stage, fsm.pull_door = device, Stage, False
     fsm.stage = torch.full((2,), int(Stage.STOW_ARM_AFTER_PUSH), device=device)
     fsm.hinge_idx = 0
+    fsm.hinge_upper_limit_rad = torch.tensor([math.radians(upper),math.pi/2],device=device)
     fsm.push_max_observed_angular_speed = torch.zeros(2, device=device)
     fsm.push_max_angular_speed = torch.full((2,), math.radians(30.0), device=device)
     fsm.push_overspeed_steps = torch.zeros(2, dtype=torch.int32, device=device)
@@ -279,13 +283,13 @@ def test_push_angle_guard_remains_active(device):
     fsm.fail = fail
     state = dict(
         door_joint_position=torch.tensor(
-            [[math.radians(95.0)], [math.radians(82.0)]], device=device
+            [[math.radians(angle)], [math.radians(82.0)]], device=device
         ),
         door_joint_velocity=torch.zeros(2, 1, device=device),
     )
     opened = fsm.advance_push_panel_open(state)
-    assert failures == [(0, 22)]
-    assert opened.tolist() == [1]
+    assert failures == expected_failures
+    assert opened.tolist() == expected_opened
 
 
 @pytest.mark.parametrize("planning_dtype", [torch.float32, torch.float64])

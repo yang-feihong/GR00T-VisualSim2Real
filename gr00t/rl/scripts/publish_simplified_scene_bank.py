@@ -159,6 +159,10 @@ def publish(release, source_root):
         gate = json.loads(gate_path.read_text())
         if gate.get("publication_allowed") is not True:
             raise ValueError("Continued all-Mesh compression and convergence verification incomplete; publication forbidden")
+    from gr00t.rl.vlnverse_doors.revision_publication import require_revision_preserved
+    require_revision_preserved(
+        json.loads((source_root / 'door_assets/runtime_doorways.json').read_text()),
+        json.loads((release / 'prepared_catalog.json').read_text()))
     from gr00t.rl.scene.collision_semantics_refresh import tree_hashes, link_or_copy
 
     manifest = json.loads((release / "source_manifest.json").read_text())
@@ -252,12 +256,16 @@ def publish(release, source_root):
                 status="replacing", replaced_scenes=replaced, release_id=manifest["release_id"]))
         temporary = catalog_path.with_suffix(".publishing")
         shutil.copy2(pending_catalog, temporary)
+        from gr00t.rl.vlnverse_doors.exclusions import annotate_catalog, exclusion_for
+        catalog = annotate_catalog(catalog)
+        temporary.write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + '\n')
         previous = catalog_path.stat()
         os.chown(temporary, previous.st_uid, previous.st_gid)
         temporary.chmod(previous.st_mode & 0o777)
         temporary.replace(catalog_path)
         from gr00t.rl.vlnverse_doors.runtime import resolve_records
-        resolve_records(catalog["doorways"], expand_furniture_contents=False)
+        resolve_records([row for row in catalog["doorways"] if not exclusion_for(row)],
+                        expand_furniture_contents=False)
         verify_published_defaults(release, source_root, manifest)
     except BaseException:
         for semantic_source, semantic_previous in reversed(semantic_replaced):

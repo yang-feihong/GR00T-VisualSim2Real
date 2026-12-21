@@ -1912,7 +1912,8 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
         return image.numpy().astype(np.uint8)
 
     def render_stereo_rgb_camera_rigs(self, env_id=0, rig_names=None, update=False):
-        images_by_name = {}
+        from gr00t.rl.data_collection.instance_segmentation import CameraCapture, camera_instance_snapshot
+        images_by_name = CameraCapture()
         selected_names = set(rig_names) if rig_names is not None else None
 
         for rig_name, rig in self._rgb_camera_rigs.items():
@@ -1961,6 +1962,18 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
                         self._apply_rgb_camera_valid_circle_mask(left_rgb, rig),
                         self._apply_rgb_camera_valid_circle_mask(right_rgb, rig),
                     ]
+        if bool(getattr(self.cfg, "rgb_camera_instance_ids", False)):
+            for rig_name in images_by_name:
+                rig = self._rgb_camera_rigs[rig_name]
+                cameras = rig["cameras"]
+                if rig.get("backend") == "tiled":
+                    images_by_name.instance_ids[rig_name] = [
+                        camera_instance_snapshot(cameras["tiled"], eye["sensor_index"], rig)
+                        for eye in rig.get("eyes", [])]
+                else:
+                    names = ["mono"] if rig["mode"] == "mono" else ["left", "right"]
+                    images_by_name.instance_ids[rig_name] = [
+                        camera_instance_snapshot(cameras[name], 0, rig) for name in names]
         return images_by_name
 
     def render_stereo_rgb_camera_rigs_batch(self, env_ids, rig_names=None):

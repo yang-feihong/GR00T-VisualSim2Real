@@ -16,7 +16,7 @@ from gr00t.rl.pick.stages import PickStage
 class DoorStage(IntEnum):
     APPROACH_HANDLE = 1
     GRASP_HANDLE = 5
-    RELEASE_HANDLE = 9
+    RESET_HANDLE = 8
     STOW_ARM_AND_CLOSE_GRIPPER = 11
     STOW_ARM_AFTER_PULL = 23
     STOW_ARM_AFTER_PUSH = 15
@@ -51,7 +51,7 @@ def test_door_grasp_rejection_does_not_fail_approach_and_journal_preserves_reque
     assert fsm.failure_is_planning.tolist() == [True, False]
 
 
-@pytest.mark.parametrize('request_stage,target', [(9, 11), (23, 23), (15, 15)])
+@pytest.mark.parametrize('request_stage,target', [(8, 11), (23, 23), (15, 15)])
 def test_restore_consumer_is_independent_of_request_stage(request_stage, target):
     fsm = FSM(DoorStage, [request_stage])
     planner = TensorPlanningCoordinator.__new__(TensorPlanningCoordinator)

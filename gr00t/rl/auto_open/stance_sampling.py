@@ -107,6 +107,14 @@ class JointStanceDistribution:
         valid = self.valid if rows is None else self.valid[rows]
         field = rates.reshape(len(coordinates), 1,
                                           *(len(a) for a in self.grid_axes))
-        rate = grid_sample(field, torch.nan_to_num(grid).clamp(-1, 1)[:, None, None, None],
-                           align_corners=True, mode='bilinear')[:, 0, 0, 0, 0]
+        rate = grid_sample(field, torch.nan_to_num(grid).clamp(-1, 1).reshape(len(grid), -1, 1, 1, 3),
+                           align_corners=True, mode='bilinear')[:, 0, :, 0, 0].reshape(grid.shape[:-1])
+        valid = valid.reshape((len(grid),) + (1,) * (finite.ndim - 1))
         return finite & (grid.abs() <= 1+1e-6).all(-1) & valid & (rate >= minimum_rate-1e-7)
+
+    def contains_with_margin(self, coordinates, *, rows=None, position_margin_m=.03,
+                             yaw_margin_deg=3.):
+        """Require the 27 neighbouring x/y/yaw probes, not just a boundary point."""
+        offsets = torch.cartesian_prod(*(coordinates.new_tensor([-v, 0., v])
+            for v in (position_margin_m, position_margin_m, yaw_margin_deg)))
+        return self.contains(coordinates[:, None] + offsets, rows=rows).all(-1)

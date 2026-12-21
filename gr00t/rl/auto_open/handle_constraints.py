@@ -1,29 +1,8 @@
-"""Handle-frame constraints shared by grasp planning and held-handle motion."""
+"""Handle-frame planning references and geometric grasp validity."""
 import torch
 
 from gr00t.rl.robot_control.motion_math import _axis_angle_quat, _quat_multiply
-from gr00t.rl.robot_control.planning_geometry import _normalize, _quat_rotate, _slerp, align_vectors
-
-
-def aligned_handle_orientation(fsm, state, rows, start_q):
-    """Nearest orientation whose jaw width is collinear with the live lever."""
-    handle = state['door_body_state_w'][rows, fsm.handle_body_idx]
-    lever = _normalize(_quat_rotate(handle[:, 3:7], fsm.handle_axis_local[rows]))
-    jaw = _quat_rotate(start_q, start_q.new_tensor([0., 1., 0.]).expand(len(rows), -1))
-    lever = torch.where((jaw * lever).sum(-1, keepdim=True) < 0, -lever, lever)
-    # Preserve the available grasp pitch about the lever; do not snap to a
-    # horizontal wrist or unnecessarily change its selected roll branch.
-    return align_vectors(jaw, lever, start_q)
-
-
-def handle_orbit_orientations(start_q, aligned_q, rotation, fraction):
-    """Rotate normally while smoothly removing inherited error in that frame."""
-    weight = fraction.square() * (3 - 2 * fraction)
-    corrected = _slerp(start_q[:, None], aligned_q[:, None], weight)
-    result = _quat_multiply(rotation, corrected)
-    # Keep the inherited quaternion representation exact at reference zero.
-    result[:, 0] = start_q
-    return result
+from gr00t.rl.robot_control.planning_geometry import _normalize, _quat_rotate
 
 
 def horizontal_handle_reference(fsm, state):

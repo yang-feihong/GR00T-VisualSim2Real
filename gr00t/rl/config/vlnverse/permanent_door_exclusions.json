@@ -1,0 +1,45 @@
+{
+  "schema": "vlnverse_permanent_door_exclusions_v1",
+  "effective_date": "2026-12-21",
+  "status": "permanent",
+  "user_instruction": "明确标出这两个门的问题，之后任何情况下不采用这两扇门",
+  "scope": [
+    "analysis_target",
+    "sampling",
+    "training",
+    "collection",
+    "deployment",
+    "replay"
+  ],
+  "override_allowed": false,
+  "scene_geometry": "retain_current_composition_and_other_doors; never_remove_blocking_geometry_to_requalify_these_targets",
+  "doors": [
+    {
+      "asset_id": "kujiale_0236:f5ffbb108cd7",
+      "scene_id": "kujiale_0236",
+      "door_label": "D2",
+      "reason_zh": "周围物理环境布置不合理：开门时与邻门 D9 的上门框干涉；不是碰撞体超出视觉网格造成的假碰撞。",
+      "blocker": "/Root/InteractiveDoors/Door_55152ab6980a/source_frame/native_cad/source_0004/__CollisionSimplified1mm",
+      "offline_5cm_first_contact_interval_deg": [
+        3.0625,
+        3.078125
+      ]
+    },
+    {
+      "asset_id": "kujiale_0239:af52b876f002",
+      "scene_id": "kujiale_0239",
+      "door_label": "D3",
+      "reason_zh": "周围物理环境布置不合理：开门时与旁侧垂直墙 wall_0010 干涉；墙的视觉与碰撞厚度均约 140mm，并非碰撞体额外加厚。",
+      "blocker": "/Root/Meshes/wall/wall_0010/Meshes/wall_0010/mesh_0000_initial_clearance_collision",
+      "offline_5cm_first_contact_interval_deg": [
+        60.453125,
+        60.46875
+      ]
+    }
+  ],
+  "evidence": {
+    "environment_pdf": "/mnt/data2/yangfeihong/auto_open_sandboxes/door_open_angle_all1187_20261221/environment_views_0236_0239_20261221/door_environment_0236D2_0239D3_20261221_zh.pdf",
+    "visual_collision_audit": "/mnt/data2/yangfeihong/auto_open_sandboxes/door_open_angle_all1187_20261221/visual_collision_audit_0236_0239_20261221/audit.json"
+  },
+  "angle_note": "角度是离线打开侧5cm清场试算的首次接触区间，未应用清场或修改正式限位。"
+}

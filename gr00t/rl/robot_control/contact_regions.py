@@ -153,6 +153,32 @@ class InitialContactRegions:
         return torch.where(valid, grouped.gather(1, index.clamp_min(0)).bool(), flat)
 
 
+def _mesh_contact_group_bounds(mesh):
+    """Immutable local bounds in the same column order as clear_pairs.
+
+    Shared room geometry is an exact concatenation of common and delta
+    components. Missing that case used to erase metadata for the whole scene,
+    including known task rigid bodies following the room's query columns.
+    """
+    if not hasattr(mesh,'_contact_group_bounds'):
+        if hasattr(mesh,'components'):
+            bounds=[_mesh_contact_group_bounds(part) for part in mesh.components if part.group_count]
+            low=torch.cat([v[0] for v in bounds],0)
+            high=torch.cat([v[1] for v in bounds],0)
+        else:
+            vertices=mesh.points[mesh.indices.long()].reshape(-1,3,3).double()
+            labels=mesh.face_groups.long()[:,None].expand(-1,3).reshape(-1)
+            values=vertices.reshape(-1,3)
+            low=values.new_full((mesh.group_count,3),torch.inf)
+            high=values.new_full((mesh.group_count,3),-torch.inf)
+            low.scatter_reduce_(0,labels[:,None].expand(-1,3),values,reduce='amin')
+            high.scatter_reduce_(0,labels[:,None].expand(-1,3),values,reduce='amax')
+        if len(low)!=mesh.group_count:
+            raise ValueError('Contact metadata must follow authored collider column order')
+        mesh._contact_group_bounds=(low,high)
+    return mesh._contact_group_bounds
+
+
 def authored_obstacle_bounds(scene, rows):
     """World bounds in the exact authored pair-column order, when available.
 
@@ -192,19 +218,9 @@ def authored_obstacle_bounds(scene, rows):
         for index in torch.unique(scene.scene_indices[rows]).tolist():
             if index<0:continue
             mesh=scene.geometries[index]
-            if hasattr(mesh,'components'):return None
             if not mesh.group_count:continue
-            if not hasattr(mesh,'_contact_group_bounds'):
-                vertices=mesh.points[mesh.indices.long()].reshape(-1,3,3).double()
-                labels=mesh.face_groups.long()[:,None].expand(-1,3).reshape(-1)
-                values=vertices.reshape(-1,3)
-                low=values.new_full((mesh.group_count,3),torch.inf)
-                high=values.new_full((mesh.group_count,3),-torch.inf)
-                low.scatter_reduce_(0,labels[:,None].expand(-1,3),values,reduce='amin')
-                high.scatter_reduce_(0,labels[:,None].expand(-1,3),values,reduce='amax')
-                mesh._contact_group_bounds=(low,high)
+            low,high=_mesh_contact_group_bounds(mesh)
             take=torch.where(scene.scene_indices[rows]==index)[0];owner=rows[take]
-            low,high=mesh._contact_group_bounds
             signs=low.new_tensor([[x,y,z]for x in(-1,1)for y in(-1,1)for z in(-1,1)])
             points=(low+high)[:,None]/2+signs[None]*(high-low)[:,None]/2
             points=points[None].expand(len(take),-1,-1,-1)

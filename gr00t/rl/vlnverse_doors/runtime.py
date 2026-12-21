@@ -1,9 +1,14 @@
 """Configure exactly one measured door per environment, preserving native yaw."""
+# Current corrected assets only; see docs/vlnverse_current_asset_policy_zh.md.
+# Source prims kept for provenance/material transfer must not be reactivated
+# as alternative collision geometry in analysis or deployment.
+
 import copy
 import math
 from pathlib import Path
 
 from gr00t.rl.vlnverse_doors.catalog import SCHEMA
+from .exclusions import exclusion_for, require_allowed_target
 
 
 def scene_door_exclusions(record):
@@ -21,6 +26,7 @@ def grouped_doorway_records(candidates, seeds):
 
     by_scene = {}
     for record in sorted(candidates, key=lambda item: (item['scene_id'], item['id'])):
+        require_allowed_target(record)
         by_scene.setdefault(record['scene_id'], []).append(record)
     records = []
     for seed in seeds:
@@ -44,7 +50,7 @@ def catalog_candidates(data,motion,doorway_id=None,scene_id=None):
 
     Entrance/exterior and unclassified doors stay in the asset inventory, but
     are not task candidates. A global fallback plane is not an interior floor.
-    Historical replay uses its recorded assets rather than this task selector.
+    Permanent exclusions also apply to explicit IDs and historical catalogs.
     """
     policy = None
     if data.get('selection_contract') == 'user_final_1187_v1':
@@ -53,7 +59,8 @@ def catalog_candidates(data,motion,doorway_id=None,scene_id=None):
         if not set(policy).issubset({r['asset_id'] for r in data['doorways']}):
             raise ValueError('Collection pool contains doors outside the formal catalog')
     selected = [record for record in data['doorways']
-            if (policy is None or record['asset_id'] in policy)
+            if not exclusion_for(record)
+            and (policy is None or record['asset_id'] in policy)
             and record.get('task_environment',{}).get('classification')=='interior'
             and (doorway_id is None or record['id']==doorway_id)
             and (scene_id is None or record['scene_id']==scene_id)
@@ -85,6 +92,7 @@ def resolve_records(records, *, expand_furniture_contents=True):
     source_root=Path(os.environ.get('VLNVERSE_SCENES_ROOT','/datasets/vlnverse_scenes'))
     source_hashes = {}
     for record in records:
+        require_allowed_target(record)
         if not record.get('native_candidate_result'):
             raise ValueError('VLNVerse runtime requires an adapted native candidate: '+record.get('id','<unknown>'))
         candidate=Path(record['native_candidate_result'])
@@ -101,6 +109,14 @@ def resolve_records(records, *, expand_furniture_contents=True):
                 source_hashes[source] = hashlib.sha256(source.read_bytes()).hexdigest()
             if source_hashes[source] != expected:
                 raise ValueError('Source USD changed; remeasure doorway catalog: '+str(source))
+        for dependency, digest in record.get('scene_revision_dependencies', {}).items():
+            dependency = Path(dependency)
+            if not dependency.is_file():
+                raise FileNotFoundError('Current asset revision dependency missing: ' + str(dependency))
+            if dependency not in source_hashes:
+                source_hashes[dependency] = hashlib.sha256(dependency.read_bytes()).hexdigest()
+            if source_hashes[dependency] != digest:
+                raise ValueError('Current asset revision dependency changed: ' + str(dependency))
         record['source_usd']=str(source)
         if expand_furniture_contents and record.get('runtime_removed_prims'):
             from .furniture_contents import expand_furniture_removals

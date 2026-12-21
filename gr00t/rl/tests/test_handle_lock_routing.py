@@ -25,7 +25,6 @@ def fixture(device='cpu', n=8, sign=1.):
     for name in ['turn_handle_axis_world','turn_axle_world','turn_grasp_offset_world','hinge_world']:
         setattr(f,name,torch.zeros(n,3,device=device))
     f.turn_grasp_orientation=torch.zeros(n,4,device=device)
-    f.turn_aligned_orientation=torch.zeros(n,4,device=device)
     f.handle_axis_local=torch.tensor([[0.,1.,0.]],device=device).repeat(n,1)
     f.hinge_axis_sign=torch.full((n,),sign,device=device)
     f.turn_gap_angle=torch.full((n,),.16,device=device)
@@ -50,7 +49,7 @@ def fixture(device='cpu', n=8, sign=1.):
 
 @pytest.mark.parametrize('device',['cpu','cuda'])
 @pytest.mark.parametrize('sign',[1.,-1.])
-def test_sparse_mixed_native_locks_open_without_recovery_and_inherit_full_path(device,sign):
+def test_sparse_mixed_native_locks_share_recovery_before_any_orbit(device,sign):
     if device=='cuda' and not torch.cuda.is_available():pytest.skip('CUDA unavailable')
     f,s=fixture(device,sign=sign)
     rows=torch.tensor([6,1,4],device=device)
@@ -62,17 +61,11 @@ def test_sparse_mixed_native_locks_open_without_recovery_and_inherit_full_path(d
     opening=torch.tensor([6,4],device=device)
     assert f.stage[opening].tolist()==[int(Stage.OPEN_DOOR_WITH_HANDLE)]*2
     assert f.stage[1]==int(Stage.PRESS_HANDLE)
-    assert f.handle_command_recovery.active.nonzero().flatten().tolist()==[1]
-    torch.testing.assert_close(f.turn_path.positions[opening,0],s['ee_reference_cart_world'][opening])
-    torch.testing.assert_close(f.turn_path.orientations[opening,0],s['ee_reference_orn_quat_world'][opening])
-    length=f.turn_path.length[opening].long();last=f.turn_path.positions[opening,length-1]
-    p=s['ee_reference_cart_world'][opening]
-    # Remaining motion is the absolute planning angle minus actual progress;
-    # no FK or measured-position waypoint, for either hinge direction.
-    delta=sign*(.16-math.radians(1.472))
-    expected=torch.stack((p[:,0]*math.cos(delta)-p[:,1]*math.sin(delta),
-                          p[:,0]*math.sin(delta)+p[:,1]*math.cos(delta),p[:,2]),-1)
-    torch.testing.assert_close(last,expected)
+    assert f.handle_command_recovery.active.nonzero().flatten().tolist()==[1,4,6]
+    assert not f.turn_path.length.any()
+    p,q=f.handle_command_recovery.reference(rows,f.env)
+    torch.testing.assert_close(p.float(),s['ee_reference_cart_world'][rows])
+    torch.testing.assert_close(q.float(),s['ee_reference_orn_quat_world'][rows])
     torch.testing.assert_close(f.turn_path.positions[[0,2,3,5,7]],untouched[[0,2,3,5,7]])
 
 
@@ -89,7 +82,7 @@ def test_explicitly_unavailable_physical_lock_is_not_guessed_from_bolt():
         f.begin_handle_operation(s,torch.tensor([0]))
 
 
-def test_unlock_during_recovery_cancels_only_unlocked_held_rows(monkeypatch):
+def test_unlock_during_recovery_cannot_bypass_remaining_constrained_error(monkeypatch):
     f,s=fixture()
     rows=torch.tensor([1,4,6]);f.begin_handle_operation(s,rows)
     # Large error deliberately cannot meet the pose-recovery tolerance.
@@ -98,10 +91,9 @@ def test_unlock_during_recovery_cancels_only_unlocked_held_rows(monkeypatch):
     monkeypatch.setattr('gr00t.rl.auto_open.joint_grasp_execution.handle_grasp_state',
         lambda f,s,r:(r!=4,None,None))
     done=f.advance_handle_recovery(s)
-    assert done.tolist()==[1]
-    assert f.stage[1]==int(Stage.OPEN_DOOR_WITH_HANDLE)
-    assert f.handle_command_recovery.active[[1,4,6]].tolist()==[False,True,True]
-    torch.testing.assert_close(f.turn_path.positions[1,0],s['ee_reference_cart_world'][1])
+    assert not len(done)
+    assert f.handle_command_recovery.active[[1,4,6]].all()
+    assert not f.turn_path.length.any()
 
 
 def test_locked_recovery_completion_builds_press_from_recovered_reference(monkeypatch):
@@ -112,7 +104,7 @@ def test_locked_recovery_completion_builds_press_from_recovered_reference(monkey
     p,q=f.handle_command_recovery.reference(rows,f.env)
     s['ee_pos'][rows]=p.float();s['ee_orn'][rows]=q.float()
     s['ee_goal_cart_world'][rows]=p.float()
-    f.handle_command_recovery.command(rows,s,f.env)
+    f.handle_command_recovery.command(rows,s,f)
     for _ in range(9):assert not len(f.advance_handle_recovery(s))
     assert f.advance_handle_recovery(s).tolist()==[1,6]
     assert not f.handle_command_recovery.active[rows].any()
@@ -129,7 +121,7 @@ def test_grasp_completion_routes_and_emits_one_plan_per_stage(monkeypatch):
     for name in ['advance_pass_through_doorway','advance_push_panel_open','advance_advance_to_next_push_station',
         'advance_stow_arm_after_push','advance_move_to_panel_standoff','advance_move_to_panel_station',
         'advance_pry_door_open','advance_insert_into_door_gap','advance_follow_wall_to_panel',
-        'advance_move_to_gap_station','advance_stow_arm_and_close_gripper','advance_release_handle',
+        'advance_move_to_gap_station','advance_stow_arm_and_close_gripper',
         'advance_reset_handle','advance_open_door_with_handle','advance_approach_handle','apply_timeouts']:
         setattr(f,name,lambda *args:empty)
     f.advance_joint_grasp=lambda state:rows

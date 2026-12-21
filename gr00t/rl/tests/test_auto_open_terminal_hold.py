@@ -24,9 +24,11 @@ def _runtime(count=1):
         "through_no_progress_steps", "through_path_previous_index",
     ):
         setattr(fsm, name, torch.zeros(count, dtype=torch.int32))
-    fsm.through_trajectory = SimpleNamespace(index=torch.zeros(count, dtype=torch.int32))
+    fsm.through_trajectory = SimpleNamespace(index=torch.zeros(count, dtype=torch.int32),
+                                           length=torch.ones(count,dtype=torch.int32))
+    fsm.through_arm_only = torch.zeros(count,dtype=torch.bool)
     fsm.through_motion_ready = torch.ones(count, dtype=torch.bool)
-    fsm.through_stop_latched = torch.ones(count, dtype=torch.bool)
+    fsm.base_arrival_confirmed = torch.ones(count, dtype=torch.bool)
     fsm.through_min_base_height = torch.full((count,), 0.3)
     fsm.pending_station_distance = torch.zeros(count)
     fsm.through_best_station_error = torch.ones(count)
@@ -55,7 +57,7 @@ def test_runtime_waits_for_fifty_recorded_inactive_frames(stable_frames_before_s
     collector._clear_middle_preset_mode()
     snapshot = {"dof_pos": np.full(6, 0.1), "arm_velocity": np.zeros(6)}
     assert collector._mode_flags(snapshot, np.zeros(6), joint_mode=True) == (False, True)
-    fsm.through_stop_latched[:] = False
+    fsm.base_arrival_confirmed[:] = False
     state["dof_pos"][:, :6] = 0.1
     fsm.advance_pass_through_doorway(state)
     state["dof_pos"][:] = 0.0
@@ -66,7 +68,7 @@ def test_runtime_waits_for_fifty_recorded_inactive_frames(stable_frames_before_s
         inactive, reset = collector._mode_flags(snapshot, np.zeros(6), joint_mode=True)
         stopped = frame >= stable_frames_before_stop
         recorded_hold = recorded_hold + 1 if stopped and inactive and not reset else 0
-        fsm.through_stop_latched[:] = stopped
+        fsm.base_arrival_confirmed[:] = stopped
         completed = fsm.advance_pass_through_doorway(state)
         if len(completed):
             assert recorded_hold >= 50
@@ -93,14 +95,13 @@ def test_terminal_hold_resets_on_motion_without_restarting_confirmed_arm_mode():
     assert fsm.stage[0] == fsm.Stage.SUCCESS
 
 
-def test_intentional_tail_clear_stop_waiting_for_door_is_not_navigation_stall():
+def test_endpoint_arrival_waiting_for_door_is_not_navigation_stall():
     fsm, state = _runtime()
     failures = []
     fsm.fail = lambda rows, code: failures.extend((int(row), code) for row in rows)
-    # The generated station is farther away than the measured whole-body
-    # crossing boundary. A valid stop need not reach that station.
-    fsm.pending_station_distance[:] = .2
-    fsm.through_best_station_error[:] = .2
+    # The base has arrived at the planned endpoint and waits for door stability.
+    fsm.pending_station_distance[:] = .02
+    fsm.through_best_station_error[:] = .02
     state['door_joint_velocity'][:] = .5
     for _ in range(200):
         assert not len(fsm.advance_pass_through_doorway(state))
@@ -113,9 +114,9 @@ def test_intentional_tail_clear_stop_waiting_for_door_is_not_navigation_stall():
     assert fsm.stage.item() == fsm.Stage.SUCCESS
 
 
-def test_unlatched_navigation_still_fails_after_150_frames_without_progress():
+def test_unarrived_navigation_still_fails_after_150_frames_without_progress():
     fsm, state = _runtime()
-    fsm.through_stop_latched[:] = False
+    fsm.base_arrival_confirmed[:] = False
     fsm.pending_station_distance[:] = .2
     fsm.through_best_station_error[:] = .2
     failures = []
@@ -160,7 +161,7 @@ def test_final_acceptance_rechecks_clearance_after_the_control_step():
     fsm,state=_runtime()
     for _ in range(59):
         fsm.advance_pass_through_doorway(state)
-    # The pre-step stop latch cannot hide a post-step crossing-clearance loss.
+    # Endpoint arrival cannot hide a post-step crossing-clearance loss.
     fsm._tail_clearance=lambda s,r:torch.full((len(r),),-.01)
     diagnostics={}
     fsm.record_acceptance=lambda stage,rows,criteria,**kw:diagnostics.update(criteria)
@@ -183,3 +184,32 @@ def test_takeover_crossing_uses_dog_geometry_even_when_arm_remains_behind():
     rows=torch.tensor([0,1])
     torch.testing.assert_close(fsm._dog_tail_clearance(state,rows),torch.tensor([.2,-.1]))
     torch.testing.assert_close(fsm._tail_clearance(state,rows),torch.tensor([-.3,-.1]))
+
+
+def test_terminal_acceptance_waits_for_entire_route_and_measured_endpoint_arrival():
+    fsm,state = _runtime(3)
+    # Whole-robot crossing and a stable middle never substitute for route completion.
+    fsm.through_trajectory.length[:] = 10
+    fsm.through_trajectory.index[:] = torch.tensor([8,9,9])
+    fsm.base_arrival_confirmed[:] = torch.tensor([True,False,True])
+    for _ in range(60):
+        fsm.advance_pass_through_doorway(state)
+    assert fsm.stage.tolist() == [fsm.Stage.PASS_THROUGH_DOORWAY,
+                                  fsm.Stage.PASS_THROUGH_DOORWAY,fsm.Stage.SUCCESS]
+
+
+def test_already_crossed_takeover_needs_no_base_route_or_station_arrival():
+    fsm,state = _runtime()
+    fsm.through_arm_only[:] = True
+    fsm.through_trajectory.length.zero_()
+    fsm.base_arrival_confirmed[:] = False
+    fsm.pending_station_distance[:] = .5
+    fsm.through_best_station_error[:] = .5
+    state['door_joint_velocity'][:] = .5
+    for _ in range(200):
+        fsm.advance_pass_through_doorway(state)
+    assert not fsm.through_no_progress_steps.any()
+    state['door_joint_velocity'][:] = 0.
+    for _ in range(51):
+        fsm.advance_pass_through_doorway(state)
+    assert fsm.stage.item() == fsm.Stage.SUCCESS

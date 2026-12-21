@@ -31,7 +31,6 @@ def recorded_inputs(dataset, seeds):
             "PRESS_HANDLE",
             "OPEN_DOOR_WITH_HANDLE",
             "RESET_HANDLE",
-            "RELEASE_HANDLE",
             "STOW_ARM_AND_CLOSE_GRIPPER",
         ):
             rows = np.flatnonzero(stages == stage)

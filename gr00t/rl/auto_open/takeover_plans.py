@@ -12,7 +12,7 @@ MOTION_BANKS = (
     'through_trajectory', 'pull_base_trajectory', 'pull_insert_path', 'pull_open_path',
 )
 PLAN_FLAGS = (
-    'release_restore_ready', 'panel_contact_plan_valid',
+    'panel_contact_plan_valid',
     'panel_ee_recovery_valid', 'panel_contact_orientation_seed_valid',
     'through_motion_ready', 'through_reset_started', 'through_arm_only', 'reset_handle_command_complete',
 )
@@ -21,8 +21,8 @@ PLAN_FLAGS = (
 def invalidate_expert_motion(fsm, planner, rows):
     """Discard all prior admitted paths for these rows before choosing a stage.
 
-    In particular RELEASE_HANDLE may hand its trajectory to normal expert
-    stowing, but that permission cannot survive an intervening model visit.
+    The complete release/stow trajectory cannot survive an intervening model
+    visit; expert re-entry must plan again from the inherited command.
     Never clear EE references, gripper commands or actuator limiter history:
     the new planner must start at the last command, with current measured
     geometry used for physical validation.

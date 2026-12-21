@@ -7,6 +7,8 @@ from .source_geometry import copy_mesh_geometry,mesh_digest
 
 
 def load_native_binding(record):
+    from .exclusions import require_allowed_target
+    require_allowed_target(record)
     from pathlib import Path
     repository=Path(__file__).resolve().parents[3]
     def runtime_path(value):
@@ -20,6 +22,7 @@ def load_native_binding(record):
         if expected and hashlib.sha256(candidate_path.read_bytes()).hexdigest()!=expected:
             raise ValueError('final_native_candidate_changed')
         candidate=json.loads(candidate_path.read_text())
+        require_allowed_target(candidate)
         if candidate.get('diagnostic_only',False):
             raise ValueError('diagnostic_candidate_cannot_be_installed_in_runtime')
         if (candidate['scene_id']!=record['scene_id'] or candidate['source_prim']!=record['source_prim']
@@ -45,6 +48,8 @@ def load_native_binding(record):
 
 def configure_native_asset(asset,record,binding,checkpoint):
     """Fix source mounting coordinates without changing source CAD or opening."""
+    from .exclusions import require_allowed_target
+    require_allowed_target(record)
     normal=np.asarray(record['normal_xy']);tangent=np.array([-normal[1],normal[0]])
     delta=np.asarray(binding['handle_pivot_world_m'])-np.asarray(record['center'])
     mount=np.array([delta[:2]@normal,delta[:2]@tangent,delta[2]])

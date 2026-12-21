@@ -167,7 +167,6 @@ class Planner(GPUStagePlanningMixin):
 
 def make_fsm(device):
     stage = SimpleNamespace(
-        RELEASE_HANDLE=1,
         STOW_ARM_AND_CLOSE_GRIPPER=3,
         STOW_ARM_AFTER_PULL=4,
         STOW_ARM_AFTER_PUSH=5,
@@ -197,7 +196,6 @@ def make_fsm(device):
     fsm.env=SimpleNamespace()
     fsm.release_restore_aperture_path=torch.zeros(3,512,device=device)
     fsm.release_handoff=torch.zeros(3,device=device,dtype=torch.long)
-    fsm.release_restore_ready=torch.zeros(3,device=device,dtype=torch.bool)
     state['gripper_command']=state['gripper_position'].clone()
     state['ee_goal_cart_world']=state['ee_pos'].clone()
     state['ee_goal_orn_quat_world']=state['ee_orn'].clone()
@@ -228,10 +226,9 @@ def test_pull_push_retraction_reuses_entry_inverse_restore(device, pull_door):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("release", [False, True])
 @pytest.mark.parametrize("reject", [False, True])
 @pytest.mark.parametrize("path_width", [272, 512, 768])
-def test_joint_restore_installs_all_channels_and_preserves_unselected_rows(device, release, reject, path_width, monkeypatch):
+def test_joint_restore_installs_all_channels_and_preserves_unselected_rows(device, reject, path_width, monkeypatch):
     from gr00t.rl.auto_open import ee_release
     planner=Planner(device);fsm,state=make_fsm(device)
     rows=torch.tensor([2,0],device=device)
@@ -253,8 +250,7 @@ def test_joint_restore_installs_all_channels_and_preserves_unselected_rows(devic
         a=torch.zeros(len(rr),width,device=device);a[:,1:10]=-.7
         return p,q,a,torch.full_like(rr,20),torch.full_like(rr,not reject,dtype=torch.bool),torch.full_like(rr,9)
     monkeypatch.setattr(ee_release,'plan_release_route',plan)
-    if release:planner.plan_release_open(fsm,state,rows)
-    else:planner.plan_restore(fsm,state,rows)
+    planner.plan_restore(fsm,state,rows)
     assert fsm.release_restore_path.length[1]==0
     torch.testing.assert_close(fsm.release_restore_aperture_path[1,:512],untouched_aperture)
     assert fsm.release_restore_path.length[rows].tolist()==([0,0] if reject else [20,20])
@@ -265,12 +261,8 @@ def test_joint_restore_installs_all_channels_and_preserves_unselected_rows(devic
     assert fsm.release_restore_path.capacity>=path_width
     assert fsm.release_restore_aperture_path.shape[1]==fsm.release_restore_path.capacity
     assert fsm.release_restore_aperture_path[rows,9].tolist()==pytest.approx([-.7,-.7])
-    if release:
-        fsm.release_restore_path.index[rows]=9
-        planner._plan_joint_restore=lambda *args,**kw:None
-        planner.plan_restore(fsm,state,rows)
-        assert fsm.release_restore_path.index[rows].tolist()==[9,9]
-        assert not fsm.release_restore_ready.any()
+    assert fsm.release_handoff[rows].tolist()==[9,9]
+    assert not hasattr(fsm, 'release_restore_ready')
     assert fsm.stage[rows].tolist()==[3,3]
     torch.testing.assert_close(state['ee_goal_cart_world'],previous)
 

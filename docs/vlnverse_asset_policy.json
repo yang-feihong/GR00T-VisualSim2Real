@@ -1,0 +1,30 @@
+{
+  "schema": "vlnverse_current_asset_policy_v1",
+  "effective_date": "2026-12-21",
+  "authority": "current_corrected_assets_only",
+  "catalog": "runtime_doorways.json",
+  "scope": [
+    "analysis",
+    "measurement",
+    "visualization",
+    "simulation",
+    "deployment",
+    "validation"
+  ],
+  "corrections_are": "bug_fixes_in_the_current_asset_not_alternative_asset_versions",
+  "geometry_input": "enabled_collision_geometry_of_current_catalog_resolved_composed_scene",
+  "replaced_source_prims": "must_remain_inactive_and_excluded_from_geometry_analysis",
+  "historical_geometry": "provenance_only_not_an_analysis_input_or_veto",
+  "historical_reconstruction": "only_for_an_explicit_user_request_to_investigate_history",
+  "dependency_layers": "retain_all_layers_referenced_by_current_composition_regardless_of_directory_name",
+  "missing_current_asset": "report_and_fix_resolution_never_silently_fall_back_to_historical_geometry",
+  "new_issue": "diagnose_and_fix_the_current_asset_without_reverting_prior_fixes",
+  "angle_policy": "derive_geometric_limits_from_current_corrected_collision_geometry; unknown_mechanical_rating_does_not_authorize_using_historical_geometry",
+  "formal_runtime_limit_changes": "require_a_separate_user_request",
+  "permanent_door_exclusions": "../gr00t/rl/config/vlnverse/permanent_door_exclusions.json",
+  "permanently_excluded_target_ids": [
+    "kujiale_0236:f5ffbb108cd7",
+    "kujiale_0239:af52b876f002"
+  ],
+  "excluded_target_rule": "never_adopt_as_targets_in_analysis_sampling_training_collection_deployment_or_replay; no_explicit_id_or_historical_record_override"
+}

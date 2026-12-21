@@ -213,6 +213,7 @@ def _write_replayed_episode(
     source_episode: dict,
     encoders: dict[str, StreamingVideoEncoder],
     camera_timing=(),
+    instance_segmentation=None,
 ):
     import pyarrow.parquet as pq
 
@@ -285,6 +286,7 @@ def _write_replayed_episode(
             image_frame_counts={key: encoder.frame_count for key, encoder in encoders.items()},
             raw_contacts=_contacts_from_table(source_tables["contacts"]),
             camera_timing=camera_timing,
+            instance_segmentation=instance_segmentation or {},
             event_frames=dict(source_episode.get("events", {})),
             acceptance_reasons=(),
             provenance=provenance,
@@ -406,6 +408,7 @@ def run_trajectory_replay(args):
     encoders_by_env = {}
     sampled_frame_hashes = {}
     capture_timing_by_env = {}
+    instance_recorders = {}
 
     def start_next(slot):
         env_id = next(slot_queues[slot], None)
@@ -416,6 +419,9 @@ def run_trajectory_replay(args):
         frame_by_env[env_id] = 0
         capture_timing_by_env[env_id] = []
         staging = Path(args.output_dir) / "replay-staging" / f"seed-{seeds[env_id]}"
+        from gr00t.rl.data_collection.instance_segmentation import InstanceSegmentationRecorder
+        instance_recorders[env_id] = InstanceSegmentationRecorder(staging/'instance_segmentation', streams,
+            enabled=bool(getattr(env.cfg, 'rgb_camera_instance_ids', False)))
         encoders_by_env[env_id] = {
             stream["key"]: StreamingVideoEncoder(
                 staging / stream["key"] / "episode.mp4",
@@ -456,6 +462,7 @@ def run_trajectory_replay(args):
             source_episode,
             encoders_by_env[env_id],
             camera_timing=capture_timing_by_env[env_id],
+            instance_segmentation=instance_recorders[env_id].finish(),
         )
         print(
             f"[replay] slot={slot} seed={seed} "
@@ -466,6 +473,7 @@ def run_trajectory_replay(args):
         del encoders_by_env[env_id]
         del sampled_frame_hashes[env_id]
         del capture_timing_by_env[env_id]
+        del instance_recorders[env_id]
         start_next(slot)
 
     for slot in range(render_pool_size):
@@ -555,6 +563,7 @@ def run_trajectory_replay(args):
             for env_id in active_env_ids:
                 frame = frame_by_env[env_id]
                 rendered = rendered_by_env[env_id]
+                instance_recorders[env_id].append(rendered, frame, int(audits[env_id]['sim_time_ns'][frame]))
                 from gr00t.rl.data_collection.timing import camera_frame_timing
                 capture_timing_by_env[env_id].extend(camera_frame_timing(
                     manager, env_id, frame, int(audits[env_id]["sim_time_ns"][frame]), streams,
@@ -598,6 +607,8 @@ def run_trajectory_replay(args):
                 )
             queue_tick += 1
     finally:
+        for recorder in instance_recorders.values():
+            recorder.finish()
         for encoders in encoders_by_env.values():
             for encoder in encoders.values():
                 encoder.close()

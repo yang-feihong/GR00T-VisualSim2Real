@@ -24,6 +24,8 @@ APPROACH_POST_ARRIVAL_HOLD_S = 0.3
 # A held wall-follow endpoint can retain a few centimetres of gait tracking
 # error. Stop inside3cm, then apply the unchanged physical clearance gate.
 FOLLOW_WALL_ARRIVAL = BaseArrivalProfile(0.03, 0.10, 0.05, 0.15, 25, 0.02, 0.05)
+# Traversal brakes only at the final planned pose, using normal arrival hysteresis.
+THROUGH_ARRIVAL = BaseArrivalProfile(0.02, 0.10, 0.05, 0.15, 25, 0.05, 0.05)
 ALIGN_PANEL_ARRIVAL = BaseArrivalProfile(0.02, 0.10, 0.05, 0.15, 25, 0.02, 0.05)
 
 # Distance used by traversal progress/stall diagnostics, not arrival tolerance.

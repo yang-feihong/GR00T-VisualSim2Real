@@ -513,10 +513,6 @@ class GPUStagePlanningMixin:
         fsm.transition(rows,fsm.Stage.GRASP_HANDLE)
         fsm.stage_steps[rows]=1
 
-    def plan_release_open(self, fsm, device_state, rows):
-        """Plan the complete release while still holding the handle closed."""
-        self._plan_joint_restore(fsm, device_state, rows, release=True)
-
     def _stage_candidate_ik(self, fsm, state, rows, positions, orientations):
         from gr00t.rl.auto_open.planning_ik import solve_candidate_ik
         from gr00t.rl.robot_control.kinematics import quaternion_xyzw_to_matrix
@@ -1036,7 +1032,7 @@ class GPUStagePlanningMixin:
         fsm.active_arm_retract_pose_local[rows[accepted]] = poses[accepted].to(torch.float32)
         return rows[accepted]
 
-    def _plan_joint_restore(self, fsm, state, rows, *, release):
+    def _plan_joint_restore(self, fsm, state, rows):
         if not len(rows):
             return
         rows = self._sample_gpu_retract(fsm, state, rows)
@@ -1069,16 +1065,12 @@ class GPUStagePlanningMixin:
             return
         fsm.release_restore_path.install_tensor(accepted, p[valid], q[valid], length[valid])
         fsm.release_restore_aperture_path[accepted, :a.shape[1]] = a[valid].to(fsm.release_restore_aperture_path)
-        fsm.release_handoff[accepted] = handoff[valid] if release else 0
-        fsm.release_restore_ready[accepted] = release
+        fsm.release_handoff[accepted] = handoff[valid]
         fsm.release_endpoint_world[accepted] = end[valid]
         fsm.release_endpoint_quat[accepted] = end_q[valid]
         fsm.release_stable_steps[accepted] = 0
         fsm.arm_stability.clear(accepted)
-        if release:
-            fsm.transition(accepted, fsm.Stage.RELEASE_HANDLE)
-        else:
-            self._enter_joint_stow(fsm, accepted)
+        self._enter_joint_stow(fsm, accepted)
         fsm.stage_steps[accepted] = 1
 
     def _enter_joint_stow(self, fsm, rows):
@@ -1092,15 +1084,7 @@ class GPUStagePlanningMixin:
     def plan_restore(self, fsm, device_state, rows):
         if not len(rows):
             return
-        # Within uninterrupted expert execution RELEASE_HANDLE already planned
-        # the stow tail. Expert re-entry invalidates this permission and path
-        # before routing here, even when the selected stage did not change.
-        ready = fsm.release_restore_ready[rows]
-        inherited = rows[ready]
-        if len(inherited):
-            fsm.release_restore_ready[inherited] = False
-            self._enter_joint_stow(fsm, inherited)
-        self._plan_joint_restore(fsm, device_state, rows[~ready], release=False)
+        self._plan_joint_restore(fsm, device_state, rows)
 
     def plan_push_retract(self, fsm, device_state, rows):
         if not len(rows):
@@ -1210,7 +1194,7 @@ class GPUStagePlanningMixin:
                     errors = values["accepted_errors"][index]
                     base = np.asarray(controller.arm_retract_pose_local)
                     stage = self.Stage(int(values["stage"][index]))
-                    # Restore is also entered from RELEASE_HANDLE; preserve its label.
+                    # Attribute every combined restore plan to its final consumer.
                     if stage not in (
                         self.Stage.STOW_ARM_AFTER_PULL,
                         self.Stage.STOW_ARM_AFTER_PUSH,

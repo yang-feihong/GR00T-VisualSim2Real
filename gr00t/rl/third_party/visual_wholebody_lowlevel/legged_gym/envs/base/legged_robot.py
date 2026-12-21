@@ -948,7 +948,9 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             update_period=float(self.cfg.rgb_camera_update_period_s),
             height=int(common_key[0]),
             width=int(common_key[1]),
-            data_types=["rgb"],
+            data_types=(["rgb", "instance_id_segmentation_fast"]
+                        if getattr(self.cfg, "rgb_camera_instance_ids", False) else ["rgb"]),
+            colorize_instance_id_segmentation=False,
             update_latest_camera_pose=True,
             spawn=None,
             offset=tiled_camera_cfg_cls.OffsetCfg(
@@ -1056,7 +1058,9 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                         update_period=float(self.cfg.rgb_camera_update_period_s),
                         height=int(spec["height"]),
                         width=int(spec["width"]),
-                        data_types=["rgb"],
+                        data_types=(["rgb", "instance_id_segmentation_fast"]
+                                    if getattr(self.cfg, "rgb_camera_instance_ids", False) else ["rgb"]),
+                        colorize_instance_id_segmentation=False,
                         update_latest_camera_pose=True,
                         spawn=camera_spawn_cfg,
                         offset=CameraCfg.OffsetCfg(
@@ -1289,6 +1293,16 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                         if (len(shape) != 3 or shape[:2] != (camera.cfg.height, camera.cfg.width)
                                 or shape[2] not in (3, 4)):
                             missing.append((camera.cfg.prim_path, shape))
+                if bool(getattr(getattr(self, "cfg", None), "rgb_camera_instance_ids", False)):
+                    from gr00t.rl.data_collection.instance_segmentation import native_instance_readback_ready
+                    label_cameras = dict(cameras)
+                    for rig in selected_rigs:
+                        if rig.get("backend") == "tiled":
+                            camera = rig["cameras"]["tiled"]
+                            label_cameras[id(camera)] = camera
+                    for camera in label_cameras.values():
+                        if not native_instance_readback_ready(camera):
+                            missing.append((camera.cfg.prim_path, "instance_ids not ready"))
                 if not missing:
                     break
                 if attempt == 8:

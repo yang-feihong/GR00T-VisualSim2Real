@@ -50,12 +50,11 @@ from gr00t.rl.auto_open.target_noise import (  # noqa: E402
 
 class Stage(IntEnum):
     APPROACH_HANDLE = 1
-    # IDs 2, 3 and 10 are retired; recordings retain stable remaining IDs.
+    # IDs 2, 3, 9 and 10 are retired; recordings retain stable remaining IDs.
     GRASP_HANDLE = 5
     PRESS_HANDLE = 6
     OPEN_DOOR_WITH_HANDLE = 7
     RESET_HANDLE = 8
-    RELEASE_HANDLE = 9
     STOW_ARM_AND_CLOSE_GRIPPER = 11
     MOVE_TO_GAP_STATION = 20
     INSERT_INTO_DOOR_GAP = 21
@@ -103,16 +102,10 @@ STAGE_SPECS = {
         "return the handle along its release path while retaining the grasp",
         "the final return command has been emitted",
         150,
-        (Stage.RELEASE_HANDLE,),
-    ),
-    Stage.RELEASE_HANDLE: StageSpec(
-        "hold the inherited EE pose and open the gripper to release the handle",
-        "gripper is open; no contact, height or stability acceptance gates",
-        100,
         (Stage.STOW_ARM_AND_CLOSE_GRIPPER,),
     ),
     Stage.STOW_ARM_AND_CLOSE_GRIPPER: StageSpec(
-        "plan collision avoidance from the released handle pose, retract the arm and close the gripper",
+        "execute one jointly planned release, arm retraction and gripper closure trajectory",
         "restore path is complete and measured arm pose is stable",
         500,
         (Stage.MOVE_TO_PANEL_STATION, Stage.MOVE_TO_GAP_STATION),

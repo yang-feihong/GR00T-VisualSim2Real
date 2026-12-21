@@ -1,0 +1,14 @@
+{
+  "passed": true,
+  "date": "2026-12-21",
+  "doors": 1187,
+  "scenes": 260,
+  "catalog_sha256": "0e9f6a237b1d57bdfd395295505bfaab73c8a24fc5984506962f57f05bed934a",
+  "catalog_unchanged": true,
+  "all_records_reference_corrected_candidates_and_scene_mechanisms": true,
+  "all_initial_clearance_receipts_passed": true,
+  "all_candidate_and_scene_paths_exist": true,
+  "asset_and_repository_policy_match": true,
+  "policy_sha256": "b9f99754c5c56884ad812baf362829c3422a0cef52f8a8e1bfbdececc4417b41",
+  "scope": "metadata_and_path_checks_not_new_physics_or_full_USD_composition_validation"
+}

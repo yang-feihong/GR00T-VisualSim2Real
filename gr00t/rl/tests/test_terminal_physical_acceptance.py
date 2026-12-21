@@ -23,6 +23,7 @@ def test_door_terminal_checks_joint_stops_using_physical_joint_ids():
 def test_approach_holds_arrived_stable_bases_before_handle_motion():
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.device = 'cpu'
+    fsm.num_envs = 5
     fsm.Stage = SimpleNamespace(APPROACH_HANDLE=1)
     fsm.stage_steps = torch.zeros(5, dtype=torch.long)
     fsm.dt = .02
@@ -39,7 +40,8 @@ def test_approach_holds_arrived_stable_bases_before_handle_motion():
     fsm.coupled_approach_ee = SimpleNamespace(positions=torch.zeros(5, 1, 3),
         orientations=torch.tensor([[[1., 0., 0., 0.]]] * 5),
         length=torch.ones(5, dtype=torch.long))
-    state = dict(ee_pos=torch.full((5, 3), 10.),
+    roots = torch.zeros(5, 13); roots[:, 3] = 1.
+    state = dict(root_states=roots, ee_pos=torch.full((5, 3), 10.),
                  ee_orn=torch.tensor([[0., 1., 0., 0.]] * 5),
                  dof_pos=torch.full((5, 6), 2.))
     observed = {}
@@ -47,6 +49,8 @@ def test_approach_holds_arrived_stable_bases_before_handle_motion():
     for _ in range(15):
         assert not len(fsm.advance_approach_handle(state))
     assert fsm.advance_approach_handle(state).tolist() == [0]
+    assert fsm.handle_station_approved.tolist() == [True, False, False, False, False]
+    torch.testing.assert_close(fsm.handle_station_anchor[0], torch.zeros(3))
     assert set(observed) == {'base_arrival_confirmed', 'base_stability_confirmed',
                              'post_arrival_hold'}
     assert fsm.stage_steps.tolist() == [16, 16, 16, 16, 0]

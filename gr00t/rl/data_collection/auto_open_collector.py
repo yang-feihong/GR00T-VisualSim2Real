@@ -91,6 +91,7 @@ class AutoOpenStandardEpisodeCollector:
         self.images = defaultdict(list)
         self.video_encoders = {}
         self._fisheye_borders = {}
+        self._instance_recorder = None
         self.video_staging_root = (
             None if video_staging_root is None else Path(video_staging_root)
         )
@@ -135,6 +136,8 @@ class AutoOpenStandardEpisodeCollector:
             self.contact_audit.detach()
         for encoder in self.video_encoders.values():
             encoder.close()
+        if getattr(self, '_instance_recorder', None) is not None:
+            self._instance_recorder.finish()
 
     def capture_before_step(
         self, state, high_level_action, *, door_gap_m, stage_name=None, begin_contact_tick=True,
@@ -160,6 +163,13 @@ class AutoOpenStandardEpisodeCollector:
                 self.camera_streams,
             ))
             self.timing["image_read_s"] += time.perf_counter() - phase_start
+            if bool(getattr(getattr(getattr(self, 'env', None), 'cfg', None), 'rgb_camera_instance_ids', False)):
+                from .instance_segmentation import InstanceSegmentationRecorder
+                if getattr(self, '_instance_recorder', None) is None:
+                    import tempfile
+                    root = self.video_staging_root or Path(tempfile.mkdtemp(prefix='doorman-instance-'))
+                    self._instance_recorder = InstanceSegmentationRecorder(root/'instance_segmentation', self.camera_streams)
+                self._instance_recorder.append(self._last_camera_capture, frame_index, sim_time_ns)
             phase_start = time.perf_counter()
             images = transform_collection_images(
                 self._augment_data_fisheye_borders(rgb_frames),
@@ -229,6 +239,7 @@ class AutoOpenStandardEpisodeCollector:
                 rig_names=source_names,
                 update=True,
             )
+        self._last_camera_capture = images_by_name
         frames = {}
         for name in source_names:
             images = images_by_name.get(name, ())
@@ -344,6 +355,9 @@ class AutoOpenStandardEpisodeCollector:
         self.audit["arm_teleop_inactive_dispatched"].append(inactive)
         self.audit["arm_reset_pre"].append(reset)
         self.audit["arm_reset_dispatched"].append(reset)
+        self.audit["release_opening"].append(
+            bool(_numpy(post_state.get("release_opening", np.zeros(1, dtype=bool)))[0])
+        )
         self.audit["release_separating_handle_contacts"].append(
             _numpy(post_state.get("release_separating_handle_contacts", np.zeros((1, 2), dtype=bool)))[0]
         )
@@ -469,6 +483,8 @@ class AutoOpenStandardEpisodeCollector:
             image_frame_counts={
                 name: encoder.frame_count for name, encoder in self.video_encoders.items()
             },
+            instance_segmentation=(self._instance_recorder.finish()
+                if getattr(self, '_instance_recorder', None) is not None else {}),
             raw_contacts=tuple(self.contacts),
             camera_timing=tuple(getattr(self, "camera_timing", ())),
             event_frames=dict(self.events),

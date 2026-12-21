@@ -88,10 +88,21 @@ def set_mechanism_physics(prim, mode):
         raise ValueError('Unsupported mechanism physics mode: ' + str(mode))
     if not prim or prim.GetCustomDataByKey('scene_mechanism_schema') != MECHANISM_SCHEMA:
         raise ValueError('Not a compiled scene mechanism')
+    if mode == 'dynamic':
+        require_selectable_mechanism(prim)
     variants = prim.GetVariantSets().GetVariantSet(PHYSICS_VARIANT)
     if set(variants.GetVariantNames()) != set(PHYSICS_MODES):
         raise ValueError('Compiled mechanism has incomplete physics states')
     variants.SetVariantSelection(mode)
+
+
+def require_selectable_mechanism(prim):
+    """Permanent target bans also apply to callers bypassing task catalogs."""
+    from gr00t.rl.vlnverse_doors.exclusions import require_allowed_target
+    require_allowed_target({'asset_id': prim.GetCustomDataByKey('scene_mechanism_asset_id')})
+    eligibility = prim.GetCustomDataByKey('target_eligibility') or {}
+    if eligibility.get('allowed') is False:
+        raise ValueError('Scene mechanism is permanently unavailable as a target: ' + str(prim.GetPath()))
 
 
 def activate_scene_mechanisms(stage, scene_root, selected_paths, *, episode_seed=None):
@@ -119,6 +130,9 @@ def activate_scene_mechanisms(stage, scene_root, selected_paths, *, episode_seed
            for prim in prims):
         raise ValueError('Scene mechanism registry contains incomplete physics states')
     selected = set(selected_paths)
+    for path, prim in zip(paths, prims, strict=True):
+        if path in selected:
+            require_selectable_mechanism(prim)
     if episode_seed is not None and any(not prim.GetCustomDataByKey('scene_mechanism_randomization')
                                        for path, prim in zip(paths, prims, strict=True) if path in selected):
         raise ValueError('Selected mechanism has no asset-owned physics recipe')

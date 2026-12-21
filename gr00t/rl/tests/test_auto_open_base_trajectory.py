@@ -197,7 +197,6 @@ def test_through_builds_start_only_when_motion_is_released(device, pull_door):
     fsm.through_trajectory = BasePoseTrajectory(1, device)
     fsm.through_motion_ready = torch.zeros(1, dtype=torch.bool, device=device)
     fsm.through_middle_ready_steps = torch.zeros(1, dtype=torch.long, device=device)
-    fsm.through_stop_latched = torch.zeros_like(fsm.through_motion_ready)
     fsm.through_command_xy = torch.tensor([[-1.4, 0.]], device=device)
     fsm.through_command_yaw = torch.tensor([math.pi], device=device)
     from gr00t.rl.auto_open.doorway_clearance import DoorwayProjection

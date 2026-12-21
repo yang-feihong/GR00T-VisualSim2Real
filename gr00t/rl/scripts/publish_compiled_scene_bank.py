@@ -16,6 +16,9 @@ def digest(path):
 
 def write_json(path, value):
     path = Path(path)
+    if path.name == 'runtime_doorways.json':
+        from gr00t.rl.vlnverse_doors.exclusions import annotate_catalog
+        value = annotate_catalog(value)
     temporary = path.with_suffix(path.suffix + '.tmp')
     temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n')
     if path.exists():
@@ -185,6 +188,8 @@ def main():
     if digest(catalog_path) != receipt['original_catalog_sha256']:
         raise ValueError('Formal catalog changed during preparation')
     catalog = json.loads((release / 'prepared_catalog.json').read_text())
+    from gr00t.rl.vlnverse_doors.revision_publication import require_revision_preserved
+    require_revision_preserved(json.loads(catalog_path.read_text()), catalog)
     for info in receipt['scenes'].values():
         if digest(info['source']) != info['old_sha256'] or digest(info['prepared']) != info['sha256']:
             raise ValueError('Scene changed during preparation')
@@ -214,7 +219,8 @@ def main():
         write_json(catalog_path, catalog)
         from gr00t.rl.vlnverse_doors.runtime import resolve_records
         from gr00t.rl.simulator.isaacsim.vlnverse_scene import discover_vlnverse_scenes
-        resolve_records([dict(row) for row in catalog['doorways']])
+        from gr00t.rl.vlnverse_doors.exclusions import exclusion_for
+        resolve_records([dict(row) for row in catalog['doorways'] if not exclusion_for(row)])
         shared = [scene for scene in discover_vlnverse_scenes(args.asset_root)
                   if scene.scene_id in receipt['scenes']]
         for scene in shared:

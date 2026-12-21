@@ -32,7 +32,7 @@ AUTOOPEN_HANDLE_PRESS_STAGES = frozenset(
         "PRESS_HANDLE",
         "OPEN_DOOR_WITH_HANDLE",
         "RESET_HANDLE",
-        "RELEASE_HANDLE",
+        "RELEASE_HANDLE",  # Legacy recordings; no longer an execution state.
         "STOW_ARM_AND_CLOSE_GRIPPER",
     }
 )

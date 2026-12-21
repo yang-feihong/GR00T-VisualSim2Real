@@ -29,7 +29,7 @@ HANDLE_CONTACT_STAGES = frozenset(
         "PRESS_HANDLE",
         "OPEN_DOOR_WITH_HANDLE",
         "RESET_HANDLE",
-        "RELEASE_HANDLE",
+        "RELEASE_HANDLE",  # Legacy recordings; no longer an execution state.
     }
 )
 def _first_index(mask, start=0):
@@ -159,11 +159,18 @@ def _panel_release_contact_frames(episode, stages):
     return allowed
 
 
-def _handle_stow_contact_frames(stages):
-    """Allow handle contact during [0, 1s) of each initial arm-stow visit."""
+def _handle_stow_contact_frames(stages, opening=None):
+    """Keep stationary release and the following one-second departure clock.
+
+    Old recordings without the prefix flag already have separate release rows.
+    """
     allowed = set()
     for start, stop in _true_runs(np.asarray(stages) == "STOW_ARM_AND_CLOSE_GRIPPER"):
-        allowed.update(range(start, min(stop, start + HANDLE_STOW_CONTACT_GRACE_FRAMES)))
+        departure = start
+        if opening is not None:
+            while departure < stop and departure < len(opening) and opening[departure]:
+                departure += 1
+        allowed.update(range(start, min(stop, departure + HANDLE_STOW_CONTACT_GRACE_FRAMES)))
     return allowed
 
 
@@ -208,7 +215,7 @@ def _contact_acceptance_summary(episode, stages):
     abnormal = []
     release_frames = _panel_release_contact_frames(episode, stages)
     release_contacts = []
-    handle_stow_frames = _handle_stow_contact_frames(stages)
+    handle_stow_frames = _handle_stow_contact_frames(stages, episode.raw_audit.get("release_opening"))
     handle_stow_contacts = []
     penetration_violations = []
     class_maxima = {

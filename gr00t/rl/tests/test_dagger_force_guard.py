@@ -82,7 +82,7 @@ def test_later_model_episode_cannot_inherit_an_old_recovery_peak():
 def test_runtime_guard_preserves_pure_expert_and_release_mask():
     from types import SimpleNamespace as NS
     from gr00t.rl.auto_open.dagger_force_guard import finger_force_failures
-    fsm=NS(Stage=NS(RELEASE_HANDLE=9),mask=lambda stage:torch.tensor([False,False,True]))
+    fsm=NS(release_opening_mask=lambda:torch.tensor([False,False,True]))
     s=state([[0.,800.]]*3,[1,(1<<32)|1,(2<<32)|1]);active=torch.ones(3,dtype=torch.bool)
     assert finger_force_failures(fsm,s,active).tolist()==[True,True,False]
     guard=TakeoverForceGuard(3,'cpu',.02,lambda event:None);fsm.dagger_force_guard=guard

@@ -30,7 +30,6 @@ def reset_controller(self, state=None, reset_env=True, close_gripper=True):
     self.arm_retract_entry_count = 0
     self.arm_retract_randomization_records = []
     self.active_arm_retract_pose_local = self.arm_retract_pose_local.copy()
-    self.through_stop_latched = False
     self.failure_reason = None
     self.failure_stage = None
     self.last_acceptance_diagnostics = {}

@@ -524,8 +524,11 @@ class SimRgbCameraManager:
                 get_startup_timing().mark('camera.shared_capture_created', environments=len(shared['rows']))
             else:
                 get_startup_timing().mark('camera.shared_capture_reused', environments=len(env_ids))
-            return {row: {name: value for name, value in shared['images'][row].items()
-                          if name in requested} for row in env_ids}
+            from gr00t.rl.data_collection.instance_segmentation import CameraCapture
+            return {row: (shared['images'][row].select(requested)
+                          if isinstance(shared['images'][row], CameraCapture) else
+                          {name: value for name, value in shared['images'][row].items() if name in requested})
+                    for row in env_ids}
         return self._render_image_groups(env_ids, rig_names)
 
     def _render_image_groups(self, env_ids, rig_names):

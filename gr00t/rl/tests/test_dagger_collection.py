@@ -181,7 +181,7 @@ def test_physical_state_named_groups_and_world_ee_mapping(monkeypatch, tmp_path)
         assert np.allclose(physical["ee_pose"], POSE, atol=1e-6)
         command = dict(target(), arm_mode="target", ee_pose=POSE)
         published = []
-        fsm.arm_pose_target = lambda *args: published.append(args)
+        fsm.arm_raw_pose_target = lambda *args: published.append(args)
         apply_target(runner.env, fsm, state, buffers, 0, command)
         assert torch.allclose(published[0][1], state["ee_pos"], atol=1e-6)
         assert torch.allclose(published[0][2], state["ee_orn"])
@@ -284,7 +284,7 @@ def test_height_invariant_target_uses_current_base_yaw(monkeypatch, tmp_path):
         state["ee_orn"][:] = root_quat
         assert np.allclose(physical_state(runner.env, state, 0)["ee_pose"], POSE, atol=1e-6)
         commands = []
-        fsm.arm_pose_target = lambda *args: commands.append(args)
+        fsm.arm_raw_pose_target = lambda *args: commands.append(args)
         apply_target(
             runner.env, fsm, state, buffers, 0, dict(target(), arm_mode="target", ee_pose=POSE)
         )

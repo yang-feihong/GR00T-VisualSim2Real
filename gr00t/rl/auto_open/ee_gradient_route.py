@@ -312,7 +312,7 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
         selected=torch.full((n,),-1,device=device,dtype=torch.long)
         retained=[torch.stack([candidate[i] for candidate in candidates]) for i in range(2,5)]
         for depth in range(len(candidates)):
-            pending=torch.where((selected<0)&release_guide.eligible)[0]
+            pending=torch.where(selected<0)[0]
             if not len(pending):break
             indices=rank[depth]
             controls=tuple(value[indices,owner] for value in retained)

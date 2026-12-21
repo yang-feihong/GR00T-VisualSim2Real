@@ -128,7 +128,7 @@ def test_approach_solves_each_environment_once(monkeypatch, batch_size):
 
     def solve(request, active, *, iterations, recovery):
         calls.extend(active.tolist())
-        assert iterations == 60 and not recovery
+        assert iterations == 24 and not recovery
         n = len(active)
         poses, commands = torch.zeros(n, 1, 3, 3), torch.zeros(n, 1, 3, 6)
         return (poses, commands, torch.full((n, 1), 3),

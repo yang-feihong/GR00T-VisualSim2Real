@@ -18,7 +18,7 @@ from gr00t.rl.tests.test_dagger_collection import chunk
 
 class Stage(IntEnum):
     APPROACH_HANDLE=1; GRASP_HANDLE=5; PRESS_HANDLE=6; OPEN_DOOR_WITH_HANDLE=7
-    RESET_HANDLE=8; RELEASE_HANDLE=9; STOW_ARM_AND_CLOSE_GRIPPER=11
+    RESET_HANDLE=8; STOW_ARM_AND_CLOSE_GRIPPER=11
     MOVE_TO_PANEL_STATION=12; MOVE_TO_PANEL_STANDOFF=13; PUSH_PANEL_OPEN=14
     PASS_THROUGH_DOORWAY=17; SUCCESS=18; FAILURE=19
 
@@ -79,7 +79,7 @@ class FakeFSM(TensorDoorFSM):
         return {'planned':torch.where(selected)[0]}
     def prepare_cartesian_feedback(self,state):self.prepared+=1
     def complete_cartesian_feedback(self,buffers):self.completed+=1
-    def arm_pose_target(self,rows,p,q,buffers):
+    def arm_raw_pose_target(self,rows,p,q,buffers):
         buffers.ee_cart[rows]=p;buffers.ee_quat[rows]=q;buffers.arm_joint_mode[rows]=False
     def arm_joint_target(self,rows,q,buffers):
         buffers.arm_joint[rows]=q;buffers.arm_joint_mode[rows]=True
@@ -447,9 +447,9 @@ def test_takeover_routes_fifty_different_states_in_batches(monkeypatch):
     fsm.begin_handle_operation=MethodType(TensorDoorFSM.begin_handle_operation,fsm)
     fsm._initialize_handle_turn=lambda state,rows:None
     fsm.hinge_axis_sign=torch.ones(n)
-    fsm._begin_handle_recovery=press
+    fsm._begin_handle_recovery=lambda state,rows,stage:transition(rows,stage)
     fsm.begin_open_door_with_handle=lambda state,rows:transition(rows,Stage.OPEN_DOOR_WITH_HANDLE)
-    fsm.begin_reset_handle=lambda state,rows:transition(rows,Stage.RESET_HANDLE)
+    fsm.begin_reset_handle=lambda state,rows,**kwargs:transition(rows,Stage.RESET_HANDLE)
     fsm.begin_pass_through_doorway=lambda rows:transition(rows,Stage.PASS_THROUGH_DOORWAY)
     middle_calls=[]
     def middle(rows):
@@ -472,12 +472,13 @@ def test_takeover_routes_fifty_different_states_in_batches(monkeypatch):
     monkeypatch.setattr('gr00t.rl.auto_open.dagger_panel.plan_takeover_panel',lambda planner,fsm,state,selected,**kw:
         (torch.zeros(len(selected),dtype=torch.bool),torch.zeros(len(selected),dtype=torch.long),torch.zeros(len(selected))))
     task.resume(10,fsm,planner,state)
-    mapped={name:selected for name,selected in calls if name!='plan_pose_path'}
+    mapped={}
+    for name,selected in calls:
+        if name!='plan_pose_path':mapped.setdefault(name,[]).extend(selected)
     assert mapped['approach']==[0,10,20,30,40]
     assert mapped['plan_grasp']==[1,11,21,31,41]
-    assert mapped['plan_release_open']==[5,7,15,17,25,27,35,37,45,47]
+    assert mapped['plan_restore']==[5,7,15,17,25,27,35,37,45,47,19,39]
     assert mapped['plan_doorway_traversal']==[6,16,26,36,46]
-    assert mapped['plan_restore']==[19,39]
     assert (fsm.stage[kind==2]==int(Stage.PRESS_HANDLE)).all()
     assert (fsm.stage[kind==3]==int(Stage.OPEN_DOOR_WITH_HANDLE)).all()
     assert (fsm.stage[kind==8]==int(Stage.PASS_THROUGH_DOORWAY)).all()

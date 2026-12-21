@@ -84,6 +84,7 @@ def test_passage_randomness_shrinks_with_actual_panel_and_frame_clearance(direct
 
 def install_doorway(fsm, count, device='cpu'):
     """One-meter opening with a centered 45.4 cm quadruped."""
+    fsm.hinge_upper_limit_rad = torch.full((count,), math.pi / 2, device=device)
     if not hasattr(fsm, 'pull_door'):
         fsm.pull_door = True
     fsm.doorway_projection = DoorwayProjection(
@@ -181,6 +182,7 @@ def test_open_handoff_wins_over_an_expired_no_progress_counter(pull_door):
     angle = torch.deg2rad(torch.tensor([85., 84.9, 50.]))
     fsm._doorway_gap = lambda state, rows: torch.tensor([.02, .02, .10])[rows]
     fsm.push_max_observed_angular_speed = torch.zeros(3)
+    fsm.hinge_upper_limit_rad = torch.full((3,), math.pi / 2)
     fsm.push_max_angular_speed = torch.full((3,), math.radians(30.))
     fsm.push_overspeed_steps = torch.zeros(3, dtype=torch.long)
     fsm.push_last_progress_hinge = angle.clone()

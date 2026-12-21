@@ -168,6 +168,10 @@ def render_shared_rank(args, runner, episodes):
     ]
     maximum_error = 0.0
     capture_timings = [[] for _ in episodes]
+    from gr00t.rl.data_collection.instance_segmentation import InstanceSegmentationRecorder
+    instance_recorders = [InstanceSegmentationRecorder(
+        args.output_dir/f"seed_{episode['seed']}/.instance_staging", layout,
+        enabled=bool(getattr(env.cfg, 'rgb_camera_instance_ids', False))) for episode in episodes]
     distractor_template = env.get_control_state()["distractor_states"].clone()
     replay_origins = env.scene.env_origins.detach().cpu().double().numpy()
     translation = torch.as_tensor([
@@ -206,6 +210,8 @@ def render_shared_rank(args, runner, episodes):
             frames = manager.render_images_batch(active_rows, rig_names=list(layout))
             for row in active_rows:
                 rendered = frames[row]
+                instance_recorders[row].append(rendered, frame,
+                    round(float(records[row]['sim_times'][frame])*1e9))
                 from gr00t.rl.data_collection.timing import camera_frame_timing
                 capture_timings[row].extend(camera_frame_timing(
                     manager, row, frame, round(float(records[row]["sim_times"][frame]) * 1e9), layout,
@@ -286,6 +292,7 @@ def render_shared_rank(args, runner, episodes):
                         for stream in layout.values()},
                 camera_shapes={stream['key']: tuple(stream['shape']) for stream in layout.values()},
                 camera_timing=capture_timings[row],
+                instance_segmentation=instance_recorders[row].finish(),
                 provenance={**provenance, 'camera_calibration': calibration},
             )
             for relative in ("data", "raw_audit", "raw_contacts"):
@@ -315,6 +322,8 @@ def render_shared_rank(args, runner, episodes):
             },
         )
     finally:
+        for recorder in instance_recorders:
+            recorder.finish()
         for group in encoders:
             for encoder in group.values():
                 encoder.close()

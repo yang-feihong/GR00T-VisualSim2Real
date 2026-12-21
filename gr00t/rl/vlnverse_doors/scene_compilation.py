@@ -1,4 +1,8 @@
 """Offline compilation of measured CAD into common scene-mechanism assets."""
+# Current corrected assets only; see docs/vlnverse_current_asset_policy_zh.md.
+# Source prims kept for provenance/material transfer must not be reactivated
+# as alternative collision geometry in analysis or deployment.
+
 import hashlib
 import json
 import math

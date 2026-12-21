@@ -65,6 +65,44 @@ def certify(f,poses,commands,length,owners,*,realized_commands=False,preset_star
     precheck=valid.clone()
     published_poses,published_commands=poses,raw_commands if f.phase=='approach' else commands
     poses=poses.double();commands=commands.double();roots=roots.double();allq=allq.double()
+    # Reject an arm endpoint that the original final sweep must reject,
+    # before paying for a full body sweep. This is the SAME exact endpoint,
+    # CAD geometry and margin; it never admits a trajectory.
+    arm_endpoint_valid=torch.ones(n,device=device,dtype=torch.bool)
+    if f.phase=='approach' and valid.any():
+        eligible=torch.where(valid)[0]
+        endpoint_probe=CoupledArmSweep.__new__(CoupledArmSweep)
+        endpoint_probe.model=model;endpoint_probe.roots=roots;endpoint_probe.joints=allq
+        endpoint_probe.ids=ids;endpoint_probe.mask=arm;endpoint_probe.yaw=_yaw_from_wxyz(roots[:,3:7])
+        endpoint=endpoint_probe.world(eligible,commands[eligible,length[eligible]-1],poses[eligible,length[eligible]-1])
+        arm_endpoint_valid[eligible]=SelectedScene(f.fullscene,owners).clear(
+            eligible,endpoint,poses.new_full((3,),.006)).all(-1)
+        valid &= arm_endpoint_valid
+    waypoint_screen_valid=torch.ones(n,device=device,dtype=torch.bool)
+    if f.phase=='approach' and valid.any():
+        # Cheap exact-pose rejection before long interval sweeps. These are
+        # necessary conditions of the ORIGINAL continuous certificate, never
+        # substitutes for it. Skip the timed contact-departure window entirely.
+        fractions=torch.linspace(0.,1.,9,device=device,dtype=poses.dtype)[1:-1]
+        ticks=((length[:,None]-1)*fractions[None]).long()
+        for which in ('body','arm'):
+            rr,slot=torch.where(valid[:,None] & (ticks*env.dt>=INITIAL_CONTACT_GRACE_S-1e-9))
+            if not len(rr):break
+            tt=ticks[rr,slot]
+            if which=='body':
+                from gr00t.rl.robot_control.pose_collision import rotate_z
+                cloud=rotate_z(f.checker.corners[owners[rr]].to(poses),poses[rr,tt,2,None,None])
+                cloud+=torch.cat((poses[rr,tt,:2],roots[rr,2:3]),-1)[:,None,None]
+                clear=SelectedScene(DistanceScene(f.fullscene),owners).clear(
+                    rr,cloud,poses.new_tensor([.05,.05,.025])).all(-1)
+            else:
+                cloud=endpoint_probe.world(rr,commands[rr,tt],poses[rr,tt])
+                clear=SelectedScene(f.fullscene,owners).clear(rr,cloud,poses.new_full((3,),.006)).all(-1)
+            failures=torch.zeros(n,device=device,dtype=torch.long)
+            failures.scatter_add_(0,rr,(~clear).long())
+            okay=failures==0
+            waypoint_screen_valid &= okay
+            valid &= okay
     stages=[]
     for which in ('body','arm'):
         if not bool(valid.any()):break
@@ -113,8 +151,15 @@ def certify(f,poses,commands,length,owners,*,realized_commands=False,preset_star
             bad_ticks=ticks.masked_fill(screened,int(length.max())).amin(1)
             first_failed[selected[~screened.all(-1)]]=bad_ticks[~screened.all(-1)]
             valid[selected] &= screened.all(-1)
-        for block in range(0,T,16):
-            rr,tt=torch.where((torch.arange(block,min(block+16,T),device=device)[None]<length[:,None])&valid[:,None])
+        # Preserve chronological 16-tick blocks throughout initial-contact
+        # departure. Once the grace window has expired, intervals are strict
+        # and independent; pack more of the SAME intervals per GPU call.
+        departure_end=16*int((INITIAL_CONTACT_GRACE_S/env.dt+15)//16)
+        blocks=[(b,min(b+16,T))for b in range(0,min(departure_end,T),16)]
+        strict_block=128 if f.phase=='approach' else 16
+        blocks.extend((b,min(b+strict_block,T))for b in range(departure_end,T,strict_block))
+        for block,end in blocks:
+            rr,tt=torch.where((torch.arange(block,end,device=device)[None]<length[:,None])&valid[:,None])
             if not len(rr):break
             tt+=block;after=(tt+1).minimum(length[rr]-1);p0=poses[rr,tt];p1=poses[rr,after]
             c0=sweep.world(rr,commands[rr,tt],p0);c1=sweep.world(rr,commands[rr,after],p1)
@@ -134,6 +179,6 @@ def certify(f,poses,commands,length,owners,*,realized_commands=False,preset_star
         valid&=endpoint_valid
         stages.append(dict(stage=which,valid=valid.clone(),first_failed_sample=first_failed,
                            initial_contact_count=(~departure.initial_pairs).sum(-1)))
-    return valid,dict(total_s=time.perf_counter()-begin,precheck=precheck,
+    return valid,dict(total_s=time.perf_counter()-begin,precheck=precheck,arm_endpoint_valid=arm_endpoint_valid,waypoint_screen_valid=waypoint_screen_valid,
                       ee_reference_valid=reference_valid,stages=stages),dict(
         poses=published_poses,commands=published_commands,length=length,raw_commands=raw_commands)

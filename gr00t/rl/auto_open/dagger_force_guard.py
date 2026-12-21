@@ -20,7 +20,7 @@ def finger_force_failures(fsm,state,active):
     guard=getattr(fsm,'dagger_force_guard',None)
     failed=(active & (fixed_norm(force).amax(-1)>600.)
             if guard is None else guard.violations(state,active))
-    return failed & ~fsm.mask(fsm.Stage.RELEASE_HANDLE)
+    return failed & ~fsm.release_opening_mask()
 
 
 class TakeoverForceGuard:

@@ -176,10 +176,15 @@ def plan_release_route(planner,fsm,state,rows,end,end_q):
     original=initial[:,None]+opening*(opened-initial)[:,None]+closing*(closed-opened)[:,None]
     a,comfort=aperture_comfort(p,q,original,rows,planner.joint_grasp_model,lever,opened,closed,grasp=False)
     a,configured=release_aperture_seed(p,q,a,rows,planner.joint_grasp_model,scene,nonhandle,opened,closed,comfort,original)
+    # A failed DP has no usable backtracking solution. Keep the original
+    # continuous aperture schedule as the optimizer's seed instead.
+    a=torch.where(configured[:,None],a,original)
     length=torch.full_like(rows,width)
     guide=ReleaseGuide(planner.joint_grasp_model,scene,nonhandle,lever,rows,opened,closed,dt,
         local['root_states'].double(),local['arm_joint_positions'].double(),
-        planner.joint_limits.double(),eligible=found & configured)
+        planner.joint_limits.double())
+    # Initializers describe proposals, not path validity. Every evaluated
+    # candidate remains eligible for the original full mesh/IK certificate.
     # One initial EE curve, at most 20 evaluations. Exact endpoint/hold commands persist.
     result=optimize_route(p,q,a,length,rows,planner.joint_grasp_model,scene,opened,closed,
         dt=dt,capacity=capacity,panel_index=planner.gpu_stage_constants['geometry']['panel_body_idx'],
@@ -187,7 +192,7 @@ def plan_release_route(planner,fsm,state,rows,end,end_q):
         joint_limits=planner.joint_limits.double(),fixed_prefix_fraction=.25,grow_output=grow,release_guide=guide)
     rp,rq,ra,rl=result
     capacity=rp.shape[1]
-    valid=found & configured & (rl<=capacity) & guide.mesh_valid & guide.inverse_valid
+    valid=(rl<=capacity) & guide.mesh_valid & guide.inverse_valid
     scene._ee_release_last_metrics=dict(route_found=found.tolist(),configured=configured.tolist(),
         fits_capacity=(rl<=capacity).tolist(),mesh_clear=guide.mesh_valid.tolist(),
         inverse_checked=guide.inverse_checked.tolist(),inverse_valid=guide.inverse_valid.tolist(),

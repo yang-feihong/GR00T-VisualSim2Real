@@ -152,29 +152,34 @@ def seed_gaze(request, owners, base, joints, anchor):
     # Interior elbow/wrist seed releases a folded, limit-bound configuration.
     # The original seed still competes under the same collision certificate.
     for index in (1,3,4,5):
-        joints[...,index]=(limits[index,0]+limits[index,1])*.5
+        fraction=.25 if index==1 else .5
+        joints[...,index]=torch.lerp(limits[index,0],limits[index,1],fraction)
     joints[:,0]=original[:,0]
     camera, optical, position, derivative = camera_path(
         request, owners, base, joints, anchor, jacobian=True)
-    axis = derivative[..., 3:, 2]
-    pivot = position + torch.cross(axis, derivative[..., :3, 2], dim=-1)
-    radius = camera - pivot
-    destination = request.task['gaze_target_world'][owners, None].to(camera) - pivot
-    a = (axis * torch.cross(optical, destination, dim=-1)).sum(-1)
-    b = (axis * torch.cross(torch.cross(axis, optical, dim=-1), destination, dim=-1)).sum(-1)
-    c = (axis * torch.cross(optical, radius, dim=-1)).sum(-1)
-    phase = torch.atan2(b, a)
-    spread = torch.acos((c / torch.hypot(a, b).clamp_min(1e-8)).clamp(-1, 1))
-    delta = torch.stack((phase + spread, phase - spread), -1)
-    delta = torch.atan2(delta.sin(), delta.cos())
-    limits = request.env.dof_pos_limits[request.env.arm_joint_ids[2]].to(joints)
     candidates, costs = [], []
-    for index in range(2):
-        candidate = joints.clone()
-        candidate[..., 2] = (candidate[..., 2] + delta[..., index]).clamp(limits[0]+.001, limits[1]-.001)
-        candidate[:, 0] = joints[:, 0]
-        candidates.append(candidate)
-        costs.append(gaze_cost(request, owners, base, candidate, anchor))
+    # Either pitch joint can place the optical axis in the handle plane.
+    # Evaluate closed-form seeds, not another iterative optimizer or IK call.
+    for joint in (2,3):
+        axis=derivative[...,3:,joint]
+        pivot=position+torch.cross(axis,derivative[...,:3,joint],dim=-1)
+        radius=camera-pivot
+        destination=request.task['gaze_target_world'][owners,None].to(camera)-pivot
+        a=(axis*torch.cross(optical,destination,dim=-1)).sum(-1)
+        b=(axis*torch.cross(torch.cross(axis,optical,dim=-1),destination,dim=-1)).sum(-1)
+        c=(axis*torch.cross(optical,radius,dim=-1)).sum(-1)
+        phase=torch.atan2(b,a)
+        spread=torch.acos((c/torch.hypot(a,b).clamp_min(1e-8)).clamp(-1,1))
+        delta=torch.stack((phase+spread,phase-spread),-1)
+        delta=torch.atan2(delta.sin(),delta.cos())
+        bound=request.env.dof_pos_limits[request.env.arm_joint_ids[joint]].to(joints)
+        for index in range(2):
+            candidate=joints.clone()
+            candidate[...,joint]=(candidate[...,joint]+delta[...,index]).clamp(bound[0]+.001,bound[1]-.001)
+            candidate[:,0]=original[:,0]
+            candidates.append(candidate)
+            costs.append(gaze_cost(request,owners,base,candidate,anchor)
+                +.1*posture_cost(request,candidate,owners=owners,base=base,anchor=anchor))
     chosen = torch.stack(costs, -1).argmin(-1)
     candidate = torch.stack(candidates, 1)[torch.arange(len(joints), device=joints.device), chosen]
     ramp = torch.linspace(0, 1, base.shape[1], device=base.device, dtype=base.dtype)
@@ -203,8 +208,8 @@ def collision_prioritized_gradients(primary, secondary, collision):
     return gradients
 
 
-def select_certified_gaze(request, owners, accepted, output, *, diagnostics=None):
-    """Choose aiming, arm posture, door facing and duration among safe paths."""
+def candidate_scores(request, owners, output, *, diagnostics=None):
+    """Shared soft ranking before/after full geometry certification."""
     lengths = output['length']
     ticks = (torch.linspace(0, 1, 25, device=owners.device)[None]
              * (lengths[:, None] - 1)).long()
@@ -232,13 +237,20 @@ def select_certified_gaze(request, owners, accepted, output, *, diagnostics=None
         if diagnostics is not None:
             diagnostics.update(goal_clearance_cost=clearance.cpu().tolist(),
                                goal_clearance_lower_m=lower.cpu().tolist())
-    rank = aim.new_full((len(request.start),), float('inf'))
-    rank.scatter_reduce_(0, owners[accepted], score[accepted], reduce='amin')
-    selected = accepted & (score == rank[owners])
     if diagnostics is not None:
         diagnostics.update(
-            certified=accepted.cpu().tolist(), selected=selected.cpu().tolist(),
             gaze_cost=aim.cpu().tolist(), posture_cost=posture.cpu().tolist(),
             base_facing_error_deg=torch.rad2deg(facing_angle.abs()).cpu().tolist(),
             base_facing_cost=facing.cpu().tolist(), length=lengths.cpu().tolist())
+    return score
+
+
+def select_certified_gaze(request, owners, accepted, output, *, diagnostics=None):
+    """Choose the best soft score only among fully certified paths."""
+    score=candidate_scores(request,owners,output,diagnostics=diagnostics)
+    rank=score.new_full((len(request.start),),float('inf'))
+    rank.scatter_reduce_(0,owners[accepted],score[accepted],reduce='amin')
+    selected=accepted & (score==rank[owners])
+    if diagnostics is not None:
+        diagnostics.update(certified=accepted.cpu().tolist(),selected=selected.cpu().tolist())
     return selected

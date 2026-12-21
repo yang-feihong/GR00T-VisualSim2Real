@@ -123,7 +123,7 @@ def test_visibility_graph_does_not_confuse_waypoint_capacity_with_connectivity(
         torch.zeros(1, 1, 1, 2), torch.zeros(1, 1, 1), torch.ones(1, 1, 1, dtype=torch.bool)
     )
     monkeypatch.setattr(
-        gpu, "_visible", lambda a, b, obstacles: (a[..., 0] - b[..., 0]).abs() <= 1.0
+        gpu, "_visible", lambda a, b, obstacles, **kwargs: (a[..., 0] - b[..., 0]).abs() <= 1.0
     )
     route, length, safe = gpu._solve_visibility(points, available, obstacles, capacity, 1024)
     assert safe.item() is expected

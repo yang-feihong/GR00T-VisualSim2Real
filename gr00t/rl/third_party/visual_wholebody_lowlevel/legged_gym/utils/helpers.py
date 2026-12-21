@@ -402,6 +402,10 @@ def _apply_cli_reward_args(cfg, args, apply_reward_scale_preset):
 def _apply_cli_rgb_camera_args(cfg, args):
     rgb_camera_config = isaaclab_app.load_rgb_camera_specs(args.rgb_camera_config)
     cfg.rgb_camera_backend = args.rgb_camera_backend
+    cfg.rgb_camera_instance_ids = (
+        getattr(args, "collection_instance_ids", "on") == "on"
+        and getattr(args, "collection_camera_mode", "none") != "none"
+    )
     cfg.rgb_camera_shared_sidecar = bool(
         getattr(args, "rgb_camera_shared_sidecar", False)
     )
