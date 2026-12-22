@@ -9,15 +9,15 @@ from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 CAPTURE_OFFSETS = ((0.,0.,0.),(-.05,0.,0.),(-.05,0.,-.025),
                    (-.05,0.,.025),(-.08,0.,-.02),(-.03,0.,-.025),
                    (-.06,-.04,-.02),(-.06,.04,-.02))
-MAX_CONNECTION_CANDIDATES = 2*len(CAPTURE_OFFSETS)
+MAX_CONNECTION_CANDIDATES = len(CAPTURE_OFFSETS)
 
 
 def configuration_connection_bank(start,start_q,end,end_q,roots,joints,goal_joints,
                                    initial,opened,closed,limits,*,dt,capacity,
-                                   model,lever,rows,corridor_scale=None,continuous_clock=True,local_departure=False,deduplicate=False):
-    """Sample at most sixteen joint guides, with no per-curve optimizer.
+                                   model,lever,rows,corridor_scale=None,continuous_clock=True,local_departure=False):
+    """Sample at most eight joint guides, with no per-curve optimizer.
 
-    Start inverse alternatives and capture IK run in batches. FK provides the
+    Command-start inverse and capture IK run in batches. FK provides the
     EE proposals and joint witnesses; every published sample remains subject
     to the ordinary geometry, inverse and adjacent-joint checks.
     """
@@ -25,12 +25,13 @@ def configuration_connection_bank(start,start_q,end,end_q,roots,joints,goal_join
     from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
     from .ee_aperture import aperture_comfort,single_open_close
     n=len(start);c=len(CAPTURE_OFFSETS);device=start.device
+    # The only Cartesian boundary is the previous target. Measurement is
+    # merely the inverse seed; it never supplies an EE waypoint or boundary.
     inverse=pose_planning.solve_pose_targets(start,start_q,
         base_position_world=roots[:,:3],base_orientation_world_xyzw=roots[:,[4,5,6,3]],
         initial_arm_joint_positions=joints,joint_limits=limits,
         position_tolerance_m=1e-7,orientation_tolerance=1e-7,iterations_per_waypoint=120)
-    exact,alternate=endpoint_inverse(start,start_q,roots,joints,limits)
-    starts=torch.stack((inverse.arm_joint_positions,alternate),1)
+    starts=inverse.arm_joint_positions[:,None]
     offsets=start.new_tensor(CAPTURE_OFFSETS)
     # Use the same chord-relative corridor scale as the Cartesian route bank.
     # A near-goal correction must retain local proposals instead of imposing
@@ -61,12 +62,8 @@ def configuration_connection_bank(start,start_q,end,end_q,roots,joints,goal_join
     clock=torch.linspace(0,1,65,device=device,dtype=start.dtype)
     prefix_fraction=.125
     u=((clock-prefix_fraction)/(1-prefix_fraction)).clamp(0,1)[None,None,None,:,None]
-    branches=torch.ones((n,2),device=device,dtype=torch.bool)
-    if deduplicate:
-        # Equal joint boundaries produce exactly the same FK/aperture curves.
-        # Skip only bit-identical alternatives; keep distinct inverse branches.
-        branches[:,1]=exact & (starts[:,0]!=starts[:,1]).any(-1)
-    branch_owner,branch_id=torch.where(branches)
+    branch_owner=torch.arange(n,device=device)
+    branch_id=torch.zeros(n,device=device,dtype=torch.long)
     b=len(branch_owner)
     begin=starts[branch_owner,branch_id,None,None,:].expand(b,c,65,6)
     via=capture_joints[branch_owner,:,None,:].expand_as(begin)
@@ -106,20 +103,20 @@ def configuration_connection_bank(start,start_q,end,end_q,roots,joints,goal_join
     pp=torch.where(last[...,None],published_tensor(end[owners,None]),pp)
     qq=torch.where(last[...,None],published_tensor(end_q[owners,None]),qq)
     values=pp,qq,aa,ll,dense_guide
-    valid=(branch_id==0)|exact[branch_owner]
+    valid=torch.ones(n,device=device,dtype=torch.bool)
     return owners,valid.repeat_interleave(c),starts[branch_owner,branch_id].repeat_interleave(c,dim=0),values
 
 
 
-def verified_seed_inverse(positions,orientations,*,base_position_world,
+def configuration_witness_fk(positions,orientations,*,base_position_world,
                           base_orientation_world_xyzw,initial_arm_joint_positions,joint_limits):
-    """Keep an already valid joint witness instead of numerically changing branch.
+    """Evaluate the supplied continuous joint witness without changing branch.
 
-    This is a forward check at the original ordinary planning precision, with
-    the original joint limits. Seeds outside those standards still invoke the
-    shared inverse. No inherited residual exception is used by this fast path.
+    FK residuals are returned even when too large. The caller's unchanged
+    path validator determines feasibility, including its endpoint residual
+    continuation. Solving failed points independently would invalidate this
+    exact joint witness and could introduce a branch jump at its boundary.
     """
-    from dataclasses import fields
     from gr00t.rl.robot_control.kinematics import b2z1_gripper_pose_and_jacobian
     from legged_gym.utils.ee_steady_inverse_gpu import (BatchedSteadyEeInverseResult,
         _matrix_to_quaternion_wxyz,_orientation_error)
@@ -134,13 +131,6 @@ def verified_seed_inverse(positions,orientations,*,base_position_world,
     result=BatchedSteadyEeInverseResult(command_position_world=p,command_orientation_world_wxyz=q,
         arm_joint_positions=initial_arm_joint_positions.clone(),arm_position_targets=initial_arm_joint_positions.clone(),
         position_error=pe,orientation_error=qe,exact=good)
-    failed=torch.where(~good)[0]
-    if len(failed):
-        solved=pose_planning.solve_pose_targets(positions[failed],orientations[failed],
-            base_position_world=base_position_world[failed],base_orientation_world_xyzw=base_orientation_world_xyzw[failed],
-            initial_arm_joint_positions=initial_arm_joint_positions[failed],
-            joint_limits=joint_limits if joint_limits.ndim==2 else joint_limits[failed])
-        for field in fields(result):getattr(result,field.name)[failed]=getattr(solved,field.name)
     return result
 
 
@@ -150,7 +140,7 @@ def check_configuration_witness(p,q,length,roots,seeds,limits,*,sample_seeds,che
     mask=checked_mask.clone()
     mask[torch.arange(len(p),device=p.device),(length-1).clamp(0,p.shape[1]-1)]=True
     inverse=pose_planning.solve_pose_grid(p,q,roots,seeds,limits,query_mask=mask,
-        sample_seeds=sample_seeds,solver=verified_seed_inverse)
+        sample_seeds=sample_seeds,solver=configuration_witness_fk)
     return pose_planning.validate_pose_path(p,q,length,roots,seeds,limits,
         sample_seeds=sample_seeds,checked_mask=checked_mask,inverse_result=inverse,**options)
 
@@ -161,11 +151,11 @@ def _search_configuration_bank(start,start_q,end,end_q,roots,joints,goal_joints,
                                       corridor_scale=None,continuous_clock=True,local_departure=False):
     """Bounded batched proposals, followed by unchanged original certificates."""
     from .joint_grasp import grasp_route_geometry
-    from .gripper_soft_region import GripperSoftRegion,trajectory_red_cost,select_red_routes
+    from .gripper_soft_region import GripperSoftRegion,select_red_routes
     n=len(rows);device=rows.device
     owner,eligible,seeds,values=configuration_connection_bank(start,start_q,end,end_q,
         roots,joints,goal_joints,initial,opened,closed,limits,dt=dt,capacity=capacity,
-        model=model,lever=lever,rows=rows,corridor_scale=corridor_scale,continuous_clock=continuous_clock,local_departure=local_departure,deduplicate=True)
+        model=model,lever=lever,rows=rows,corridor_scale=corridor_scale,continuous_clock=continuous_clock,local_departure=local_departure)
     p,q,a,length,guide=values
     eligible &= (length>0)&(length<=capacity)
     active=torch.arange(capacity,device=device)[None]<(length-1)[:,None]
@@ -206,7 +196,8 @@ def _search_configuration_bank(start,start_q,end,end_q,roots,joints,goal_joints,
         # while excluding the panel in precisely the existing soft scene.
         soft=GripperSoftRegion(model,getattr(lever,'outer_scene',scene),rows[owner[ix]],panel_index,lever=lever)
         width=int(length[ix].max())
-        red=trajectory_red_cost(soft.penalty(p[ix,:width],q[ix,:width],a[ix,:width]),length[ix])
+        from .gripper_soft_objective import published_soft_cost
+        red=published_soft_cost(soft,model,lever,p[ix,:width],q[ix,:width],a[ix,:width],length[ix],dt)
         scores[ix]=red.to(scores)
     selected=select_red_routes(owner,scores,length,n)
     found=selected<len(p);take=selected.clamp_max(len(p)-1)

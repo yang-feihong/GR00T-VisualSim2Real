@@ -188,9 +188,12 @@ def _finish_standard_collection(
             f"{controller.failure_reason or 'unknown'}",
         )
     )
+    if getattr(args, 'workflow_validation', False):
+        reasons = (*reasons, 'workflow_validation_only')
     episode = collector.finish(
         acceptance_reasons=reasons,
         provenance={
+            "workflow_validation_only": bool(getattr(args, 'workflow_validation', False)),
             "seed": episode_seed,
             "scene_brightness": runner.env.scene_brightness[controller.env_id],
             "arm_appearance": getattr(args, "arm_appearances", {}).get(int(episode_seed)),
@@ -565,6 +568,12 @@ def _run_tensor_fsm_loop(
                         }
                     )
         if step % 50 == 0 or bool(torch.any(fsm.stage != last_progress_stages).item()):
+            changed_rows = (torch.where(fsm.stage != last_progress_stages)[0].detach().cpu().tolist()
+                            if standard_collectors[0].live_journal.enabled else [])
+            for env_id in changed_rows:
+                standard_collectors[env_id].checkpoint_diagnostics(force=True, metadata=dict(
+                    frame_index=step+1, stage_after=Stage(int(fsm.stage[env_id])).name,
+                    failure_code=int(fsm.failure_code[env_id])))
             last_progress_stages = _write_stage_progress(
                 args.output_dir,
                 Stage,
@@ -975,9 +984,13 @@ def _run_tensor_fsm_loop(
         flush=True,
     )
     print(f"[doorman][batch] complete: {successes}/{num_envs} active", flush=True)
+    if getattr(args, '_persistent_scene', False):
+        return successes
     if args.headless:
         sys.stdout.flush()
         sys.stderr.flush()
+        from gr00t.rl.resource_trace import finish
+        finish()
         os._exit(0)
     runner.close()
     return successes
@@ -1020,8 +1033,10 @@ def _run_batched(args, *, controller_cls, stage_enum):
         # Reuse replay's pooled cameras for inference over large vector batches.
         args.rgb_camera_shared_sidecar = True
         args.rgb_camera_sidecar_pool_size = min(num_envs, int(args.replay_render_batch_size))
-    runner = ManipLoco_Policy(args)
-    apply_door_arm_appearances(args, runner, episode_seeds)
+    from gr00t.rl.auto_open.manual_session import acquire_runner, appearance_context
+    runner = acquire_runner(args, ManipLoco_Policy)
+    with appearance_context(runner):
+        apply_door_arm_appearances(args, runner, episode_seeds)
     env = runner.env
     configs = getattr(args, "episode_camera_configs", {})
     env.approach_camera_configs = {row: configs.get(int(seed))
@@ -1033,6 +1048,10 @@ def _run_batched(args, *, controller_cls, stage_enum):
         manager.set_episode_camera_configs(
             {env_id: configs[int(seed)] for env_id, seed in enumerate(episode_seeds)}
         )
+    if getattr(args, 'workflow_validation', False):
+        from gr00t.rl.auto_open.flow_validation import run_one_step
+        startup.end(initializing)
+        return run_one_step(args, runner)
     door_handle_paths = [
         str(prim.GetPath())
         for prim in env.sim.stage.Traverse()

@@ -39,6 +39,16 @@ def scope_scene_lights(stage, scene_roots, *, explicit_renderables=False):
                 )
                 if prim.IsA(UsdGeom.Gprim)
             ]
+        if explicit_renderables:
+            # Resolve one shared membership set per environment. Repeating the
+            # full geometry list on every light makes large scenes expensive
+            # for both USD serialization and Hydra/Fabric light-link import.
+            renderables = Usd.CollectionAPI.Apply(stage.GetPrimAtPath(environment), 'sceneRenderables')
+            renderables.CreateIncludeRootAttr(False)
+            renderables.CreateExpansionRuleAttr(Usd.Tokens.explicitOnly)
+            renderables.CreateIncludesRel().SetTargets(members)
+            renderables.CreateExcludesRel().SetTargets([])
+            members = [renderables.GetCollectionPath()]
         for light_path in light_paths:
             light = UsdLux.LightAPI(stage.GetPrimAtPath(light_path))
             _rect_light_extent(light.GetPrim())

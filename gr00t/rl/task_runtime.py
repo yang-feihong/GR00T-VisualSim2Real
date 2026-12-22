@@ -227,7 +227,17 @@ class BatchedTaskLoop:
 
             dagger = create_dagger(dagger_args, self.runner, self.identity.seeds)
         try:
+            from gr00t.rl.resource_trace import get_trace
+            trace = get_trace()
+            last_resource_context = float("-inf")
             for step, active in self.ticks(fsm.stage):
+                if trace is not None and time.monotonic()-last_resource_context >= 1.:
+                    last_resource_context = time.monotonic()
+                    stages = fsm.stage.detach().cpu().tolist()
+                    with trace.lock:
+                        trace.context.update(frame_index=step,
+                            stages=[fsm.Stage(s).name for s in stages], seeds=list(self.identity.seeds))
+                    trace.emit('control_boundary')
                 model_control = dagger is not None and dagger.use_model(
                     step, state, fsm, planner, buffers
                 )

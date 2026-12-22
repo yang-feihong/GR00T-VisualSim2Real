@@ -1,6 +1,33 @@
 """Task-independent recorded-frame render scheduling."""
 
 
+def align_world_fixed_anchor_snapshots(actual, expected, source_origin, replay_origin):
+    """Validate translated world anchors, then compare the remaining USD exactly.
+
+    Only joints without body0 use world-space localPos0. Never translate an
+    ordinary body-to-body anchor or conceal a changed local joint position.
+    The input snapshots are comparison copies, not authored USD or provenance.
+    """
+    import numpy as np
+
+    by_path = {item['path']: item for item in expected['prims']}
+    for item in actual['prims']:
+        source = by_path.get(item['path'])
+        if source is None or item['type'] != 'PhysicsFixedJoint':
+            continue
+        if item.get('relationships', {}).get('physics:body0') or source.get('relationships', {}).get('physics:body0'):
+            continue
+        actual_position = item['attributes'].get('physics:localPos0')
+        source_position = source['attributes'].get('physics:localPos0')
+        if actual_position is None or source_position is None:
+            continue
+        actual_local = np.asarray(actual_position, dtype=np.float64) - replay_origin
+        expected_local = np.asarray(source_position, dtype=np.float64) - source_origin
+        if not np.allclose(actual_local, expected_local, rtol=0., atol=.001):
+            raise RuntimeError(f"Replay world-fixed anchor changed: {item['path']}: {actual_local} != {expected_local}")
+        item['attributes']['physics:localPos0'] = list(source_position)
+
+
 def restore_robot_state(robot, joint_position, joint_velocity, *, root_state=None,
                         root_pose=None, root_velocity=None):
     """Write recorded state without advancing physics or publishing commands.

@@ -10,3 +10,11 @@
 资产库宿主机位置：`/mnt/data2/yangfeihong/vlnverse_scenes/door_assets/`；库内 `README.md`、`ASSET_POLICY.json` 记录同一规则。
 
 - 永久禁用目标：`kujiale_0236:f5ffbb108cd7`（0236 D2，撞邻门 D9 上框）和 `kujiale_0239:af52b876f002`（0239 D3，撞旁侧墙）。任何分析选样、采样、部署、训练、采集或回放不得采用；显式 ID／历史记录无例外。见 `permanent_door_exclusions.json`（仓库：`gr00t/rl/config/vlnverse/permanent_door_exclusions.json`）。保留场景背景几何及后续修复。
+
+<!-- scoped-asset-derived-reuse -->
+- 门框净空／门角修订仅修改授权范围。派生计算按对象有效碰撞体、世界变换及算法规则是否变化来失效；无变化的对象复用已验证结果，不因场景根哈希改变就重新计算无关物体。复用必须保留原结果的来源身份及未变化证明，不把旧回执直接改名为新测量。
+<!-- /scoped-asset-derived-reuse -->
+
+<!-- current-opening-clearance-revision -->
+- 当前追加修订：`20261221_opening_clearance5cm_angles_v1`。正式组合已含打开侧总5cm净空、宽度每侧一门厚；1185扇合法门按本轮计算值保存逐门最大开角。只从正式目录和当前USD组合读取限位，不采用祖先独立机构中的90°或旧半门厚回执覆盖当前资产。后续修改继续追加，保留依赖、策略与可回滚证据。
+<!-- /current-opening-clearance-revision -->

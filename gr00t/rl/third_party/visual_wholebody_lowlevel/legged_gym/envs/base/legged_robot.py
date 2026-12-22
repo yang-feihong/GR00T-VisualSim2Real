@@ -2198,7 +2198,12 @@ class LeggedRobotIsaacLab(DirectRLEnv):
     def contact_forces(self):
         if self.contact_sensor is None:
             return self._contact_forces_w
-        return self.contact_sensor.data.net_forces_w
+        raw_forces = self.contact_sensor.data.net_forces_w
+        if not hasattr(self, '_robot_contact_order'):
+            from gr00t.rl.robot_control.contact_order import RobotContactOrder
+            self._robot_contact_order = RobotContactOrder(
+                self.body_names, self.contact_sensor.body_names, self.device)
+        return self._robot_contact_order.apply(raw_forces)
 
     def _pre_physics_step(self, actions: torch.Tensor):
         self._profile_step_start()
@@ -2551,7 +2556,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             self.foot_contacts_from_sensor.zero_()
             return self._foot_contact_forces_w
 
-        net_forces = self.contact_sensor.data.net_forces_w
+        net_forces = self.contact_forces
         self._contact_forces_w = net_forces
 
         if not self._printed_contact_shape:
@@ -2559,15 +2564,9 @@ class LeggedRobotIsaacLab(DirectRLEnv):
             print("[contact net_forces_w shape]", tuple(net_forces.shape))
             if hasattr(self.contact_sensor, "body_names"):
                 print("[contact sensor body_names]", self.contact_sensor.body_names)
+            print("[contact buffer body_names]", self.body_names)
 
-        if net_forces.shape[1] == len(self.cfg.foot_body_names):
-            forces = net_forces
-        elif net_forces.shape[1] == len(self.body_names):
-            forces = net_forces[:, self.feet_indices, :]
-        else:
-            print("[WARN] unexpected contact force shape:", tuple(net_forces.shape))
-            print("[WARN] robot feet_indices:", self.feet_indices.detach().cpu().tolist())
-            forces = torch.zeros(self.num_envs, len(self.cfg.foot_body_names), 3, device=self.device)
+        forces = net_forces[:, self.feet_indices, :]
 
         self._foot_contact_forces_w = forces
         force_norm = torch.norm(forces, dim=-1)
@@ -3329,6 +3328,7 @@ class LeggedRobotIsaacLab(DirectRLEnv):
                     margin=float(self.cfg.doorman_arm_joint_limit_margin_rad),
                     uniform=reset_uniform(reset_seeds, self.arm_joint_ids.numel(), 65537),
                     center=list(self.cfg.doorman_arm_joint_init_center),
+                    episode_seeds=reset_seeds,
                 )
         if self.cfg.enable_doorman_scene and self.cfg.doorman_gripper_joint_init is not None:
             joint_pos[:, self.gripper_joint_ids] = float(self.cfg.doorman_gripper_joint_init)

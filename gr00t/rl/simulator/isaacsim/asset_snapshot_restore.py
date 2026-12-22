@@ -6,9 +6,9 @@ def _source_usd_attribute_value(attribute, value):
     type_name = str(attribute.GetTypeName())
     if isinstance(value, dict) and set(value) == {"real", "imaginary"}:
         imaginary = value["imaginary"]
-        if type_name == "quatf":
-            return Gf.Quatf(float(value["real"]), Gf.Vec3f(*imaginary))
-        return Gf.Quatd(float(value["real"]), Gf.Vec3d(*imaginary))
+        quaternion = attribute.GetTypeName().type.pythonClass
+        vector = type(quaternion().GetImaginary())
+        return quaternion(float(value['real']), vector(*imaginary))
     if isinstance(value, list):
         if type_name in {"matrix4d", "matrix4f"}:
             matrix = Gf.Matrix4d if type_name == "matrix4d" else Gf.Matrix4f
@@ -33,6 +33,12 @@ def _source_usd_attribute_value(attribute, value):
             return Vt.Vec3dArray([Gf.Vec3d(*item) for item in value])
         if type_name == "token[]":
             return Vt.TokenArray(value)
+        # Shader values also contain float4/color4 and vector arrays. Use the
+        # authored Sdf type rather than guessing a vector's dimension/precision.
+        value_type = attribute.GetTypeName()
+        constructor = value_type.type.pythonClass
+        if constructor is not None:
+            return constructor(value) if value_type.isArray else constructor(*value)
     return value
 
 

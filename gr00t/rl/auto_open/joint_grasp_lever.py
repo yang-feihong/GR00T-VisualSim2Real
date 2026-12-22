@@ -1,6 +1,5 @@
 """Measured lever surface samples for contact planning against real CAD."""
 import hashlib
-import math
 import numpy as np
 import torch
 import warp as wp
@@ -65,9 +64,6 @@ def _resolve_surface_contacts(points:wp.array(dtype=wp.vec3),width:int,owners:wp
 
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate as rotate
 from gr00t.rl.robot_control.motion_math import _quat_conjugate
-
-
-from gr00t.rl.auto_open.handle_surfaces import sample_triangles, capsule_surface
 
 
 class LeverSurfaces:
@@ -135,16 +131,16 @@ class LeverSurfaces:
         return BatchedSceneGeometry(self.root_target_meshes,indices,
             self.pose.new_zeros((len(rows),3)).float(),self.pose[rows,3:7].float())
 
-    def gaps(self,rows,model,positions,orientations,angles,*,return_points=False,maximum_distance=2.0):
+    def gaps(self,rows,model,positions,orientations,angles,*,return_points=False,maximum_distance=2.0,distance_gradients=False):
         return self._query_gaps(rows,model,positions,orientations,angles,
-            return_points=return_points,maximum_distance=maximum_distance)
+            return_points=return_points,maximum_distance=maximum_distance,distance_gradients=distance_gradients)
 
     def moving_gap(self,rows,model,positions,orientations,angles,*,maximum_distance=2.0):
         """Same signed moving-jaw distance; skip unused fixed and normal queries."""
         return self._query_gaps(rows,model,positions,orientations,angles,
             maximum_distance=maximum_distance,moving_only=True)[1]
 
-    def _query_gaps(self,rows,model,positions,orientations,angles,*,return_points=False,maximum_distance=2.0,moving_only=False):
+    def _query_gaps(self,rows,model,positions,orientations,angles,*,return_points=False,maximum_distance=2.0,moving_only=False,distance_gradients=False):
         """Signed physical contact distances and original surface normals."""
         if not hasattr(self,'_query_points'):
             self._query_points=self.points.float().reshape(-1,3).contiguous()
@@ -180,7 +176,14 @@ class LeverSurfaces:
             distance,indices=values.min(1)
             normals=torch.empty((len(owners),2,3),device=positions.device,dtype=torch.float32)
             contacts=torch.empty_like(normals)
-            wp.launch(_resolve_surface_contacts,dim=(len(owners),2),inputs=[common[0],width,*common[3:],wp.from_torch(indices),wp.from_torch(distance),maximum_distance,wp.from_torch(normals,dtype=wp.vec3),wp.from_torch(contacts,dtype=wp.vec3)],device=str(positions.device),stream=query_stream)
+            resolver=_resolve_surface_contacts
+            resolve_inputs=[common[0],width,*common[3:]]
+            if distance_gradients:
+                from .grasp_distance_gradients import resolve_distance_contacts
+                resolver=resolve_distance_contacts
+                resolve_inputs += [model.fixed.solids,model.moving.solids]
+            resolve_inputs += [wp.from_torch(indices),wp.from_torch(distance),maximum_distance,wp.from_torch(normals,dtype=wp.vec3),wp.from_torch(contacts,dtype=wp.vec3)]
+            wp.launch(resolver,dim=(len(owners),2),inputs=resolve_inputs,device=str(positions.device),stream=query_stream)
             output[0][begin:end]=distance[:,0];output[1][begin:end]=distance[:,1]
             output[2][begin:end]=normals[:,0];output[3][begin:end]=normals[:,1]
             if return_points:output[4][begin:end]=contacts

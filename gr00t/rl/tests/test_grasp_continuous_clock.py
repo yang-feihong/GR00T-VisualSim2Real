@@ -39,3 +39,21 @@ def test_final_fk_publication_rate_guard_checks_rotation_and_active_length():
     q[...,0]=torch.cos(theta/2);q[...,3]=torch.sin(theta/2)
     a=torch.zeros((2,3),dtype=torch.float64)
     assert published_rates_valid(p,q,a,torch.tensor([2,2]),dt=.02).tolist()==[False,True]
+
+
+def test_open_and_close_share_point8_publication_and_time_estimate():
+    from gr00t.rl.auto_open.joint_route_guidance import smooth_execution_seconds
+    # A stationary 0.8 rad opening or closing must take one second, rather
+    # than the 1.6 seconds caused by the stale 0.5 rad/s internal cap.
+    p=torch.zeros(2,2,3,dtype=torch.float64)
+    q=p.new_tensor([1.,0.,0.,0.]).expand(2,2,4).clone()
+    a=p.new_tensor([[0.,-.8],[-.8,0.]])
+    torch.testing.assert_close(smooth_execution_seconds(p,q,a,.02),p.new_ones(2))
+    pp,qq,aa,length=retime_grasp_knots(p,q,a[:,0],p.new_full((2,),-1.),a[:,-1],
+        dt=.02,capacity=128,aperture_knots=a,continuous_clock=True)
+    durations=(length-1)*.02
+    assert ((durations>=.9999)&(durations<=1.04)).all()
+    active=torch.arange(aa.shape[1]-1)[None]<(length-1)[:,None]
+    steps=torch.where(active,aa.diff(dim=1).abs(),0.)
+    assert (steps<=.016001).all()
+    assert (steps.amax(-1)>.015).all()

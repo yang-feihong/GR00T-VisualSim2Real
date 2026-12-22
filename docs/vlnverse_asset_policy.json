@@ -26,5 +26,16 @@
     "kujiale_0236:f5ffbb108cd7",
     "kujiale_0239:af52b876f002"
   ],
-  "excluded_target_rule": "never_adopt_as_targets_in_analysis_sampling_training_collection_deployment_or_replay; no_explicit_id_or_historical_record_override"
+  "excluded_target_rule": "never_adopt_as_targets_in_analysis_sampling_training_collection_deployment_or_replay; no_explicit_id_or_historical_record_override",
+  "active_asset_revision": {
+    "release_id": "20261221_opening_clearance5cm_angles_v1",
+    "release_path": "/datasets/vlnverse_scenes/door_assets/compiled_scenes/releases/20261221_opening_clearance5cm_angles_v1",
+    "parent_catalog_sha256": "733a5e3177e0e2a92018188b9aed2d2d7fefb5b37280544d6cbffba13326d346",
+    "parent_compiled_scene_release": "/datasets/vlnverse_scenes/door_assets/compiled_scenes/releases/20261130_collision_1mm_arithmetic_v2",
+    "kind": "append_current_clearance_and_per_door_geometric_limits"
+  },
+  "eligible_target_sha256": "952b055717fd89358738ed8918ac747267200ff890ebc6f58df326b6db5a841a",
+  "opening_clearance_rule": "current_composition_opening_side_50mm_width_full_thickness_v1",
+  "door_limits": "asset_owned_USD_hinge_upperLimit_and_catalog_max_open_angle_deg; geometric_limits_with_0.5deg_reserve; mechanical_rating_unknown",
+  "ancestor_layers": "immutable_dependencies_and_audit_only; never_an_alternative_current_geometry_input"
 }

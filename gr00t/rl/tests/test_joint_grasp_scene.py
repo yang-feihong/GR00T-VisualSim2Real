@@ -33,7 +33,7 @@ def test_scene_uses_environment_specific_body_names(monkeypatch):
 
 def test_capsule_surface_includes_both_hemispherical_ends():
     import numpy as np
-    from gr00t.rl.auto_open.joint_grasp_lever import capsule_surface
+    from gr00t.rl.auto_open.handle_surfaces import capsule_surface
     points = capsule_surface(.012, .05, 1)
     assert abs(points[:, 1].max() - .062) < 1e-10
     assert abs(points[:, 1].min() + .062) < 1e-10

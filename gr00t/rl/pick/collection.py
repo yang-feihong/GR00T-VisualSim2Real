@@ -120,11 +120,13 @@ class PickEpisodeCollector:
         "basket_payload_friction_reaction_w",
     )
 
-    def __init__(self, env, *, debug=False, ee_recording_mode=DEFAULT_EE_RECORDING_MODE):
+    def __init__(self, env, *, debug=False, ee_recording_mode=DEFAULT_EE_RECORDING_MODE, diagnostic_root=None):
         from gr00t.rl.data_collection.schema import B2_JOINT_NAMES, CONTROL_DT
 
         if abs(float(env.dt) - CONTROL_DT) > 1e-8:
             raise ValueError("Pick collection requires the shared 50 Hz control rate")
+        from gr00t.rl.data_collection.live_journal import LiveJournal
+        self.live_journal = LiveJournal(diagnostic_root, metadata=dict(num_envs=env.num_envs))
         self.env = env
         self.ee_recording_mode = validate_ee_recording_mode(ee_recording_mode)
         self.debug = debug
@@ -133,6 +135,7 @@ class PickEpisodeCollector:
             [list(env.dof_names).index(name) for name in B2_JOINT_NAMES], device=env.device
         )
         self.gripper_id = int(env.gripper_joint_ids[0])
+        self._live_columns = {}
         self.previous_arm = None
         self._packed = None
         self.camera_timing = [[] for _ in range(env.num_envs)]
@@ -185,12 +188,34 @@ class PickEpisodeCollector:
                     }
                 )
 
+        if self.live_journal.enabled:
+            for group in ('pre', 'post'):
+                for key, value in getattr(self, group)[-1].items():
+                    self._live_columns.setdefault(group+'/'+key, []).append(value)
+                    self._live_columns.setdefault(group+'/'+key+'/frame_index', []).append(len(self.states)-1)
+        self.checkpoint_diagnostics()
+
+    def _diagnostic_buffers(self):
+        buffers = dict(observation_state=self.states, action=self.actions,
+                       stage=self.stages, sim_time=self.sim_times, contacts=self.contacts)
+        buffers.update(self._live_columns)
+        return buffers
+
+    def checkpoint_diagnostics(self, *, force=False, metadata=None):
+        # Avoid even constructing column views when diagnostics are disabled.
+        journal = self.live_journal
+        if journal.enabled:
+            import time
+            if force or len(self.states)-journal.last_frame >= journal.frames or time.monotonic()-journal.last_time >= journal.seconds:
+                journal.checkpoint(self._diagnostic_buffers(), len(self.states), force=True, metadata=metadata)
+
     def prepare_finish(self):
         """Assemble/transfer each batch field once, independent of shard count."""
         if self._packed is not None:
             return self._packed
         if not self.states:
             raise ValueError("No control frames were collected")
+        self.live_journal.close(self._diagnostic_buffers(), len(self.states))
         contacts = [[] for _ in range(self.env.num_envs)]
         for contact in self.contacts:
             contacts[contact["episode_index"]].append(contact)

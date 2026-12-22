@@ -90,6 +90,9 @@ def build_box_cover(model):
     with np.load(ASSETS/'ee_red_cuboids.npz', allow_pickle=False) as data:
         meta = json.loads(str(data['meta']))
         points, half, weights = (data[k].copy() for k in ('points', 'halves', 'weights'))
+    # The confirmed drawing asset already records its physical root boundary.
+    # Do not recrop that asset using the smaller registration-reference subset.
+    root = float(meta.get('root_back_local_x_m', root))
     # Exclude the back in the physical hand frame, before TCP registration.
     low = np.maximum(points[..., 0]-half[..., 0], root)
     high = points[..., 0]+half[..., 0]

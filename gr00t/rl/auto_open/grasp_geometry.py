@@ -89,6 +89,7 @@ def reduced_grasp_model(model):
     from copy import copy
     from gr00t.rl.robot_control.convex_proxy import outer_parts
     proxy=copy(model)
+    proxy.refinement_model=model
     proxy.original_mesh_spec,_=outer_parts(model.fixed_parts+model.moving_parts)
     proxy.original_mesh_spec.contact_part_bodies = model.original_mesh_spec.contact_part_bodies
     proxy.original_mesh_spec.contact_model = proxy

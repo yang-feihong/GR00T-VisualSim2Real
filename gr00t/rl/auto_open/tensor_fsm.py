@@ -809,6 +809,8 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             if locked is None:
                 raise ValueError('Physical door latch state is unavailable')
             return ~torch.as_tensor(locked, device=self.device, dtype=torch.bool)[rows]
+        if self.latch_joint_idx < 0:
+            raise ValueError('Native door requires its physical latch state')
         return (state['door_joint_position'][rows, self.latch_joint_idx]
                 >= self.press_handle_latch_threshold_m[rows])
 

@@ -27,3 +27,5 @@ VLNVerse 资产任务先读[当前资产使用规则](vlnverse_current_asset_pol
 |[运行环境与场景接入](vlnverse_scene_integration_zh.md)|VLNVerse场景、挂载、环境配置与运行依赖|
 
 [VLNVerse 全量门开角离线结果](vlnverse_door_open_angle_offline_20261221_zh.md)：1187扇全量计算及247扇小于90°专项PDF；结果未应用。
+
+- [当前资产追加净空与逐门开角修订（已发布）](vlnverse_opening_clearance5cm_revision_20261221_zh.md)

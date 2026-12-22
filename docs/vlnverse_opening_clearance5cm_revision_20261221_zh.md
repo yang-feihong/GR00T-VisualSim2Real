@@ -1,6 +1,6 @@
 # 当前资产追加修订：打开侧 5cm 净空与逐门开角
 
-状态：**准备与验证中，尚未发布**。目标在2026-12-21建立；用户随后追加要求：统一90°改为本轮在修订后资产计算的逐门支持开角，并作为门的资产属性保存。
+状态：**已发布并验证**。正式入口为资产库 `runtime_doorways.json`；本轮修订事务已提交，所有1185扇合法门采用本轮逐门限位。
 
 本轮是对当前正式修复资产的追加修订，不改写或重跑上一轮恢复、初始清场或场景编译逻辑。保留0011邻门框修订、全场景1mm碰撞简化、纹理解析、现有语义以及后续修改；只更新本次明确涉及的碰撞表面、派生查询数据和门开角属性。
 
@@ -20,7 +20,7 @@
 - `clearance.usda` 与 `limits.usda`：本次独立碰撞及开角意见；`canonical.usdc`仅组合这些层与冻结基线。
 - `clearance_status.json`：输入依赖哈希、每门清场盒、每碰撞体裁切及面积、保护清单、序列化误差和不变性核验。
 - `angle_status.json`、`analysis/results/`：逐门连续路径证据和限位属性；不复用旧单门清场结果作为联合场景结果。
-- 语义、网格、发布前验证、事务日志和发布回执随后补齐。准备期不变更现有场景入口；完整验证后按快照指纹检查发布，异常恢复原入口。
+- 语义、网格、发布前验证、事务日志和发布回执均已保存。发布按快照指纹逐项检查，正式目录、场景入口和资产规则由同一事务提交。
 
 准备和验证日志会保留失败尝试；不得把未完成阶段标为已发布，不得拿旧回执替代新资产验收。
 
@@ -41,3 +41,32 @@
 语义重建会使旧源的采样复核失效。本轮适配层同时清除已删除 `sampling_review.json` 的旧哈希引用，原复核与禁用策略保存在 `prior_semantic_policy/`，禁用决定继续按语义身份迁移，不把旧复核冒充为新资产的证据。串行 footprint 查询按障碍并集的组成部分建立 STRtree，只对候选执行同一 GEOS 精确 `intersects`，等价于“与并集相交当且仅当与某个组成部分相交”。无效几何仍调用原谓词；不启用并行 GEOS、不改变判定或余量。边界接触、孔洞、多部件、混合几何、空查询及随机点有等价测试；0010实际障碍的1000点逐项比对也一致，记录于 `predicate_equivalence_benchmark.json`。
 
 进程池曾发生未确认原因的工作进程异常退出，未据此修改几何或放宽验收。后续使用 `prepare_isolated_driver.py` 管理逐场景独立子进程，单场景退出码和日志分别保存，失败不能冒充完成。三个场景0003、0063、0011已完成真实PhysX的裁去/保留碰撞面射线抽查及动态变体限位读回，回执绑定完整组合依赖。日志中仍有个别既有碰撞几何烘焙警告，该抽查不代表全场景全部碰撞形状或机器人任务成功验收。
+
+<!-- published-revision-validation -->
+## 发布验收结果
+
+| 项目 | 已核验结果 |
+| --- | --- |
+| 场景／合法目标 | 260／1185（库存1187，两门永久禁用） |
+| 正式工作限位范围 | 80.8°—178.7° |
+| 工作限位小于90°／85° | 215／10 |
+| 已确认几何首事件小于90°／85° | 211／10 |
+| 扫描至180°未受阻 | 0（采用179.5°工作限位） |
+| 可用push／pull池 | 560／474 |
+| 单元及运行时限位测试 | 43＋16＋53＋15＝127项通过，命令和输出见回执 |
+| PhysX抽查 | 0003、0063、0011裁去／保留碰撞面射线及动态变体限位读回通过 |
+| 正式语义复制核验 | 260场景，共89093个文件，与已验证输出逐项一致 |
+| 事务状态 | committed |
+
+- [正式1185扇门逐门限位CSV](/mnt/data2/yangfeihong/vlnverse_scenes/door_assets/compiled_scenes/releases/20261221_opening_clearance5cm_angles_v1/door_limits_1185.csv)
+- [修订汇总](/mnt/data2/yangfeihong/vlnverse_scenes/door_assets/compiled_scenes/releases/20261221_opening_clearance5cm_angles_v1/revision_summary.json) · [全库发布前核验](/mnt/data2/yangfeihong/vlnverse_scenes/door_assets/compiled_scenes/releases/20261221_opening_clearance5cm_angles_v1/prepublication_validation.json) · [发布回执](/mnt/data2/yangfeihong/vlnverse_scenes/door_assets/compiled_scenes/releases/20261221_opening_clearance5cm_angles_v1/publication.json)
+- [测试回执](/mnt/data2/yangfeihong/vlnverse_scenes/door_assets/compiled_scenes/releases/20261221_opening_clearance5cm_angles_v1/unit_validation.json) · [PhysX抽查回执](/mnt/data2/yangfeihong/vlnverse_scenes/door_assets/compiled_scenes/releases/20261221_opening_clearance5cm_angles_v1/physx_validation.json) · [修订目录说明](/mnt/data2/yangfeihong/vlnverse_scenes/door_assets/compiled_scenes/releases/20261221_opening_clearance5cm_angles_v1/README.md)
+
+几何首事件与减去余量后的工作限位分别统计，不能混用阈值。开角不代表铰链机械额定止挡，物理抽查不等于全部场景碰撞形状或机器人任务成功验收。失败尝试、独立重试和监督器扩容接管记录均保留；未放宽几何或验收阈值。定时跨线程堆栈转储已改为可选诊断，原生异常的确定根因仍未确认。
+
+本轮保留原清场代码；旧 `initial_clearance` 半门厚字段是前序回执。当前有效规则为每门 `opening_clearance` 与正式组合中的追加层。逐门限位属于正式门属性，不从祖先单独文件的90°恢复。
+
+回滚使用本修订的 `--phase rollback`，先核对全部冲突再恢复；发现后续改动拒绝覆盖。当前资产入口、规则镜像和本报告互相对应。
+
+- [工作限位小于85°的CSV](/mnt/data2/yangfeihong/vlnverse_scenes/door_assets/compiled_scenes/releases/20261221_opening_clearance5cm_angles_v1/door_working_limits_below85.csv)
+<!-- /published-revision-validation -->

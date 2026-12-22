@@ -46,9 +46,10 @@ def load_sensor(monkeypatch, paths, *, filter_count=1):
     return cls, Config(), physics, calls
 
 
-def test_pairing_uses_environment_identity_in_sdk_body_order(monkeypatch):
+@pytest.mark.parametrize("provider", ["VlnverseScene", "ManualScene"])
+def test_pairing_uses_environment_identity_in_sdk_body_order(monkeypatch, provider):
     paths = [f"/World/envs/env_{i}/Robot/link06" for i in (2, 0, 1)]
-    targets = [f"/World/envs/env_{i}/VlnverseScene/InteractiveDoors/Door_{i}" for i in range(3)]
+    targets = [f"/World/envs/env_{i}/{provider}/InteractiveDoors/Door_{i}" for i in range(3)]
     cls, cfg, physics, calls = load_sensor(monkeypatch, paths)
     original = physics.create_rigid_contact_view
     sensor = cls(cfg, targets)

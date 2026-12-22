@@ -115,7 +115,10 @@ def _rigid_surface_clearance_kernel(
 
 def surface_type(path):
     import re
+    from gr00t.rl.simulator.isaacsim.scene_semantics import is_walkable_ground_path
 
+    if is_walkable_ground_path(str(path)):
+        return 0
     path = str(path).lower()
     for index, names in enumerate(
         (

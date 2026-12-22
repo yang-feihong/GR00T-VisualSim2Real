@@ -40,10 +40,9 @@ def initial_grasp_route(start,start_q,end,end_q,initial,opened,closed,*,dt,capac
 
 # Two task references, each with a central and symmetric handle-plane corridor.
 # Prefixes retain complementary references before adding lateral alternatives.
-# Four corridors x ten evaluations is the development-set Pareto choice;
-# the two coordinated lateral variants remain available for offline comparison.
+# These are geometric initializer alternatives, never independently optimized
+# trajectories. Exactly one selected initializer enters the shared optimizer.
 GRASP_ROUTE_CANDIDATE_COUNT = 4
-GRASP_ROUTE_EVALUATIONS = 10
 GRASP_ROUTE_FAMILIES = ((0, 0), (1, 0), (0, -1), (0, 1), (1, -1), (1, 1))
 
 

@@ -1,4 +1,6 @@
 """Keep each jaw's contact view paired with its environment's target body."""
+import re
+
 from isaaclab.sensors import ContactSensor
 from isaacsim.core.simulation_manager import SimulationManager
 
@@ -23,7 +25,10 @@ class PairedTargetContactSensor(ContactSensor):
             if len(paths) != len(self._target_paths):
                 raise RuntimeError("Expected exactly one jaw sensor per target environment")
             for sensor, target in zip(paths, targets):
-                if sensor.split("/Robot/", 1)[0] != target.split("/VlnverseScene/", 1)[0]:
+                sensor_environment = re.match(r"^(.*?/env_\d+)(?:/|$)", sensor)
+                target_environment = re.match(r"^(.*?/env_\d+)(?:/|$)", target)
+                if (sensor_environment is None or target_environment is None
+                        or sensor_environment[1] != target_environment[1]):
                     raise RuntimeError("Contact sensor/target environment mismatch")
             view = original(paths, filter_patterns=[[target] for target in targets],
                             max_contact_data_count=max_contact_data_count)

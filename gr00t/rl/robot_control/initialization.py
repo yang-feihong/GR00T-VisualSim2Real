@@ -1,8 +1,24 @@
 """Stateless joint initialization shared by preparation and simulator reset."""
 import torch
 
+INITIAL_PRESET_PROBABILITY = 0.4
 
-def sample_initial_joint_positions(defaults, limits, *, delta, margin, uniform, center=None):
+
+def mix_initial_preset(nominal, randomized, episode_seeds):
+    """Choose one whole-arm exact preset per episode using an independent stream.
+
+    The randomized branch is computed unchanged by each caller, preserving its
+    distribution, joint-limit handling and per-seed noise samples.
+    """
+    from gr00t.rl.robot_control.tensor_random import episode_uniform
+    seeds = torch.as_tensor(episode_seeds, device=randomized.device, dtype=torch.int64).reshape(-1)
+    if len(seeds) != len(randomized):
+        raise ValueError("Initial arm seed count must match the joint batch")
+    exact = episode_uniform(seeds, 0x505245534554, 1, 1)[:, 0, 0] < INITIAL_PRESET_PROBABILITY
+    return torch.where(exact[:, None], nominal, randomized)
+
+
+def sample_initial_joint_positions(defaults, limits, *, delta, margin, uniform, episode_seeds, center=None):
     """Apply the same bounded perturbation to a supplied nominal joint vector."""
     if delta < 0 or margin < 0:
         raise ValueError('Initial joint delta and safety margin must be non-negative')
@@ -20,4 +36,5 @@ def sample_initial_joint_positions(defaults, limits, *, delta, margin, uniform, 
     upper = torch.minimum(nominal+delta, upper_limit)
     if torch.any(lower >= upper):
         raise ValueError('Initial joint sampling range is empty after joint limits')
-    return lower + (upper-lower)*uniform
+    randomized = lower + (upper-lower)*uniform
+    return mix_initial_preset(nominal, randomized, episode_seeds)

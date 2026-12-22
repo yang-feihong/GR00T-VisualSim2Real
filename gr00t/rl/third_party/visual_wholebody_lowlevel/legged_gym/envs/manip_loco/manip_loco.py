@@ -159,6 +159,7 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
         self._rgb_camera_debug_draw_enabled = False
         self._init_task_state()
         self._arm_pos_targets_for_step = None
+        self._arm_raw_pos_targets_for_step = None
         self._debug_draw = None
         if self.teleop_mode and self.teleop_debug:
             self._init_debug_draw()
@@ -782,20 +783,10 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
         handle_finger_contact_forces_w = None
         handle_finger_contact_points_w = None
         if contact_forces_w is not None:
-            contact_sensor = getattr(self, "contact_sensor", None)
-            sensor_body_names = list(getattr(contact_sensor, "body_names", []))
             contact_body_ids = [
                 idx for idx, name in enumerate(self.body_names)
                 if name.lower() in {"grippermover", "link06", "gripper_link"}
             ]
-            if sensor_body_names and len(sensor_body_names) == contact_forces_w.shape[1]:
-                sensor_name_to_idx = {name.lower().split("/")[-1]: idx for idx, name in enumerate(sensor_body_names)}
-                contact_body_ids = [
-                    sensor_name_to_idx[name.lower()]
-                    for name in self.body_names
-                    if name.lower() in {"grippermover", "link06", "gripper_link"}
-                    and name.lower() in sensor_name_to_idx
-                ]
             valid_contact_body_ids = [idx for idx in contact_body_ids if idx < contact_forces_w.shape[1]]
             if valid_contact_body_ids:
                 candidates = contact_forces_w[:, valid_contact_body_ids, :]
@@ -807,9 +798,8 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
             # The fixed jaw mesh is welded into link06 in the imported USD;
             # gripperMover is the moving jaw.
             for finger_idx, finger_name in enumerate(("link06", "gripperMover")):
-                lookup_names = sensor_body_names if sensor_body_names else self.body_names
                 body_idx = next(
-                    (idx for idx, name in enumerate(lookup_names)
+                    (idx for idx, name in enumerate(self.body_names)
                      if name.lower().split("/")[-1] == finger_name.lower()),
                     None,
                 )
@@ -871,6 +861,7 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
             # controller uses this as physical evidence before turning the
             # handle; a closed command alone is not a grasp.
             "contact_forces_w": contact_forces_w,
+            "contact_body_names": list(self.body_names),
             "gripper_contact_force_w": gripper_contact_force_w,
             "finger_contact_forces_w": finger_contact_forces_w,
             "handle_finger_contact_forces_w": handle_finger_contact_forces_w,

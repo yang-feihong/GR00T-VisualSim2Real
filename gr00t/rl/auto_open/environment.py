@@ -24,4 +24,7 @@ def create_door_environment(args, configure_cfg=None):
         from gr00t.rl.vlnverse_doors.environment import VlnverseDoorEnvironment
 
         environment_type = VlnverseDoorEnvironment
+    elif getattr(args, 'door_scene', 'doorman') == 'manual':
+        from gr00t.rl.manual_doors.environment import ManualDoorEnvironment
+        environment_type = ManualDoorEnvironment
     return timed_call('environment.construct',environment_type,cfg), cfg

@@ -31,6 +31,9 @@ def _camera_layout(camera_mode: str, task_kind="door"):
     return keys, shapes, transforms
 
 
+from gr00t.rl.resource_trace import traced_call
+
+
 class DatasetWriter:
     """The shared external save API; task acceptance is an injected pure policy."""
 
@@ -227,6 +230,7 @@ class DatasetWriter:
         self._global_frames += frames
         return True
 
+    @traced_call("recording.finalize_dataset")
     def finalize(self):
         meta = self.root / "meta"
         meta.mkdir(parents=True, exist_ok=True)

@@ -36,8 +36,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--task_kind", choices=("door", "pick_external", "pick_basket", "place_external"), default="door"
     )
-    parser.add_argument('--door_scene', choices=('doorman','vlnverse'), default='doorman')
+    parser.add_argument('--door_scene', choices=('doorman','vlnverse','manual'), default='doorman')
+    parser.add_argument('--manual_scene_usd', type=Path, default=None,
+                        help='Relocated dressed-soldiers scene.usda; manual always targets Door232')
     parser.add_argument('--door_motion', choices=('push','pull'), default='push')
+    parser.add_argument('--workflow_validation', action='store_true',
+                        help='One-step diagnostic transport, kept quarantined and never published as training data')
     from gr00t.rl.vlnverse_doors.final_selection import FINAL_CATALOG_PATH
     parser.add_argument('--doorway_catalog', type=Path, default=FINAL_CATALOG_PATH,
                         help='Fixed final 1187-door catalog; alternate live catalogs are retired')

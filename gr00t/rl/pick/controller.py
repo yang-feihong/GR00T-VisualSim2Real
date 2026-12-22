@@ -84,7 +84,7 @@ class PickController(StageExecutionMixin):
         self.reset_base_arrival(self.rows, APPROACH_ARRIVAL)
         self.min_lift_m = LIFT_TARGET_MIN_M
         sensor = getattr(env, "contact_sensor", None)
-        names = list(getattr(sensor, "body_names", []))
+        names = list(getattr(env, "body_names", getattr(sensor, "body_names", [])))
         self.contact_body_names = names
         self.nonfoot_contact_ids = torch.tensor(
             [i for i, name in enumerate(names) if not name.lower().endswith("foot")],

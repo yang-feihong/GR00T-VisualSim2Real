@@ -52,7 +52,7 @@ def prepare_initialized_records(records, candidates, seeds, cfg, motion):
     joints[:, arm] = sample_initial_joint_positions(
         defaults[:, arm], joints.new_tensor([limits[name] for name in arm_names]),
         delta=float(cfg.doorman_arm_joint_init_delta_rad), margin=float(cfg.doorman_arm_joint_limit_margin_rad),
-        uniform=reset_uniform(seed_tensor, len(arm), 65537), center=list(cfg.doorman_arm_joint_init_center))
+        uniform=reset_uniform(seed_tensor, len(arm), 65537), episode_seeds=seed_tensor, center=list(cfg.doorman_arm_joint_init_center))
     if cfg.doorman_gripper_joint_init is not None:
         joints[:, names.index('jointGripper')] = float(cfg.doorman_gripper_joint_init)
     packed, grids = {}, {}

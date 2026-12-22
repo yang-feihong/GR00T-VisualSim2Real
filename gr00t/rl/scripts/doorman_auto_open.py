@@ -357,7 +357,7 @@ class DoorController:
         if (
             not hinge
             or not handle
-            or not latch
+            or (not latch and not getattr(self.env.cfg, 'manual_door232', False))
             or handle_body_idx is None
             or panel_body_idx is None
         ):
@@ -367,7 +367,7 @@ class DoorController:
             )
         self.hinge_idx = hinge[0]
         self.handle_joint_idx = handle[0]
-        self.latch_joint_idx = latch[0]
+        self.latch_joint_idx = latch[0] if latch else -1
         self.handle_body_idx = handle_body_idx
         self.grasp_target_body_idx = grasp_target_body_idx
         self.panel_body_idx = panel_body_idx

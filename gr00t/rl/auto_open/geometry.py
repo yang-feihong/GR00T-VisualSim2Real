@@ -21,6 +21,16 @@ HANDLE_FREE_MARGIN_MIN_M = 0.010
 HANDLE_AXLE_TARGET_MARGIN_M = 0.025
 HANDLE_FREE_TARGET_MARGIN_M = 0.015
 
+
+def _joint_axis_in_parent(prim):
+    """Read the authored USD axis as well as the joint-frame rotation."""
+    from pxr import Gf, UsdPhysics
+
+    joint = UsdPhysics.RevoluteJoint(prim)
+    axes = {'X': (1., 0., 0.), 'Y': (0., 1., 0.), 'Z': (0., 0., 1.)}
+    axis = Gf.Vec3d(*axes[str(joint.GetAxisAttr().Get())])
+    return Gf.Rotation(joint.GetLocalRot0Attr().Get()).TransformDir(axis)
+
 # Fingertip geometry anchors grasp targets; contact classification needs the
 # complete rigid-body collision surface, including the pocket backstop.
 
@@ -403,10 +413,9 @@ def _measure_panel_geometry(self):
         if not hinge_prim or not root_prim or not root_prim.IsValid():
             raise RuntimeError("door hinge or root prim is missing")
         local_pos = hinge_prim.GetAttribute("physics:localPos0").Get()
-        local_rot = hinge_prim.GetAttribute("physics:localRot0").Get()
         root_xf = UsdGeom.Xformable(root_prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
         self.hinge_world = np.asarray(root_xf.Transform(Gf.Vec3d(local_pos)), dtype=np.float32)
-        hinge_axis_root = Gf.Rotation(local_rot).TransformDir(Gf.Vec3d(0.0, 0.0, 1.0))
+        hinge_axis_root = _joint_axis_in_parent(hinge_prim)
         hinge_axis_world = root_xf.TransformDir(hinge_axis_root)
         self.hinge_axis_sign = 1.0 if float(hinge_axis_world[2]) >= 0.0 else -1.0
         if panel_corners is None:
@@ -425,8 +434,7 @@ def _measure_panel_geometry(self):
         handle_joint_prim = stage.GetPrimAtPath(f"{self._door_prim_path()}/door_panel/handle_joint")
         if not handle_joint_prim or not handle_joint_prim.IsValid():
             raise RuntimeError("door handle joint prim is missing")
-        handle_local_rot = handle_joint_prim.GetAttribute("physics:localRot0").Get()
-        handle_axis_panel = Gf.Rotation(handle_local_rot).TransformDir(Gf.Vec3d(1.0, 0.0, 0.0))
+        handle_axis_panel = _joint_axis_in_parent(handle_joint_prim)
         self.handle_joint_axis_panel_local = np.asarray(handle_axis_panel, dtype=np.float32)
         self.handle_joint_axis_panel_local /= max(
             float(np.linalg.norm(self.handle_joint_axis_panel_local)), 1.0e-8

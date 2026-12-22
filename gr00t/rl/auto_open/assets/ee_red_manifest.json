@@ -1,12 +1,13 @@
 {
   "thickness_m": 0.02,
   "tip_inset_degrees": 90,
-  "cell_m": 0.003,
+  "cell_m": 0.002,
   "root_back_excluded": true,
-  "aperture_exemption": "joint_euclidean",
+  "aperture_exemption": "exact confirmed visualization volume at each indexed aperture",
   "geometry_scope": "gripper jaws and TCP only",
   "files": {
     "ee_red_reference.npz": "25300090df85c4817d693bc3bc47a2513ee4052cff4b39076962ad36db494f05",
-    "ee_red_cuboids.npz": "361e9cf91e42e20cb4f42af160276b4531493ba7af0c4fa325c1849137974763"
-  }
+    "ee_red_cuboids.npz": "98e5f4c0c855e1c8b58e5d02f1fc3ce3021ef24e5743ba26555056ca793898e9"
+  },
+  "revision": "confirmed_channel_through_keep_upper_v1"
 }

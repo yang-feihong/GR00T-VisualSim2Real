@@ -28,7 +28,7 @@ def supported_reset_clearance(env, state):
         return result
     accepted=supported_robot_clearance(model,local,clear,
         ground_z=local['root_states'].new_zeros(len(origins)))
-    names=list(env.contact_sensor.body_names)
+    names=state.get('contact_body_names', list(env.contact_sensor.body_names))
     return accepted & robot_contact_clear(state,names)
 
 

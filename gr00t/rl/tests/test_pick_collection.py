@@ -288,7 +288,7 @@ def test_successful_pick_acceptance_does_not_require_walking_distance(task_type,
 
 
 @pytest.mark.parametrize("debug", [False, True])
-def test_collector_preserves_pre_control_states_and_dispatched_actions(debug):
+def test_collector_preserves_pre_control_states_and_dispatched_actions(debug, tmp_path):
     from types import SimpleNamespace
 
     from gr00t.rl.data_collection.schema import B2_JOINT_NAMES
@@ -303,7 +303,7 @@ def test_collector_preserves_pre_control_states_and_dispatched_actions(debug):
         gripper_joint_ids=torch.tensor([18]),
         dof_names=[*B2_JOINT_NAMES, *[f"joint{i}" for i in range(1, 7)], "jointGripper"],
     )
-    collector = PickEpisodeCollector(env, debug=debug)
+    collector = PickEpisodeCollector(env, debug=debug, diagnostic_root=tmp_path/"live")
     for i in range(2):
         before = {key: value[i : i + 1] for key, value in record["pre"].items()}
         before["sim_time"] = i * 0.02
@@ -316,7 +316,13 @@ def test_collector_preserves_pre_control_states_and_dispatched_actions(debug):
         before["dof_pos"][:, 12:18] = i * 0.001
         after["base_command"][:, 0] = 0.15 + i * 0.01
         collector.append(before, after, "LIFT_OBJECT", joint_mode=torch.tensor([False]))
+    collector.checkpoint_diagnostics(force=True, metadata={'stage_after': 'SUCCESS'})
     packed = collector.finish()
+    from gr00t.rl.data_collection.live_journal import read_live_journal
+    index, live = read_live_journal(collector.live_journal.root)
+    assert index['closed']
+    np.testing.assert_array_equal(np.asarray(live['action'])[:, 0], packed['action'].numpy())
+    np.testing.assert_array_equal(np.asarray(live['pre/object_state'])[:, 0], packed['pre']['object_state'].numpy())
     assert packed["observation_state"][0, 6:12].abs().sum() == 0
     torch.testing.assert_close(packed["observation_state"][1, 6:12], torch.full((6,), 0.05))
     torch.testing.assert_close(packed["action"][:, 0], torch.tensor([0.15, 0.16]))

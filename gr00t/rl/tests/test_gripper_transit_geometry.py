@@ -136,3 +136,12 @@ def test_ee_edge_deep_contact_inherits_only_the_real_start(monkeypatch,screen_on
     state['ee_pos']+=1
     assert not check_edges(state,p[:,0],q[:,0],p[:,-1],q[:,-1],limits,g,g,
         max_samples=64,screen_only=screen_only,inverse_probe=False).item()
+
+
+def test_exact_margin_predicate_keeps_contacts_and_aperture_sweep():
+    m=model();angles=torch.tensor([[-torch.pi/3,-.55,0.]],dtype=torch.float64)
+    contact=rotate(m.moving_pose(angles[:,1]),torch.tensor([[.1,0.,0.]],dtype=torch.float64))[0]
+    geometry=GripperTransitGeometry(obstacle(contact),torch.tensor([0]),m,angles)
+    p,q=poses(3)
+    assert geometry.clear_at_margin(p,q,.0031).tolist()==[[True,False,True]]
+    assert geometry.clear_at_margin(p,q,.0031,torch.tensor([[True,False,True]])).all()

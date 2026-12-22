@@ -74,6 +74,19 @@ class GripperTransitGeometry:
         return departure.finish(lengths,dt,sample_times_s=sample_times_s)
 
     @planning_precision
+    def clear_at_margin(self, positions, orientations, margin, query_mask=None):
+        """Exact original-mesh predicate without twelve distance bisections."""
+        active = torch.ones(positions.shape[:2],device=positions.device,dtype=torch.bool) if query_mask is None else query_mask
+        owner,sample=torch.where(active)
+        result=torch.ones_like(active)
+        for begin in range(0,len(owner),self.query_batch_size):
+            oi,si=owner[begin:begin+self.query_batch_size],sample[begin:begin+self.query_batch_size]
+            angle=self.apertures[oi,0 if self.apertures.shape[1]==1 else si]
+            corners=self.world_corners(positions[oi,si],orientations[oi,si],angle)
+            result[oi,si]=self.scene.clear(self.rows[oi],corners,corners.new_full((len(oi),1),margin)).all(-1)
+        return result
+
+    @planning_precision
     def clearance(self, positions, orientations, maximum_distance, query_mask):
         active = (torch.ones(positions.shape[:-1], device=positions.device, dtype=torch.bool)
                   if query_mask is None else query_mask)

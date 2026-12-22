@@ -135,6 +135,8 @@ def prepare_basket_batch(
             + (episode_uniform(seed_tensor, 0x41524D, 1, 6)[:, 0] * 2 - 1)
             * config.arm_joint_noise_rad
         ).clamp(limits[:, 0] + 0.001, limits[:, 1] - 0.001)
+        from gr00t.rl.robot_control.initialization import mix_initial_preset
+        joints = mix_initial_preset(preset, joints, seed_tensor)
         roots = xy.new_zeros(*xy.shape[:2], 13)
         roots[..., :2], roots[..., 2] = xy, 0.55
         roots[..., 3], roots[..., 6] = (yaw / 2).cos(), (yaw / 2).sin()

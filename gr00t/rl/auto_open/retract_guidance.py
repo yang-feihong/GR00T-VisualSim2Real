@@ -25,40 +25,45 @@ def af_retreat_axis(tips, orientation):
     return rotate(orientation, normal)
 
 
-class RetractGuidance:
-    """Batched geometric prior, with alternate directions and wrist attitudes."""
-    def __init__(self, state, measured_aperture):
-        from gr00t.rl.pick.reference_placement import fingertips_in_tool
-        # Auto-open uses negative opening angles; the shared pick landmark
-        # function uses positive aperture. Reuse its F/A material definitions.
-        tips = fingertips_in_tool(-measured_aperture).to(state['ee_pos'])
-        self.start = state['ee_pos']
-        self.orientation = state['ee_orn']
-        self.axis = af_retreat_axis(tips, self.orientation)
-        local_af = tips[:, 1] - tips[:, 0]
-        local_af[:, 1] = 0
-        local_af /= local_af.norm(dim=-1, keepdim=True).clamp_min(1e-12)
-        self.transverse = rotate(self.orientation, local_af)
-        self.side = rotate(self.orientation, tips.new_tensor([0., 1., 0.]))
+def with_retract_guidance(state, measured_aperture):
+    """Keep row-local proposal geometry in the planner state it subsets.
 
-    def sample_nodes(self, state, end, end_q, limits):
-        positions, orientations = sample_pose_nodes(state, end, end_q, limits)
-        # Preserve every general FK proposal. Add a small cone around the AF
-        # prior, rather than imposing an obligatory prefix or escape waypoint.
-        offsets = end.new_tensor([-35., -20., 0., 20., 35.]) * math.pi / 180
-        directions = self.axis[:, None] + offsets.tan()[None, :, None] * self.transverse[:, None]
-        sideways = end.new_tensor([-20., 20.]) * math.pi / 180
-        directions = torch.cat((directions, self.axis[:, None] +
-            sideways.tan()[None, :, None] * self.side[:, None]), 1)
-        directions /= directions.norm(dim=-1, keepdim=True)
-        distances = end.new_tensor([.04, .07, .10])
-        proposed = self.start[:, None, None] + directions[:, :, None] * distances[None, None, :, None]
-        proposed = proposed.flatten(1, 2)
-        quats = self.orientation[:, None].expand(-1, proposed.shape[1], -1)
-        # Two nonzero wrist attitudes are alternatives, not a forced hold.
-        tilt = end.new_tensor([-.15, .15])
-        turn = _axis_angle_quat(end.new_tensor([0., 1., 0.]).expand(2, -1), tilt)
-        tilted = _quat_multiply(self.orientation[:, None], turn[None])
-        pp = self.start[:, None] + .07 * self.axis[:, None].expand(-1, 2, -1)
-        return (torch.cat((positions, proposed, pp), 1),
-                torch.cat((orientations, quats, tilted), 1))
+    A direct edge can succeed for only part of a batch. The lazy roadmap then
+    passes only unresolved rows to its sampler, including these geometry rows.
+    """
+    from gr00t.rl.pick.reference_placement import fingertips_in_tool
+    tips = fingertips_in_tool(-measured_aperture).to(state['ee_pos'])
+    orientation = state['ee_orn']
+    local_af = tips[:, 1] - tips[:, 0]
+    local_af[:, 1] = 0
+    local_af /= local_af.norm(dim=-1, keepdim=True).clamp_min(1e-12)
+    return {**state,
+        'retract_axis': af_retreat_axis(tips, orientation),
+        'retract_transverse': rotate(orientation, local_af),
+        'retract_side': rotate(orientation, tips.new_tensor([0., 1., 0.])),
+    }
+
+
+def sample_retract_nodes(state, end, end_q, limits):
+    positions, orientations = sample_pose_nodes(state, end, end_q, limits)
+    start, orientation = state['ee_pos'], state['ee_orn']
+    axis, transverse, side = state['retract_axis'], state['retract_transverse'], state['retract_side']
+    # Preserve every general FK proposal. Add a small cone around the AF
+    # prior, rather than imposing an obligatory prefix or escape waypoint.
+    offsets = end.new_tensor([-35., -20., 0., 20., 35.]) * math.pi / 180
+    directions = axis[:, None] + offsets.tan()[None, :, None] * transverse[:, None]
+    sideways = end.new_tensor([-20., 20.]) * math.pi / 180
+    directions = torch.cat((directions, axis[:, None] +
+        sideways.tan()[None, :, None] * side[:, None]), 1)
+    directions /= directions.norm(dim=-1, keepdim=True)
+    distances = end.new_tensor([.04, .07, .10])
+    proposed = start[:, None, None] + directions[:, :, None] * distances[None, None, :, None]
+    proposed = proposed.flatten(1, 2)
+    quats = orientation[:, None].expand(-1, proposed.shape[1], -1)
+    # Two nonzero wrist attitudes are alternatives, not a forced hold.
+    tilt = end.new_tensor([-.15, .15])
+    turn = _axis_angle_quat(end.new_tensor([0., 1., 0.]).expand(2, -1), tilt)
+    tilted = _quat_multiply(orientation[:, None], turn[None])
+    pp = start[:, None] + .07 * axis[:, None].expand(-1, 2, -1)
+    return (torch.cat((positions, proposed, pp), 1),
+            torch.cat((orientations, quats, tilted), 1))

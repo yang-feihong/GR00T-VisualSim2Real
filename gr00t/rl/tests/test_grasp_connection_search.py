@@ -3,10 +3,16 @@ import torch
 import pytest
 from gr00t.rl.auto_open import grasp_connection_search as module
 
+@pytest.fixture(autouse=True)
+def isolate_connection_certificates(monkeypatch):
+    from gr00t.rl.auto_open import gripper_soft_objective
+    monkeypatch.setattr(gripper_soft_objective,'published_body_gaps',
+        lambda model,lever,rows,p,q,a,length:p.new_full((*p.shape[:2],2),.08))
 
-@pytest.mark.parametrize("deduplicate", [False, True])
+
+
 @pytest.mark.parametrize("local_departure", [False, True])
-def test_sampled_connections_keep_boundaries_joint_limits_and_published_witness(monkeypatch,local_departure,deduplicate):
+def test_sampled_connections_keep_boundaries_joint_limits_and_published_witness(monkeypatch,local_departure):
     from gr00t.rl.robot_control import kinematics
     def fk(root,quat,joints):
         return root+joints[:,:3],torch.eye(3,dtype=root.dtype)[None].expand(len(root),-1,-1),torch.eye(6,dtype=root.dtype)[None].expand(len(root),-1,-1)
@@ -30,17 +36,17 @@ def test_sampled_connections_keep_boundaries_joint_limits_and_published_witness(
     owner,eligible,seeds,values=module.configuration_connection_bank(start,q,end,q,roots,joints,goal,
         torch.full((2,),-.8),torch.full((2,),-1.),torch.full((2,),-.2),
         torch.tensor([[-1.,1.]]*6,dtype=start.dtype),dt=.02,capacity=1024,
-        model=None,lever=Lever(),rows=torch.tensor([4,1]),local_departure=local_departure,deduplicate=deduplicate)
+        model=None,lever=Lever(),rows=torch.tensor([4,1]),local_departure=local_departure)
     p,qq,a,length,guide=values
     # Short correction proposals stay local; a long reach keeps the original
     # broad corridor coverage, without a contact-state or episode branch.
-    capture=inverse_targets[1].reshape(2,-1,3)
+    capture=inverse_targets[0].reshape(2,-1,3)
     offset=(capture-(start if local_departure else end)[:,None]).norm(dim=-1).amax(-1)
     if local_departure:
         assert (offset>.07).all()  # start-anchored full neighborhood even near goal
     else:
         assert offset[0]<.015 and offset[1]>.07
-    assert len(owner)==2*(module.MAX_CONNECTION_CANDIDATES//2 if deduplicate else module.MAX_CONNECTION_CANDIDATES) and eligible.all()
+    assert len(owner)==2*module.MAX_CONNECTION_CANDIDATES and eligible.all()
     torch.testing.assert_close(p[:,0],start[owner].to(p));torch.testing.assert_close(qq[:,0],q[owner].to(qq))
     torch.testing.assert_close(p[torch.arange(len(p)),length-1],end[owner].to(p))
     for i,l in enumerate(length):
@@ -49,7 +55,8 @@ def test_sampled_connections_keep_boundaries_joint_limits_and_published_witness(
         assert guide[i,:l].diff(dim=0).abs().max()<=.020001
         torch.testing.assert_close(p[i,:l],guide[i,:l,:3].to(p),atol=2e-7,rtol=0)
         assert a[i,0]==torch.tensor(-.8).to(a) and a[i,l-1]==torch.tensor(-.2).to(a)
-        assert a[i,:l].diff().abs().max()<=.010001
+        from gr00t.rl.robot_control.execution import GRIPPER_COMMAND_MAX_SPEED_RAD_S
+        assert a[i,:l].diff().abs().max()<=GRIPPER_COMMAND_MAX_SPEED_RAD_S*.02+1e-6
 
 
 def test_connection_recovery_cannot_bypass_dense_inverse_gate(monkeypatch):
@@ -94,8 +101,8 @@ def test_ranking_cannot_reaccept_a_dense_geometry_rejection(monkeypatch):
         return clear,{}
     monkeypatch.setattr(joint_grasp,'grasp_route_geometry',geometry)
     class Soft:
-        def __init__(self,*args,**kw):pass
-        def penalty(self,p,q,a):return torch.zeros(p.shape[:2],dtype=torch.float32)
+        def __init__(self,*args,**kw):self.rows=args[2]
+        def distance(self,p,q,a):return p.new_full(p.shape[:2],.08)
     monkeypatch.setattr(gripper_soft_region,'GripperSoftRegion',Soft)
     xyz=p.new_zeros(1,3);orn=p.new_tensor([[1.,0.,0.,0.]]);root=p.new_zeros(1,13);root[:,3]=1
     result=module.search_configuration_connections(xyz,orn,xyz,orn,root,p.new_zeros(1,6),p.new_zeros(1,6),
@@ -119,7 +126,7 @@ def test_valid_fk_witness_is_preserved_instead_of_changing_inverse_branch(monkey
     joints=torch.tensor([[.1,.2,.3,0.,0.,0.],[.2,.1,.4,0.,0.,0.]],dtype=root.dtype)
     p=joints[:,:3].clone();p[:,0]+=.00006
     q=torch.tensor([[1.,0.,0.,0.]],dtype=root.dtype).expand(2,-1)
-    result=module.verified_seed_inverse(p,q,base_position_world=root,base_orientation_world_xyzw=orientation,
+    result=module.configuration_witness_fk(p,q,base_position_world=root,base_orientation_world_xyzw=orientation,
         initial_arm_joint_positions=joints,joint_limits=root.new_tensor([[-1.,1.]]*6))
     assert not calls and result.exact.all()
     torch.testing.assert_close(result.arm_joint_positions,joints,rtol=0,atol=0)
@@ -143,9 +150,9 @@ def test_witness_fast_path_never_waives_joint_limits_or_orientation_precision(mo
     joints=root.new_zeros(3,6);joints[:,0]=root.new_tensor([.1,1.1,.3])
     p=joints[:,:3].clone();q=root.new_tensor([[1.,0.,0.,0.]]).expand(3,-1).clone()
     q[2]=root.new_tensor([.99995,0.,0.,.0099998])
-    result=module.verified_seed_inverse(p,q,base_position_world=root,base_orientation_world_xyzw=body,
+    result=module.configuration_witness_fk(p,q,base_position_world=root,base_orientation_world_xyzw=body,
         initial_arm_joint_positions=joints,joint_limits=root.new_tensor([[-1.,1.]]*6))
-    assert calls==[2] and result.exact.tolist()==[True,False,False]
+    assert calls==[] and result.exact.tolist()==[True,False,False]
 
 
 def test_local_search_preserves_legacy_coverage_for_only_unresolved_rows(monkeypatch):
@@ -190,7 +197,7 @@ def test_departure_retry_preserves_existing_successes(monkeypatch):
     assert calls==[([7,2,9],False),([2,9],True),([9],False)]
     assert result[4].all()
     assert result[0][:,0,0].tolist()==[1.,2.,3.]
-    assert result[5]['selected'].tolist()==[1,33,49]
+    assert result[5]['selected'].tolist()==[1,17,25]
     assert result[5]['attempts'].tolist()==[1,2,3]
 
 
@@ -208,4 +215,4 @@ def test_expansion_preserves_row_owners_and_selected_joint_witness(monkeypatch):
     assert calls==[([7,2,9,4],None,False),([2,9,4],None,True),([9,4],2.,False),([4],1.,False)]
     assert result[4].all() and result[0][:,0,0].tolist()==[1.,2.,3.,4.]
     assert result[5]['joint_witness'][:,0,0].tolist()==[1.,2.,3.,4.]
-    assert result[5]['selected'].tolist()==[1,33,49,17]
+    assert result[5]['selected'].tolist()==[1,17,25,9]

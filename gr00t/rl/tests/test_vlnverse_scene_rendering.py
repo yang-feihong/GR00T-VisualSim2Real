@@ -134,3 +134,24 @@ def test_same_asset_with_different_active_subtrees_links_all_surviving_lights(
                 assert not query.IsPathIncluded(
                     f"/World/envs/env_{1-row}/Robot/visual"
                 )
+
+
+def test_explicit_light_links_reuse_one_environment_collection():
+    from gr00t.rl.simulator.isaacsim.scene_lighting import scope_scene_lights
+    stage = Usd.Stage.CreateInMemory()
+    environment = UsdGeom.Xform.Define(stage, '/World/envs/env_0').GetPrim()
+    UsdGeom.Mesh.Define(stage, '/World/envs/env_0/Room/mesh')
+    UsdGeom.Capsule.Define(stage, '/World/envs/env_0/Robot/visual')
+    for i in range(100):
+        UsdLux.SphereLight.Define(stage, f'/World/envs/env_0/Room/light{i}')
+    scope_scene_lights(stage, [('/World/envs/env_0/Room', 'scene.usd')], explicit_renderables=True)
+    members = Usd.CollectionAPI(environment, 'sceneRenderables')
+    assert len(members.GetIncludesRel().GetTargets()) == 2
+    for i in range(100):
+        light = UsdLux.LightAPI(stage.GetPrimAtPath(f'/World/envs/env_0/Room/light{i}'))
+        for collection in (light.GetLightLinkCollectionAPI(), light.GetShadowLinkCollectionAPI()):
+            assert collection.GetIncludesRel().GetTargets() == [members.GetCollectionPath()]
+            query = collection.ComputeMembershipQuery()
+            assert query.IsPathIncluded('/World/envs/env_0/Room/mesh')
+            assert query.IsPathIncluded('/World/envs/env_0/Robot/visual')
+            assert not query.IsPathIncluded('/World/envs/env_1/Robot/visual')

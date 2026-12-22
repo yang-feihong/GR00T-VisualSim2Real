@@ -15,7 +15,9 @@ from .runtime import scene_door_exclusions
 def room_grid_request(record):
     return dict(usd_path=record.get('collision_scene_usd', record['source_usd']),
                 excluded_prims=scene_door_exclusions(record), ground_z=float(record['center'][2]),
-                resolution=float(record.get('resolution_m', .02)))
+                resolution=float(record.get('resolution_m', .02)),
+                provider=record.get('scene_provider', 'vlnverse'),
+                map_bounds=record.get('reset_map_bounds_xy'))
 
 
 @startup_phase('geometry.room_grid')
@@ -161,7 +163,7 @@ def grouped_room_geometries(records, device):
             transforms = UsdGeom.XformCache()
             keys = set()
             ceiling = float(record['center'][2])+.002
-            for prim in enabled_collision_meshes(stage, omit_ground_paths=True):
+            for prim in enabled_collision_meshes(stage, omit_ground_paths=True, include_cubes=True):
                 identity = mesh_surface_identity(prim, transforms)
                 if identity not in raw:
                     raw[identity] = indexed_world_mesh(prim, transforms)

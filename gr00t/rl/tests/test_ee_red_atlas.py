@@ -32,6 +32,38 @@ def test_packaged_atlas_checksums_and_rigid_registration():
     assert torch.allclose(original.halves,registered.halves,atol=1e-6)
 
 
+def test_confirmed_channel_opens_across_width_without_erasing_upper_jaw_red():
+    with np.load(ASSETS/'ee_red_cuboids.npz') as atlas:
+        meta=json.loads(str(atlas['meta']))
+        index=round((np.deg2rad(-60)-meta['angle_low'])/meta['angle_step'])
+        active=atlas['weights'][index]>0
+        centers=atlas['points'][index,active]
+        halves=atlas['halves'][index,active]
+    def occupied(point):
+        return np.any(np.all(np.abs(centers-point)<=halves+1e-8,axis=-1))
+    # The central cavity continues through both sides, including layers with no solid.
+    for y in [-.051,-.041,-.033,0.,.033,.041,.051]:
+        assert not occupied([.05,y,0.])
+    # Remove the inner red strip between the narrower side sections and the cavity.
+    for y in [-.041,-.033,.033,.041]:
+        assert not occupied([.03,y,.01])
+    # The upper jaw's side buffer must survive the rootward channel extension.
+    for y in [-.041,.041]:
+        assert occupied([.035,y,.065])
+
+
+def test_loading_does_not_recrop_the_confirmed_volume_to_reference_parts():
+    with np.load(ASSETS/'ee_red_cuboids.npz') as atlas:
+        active=atlas['weights']>0
+        points=atlas['points'].copy()
+        halves=atlas['halves'].copy()
+    cover=build_box_cover(model_in_frame())
+    assert np.array_equal(cover.weights.numpy()>0,active)
+    assert np.allclose(cover.points.numpy()[active],points[active],atol=1e-7,rtol=0)
+    padding=cover.stats['alignment_error_m']+2e-6
+    assert np.allclose(cover.halves.numpy()[active],halves[active]+padding,atol=1e-7,rtol=0)
+
+
 def test_wrong_cad_is_rejected_instead_of_using_an_incorrect_soft_region():
     model=model_in_frame();model.moving_parts[0][0,0]+=.001
     with pytest.raises(ValueError,match='collision CAD'):

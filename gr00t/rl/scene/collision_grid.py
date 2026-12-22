@@ -8,6 +8,11 @@ import numpy as np
 
 def mesh_triangles(prim, cache, *, relative_to=None):
     from pxr import UsdGeom
+    if prim.IsA(UsdGeom.Cube):
+        from gr00t.rl.simulator.isaacsim.collision_mesh import indexed_world_mesh, indexed_relative_mesh
+        points, faces = (indexed_world_mesh(prim, cache) if relative_to is None
+                         else indexed_relative_mesh(prim, cache, relative_to))
+        return points[faces]
     mesh = UsdGeom.Mesh(prim)
     points = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64)
     if not len(points):
@@ -195,7 +200,7 @@ def read_collision_surfaces(usd_path, *, excluded_prims=(), ground_z=0., include
         prim.SetActive(False)
     transforms = UsdGeom.XformCache()
     obstacles, supports = [], []
-    for prim in enabled_collision_meshes(stage):
+    for prim in enabled_collision_meshes(stage, include_cubes=True):
         walkable = is_walkable_ground_path(str(prim.GetPath()))
         if walkable and not include_support:
             continue

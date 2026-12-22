@@ -60,10 +60,10 @@ if [[ ! -d /workspace/isaaclab ]]; then
     docker_args=(exec -e "AUTO_OPEN_LAUNCH_LEASE=${CONTAINER_LEASE}")
     for name in DAGGER_ADMISSION_SECONDS DAGGER_MAX_MODEL_ENVS DAGGER_START_MODE DAGGER_EXPERT_MIN_SECONDS DAGGER_EXPERT_MAX_SECONDS DAGGER_MODEL_MIN_SECONDS DAGGER_KEEP_PROGRESS_DEG DAGGER_ADJUST_PROGRESS_DEG DAGGER_ENDPOINT DAGGER_MODE DAGGER_MODEL_SECONDS DAGGER_INSTRUCTION DAGGER_TIMEOUT_SECONDS DAGGER_IMAGE_HZ DAGGER_TARGET_REALTIME_FACTOR SEED_START SEED_END DEBUG_SEEDS EPISODE_SEEDS AUTO_OPEN_MODE DAGGER_ENABLED AUTO_OPEN_TASK AUTO_OPEN_ENTRY_STARTED_NS DOOR_MOTION GPU_IDS EE_RECORDING_MODE \
         STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE DAGGER_RENDER_BATCH_SIZE AUTO_OPEN_CONTINUOUS AUTO_OPEN_QUEUE_ROOT AUTO_OPEN_QUEUE_BATCH_SIZE AUTO_OPEN_QUEUE_WORKER \
-        AUTO_OPEN_INIT_TIMEOUT_S AUTO_OPEN_PROGRESS_TIMEOUT_S AUTO_OPEN_CLEANUP_TIMEOUT_S AUTO_OPEN_STARTUP_TIMING AUTO_OPEN_RENDER_DIAGNOSTICS \
-        DOOR_SCENE DOORWAY_CATALOG DOORWAY_ID DOOR_SCENE_ID VLNVERSE_SCENES_ROOT \
-        MAX_ENVS_PER_RANK PICK_EPISODE_MANIFEST PICK_OPERATION PICK_SEMANTIC_SAMPLING_CONFIG REUSE_CANONICAL_ROOT \
-        OPENBLAS_NUM_THREADS OMP_NUM_THREADS MKL_NUM_THREADS PICK_GEOMETRY_BACKEND USDC_USE_PREAD AUTO_OPEN_DERIVED_CACHE_ROOT BASKET_APPEARANCE_RANDOMIZATION ARM_COLOR_RANDOMIZATION; do
+        AUTO_OPEN_INIT_TIMEOUT_S AUTO_OPEN_PROGRESS_TIMEOUT_S AUTO_OPEN_CLEANUP_TIMEOUT_S AUTO_OPEN_STARTUP_TIMING AUTO_OPEN_RENDER_DIAGNOSTICS AUTO_OPEN_DEBUG_TRACE COLLECTION_LIVE_JOURNAL COLLECTION_RESOURCE_TRACE \
+        DOOR_SCENE MANUAL_SCENE_USD DOORWAY_CATALOG DOORWAY_ID DOOR_SCENE_ID VLNVERSE_SCENES_ROOT \
+        MAX_ENVS_PER_RANK PICK_EPISODE_MANIFEST PICK_OPERATION PICK_SEMANTIC_SAMPLING_CONFIG REUSE_CANONICAL_ROOT AUTO_OPEN_PERSISTENT_SCENE AUTO_OPEN_PERSISTENT_WORKER_ROOT AUTO_OPEN_PERSISTENT_IDLE_S AUTO_OPEN_FLOW_VALIDATION_ROOT \
+        OPENBLAS_NUM_THREADS OMP_NUM_THREADS MKL_NUM_THREADS PICK_GEOMETRY_BACKEND USDC_USE_PREAD AUTO_OPEN_DERIVED_CACHE_ROOT AUTO_OPEN_PERSISTENT_DERIVED_CACHE BASKET_APPEARANCE_RANDOMIZATION ARM_COLOR_RANDOMIZATION; do
         if [[ -v "${name}" ]]; then
             docker_args+=(-e "${name}=${!name}")
         fi
@@ -121,7 +121,7 @@ if [[ "${AUTO_OPEN_TASK}" == place_external && "${PICK_OPERATION:-pick_only}" !=
     echo "Use AUTO_OPEN_TASK=place_external with PICK_OPERATION=place_only." >&2
     exit 2
 fi
-if [[ "${AUTO_OPEN_TASK}" != door || "${DOOR_SCENE:-doorman}" == vlnverse ]]; then
+if [[ "${AUTO_OPEN_TASK}" != door || "${DOOR_SCENE:-doorman}" != doorman ]]; then
     # Heterogeneous room layers can exceed Linux's per-process mmap count.
     export USDC_USE_PREAD="${USDC_USE_PREAD:-1}"
     echo "[workflow] USD asset I/O: USDC_USE_PREAD=${USDC_USE_PREAD}"
@@ -166,6 +166,7 @@ source_fingerprint() {
     find \
         "${REPO_ROOT}/gr00t/rl/auto_open" \
         "${REPO_ROOT}/gr00t/rl/vlnverse_doors" \
+        "${REPO_ROOT}/gr00t/rl/manual_doors" \
         "${REPO_ROOT}/gr00t/rl/config/vlnverse" \
         "${REPO_ROOT}/gr00t/rl/config/pick/object_position_rules.json" \
         "${REPO_ROOT}/gr00t/rl/envs/door/reset_sampling.py" \
@@ -232,9 +233,9 @@ if [[ ! "${DAGGER_RENDER_BATCH_SIZE}" =~ ^[1-9][0-9]*$ ]]; then
     echo "DAGGER_RENDER_BATCH_SIZE must be a positive integer." >&2
     exit 2
 fi
-if [[ "${AUTO_OPEN_MODE}" != official && "${AUTO_OPEN_MODE}" != canonical \
+if [[ "${AUTO_OPEN_MODE}" != official && "${AUTO_OPEN_MODE}" != canonical && "${AUTO_OPEN_MODE}" != flow_validation \
       && "${AUTO_OPEN_MODE}" != debug && "${AUTO_OPEN_MODE}" != dagger && "${AUTO_OPEN_MODE}" != online ]]; then
-    echo "AUTO_OPEN_MODE must be official, canonical, debug, dagger, or online." >&2
+    echo "AUTO_OPEN_MODE must be official, canonical, debug, dagger, online, or flow_validation." >&2
     exit 2
 fi
 if [[ "${DOOR_MOTION}" != push && "${DOOR_MOTION}" != pull ]]; then
@@ -340,6 +341,13 @@ if [[ ( "${AUTO_OPEN_MODE}" == dagger || "${DAGGER_ENABLED:-0}" == 1 ) && ( "${A
 fi
 if [[ "${AUTO_OPEN_STARTUP_TIMING}" == 1 ]]; then export AUTO_OPEN_FINGERPRINT_STARTED_NS="$(date +%s%N)"; fi
 SOURCE_FINGERPRINT="$(source_fingerprint)"
+export AUTO_OPEN_SOURCE_FINGERPRINT="${SOURCE_FINGERPRINT}"
+if [[ "${DOOR_SCENE:-doorman}" == manual && "${AUTO_OPEN_PERSISTENT_SCENE:-1}" == 1 ]]; then
+    export AUTO_OPEN_PERSISTENT_WORKER_ROOT="${AUTO_OPEN_PERSISTENT_WORKER_ROOT:-${AUTO_OPEN_DERIVED_CACHE_ROOT:-/tmp/gr00t-derived}/manual_workers}"
+    # A resident worker may outlive this finite launcher. Its derived assets
+    # must remain available until the worker exits.
+    export AUTO_OPEN_PERSISTENT_DERIVED_CACHE=1
+fi
 if [[ "${AUTO_OPEN_STARTUP_TIMING}" == 1 ]]; then export AUTO_OPEN_FINGERPRINT_FINISHED_NS="$(date +%s%N)"; fi
 mkdir -p "${FORMAL_DATA_ROOT}/canonical" "${FORMAL_DATA_ROOT}/debug" \
     "${FORMAL_DATA_ROOT}/releases" "${FORMAL_DATA_ROOT}/work"
@@ -473,11 +481,17 @@ run_phase() {
         [[ -n "${DOORWAY_ID:-}" ]] && common_args+=(--doorway_id "${DOORWAY_ID}")
         [[ -n "${DOOR_SCENE_ID:-}" ]] && common_args+=(--door_scene_id "${DOOR_SCENE_ID}")
     fi
+    if [[ "${DOOR_SCENE:-doorman}" == manual && -n "${MANUAL_SCENE_USD:-}" ]]; then
+        common_args+=(--manual_scene_usd "${MANUAL_SCENE_USD}")
+    fi
     common_args+=(--terminal_stage "${STOP_AFTER_STAGE}")
+    if [[ "${AUTO_OPEN_MODE}" == flow_validation ]]; then
+        common_args+=(--workflow_validation)
+    fi
     if [[ "${AUTO_OPEN_TASK}" != door && -n "${PICK_EPISODE_MANIFEST:-}" ]]; then
         common_args+=(--pick_episode_manifest "${PICK_EPISODE_MANIFEST}")
     fi
-    if [[ "${AUTO_OPEN_MODE}" == debug ]]; then
+    if [[ "${AUTO_OPEN_MODE}" == debug || "${AUTO_OPEN_DEBUG_TRACE:-0}" == 1 ]]; then
         common_args+=(--debug_trace)
     fi
     collection_args=(
@@ -557,6 +571,20 @@ aggregate_standard_shards(
 PY
     echo "AutoOpen ${camera_mode} phase completed: ${dataset_root}/manifest.json"
 }
+
+if [[ "${AUTO_OPEN_MODE}" == flow_validation ]]; then
+    [[ "${DOOR_SCENE:-}" == manual && "${AUTO_OPEN_TASK}" == door && "${MAX_STEPS}" == 1 ]] || {
+        echo 'flow_validation requires manual Door232, task door, MAX_STEPS=1' >&2; exit 2;
+    }
+    validation_root="${AUTO_OPEN_FLOW_VALIDATION_ROOT:-$(output_path work flow_validation)}"
+    [[ ! -e "${validation_root}" ]] || { echo 'Refusing to overwrite validation root' >&2; exit 2; }
+    case "${validation_root}/" in "${FORMAL_DATA_ROOT}/canonical/"*|"${FORMAL_DATA_ROOT}/releases/"*)
+        echo 'Flow validation cannot write into canonical or releases' >&2; exit 2;; esac
+    run_phase "${validation_root}/canonical" none "" ALL_SEEDS
+    run_phase "${validation_root}/replay" dual "${validation_root}/canonical" ALL_SEEDS
+    echo "[workflow] one-step canonical/replay validation complete, not training data: ${validation_root}"
+    exit 0
+fi
 
 if [[ "${AUTO_OPEN_MODE}" == online ]]; then
     online_root="$(output_path work online)"

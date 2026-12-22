@@ -18,11 +18,9 @@ from gr00t.rl.apps.manipulation_cli import _parser, _default_paths
 from gr00t.rl.auto_open.target_noise import SemanticTargetNoiseConfig
 
 
-def main():
-    from gr00t.rl.batch_workflow import bind_rank_parent_lifetime, configure_output_paths
-
-    bind_rank_parent_lifetime()
-    args = _parser().parse_args()
+def prepare_arguments(argv=None):
+    from gr00t.rl.batch_workflow import configure_output_paths
+    args = _parser().parse_args(argv)
     from gr00t.rl.data_collection.dagger import validate_dagger_task
     validate_dagger_task(args)
     try:
@@ -34,6 +32,14 @@ def main():
     if args.task_kind != "door":
         args.enable_doorman_scene = False
     configure_output_paths(args)
+    from gr00t.rl.resource_trace import configure
+    trace = configure(args.output_dir, device=args.device)
+    if trace is not None:
+        trace.context.update(task=args.task_kind, seeds=args.episode_seeds or [args.seed],
+                             mode='replay' if args.replay_source_dataset_dir else 'control')
+    if args.workflow_validation:
+        if args.task_kind != 'door' or args.door_scene != 'manual' or args.max_steps != 1:
+            raise SystemExit('workflow_validation requires manual Door232 and exactly one control step')
     _default_paths(args)
     for label, path in (
         ("checkpoint", args.ckpt_path),
@@ -62,6 +68,16 @@ def main():
                 "trajectory replay source must contain manifest.json: "
                 f"{args.replay_source_dataset_dir}"
             )
+    return args
+
+
+def main():
+    if os.environ.get('AUTO_OPEN_PERSISTENT_SERVER_DIR'):
+        from gr00t.rl.auto_open.persistent import serve
+        return serve()
+    from gr00t.rl.batch_workflow import bind_rank_parent_lifetime
+    bind_rank_parent_lifetime()
+    args = prepare_arguments()
     # Avoid first dlopen of Arrow/FFmpeg after the threaded renderer starts.
     # This also reports a missing codec before spending time assembling rooms.
     from gr00t.rl.data_collection.recording import prepare_recording_runtime
@@ -98,6 +114,9 @@ def main():
         _run_batched(args, controller_cls=DoorController, stage_enum=Stage)
         return
     except BaseException:
+        from gr00t.rl.resource_trace import get_trace
+        if get_trace() is not None:
+            get_trace().close('error')
         get_startup_timing().finish('error')
         traceback.print_exc()
         if args.headless:
@@ -108,6 +127,9 @@ def main():
             os._exit(1)
         raise
     finally:
+        from gr00t.rl.resource_trace import get_trace
+        if get_trace() is not None:
+            get_trace().close()
         get_startup_timing().finish('run_returned_before_diagnostic_window_end')
         # Isaac Sim 5.1 can deadlock in the headless render callback during
         # SimulationApp.close().  Process teardown releases those resources;

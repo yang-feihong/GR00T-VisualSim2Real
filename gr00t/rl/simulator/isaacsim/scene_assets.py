@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 
-SCENE_PROVIDERS = ("vlnverse", "doorman")
+SCENE_PROVIDERS = ("vlnverse", "doorman", "manual")
 
 
 def vlnverse_map_bounds(usd_path):
@@ -67,7 +67,7 @@ def resolve_scene_asset(usd_path, *, provider):
     """Physics, rendering and planning must read the same resolved scene."""
     if provider == "vlnverse":
         return resolved_vlnverse_scene_path(usd_path)
-    if provider == "doorman":
+    if provider in ("doorman", "manual"):
         return Path(usd_path).resolve()
     raise ValueError(f"Unsupported scene provider: {provider}")
 

@@ -21,6 +21,7 @@ from .recording import (
 )
 from .schema import CONTROL_HZ, EPISODE_SCHEMA_VERSION
 from .timing import TIMING_SEMANTICS
+from gr00t.rl.resource_trace import traced_call
 
 
 
@@ -140,6 +141,7 @@ class EpisodeWriter:
         atomic_json(reader.directory / 'manifest.json', manifest)
         return reader.directory / 'manifest.json'
 
+    @traced_call("recording.write_episode")
     def write(self, episode: EpisodeData, *, reasons=None, global_start=0,
               camera_shapes=None):
         from .provenance import ProvenanceStore

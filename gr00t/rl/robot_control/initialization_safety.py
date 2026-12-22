@@ -77,6 +77,9 @@ def robot_contact_clear(state, body_names):
     """One initialization contact threshold shared by every task."""
     if 'contact_forces_w' not in state:
         raise ValueError('Robot initialization requires contact force evidence')
+    body_names = state.get('contact_body_names', body_names)
+    if len(body_names) != state['contact_forces_w'].shape[1]:
+        raise ValueError('Initialization contact body names do not match force columns')
     nonfoot=[i for i,name in enumerate(body_names) if not name.lower().endswith('foot')]
     force=state['contact_forces_w'][:,nonfoot].norm(dim=-1).amax(-1)
     return force < INITIALIZATION_CONTACT_LIMIT_N

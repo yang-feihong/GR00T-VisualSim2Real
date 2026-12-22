@@ -234,6 +234,7 @@ def _prepare_grasp_kernels(device):
     importlib.import_module('gr00t.rl.robot_control.pose_planning')
     importlib.import_module('legged_gym.utils.ee_steady_inverse_gpu')
     modules=(__name__,'gr00t.rl.auto_open.joint_grasp_lever',
+             'gr00t.rl.auto_open.grasp_distance_gradients',
              'gr00t.rl.auto_open.joint_grasp_endpoint','gr00t.rl.pick.root_clearance',
              'gr00t.rl.robot_control.triangle_collision',
              'legged_gym.utils.ee_steady_inverse_kernel')
@@ -275,6 +276,13 @@ class GripperContactModel:
         self.moving_box_corners=corners(self.moving_parts)
         from gr00t.rl.robot_control.convex_mesh_collision import ConvexParts
         self.original_mesh_spec=ConvexParts(self.fixed_parts+self.moving_parts)
+        # Build once from the same complete collision parts as hard acceptance.
+        # TCP may be an authored box with no triangle mesh of its own.
+        # Grasp contact generation retains its existing contact-only surfaces.
+        spec=self.original_mesh_spec
+        complete_fixed=torch.cat([spec.parts[j][spec.faces[j,:spec.face_sizes[j]].long()]
+                                  for j in range(len(self.fixed_parts))])
+        self.withdrawal_fixed=MeshDistance(complete_fixed,device)
         self.original_mesh_spec.contact_part_bodies = torch.tensor(
             [0]*len(self.fixed_parts)+[1]*len(self.moving_parts), device=self.device)
         self.original_mesh_spec.contact_model = self
@@ -487,9 +495,11 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     """Plan fixed EE/aperture references and check their IK reachability.
 
     Select one admitted grasp endpoint and sample bounded FK connections.
-    Unresolved rows retain the Cartesian optimization fallback. All proposals
+    Unresolved rows retain the Cartesian initializer fallback. All proposals
     preserve synchronized opening/closure and the original full certificates.
     """
+    import time
+    started=time.perf_counter()
     if control_dt<=0:
         raise ValueError('Joint grasp control timestep must be positive')
     # Scene owners can repeat while hypothetical starts occupy separate rows.
@@ -497,8 +507,8 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     if state_rows.shape!=rows.shape:
         raise ValueError('State and scene owner indices must have matching shapes')
     # Continue the published target trajectory; measured state supplies IK seeds.
-    from gr00t.rl.robot_control.ee_commands import ee_command_start
-    start,start_q=ee_command_start(state,state_rows)
+    from gr00t.rl.robot_control.ee_commands import previous_ee_target
+    start,start_q=previous_ee_target(state,state_rows)
     start,start_q=start.double(),start_q.double()
     q0=state['gripper_command'][state_rows,0].double()
     from gr00t.rl.auto_open.joint_grasp_endpoint import solve_grasp_endpoints
@@ -539,8 +549,8 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     eligible=eligible.gather(1,ids)
     endpoint_joints=endpoint_joints.gather(1,ids[...,None].expand(n,k,6))
     from gr00t.rl.auto_open.ee_initial_route import (initial_grasp_route_bank,
-        GRASP_ROUTE_CANDIDATE_COUNT, GRASP_ROUTE_EVALUATIONS)
-    from gr00t.rl.auto_open.ee_gradient_route import optimize_route, QUERIES
+        GRASP_ROUTE_CANDIDATE_COUNT)
+    from gr00t.rl.auto_open.ee_gradient_route import QUERIES
     from gr00t.rl.robot_control.pose_planning import validate_pose_path
     out_p=published_tensor(start[:,None].expand(n,capacity,3).clone())
     out_q=published_tensor(start_q[:,None].expand(n,capacity,4).clone())
@@ -581,7 +591,7 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         selected_route[good]=GRASP_ROUTE_CANDIDATE_COUNT+1+cd['selected'][okay]
         connection_selected[pending]=cd['selected']
     # The ranked target is fixed before trajectory optimization. All initial
-    # routes for this target share one batched optimization call.
+    # routes are initializer candidates; only the selected curve is optimized.
     for endpoint in (0,):
         own=torch.where(eligible[:,endpoint] & ~valid)[0]
         if not len(own):continue
@@ -591,20 +601,8 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         route=torch.arange(GRASP_ROUTE_CANDIDATE_COUNT,device=rows.device).repeat(len(own))
         own=own.repeat_interleave(GRASP_ROUTE_CANDIDATE_COUNT)
         p,q,a,length=(value.flatten(0,1) for value in bank)
-        raw_length=length.clone()
-        if lever is not None:
-            fit=torch.where(raw_length<=capacity)[0]
-            if len(fit):
-                p[fit],q[fit],a[fit],length[fit]=optimize_route(
-                    p[fit],q[fit],a[fit],length[fit],rows[own[fit]],model,
-                    getattr(lever,'outer_scene',scene),q_open[own[fit]],
-                    chosen_angle[own[fit],endpoint],dt=control_dt,capacity=capacity,
-                    panel_index=panel_body_index,lever=lever,
-                    roots=state['root_states'][state_rows[own[fit]]].double(),
-                    joints=state['dof_pos'][state_rows[own[fit]]][:,joint_ids].double(),
-                    joint_limits=joint_limits.double(),iterations=GRASP_ROUTE_EVALUATIONS-1)
-                optimization_queries.index_add_(0,own[fit],torch.full_like(own[fit],GRASP_ROUTE_EVALUATIONS*QUERIES))
-        length=torch.where(raw_length<=capacity,length,raw_length)
+        # Candidate geometry supplies an initializer only. Optimize exactly
+        # one selected curve per owner below, never this entire route bank.
         attempted.index_add_(0,own,torch.ones_like(own))
         fits=length<=capacity
         local=torch.where(fits)[0]
@@ -651,13 +649,14 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         # after every candidate has passed the same complete path gates.
         # Rank the actually published curves with the same soft objective as
         # the connection bank. Hard-certified positive red costs remain valid.
-        from .gripper_soft_region import GripperSoftRegion,trajectory_red_cost,select_red_routes
+        from .gripper_soft_region import GripperSoftRegion,select_red_routes
         scores=p.new_full((len(p),),torch.inf)
         certified=torch.where(reachable)[0]
         if len(certified):
             soft=GripperSoftRegion(model,getattr(lever,'outer_scene',scene),rows[own[certified]],panel_body_index,lever=lever)
             width=int(length[certified].max())
-            scores[certified]=trajectory_red_cost(soft.penalty(p[certified,:width],q[certified,:width],a[certified,:width]),length[certified]).to(scores)
+            from .gripper_soft_objective import published_soft_cost
+            scores[certified]=published_soft_cost(soft,model,lever,p[certified,:width],q[certified,:width],a[certified,:width],length[certified],control_dt).to(scores)
         best=select_red_routes(own,scores,length,n)
         take=reachable & (torch.arange(len(p),device=rows.device)==best[own])
         good=own[take]
@@ -675,9 +674,9 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         from gr00t.rl.auto_open.ee_initial_route import configuration_grasp_route
         roots=state['root_states'][state_rows[own]].double()
         joints=state['dof_pos'][state_rows[own]][:,joint_ids].double()
+        # Continue the previous EE target, using measured joints only as
+        # an inverse seed. Never introduce an FK(measured) waypoint.
         from gr00t.rl.robot_control.pose_planning import solve_pose_targets
-        # This is an EE continuation. Measurement seeds its inverse, but must
-        # not become the guide's first configuration after reference zero.
         inverse_start=solve_pose_targets(start[own],start_q[own],
             base_position_world=roots[:,:3],base_orientation_world_xyzw=roots[:,[4,5,6,3]],
             initial_arm_joint_positions=joints,joint_limits=joint_limits.double(),
@@ -710,6 +709,26 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
                 out_p[good],out_q[good],out_a[good]=p[okay],q[okay],a[okay]
                 lengths[good]=length[okay];valid[good]=True
                 selected_route[good]=GRASP_ROUTE_CANDIDATE_COUNT
+    # Hard feasibility is the start of soft refinement, not its stopping
+    # criterion. Optimize only one already admitted path per scene owner;
+    # Geometric initializer selection consumes no trajectory optimization.
+    refinement_before=start.new_zeros(n);refinement_after=start.new_zeros(n)
+    refinement_used=torch.zeros_like(valid)
+    own=torch.where(valid & (optimization_queries==0))[0] if lever is not None else rows[:0]
+    if len(own):
+        from .grasp_red_refinement import refine_grasp
+        values=refine_grasp(out_p[own],out_q[own],out_a[own],lengths[own],witness[own],
+            rows[own],state['root_states'][state_rows[own]].double(),
+            state['dof_pos'][state_rows[own]][:,joint_ids].double(),joint_limits.double(),q_open[own],
+            model=getattr(model,'refinement_model',model),scene=scene,lever=lever,center=center[own],axis=axis[own],
+            half=half[own],radius=radius[own],panel_index=panel_body_index,dt=control_dt,
+            planning_deadline=started+18.)
+        out_p[own],out_q[own],out_a[own],lengths[own],witness[own]=values[:5]
+        diagnostic=values[5]
+        valid[own] &= diagnostic['valid']
+        optimization_queries[own]+=diagnostic['evaluations']*QUERIES
+        refinement_before[own]=diagnostic['before'].to(refinement_before);refinement_after[own]=diagnostic['after'].to(refinement_after)
+        refinement_used[own]=diagnostic['used']
     endpoint_index=ids[:,0]
     final_stop_gap=palm_clearance.gather(1,endpoint_index[:,None])[:,0]
     final_tip_clear=tip_clearance.gather(1,endpoint_index[:,None])[:,0]
@@ -727,6 +746,8 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         attempted_routes=attempted,selected_route=selected_route,
         route_geometry_queries=geometry_queries,route_inverse_queries=inverse_queries,
         optimization_evaluations=optimization_queries//QUERIES,
+        red_refinement_before=refinement_before,red_refinement_after=refinement_after,
+        red_refinement_used=refinement_used,
         route_inverse_probe_queries=inverse_probe_queries,route_inverse_probe_rejections=inverse_probe_rejections,
         selected_target_position_world_m=chosen[:,0],selected_target_orientation_world_wxyz=chosen_q[:,0],
         selected_target_aperture_rad=chosen_angle[:,0],

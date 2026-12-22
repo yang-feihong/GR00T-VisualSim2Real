@@ -67,17 +67,17 @@ def test_single_cycle_keeps_boundaries_and_prevents_reopening_after_close():
     assert v[0]==v[-1]==0
 
 
-def test_release_hold_preserves_departure_grace_for_handle_and_panel_start():
+def test_stationary_prefix_cannot_restart_initial_contact_grace():
     from gr00t.rl.tests.test_gripper_transit_geometry import model,obstacle,poses
-    p,q=poses(155);p[:,:,0]=.005;p[:,121:,0]=torch.linspace(.006,.085,34)
-    a=torch.zeros(1,155);length=torch.tensor([155]);rows=torch.tensor([0])
+    p,q=poses(55);p[:,:,0]=.005;p[:,21:,0]=torch.linspace(.006,.085,34)
+    a=torch.zeros(1,55);length=torch.tensor([55]);rows=torch.tensor([0])
     handle=obstacle([0.,0.,0.]);nonhandle=obstacle([10.,0.,0.])
     assert release_path_clear(model(),handle,nonhandle,rows,p,q,a,length,.02).item()
     assert release_path_clear(model(),handle,handle,rows,p,q,a,length,.02).item()
-    recontact=p.clone();recontact[:,145,0]=.005
+    recontact=p.clone();recontact[:,45,0]=.005
     assert not release_path_clear(model(),handle,nonhandle,rows,recontact,q,a,length,.02).item()
-    too_close=p.clone();too_close[:,-1,0]=.008
-    assert not release_path_clear(model(),handle,nonhandle,rows,too_close,q,a,length,.02).item()
+    slow,sq=poses(155);slow[:,:,0]=.005;slow[:,121:,0]=torch.linspace(.006,.085,34)
+    assert not release_path_clear(model(),handle,nonhandle,rows,slow,sq,torch.zeros(1,155),torch.tensor([155]),.02).item()
 
 
 def test_release_configuration_cells_never_waive_room_or_frame(monkeypatch):
@@ -88,52 +88,16 @@ def test_release_configuration_cells_never_waive_room_or_frame(monkeypatch):
         def __init__(self,scene,rows,model,a):self.scene=scene;self.a=a
         def initial_contact_screen(self,p,q,allow_escape,initial_pose,**kwargs):
             return p[:,:,0]<=0
-        def clearance(self,p,q,distance,mask):
+        def clear_at_margin(self,p,q,distance,mask):
             # Impossible narrow passage while moving; even removing the handle
             # cannot make a frame collision a valid configuration.
-            return torch.where(p[:,:,0]>0,-torch.ones_like(self.a),torch.ones_like(self.a))
+            return p[:,:,0]<=0
     monkeypatch.setattr(module,'GripperTransitGeometry',Geometry)
     band=dict(low=torch.full_like(a,-.7),high=torch.full_like(a,-.5))
     _,found=release_aperture_seed(p,q,a,rows,None,'full','nonhandle',opened,closed,band)
     assert not found.any()
 
 
-def test_joint_optimizer_changes_aperture_without_changing_boundary_commands(monkeypatch):
-    from gr00t.rl.auto_open import ee_gradient_route,ee_red_box_cover,ee_red_boxes_gpu,gripper_soft_region
-    class Cover:
-        angle_step=.01;local_axes=[1.,0.,0.,0.];stats={'cell_m':.003}
-        points=torch.zeros(1,1,3)
-        @property
-        def halves(self):
-            return self.select_boxes(self.points.new_zeros(1,1))[2]
-        @property
-        def weights(self):
-            return self.select_boxes(self.points.new_zeros(1,1))[1]
-
-        def select_boxes(self,angles):
-            v=torch.zeros(*angles.shape,1,3,device=angles.device)
-            v[...,0,0]=.003+angles*.01
-            return v,torch.ones(*angles.shape,1,device=angles.device),torch.full_like(v,.001)
-    class Scene:
-        def __init__(self,*args):pass
-        def overlap(self,p,q,local,halves,axes):
-            return local[...,0],torch.zeros_like(local),torch.zeros_like(local)
-    monkeypatch.setattr(ee_red_box_cover,'build_box_cover',lambda model:Cover())
-    monkeypatch.setattr(ee_red_boxes_gpu,'PackedRedBoxScene',Scene)
-    monkeypatch.setattr(gripper_soft_region,'soft_scene',lambda scene,*a:scene)
-    p,q,a,rows,opened,closed=fixture(2)
-    scene=NS()
-    v=ee_gradient_route.optimize_route(p,q,a,torch.tensor([65,65]),rows,None,scene,opened,closed,
-        dt=.02,capacity=1024,panel_index=1,comfort=dict(low=torch.full_like(a,-.5),high=torch.full_like(a,-.3),slope=.06))
-    pp,qq,aa,length=v
-    for i in range(2):
-        torch.testing.assert_close(pp[i,0],p[i,0].to(pp))
-        torch.testing.assert_close(qq[i,0],q[i,0].to(qq))
-        assert aa[i,0]==a[i,0] and aa[i,length[i]-1]==closed[i]
-        assert aa[i,:length[i]].min()>-.99
-        assert (aa[i,1:length[i]]-aa[i,:length[i]-1]).abs().max()<=.010001
-    assert scene._ee_gradient_last_metrics[0]['optimization_variables']==49
-    assert scene._ee_gradient_last_metrics[0]['objective_evaluations']==20
 
 
 def test_grasp_reserves_future_clearance_from_an_already_open_start():

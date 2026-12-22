@@ -124,6 +124,29 @@ def ee_command_start(state, rows, env=None):
             torch.where(joint[:, None], measured_q, q))
 
 
+def previous_ee_target(state,rows):
+    """Strict previous-target continuation for grasp/retract planning.
+
+    Feedback may seed inverse queries elsewhere, but cannot supply a Cartesian
+    boundary, including when the caller reports a joint-control handoff.
+    """
+    p=state.get('ee_goal_cart_world');q=state.get('ee_goal_orn_quat_world')
+    reference=state.get('ee_reference_cart_world');valid=state.get('ee_reference_valid')
+    reference_q=state.get('ee_reference_orn_quat_world')
+    if reference is not None and valid is None:
+        raise ValueError('Physical EE reference requires ee_reference_valid')
+    if p is None or q is None:
+        if reference is None or reference_q is None or not bool(valid[rows].all()):
+            raise ValueError('Cartesian continuation requires the previous EE command')
+        return reference[rows],reference_q[rows]
+    p,q=p[rows],q[rows]
+    if reference is not None:
+        mask=valid[rows,None]
+        p=torch.where(mask,reference[rows].to(p),p)
+        if reference_q is not None:q=torch.where(mask,reference_q[rows].to(q),q)
+    return p,q
+
+
 def ee_contact_origin(state, rows):
     """Measured geometry metadata; never a replacement motion waypoint."""
     result=dict(contact_ee_pos=state['ee_pos'][rows],contact_ee_orn=state['ee_orn'][rows])

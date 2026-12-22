@@ -9,6 +9,9 @@ import torch
 import warp as wp
 from contextlib import ExitStack
 from .ee_soft_scene_gpu import PackedSoftScene
+from .gripper_soft_objective import CLEARANCE_M
+
+QUERY_MARGIN=wp.constant(CLEARANCE_M+1.e-6)
 
 @wp.func
 def axis_triangle(axis:wp.vec3,a:wp.vec3,b:wp.vec3,c:wp.vec3,h:wp.vec3):
@@ -95,9 +98,9 @@ def overlap(positions:wp.array(dtype=wp.vec3d),quaternions:wp.array(dtype=wp.vec
         turn=turns[owner,slot];mq=wp.quat(float(turn[1]),float(turn[2]),float(turn[3]),float(turn[0]))
         v=origin-origins[owner,slot];center=wp.quat_rotate_inv(mq,wp.vec3(float(v[0]),float(v[1]),float(v[2])))
         relative=wp.quat_inverse(mq)*boxturn;matrix=wp.quat_to_matrix(relative)
-        extent=wp.vec3(wp.dot(wp.abs(wp.vec3(matrix[0,0],matrix[0,1],matrix[0,2])),h),wp.dot(wp.abs(wp.vec3(matrix[1,0],matrix[1,1],matrix[1,2])),h),wp.dot(wp.abs(wp.vec3(matrix[2,0],matrix[2,1],matrix[2,2])),h))+wp.vec3(.001001)
+        extent=wp.vec3(wp.dot(wp.abs(wp.vec3(matrix[0,0],matrix[0,1],matrix[0,2])),h),wp.dot(wp.abs(wp.vec3(matrix[1,0],matrix[1,1],matrix[1,2])),h),wp.dot(wp.abs(wp.vec3(matrix[2,0],matrix[2,1],matrix[2,2])),h))+wp.vec3(QUERY_MARGIN)
         # A disjoint box cannot cross this mesh or be contained in its solid.
-        # Keep the same 1mm objective support and add float conversion reserve.
+        # The full 2cm clearance band must reach the narrow-phase query.
         lo=mesh_low[owner,slot]-wp.vec3(.000004)
         hi=mesh_high[owner,slot]+wp.vec3(.000004)
         if center[0]+extent[0]<lo[0] or center[0]-extent[0]>hi[0] or center[1]+extent[1]<lo[1] or center[1]-extent[1]>hi[1] or center[2]+extent[2]<lo[2] or center[2]-extent[2]>hi[2]:continue

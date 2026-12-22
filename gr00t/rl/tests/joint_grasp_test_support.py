@@ -61,6 +61,9 @@ def install_abstract_soft_region(monkeypatch):
     # stub after monkeypatch restores the original module attribute.
     import_module('gr00t.rl.auto_open.ee_gradient_route')
     class AbstractSoft:
-        def __init__(self,*args,**kwargs):pass
-        def penalty(self,p,q,a):return p.new_zeros(p.shape[:2])
+        def __init__(self,*args,**kwargs):self.rows=args[2]
+        def distance(self,p,q,a):return p.new_full(p.shape[:2],.08)
     monkeypatch.setattr(gripper_soft_region,'GripperSoftRegion',AbstractSoft)
+    from gr00t.rl.auto_open import gripper_soft_objective
+    monkeypatch.setattr(gripper_soft_objective,'published_body_gaps',
+        lambda model,lever,rows,p,q,a,length:p.new_full((*p.shape[:2],2),.08))

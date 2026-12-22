@@ -64,9 +64,24 @@ def sample_grasp_route(start, start_q, end, end_q, initial, opened, closed,
     return retime_grasp_knots(p,q,initial,opened,closed,dt=dt,capacity=capacity)
 
 
-def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,aperture_knots=None,joint_knots=None,continuous_clock=False):
+def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,aperture_knots=None,joint_knots=None,continuous_clock=False,differentiable_clock=False):
     """Retime an existing EE route and couple opening to its remaining arc."""
     start=points[:,0];n,width=points.shape[:2]
+    def interpolate_quaternion(first,second,fraction):
+        exact=_slerp(first.detach(),second.detach(),fraction.detach()) if differentiable_clock else _slerp(first,second,fraction)
+        if not differentiable_clock:return exact
+        # Keep publication values unchanged. The equivalent small-angle branch
+        # avoids acos'(1) at identical neighboring orientation commands.
+        first=first/first.norm(dim=-1,keepdim=True).clamp_min(1e-12)
+        second=second/second.norm(dim=-1,keepdim=True).clamp_min(1e-12)
+        second=torch.where((first*second).sum(-1,keepdim=True)<0,-second,second)
+        cosine=(first*second).sum(-1).clamp(-1+1e-7,1-1e-7)
+        angle=cosine.acos();sine=angle.sin()
+        curved=(torch.sin((1-fraction)*angle)[...,None]*first+torch.sin(fraction*angle)[...,None]*second)/sine[...,None]
+        linear=torch.lerp(first,second,fraction[...,None])
+        linear=linear/linear.norm(dim=-1,keepdim=True).clamp_min(1e-12)
+        stable=torch.where(((first*second).sum(-1)>1-1e-6)[...,None],linear,curved)
+        return exact+(stable-stable.detach())
     ds=(points[:,1:]-points[:,:-1]).norm(dim=-1)
     arc=torch.cat((ds[:,:1]*0,ds.cumsum(-1)),-1)
     # Finish opening before capture, so the moving jaw need not sweep through
@@ -85,7 +100,7 @@ def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,a
     def gather(value,index):
         return value.gather(1,index[...,None].expand(-1,-1,value.shape[-1]))
     p=gather(points,coarse_seg)*(1-fraction[...,None])+gather(points,coarse_seg+1)*fraction[...,None]
-    q=_slerp(gather(orientations,coarse_seg),gather(orientations,coarse_seg+1),fraction)
+    q=interpolate_quaternion(gather(orientations,coarse_seg),gather(orientations,coarse_seg+1),fraction)
     joint = None if joint_knots is None else torch.lerp(
         gather(joint_knots,coarse_seg),gather(joint_knots,coarse_seg+1),fraction[...,None])
     travelled=arc.gather(1,coarse_seg)+fraction*ds.gather(1,coarse_seg)
@@ -118,7 +133,7 @@ def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,a
     else:
         rotation = 2*(q[:, 1:]*q[:, :-1]).sum(-1).abs().clamp_max(1).acos()
     ticks = torch.maximum(distance/(EE_TRANSLATION_SPEED_M_S*dt), rotation/EE_ROTATION_STEP_RAD)
-    ticks = torch.maximum(ticks, (a[:, 1:]-a[:, :-1]).abs()/(min(.5, GRIPPER_COMMAND_MAX_SPEED_RAD_S)*dt))
+    ticks = torch.maximum(ticks, (a[:, 1:]-a[:, :-1]).abs()/(GRIPPER_COMMAND_MAX_SPEED_RAD_S*dt))
     if joint is not None:
         # A near-singular wrist can move substantially while the TCP barely
         # moves. Bound the FK proposal's joint guide too, before sampling it.
@@ -143,7 +158,7 @@ def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,a
     def gather(value, indices):
         return value.gather(1, indices[..., None].expand(-1, -1, value.shape[-1]))
     pp = gather(p, segment)*(1-f[..., None])+gather(p, segment+1)*f[..., None]
-    qq = _slerp(gather(q, segment), gather(q, segment+1), f)
+    qq = interpolate_quaternion(gather(q, segment), gather(q, segment+1), f)
     aa = a.gather(1, segment)*(1-f)+a.gather(1, segment+1)*f
     # Interpolation normalizes quaternions. Keep the already admitted command
     # at the first/last sample and throughout terminal padding byte-for-byte;

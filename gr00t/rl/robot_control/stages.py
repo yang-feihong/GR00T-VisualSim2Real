@@ -151,6 +151,7 @@ class StagePlanningEvents:
 
     def execute_plan(self, method, fsm, state, rows, *, label=None):
         """The common recording boundary for every stage-entry planning request."""
+        from gr00t.rl.resource_trace import get_trace, resource_phase, report_boundary
         from gr00t.rl.data_collection.planning import PlanningJournal
         from gr00t.rl.data_collection.progress import reporting_planning_work, timing_planning_work
         if not len(rows):
@@ -161,7 +162,16 @@ class StagePlanningEvents:
                 for name in ("carry_diagnostics", "path_diagnostics")]
         inputs = planning_inputs(state, rows, getattr(fsm, "env", None))
         targets = self.planning_failure_stages(fsm, method, label)
-        with planning_failure_scope(fsm, targets), reporting_planning_work(getattr(self, 'planning_work_progress', None)), timing_planning_work(
+        trace = get_trace()
+        metadata = {}
+        if trace is not None:
+            ids = rows.detach().cpu().tolist()
+            seeds = trace.context.get('seeds', [])
+            metadata = dict(rows=ids, seeds=[seeds[i] for i in ids] if len(seeds) == len(fsm.stage) else [],
+                request_stages=[fsm.Stage(s).name for s in fsm.stage[rows].detach().cpu().tolist()],
+                target_stages=[fsm.Stage(s).name for s in targets[rows].detach().cpu().tolist()],
+                frame_index=int(getattr(fsm, 'recording_frame', 0)))
+        with resource_phase('planning.'+method, **metadata), planning_failure_scope(fsm, targets), reporting_planning_work(getattr(self, 'planning_work_progress', None)), timing_planning_work(
             method, len(rows), int(getattr(fsm, 'recording_frame', 0)),
         ), self.planning_journal.decision(
             rows=rows, stage=fsm.stage[rows], stage_names={int(s): s.name for s in fsm.Stage},
@@ -178,6 +188,10 @@ class StagePlanningEvents:
                     else:
                         diagnostic_label, owners, values = item
                     self.planning_journal.diagnostics(owners, diagnostic_label, values)
+        if trace is not None:
+            report_boundary('planning_retained_tensors', method=method, **metadata,
+                planning_journal_cuda_storage_bytes=sum(e.get('_retained_cuda_bytes', 0) for e in self.planning_journal.entries),
+                planning_journal_entries=len(self.planning_journal.entries))
         return result
 
     def finish_recording(self):

@@ -21,4 +21,16 @@
 
 这是当前真实环境干涉，不是碰撞体异常加厚。唯一名单见资产库 `permanent_door_exclusions.json`（仓库镜像 `gr00t/rl/config/vlnverse/permanent_door_exclusions.json`）。原 1187 条记录仅保留为资产库存及恢复范围，其中可用目标 **1185**；`load_final_catalog()` 返回排除后的目标。原优选 540 中可用 539；push 池 562 中可用 560；pull 池仍为 474。原库存哈希、历史台账和历史报告不改写。
 
-禁用门可以保留在其他合法目标的完整场景中作为背景几何；不要删除其门框、墙体、碰撞层或覆盖后续资产修复。永久禁用不应用离线 5cm 清场、不修改任何门的正式限位。
+禁用门可以保留在其他合法目标的完整场景中作为背景几何；不要删除其门框、墙体、碰撞层或覆盖后续资产修复。永久禁用只改变目标资格；本轮净空与逐门限位由下述独立追加修订发布。两扇禁用门不作为清场或开角目标。
+
+<!-- current-opening-clearance-revision -->
+## 当前正式净空与开角修订（2026-12-21）
+
+本轮正式修订为 `20261221_opening_clearance5cm_angles_v1`，覆盖260个场景、1185扇合法目标门。打开侧从完整闭门门板表面起总净空5cm，宽度每侧一个当前门厚，反侧和上下各2mm；通过独立追加层保留现有场景修复、碰撞简化及语义策略。
+
+逐门开角是当前门资产的属性：按 `runtime_doorways.json` 解析正式组合场景，读取目录 `max_open_angle_deg`、机构 `scene_mechanism_motion.hinge_upper_limit_deg` 与USD铰链 `physics:upperLimit`，三者必须一致。限位取当前几何已认证边界减0.5°后向下取0.1°；180°扫描未受阻者采用179.5°并标注扫描下界，机械额定止挡未知。
+
+祖先机构文件中的统一90°及旧 `initial_clearance` 半门厚字段仅是依赖和前序回执；当前有效净空以 `opening_clearance` 和本轮组合追加层为准。不得以祖先字段重建并覆盖当前限位、清场或后续修复。两扇永久禁用门继续保留背景几何，任何入口均不得将其作为目标。
+
+[本轮发布记录](vlnverse_opening_clearance5cm_revision_20261221_zh.md)
+<!-- /current-opening-clearance-revision -->

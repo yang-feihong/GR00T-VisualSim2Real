@@ -319,6 +319,7 @@ def run_shared_rank(args):
         _write(args.output_dir / "initialization_timing.json", args.pick_initialization_timing)
         collector = PickEpisodeCollector(
             env,
+            diagnostic_root=args.output_dir / "live_diagnostics",
             debug=args.debug_trace,
             ee_recording_mode=args.ee_recording_mode,
         )
@@ -430,7 +431,10 @@ def run_shared_rank(args):
                 contacts={} if audit is None else audit.end_tick_by_env(),
             )
 
+        journal_stages = fsm.stage.clone()
+
         def report_tick(step, stage_before, events):
+            nonlocal journal_stages
             if step == 0:
                 args.pick_initialization_timing["first_formal_step_s"] = (
                     time.monotonic() - args.pick_initialization_started
@@ -446,6 +450,11 @@ def run_shared_rank(args):
             if args.debug_trace:
                 for row, values in enumerate(fsm.acceptance_frame_rows(step)):
                     traces[row].extend(values)
+            if collector.live_journal.enabled and bool((journal_stages != fsm.stage).any().item()):
+                collector.checkpoint_diagnostics(force=True, metadata=dict(
+                    frame_index=step+1, stage_after=fsm.stage.detach().cpu().tolist(),
+                    failure_code=fsm.failure_code.detach().cpu().tolist()))
+                journal_stages = fsm.stage.clone()
             transition_frames.append((step + 1, stage_before.clone(), fsm.stage.clone()))
             if step % 50 == 0:
                 _write_stage_progress(
@@ -558,7 +567,7 @@ def run_shared_rank(args):
                     "ckpt_path": args.ckpt_path,
                     "run_metadata_path": args.run_metadata_path,
                 }
-                record["contact_body_names"] = list(env.contact_sensor.body_names)
+                record["contact_body_names"] = list(env.body_names)
                 record["robot_body_names"] = list(env.body_names)
                 episode_data = build_episode(
                     controller.episode,

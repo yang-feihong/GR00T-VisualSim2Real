@@ -74,7 +74,11 @@ def _append(kind, payload, rows):
     rows = rows if rows is not None else _ROWS.get()
     if rows is None:
         rows = active["rows"]
-    active["records"].append((kind, snapshot(rows), snapshot(payload)))
+    record = (kind, snapshot(rows), snapshot(payload))
+    active["records"].append(record)
+    from gr00t.rl.resource_trace import get_trace, cuda_storage_bytes
+    if get_trace() is not None:
+        active['_retained_cuda_bytes'] = active.get('_retained_cuda_bytes', 0) + cuda_storage_bytes(record)
 
 
 def record_search(*, parameters, checks, selected_index, policy, scores=None,
@@ -127,6 +131,9 @@ class PlanningJournal:
                  "stage_names": stage_names, "frame_index": int(frame_index),
                  "label": label, "sim_time_s": snapshot(sim_time_s), "inputs": snapshot(inputs), "records": [],
                  "target_stage": snapshot(stage if target_stage is None else target_stage)}
+        from gr00t.rl.resource_trace import get_trace, cuda_storage_bytes
+        if get_trace() is not None:
+            entry['_retained_cuda_bytes'] = cuda_storage_bytes(entry)
         self.entries.append(entry)
         active_token = _ACTIVE.set(entry)
         row_token = _ROWS.set(rows)

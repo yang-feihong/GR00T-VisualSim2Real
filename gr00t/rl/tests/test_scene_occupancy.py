@@ -190,3 +190,18 @@ def test_floor_proposals_are_not_square_eroded(tmp_path, monkeypatch, device):
     np.testing.assert_array_equal(result.free_mask.cpu().numpy(),expected)
     assert len(result.positions)==int(expected.sum())
     torch.testing.assert_close(result.positions,result.floor_positions)
+
+
+def test_explicit_manual_reset_map_bounds_keep_local_obstacles_and_support(tmp_path):
+    path = room(tmp_path)
+    stage = Usd.Stage.Open(str(path))
+    quad(stage, '/Root/large_ground',
+         [(-1000, -1000, 0), (1000, -1000, 0), (1000, 1000, 0), (-1000, 1000, 0)])
+    stage.GetRootLayer().Save()
+    grid, support = occupancy.load_scene_occupancy(
+        path, provider='manual', map_bounds=[[-3, -3], [3, 3]])
+    assert grid.occupied.size < 200000
+    assert occupied(grid, [-1, 0])
+    x, y = grid.pixels([-1.5, 0])
+    assert support[y, x]
+    assert not grid.line_free([0, 0], [10, 0])

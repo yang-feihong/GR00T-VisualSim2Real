@@ -65,17 +65,36 @@ def _plain(value: Any):
         return usd_json_value(value)
 
 
-def _joint_index(names: list[str], token: str) -> int:
+def _joint_index(names: list[str], token: str, *, allow_missing=False) -> int:
     matches = [index for index, name in enumerate(names) if token in name.lower()]
+    if not matches and allow_missing:
+        return -1
     if len(matches) != 1:
         raise RuntimeError(f"expected one door {token} joint, got {names}")
     return matches[0]
 
 
-def _load_source_episode(source_root: Path, seed: int):
+def _load_source_episode(source_root: Path, seed: int, *, validation=False):
     import pyarrow.parquet as pq
 
     root = source_root / "shards" / f"episode-seed{seed}"
+    if validation:
+        import pyarrow as pa
+        from gr00t.rl.data_collection.episode import EpisodeReader
+        reader = EpisodeReader(root)
+        provenance = reader.provenance()
+        if not provenance.get('workflow_validation_only'):
+            raise ValueError('Diagnostic replay requires a diagnostic canonical source')
+        execution = reader.execution()
+        data = pa.table({name: pa.FixedSizeListArray.from_arrays(pa.array(values.reshape(-1)), values.shape[1])
+                         for name, values in (('observation.state', execution['observation_state']),
+                                              ('action', execution['action']))})
+        paths = {'data': root/reader.manifest['files']['execution'],
+                 'audit': root/reader.manifest['files']['states'],
+                 'contacts': root/reader.manifest['files']['contacts']}
+        tables = dict(data=data, audit=pq.read_table(paths['audit']), contacts=pq.read_table(paths['contacts']))
+        return root, paths, tables, dict(provenance=provenance, seed=seed,
+            outcome=reader.manifest['outcome'], events={}, workflow_validation_only=True)
     paths = {
         "data": root / "data/chunk-000/episode_000000.parquet",
         "audit": root / "raw_audit/chunk-000/episode_000000.parquet",
@@ -189,6 +208,12 @@ def _assert_source_scene(env, env_id: int, source_episode: dict, seed: int):
         )
     actual_asset = _normalize_scene_paths(door_asset_stage_snapshot(env.sim.stage, prim), env_id)
     expected_asset = _normalize_scene_paths(source_episode["provenance"]["door_asset"], 0)
+    if getattr(env.cfg, 'manual_door232', False):
+        from gr00t.rl.data_collection.replay import align_world_fixed_anchor_snapshots
+        align_world_fixed_anchor_snapshots(
+            actual_asset, expected_asset,
+            np.asarray(source_episode['provenance']['batch_scene_origin_m']),
+            env.scene.env_origins[env_id].detach().cpu().numpy())
     actual_asset["prims"].sort(key=lambda item: item["path"])
     expected_asset["prims"].sort(key=lambda item: item["path"])
     if not _metadata_contains(actual_asset, expected_asset):
@@ -222,6 +247,7 @@ def _write_replayed_episode(
     if "task_stage" in audit:
         audit["autoopen_stage"] = audit["task_stage"]
     provenance = dict(source_episode.get("provenance", {}))
+    validation = bool(getattr(args, 'workflow_validation', False))
     from gr00t.rl.data_collection.schema import ee_recording_metadata, read_ee_recording_mode
 
     frame_metadata = ee_recording_metadata(read_ee_recording_mode(provenance))
@@ -280,21 +306,24 @@ def _write_replayed_episode(
             images={},
             raw_audit=audit,
             task={"kind": "door_open", "variant": getattr(args, "door_motion", "push"), "operation": "open"},
-            outcome={"execution_status": "finished", "task_success": True, "terminal_success": True,
-                     "requested_terminal_stage": "SUCCESS"},
+            outcome=(source_episode['outcome'] if validation else
+                     {"execution_status": "finished", "task_success": True, "terminal_success": True,
+                      "requested_terminal_stage": "SUCCESS"}),
             staged_videos={key: encoder.path for key, encoder in encoders.items()},
             image_frame_counts={key: encoder.frame_count for key, encoder in encoders.items()},
             raw_contacts=_contacts_from_table(source_tables["contacts"]),
             camera_timing=camera_timing,
             instance_segmentation=instance_segmentation or {},
             event_frames=dict(source_episode.get("events", {})),
-            acceptance_reasons=(),
+            acceptance_reasons=('workflow_validation_only',) if validation else (),
             provenance=provenance,
             diagnostics=diagnostics,
         )
     )
     writer.finalize()
-    if not accepted:
+    if validation and accepted:
+        raise RuntimeError('Diagnostic replay was incorrectly accepted as training data')
+    if not accepted and not validation:
         raise RuntimeError(f"replayed seed {seed} failed strict dataset acceptance")
     if provenance.get('dagger'):
         from gr00t.rl.auto_open.dagger_replay import copy_dagger_control_log
@@ -305,6 +334,15 @@ def _write_replayed_episode(
         "audit": shard / "raw_audit/chunk-000/episode_000000.parquet",
         "contacts": shard / "raw_contacts/chunk-000/episode_000000.parquet",
     }
+    if validation:
+        from gr00t.rl.data_collection.episode import EpisodeReader
+        reader = EpisodeReader(shard)
+        execution = reader.execution()
+        for key, source_name in (('observation_state', 'observation.state'), ('action', 'action')):
+            if not np.array_equal(execution[key], data[source_name], equal_nan=True):
+                raise RuntimeError('Diagnostic replay changed execution arrays')
+        output_paths = {key: shard/reader.manifest['files'][name]
+                        for key, name in (('audit', 'states'), ('contacts', 'contacts'))}
     for name, output_path in output_paths.items():
         output = pq.read_table(output_path)
         if not tables_equal_including_nan(source_tables[name], output):
@@ -325,7 +363,8 @@ def run_trajectory_replay(args):
     torch.manual_seed(int(args.seed))
     np.random.seed(int(args.seed))
 
-    loaded = [_load_source_episode(source_root, seed) for seed in seeds]
+    loaded = [_load_source_episode(source_root, seed,
+                                   validation=bool(getattr(args, 'workflow_validation', False))) for seed in seeds]
     args.scene_brightness_records = [
         episode.get('provenance', {}).get('scene_brightness') for _, _, _, episode in loaded
     ]
@@ -336,7 +375,14 @@ def run_trajectory_replay(args):
     if any(record is not None for record in room_records):
         if not all(record is not None for record in room_records):
             raise ValueError("Replay batch cannot mix Doorman and VLNVerse environments")
-        args.door_scene="vlnverse"
+        providers={record.get('scene_provider','vlnverse') for record in room_records}
+        if len(providers)!=1:
+            raise ValueError('Replay cannot mix manual and VLNVerse scenes')
+        args.door_scene=providers.pop()
+        if args.door_scene=='manual':
+            sources={record['original_scene_usd'] for record in room_records}
+            if len(sources)!=1:raise ValueError('Manual replay requires the same Door232 source scene')
+            args.manual_scene_usd=Path(sources.pop())
         args.vlnverse_source_doorways=room_records
         from gr00t.rl.vlnverse_doors.runtime import recorded_motion
         motions=[recorded_motion(record,episode['provenance'])
@@ -352,8 +398,10 @@ def run_trajectory_replay(args):
         args, seeds, [episode.get("provenance", {}).get("arm_appearance") for _, _, _, episode in loaded],
         recorded_baskets=[episode.get("provenance", {}).get("basket_appearance") for _, _, _, episode in loaded],
     )
-    runner = ManipLoco_Policy(args)
-    apply_door_arm_appearances(args, runner, seeds)
+    from gr00t.rl.auto_open.manual_session import acquire_runner, appearance_context
+    runner = acquire_runner(args, ManipLoco_Policy)
+    with appearance_context(runner):
+        apply_door_arm_appearances(args, runner, seeds)
     env = runner.env
     manager = runner.rgb_camera_manager
     if manager is None or not manager.enabled:
@@ -374,7 +422,8 @@ def run_trajectory_replay(args):
     door_names = list(env.door.data.joint_names)
     hinge_index = _joint_index(door_names, "hinge")
     handle_index = _joint_index(door_names, "handle")
-    latch_index = _joint_index(door_names, "latch")
+    latch_index = _joint_index(door_names, "latch",
+                               allow_missing=bool(getattr(env.cfg, 'manual_door232', False)))
 
     audits = []
     lengths = []
@@ -446,7 +495,7 @@ def run_trajectory_replay(args):
         seed = seeds[env_id]
         for key, samples in sampled_frame_hashes[env_id].items():
             second_half = {digest for frame, digest in samples if frame >= lengths[env_id] // 2}
-            if len(second_half) < 2:
+            if len(second_half) < 2 and not getattr(args, 'workflow_validation', False):
                 raise RuntimeError(
                     f"seed {seed} camera {key} is temporally frozen in the "
                     f"second half ({len(second_half)} unique sampled frames)"
@@ -522,8 +571,9 @@ def run_trajectory_replay(args):
                 door_velocity[env_id, hinge_index] = float(audit["door_hinge_velocity"][frame])
                 door_position[env_id, handle_index] = float(audit["handle_position"][frame])
                 door_velocity[env_id, handle_index] = float(audit["handle_velocity"][frame])
-                door_position[env_id, latch_index] = float(audit["door_latch_position"][frame])
-                door_velocity[env_id, latch_index] = 0.0
+                if latch_index >= 0:
+                    door_position[env_id, latch_index] = float(audit["door_latch_position"][frame])
+                    door_velocity[env_id, latch_index] = 0.0
 
             from gr00t.rl.data_collection.replay import restore_robot_state, refresh_restored_scene
 
@@ -612,7 +662,11 @@ def run_trajectory_replay(args):
         for encoders in encoders_by_env.values():
             for encoder in encoders.values():
                 encoder.close()
+    if getattr(args, '_persistent_scene', False):
+        return
     if args.headless:
         sys.stdout.flush()
         sys.stderr.flush()
+        from gr00t.rl.resource_trace import finish
+        finish()
         os._exit(0)

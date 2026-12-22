@@ -1,8 +1,11 @@
 """Joint release/withdrawal proposals and phase-aware original-mesh certificates."""
 import torch
+import time
 from .ee_aperture import aperture_comfort
+
+RELEASE_PLANNING_BUDGET_S=20.
+CERTIFICATE_RESERVE_S=2.
 from .gripper_transit_geometry import GripperTransitGeometry
-from gr00t.rl.robot_control.ee_planning import sampled_ee_contact_clear
 
 
 def reserve_release_capacity(fsm,width):
@@ -32,46 +35,28 @@ def release_handoff(p, q, lengths):
 @torch.no_grad()
 def release_path_clear(model, scene, nonhandle_scene, rows, p, q, a, lengths, dt,
                        *, allow_initial_contacts=None):
-    """Keep release-hold and departure clocks separate for every expert start.
+    """Certify one continuous path with the existing start-contact grace.
 
-    Original selected-handle contact is inherited only in the stationary hold.
-    Every real start may retain its exact initial pairs while opening,
-    then must depart within
-    the shared one-second clock. New pairs and recontact never inherit it.
+    The one-second clock starts at trajectory sample zero. A stationary opening
+    prefix does not create a second exemption or restart the departure clock.
+    Soft costs are independent of this predicate.
     """
     if allow_initial_contacts is None:
         allow_initial_contacts=torch.ones_like(rows,dtype=torch.bool)
-    width=p.shape[1];tick=torch.arange(width,device=p.device)[None]
-    handoff=release_handoff(p,q,lengths)
-    hold=tick<=handoff[:,None]
-    gap=GripperTransitGeometry(nonhandle_scene,rows,model,a).clearance(p,q,.0031,hold)
-    held=((gap>=.003)|~hold).all(-1)
-    index=torch.minimum(tick+handoff[:,None],(lengths-1)[:,None]).long()
-    def gather(v):return v.gather(1,index[...,None].expand(-1,-1,v.shape[-1]))
-    aa=a.gather(1,index)
-    full=GripperTransitGeometry(scene,rows,model,aa)
-    clear=sampled_ee_contact_clear(full,full,gather(p),gather(q),lengths-handoff,dt)
-    if allow_initial_contacts is not None and bool(allow_initial_contacts.any()):
-        # Check the full nonhandle path, retaining identity through the static
-        # opening phase and withdrawal. Starting the clock after opening does
-        # not permit the moving jaw to create a new frame/panel collision.
-        clocks=(tick-handoff[:,None]).clamp_min(0)*dt
-        nonhandle=GripperTransitGeometry(nonhandle_scene,rows,model,a)
-        inherited=nonhandle.departure_clear(p,q,lengths,dt,allow_initial_contacts,
-            margin=.003,sample_times_s=clocks)
-        held=torch.where(allow_initial_contacts,inherited,held)
-        # Preserve the original full-scene terminal 6mm requirement and give
-        # inherited handle/scene pairs separate departure histories.
-        full=GripperTransitGeometry(scene,rows,model,aa)
-        pair_clear=full.departure_clear(gather(p),gather(q),lengths-handoff,dt,
-            allow_initial_contacts,margin=0.)
-        clear &= torch.where(allow_initial_contacts,pair_clear,True)
-    return held & clear
+    full=GripperTransitGeometry(scene,rows,model,a)
+    clear=full.departure_clear(p,q,lengths,dt,allow_initial_contacts,margin=0.)
+    nonhandle=GripperTransitGeometry(nonhandle_scene,rows,model,a)
+    clear &= nonhandle.departure_clear(p,q,lengths,dt,allow_initial_contacts,margin=.003)
+    end=(lengths-1).clamp(0,p.shape[1]-1)
+    owner=torch.arange(len(rows),device=p.device)
+    terminal=GripperTransitGeometry(scene,rows,model,a[owner,end,None])
+    clear &= terminal.clear_at_margin(p[owner,end,None],q[owner,end,None],.0061).all(-1)
+    return clear
 
 
 @torch.no_grad()
 def release_aperture_seed(p,q,a,rows,model,scene,nonhandle_scene,opened,closed,comfort,original=None,
-                          *, allow_initial_contacts=None):
+                          *, allow_initial_contacts=None, lever=None):
     """One EE corridor, eleven aperture configurations per pose, batched rows.
 
     A two-phase dynamic program seeds one opening/closing curve. This is not a
@@ -94,8 +79,7 @@ def release_aperture_seed(p,q,a,rows,model,scene,nonhandle_scene,opened,closed,c
     qq=q[:,:,None].expand(-1,-1,k,-1).reshape(n,-1,4)
     aa=candidates.reshape(n,-1)
     mask=torch.ones_like(aa,dtype=torch.bool)
-    gap=GripperTransitGeometry(scene,rows,model,aa).clearance(pp,qq,.0031,mask).reshape(n,width,k)
-    allowed=gap>=.003
+    allowed=GripperTransitGeometry(scene,rows,model,aa).clear_at_margin(pp,qq,.0031,mask).reshape(n,width,k)
     # Proposals may inherit selected-handle contact; the dense timed certificate
     # below enforces its phase, one-second deadline and permanent separation.
     lengths=torch.full_like(rows,width)
@@ -103,14 +87,24 @@ def release_aperture_seed(p,q,a,rows,model,scene,nonhandle_scene,opened,closed,c
     need=(~allowed.any(-1)) | hold
     if bool(need.any()):
         hm=need[:,:,None].expand(-1,-1,k).reshape(n,-1)
-        ng=GripperTransitGeometry(nonhandle_scene,rows,model,aa).clearance(pp,qq,.0031,hm).reshape(n,width,k)
-        allowed |= need[:,:,None] & (ng>=.003)
+        nonhandle_clear=GripperTransitGeometry(nonhandle_scene,rows,model,aa).clear_at_margin(pp,qq,.0031,hm).reshape(n,width,k)
+        allowed |= need[:,:,None] & nonhandle_clear
         if allow_initial_contacts is not None and bool(allow_initial_contacts.any()):
             geometry=GripperTransitGeometry(nonhandle_scene,rows,model,aa)
             inherited=geometry.initial_contact_screen(pp,qq,allow_initial_contacts,
                 (p[:,0],q[:,0],a[:,0]),query_mask=hm).reshape(n,width,k)
             allowed |= need[:,:,None] & allow_initial_contacts[:,None,None] & inherited
     cost=(((lo[:,:,None]-candidates).clamp_min(0)+(candidates-hi[:,:,None]).clamp_min(0))*.06).square()
+    if lever is not None:
+        # The aperture initializer scores actual jaw solids, even for cells
+        # admitted by start-contact inheritance. It emits only one schedule.
+        from copy import copy
+        from .gripper_soft_objective import distance_penalty
+        solid=copy(model);solid.fixed=getattr(model,'withdrawal_fixed',model.fixed)
+        sample_owner=torch.arange(n,device=device)[:,None].expand(-1,width*k).reshape(-1)
+        fg,mg,*_=lever.gaps(rows[sample_owner],solid,pp.reshape(-1,3),qq.reshape(-1,4),aa.reshape(-1),maximum_distance=.08)
+        body=distance_penalty(torch.stack((fg,mg),-1)).sum(-1).reshape(n,width,k)
+        cost=cost+body
     cost=cost.masked_fill(~allowed,torch.inf)
     value=a.new_full((n,2,k),torch.inf)
     start=(candidates[:,0]-a[:,:1]).abs().argmin(-1)
@@ -138,14 +132,15 @@ def release_aperture_seed(p,q,a,rows,model,scene,nonhandle_scene,opened,closed,c
 
 
 def plan_release_route(planner,fsm,state,rows,end,end_q):
-    """Start at inherited closed command; hold, release, withdraw, close."""
+    """Continue the inherited command; jointly release, withdraw and close."""
+    started=time.perf_counter()
     from .ee_gradient_route import optimize_route, nlerp, QUERIES
-    from .ee_release_guidance import ReleaseGuide
-    from gr00t.rl.robot_control.ee_commands import ee_command_start
+    from .joint_route_guidance import ReleaseGuide
+    from gr00t.rl.robot_control.ee_commands import previous_ee_target
     from gr00t.rl.robot_control.ee_planning import plan_ee_path
-    from gr00t.rl.auto_open.retract_guidance import RetractGuidance
-    from gr00t.rl.robot_control.ee_commands import ee_command_route_state
-    p0,q0=ee_command_start(state,rows,planner.planning_environment)
+    from gr00t.rl.auto_open.retract_guidance import with_retract_guidance, sample_retract_nodes
+    from gr00t.rl.robot_control.ee_commands import ee_contact_origin
+    p0,q0=previous_ee_target(state,rows)
     p0,q0=p0.double(),q0.double()
     initial=state['gripper_command'][rows,0].double()
     opened,closed=fsm.q_open[rows].double(),fsm.q_closed[rows].double()
@@ -160,12 +155,13 @@ def plan_release_route(planner,fsm,state,rows,end,end_q):
     # Reuse the existing open-hand roadmap only to initialize one EE corridor.
     # Its aperture is a geometry probe, not the commanded release opening.
     geometry=GripperTransitGeometry(scene,rows,planner.joint_grasp_model,opened[:,None])
-    local=ee_command_route_state(state,rows,planner.planning_environment)
+    local=dict(ee_pos=p0,ee_orn=q0,root_states=state['root_states'][rows],**ee_contact_origin(state,rows))
     local['arm_joint_positions']=state['dof_pos'][rows][:,planner.arm_joint_ids]
-    guidance=RetractGuidance(local,opened)
+    local=with_retract_guidance(local,opened)
     points,quats,sizes,found=plan_ee_path(local,end,end_q,planner.joint_limits,geometry,geometry,
-        dt=dt,node_sampler=guidance.sample_nodes,max_pose_nodes=160)
-    # Compress one selected EE corridor; reserve the first quarter for release.
+        dt=dt,node_sampler=sample_retract_nodes,max_pose_nodes=160)
+    # Initialize one curve with the existing release corridor. All interior
+    # poses remain free optimization variables, including its opening prefix.
     t=((u-.25)/.75).clamp(0,1)*(sizes[:,None]-1)
     i=t.long().clamp_max(points.shape[1]-2);j=i+1;f=t-i
     def gather(v,ix):return v.gather(1,ix[...,None].expand(-1,-1,v.shape[-1]))
@@ -175,21 +171,23 @@ def plan_release_route(planner,fsm,state,rows,end,end_q):
     opening=(u/.25).clamp(0,1);closing=((u-.25)/.75).clamp(0,1)
     original=initial[:,None]+opening*(opened-initial)[:,None]+closing*(closed-opened)[:,None]
     a,comfort=aperture_comfort(p,q,original,rows,planner.joint_grasp_model,lever,opened,closed,grasp=False)
-    a,configured=release_aperture_seed(p,q,a,rows,planner.joint_grasp_model,scene,nonhandle,opened,closed,comfort,original)
+    a,configured=release_aperture_seed(p,q,a,rows,planner.joint_grasp_model,scene,nonhandle,opened,closed,comfort,original,lever=lever)
     # A failed DP has no usable backtracking solution. Keep the original
     # continuous aperture schedule as the optimizer's seed instead.
     a=torch.where(configured[:,None],a,original)
     length=torch.full_like(rows,width)
+    from .withdrawal_envelope import handle_return_envelope
+    future_levers,sweep_slack=handle_return_envelope(lever,fsm,state,rows)
     guide=ReleaseGuide(planner.joint_grasp_model,scene,nonhandle,lever,rows,opened,closed,dt,
         local['root_states'].double(),local['arm_joint_positions'].double(),
-        planner.joint_limits.double())
+        planner.joint_limits.double(),future_levers=future_levers,sweep_slack=sweep_slack)
     # Initializers describe proposals, not path validity. Every evaluated
     # candidate remains eligible for the original full mesh/IK certificate.
     # One initial EE curve, at most 20 evaluations. Exact endpoint/hold commands persist.
     result=optimize_route(p,q,a,length,rows,planner.joint_grasp_model,scene,opened,closed,
         dt=dt,capacity=capacity,panel_index=planner.gpu_stage_constants['geometry']['panel_body_idx'],
-        roots=local['root_states'].double(),joints=local['arm_joint_positions'].double(),
-        joint_limits=planner.joint_limits.double(),fixed_prefix_fraction=.25,grow_output=grow,release_guide=guide)
+        grow_output=grow,guide=guide,
+        planning_deadline=started+RELEASE_PLANNING_BUDGET_S-CERTIFICATE_RESERVE_S)
     rp,rq,ra,rl=result
     capacity=rp.shape[1]
     valid=(rl<=capacity) & guide.mesh_valid & guide.inverse_valid

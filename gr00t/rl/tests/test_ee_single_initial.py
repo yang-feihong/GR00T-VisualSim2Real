@@ -36,7 +36,11 @@ def test_full_admission_rejection_does_not_restart_optimization(monkeypatch):
     monkeypatch.setattr(cert,'certify_grasp',lambda *args:torch.zeros(n,dtype=torch.bool))
     scene=NS(update=lambda state:None);lever=NS(update=lambda state:None)
     planner=NS(joint_grasp_scene=scene,joint_grasp_lever=lever,joint_grasp_model=None,grasp_search_model=None)
-    result=pc.qualify_grasp(planner,None,{},torch.tensor([4,1]))
+    bodies=torch.zeros(5,3,13);bodies[:,:,3]=1
+    state=dict(door_body_state_w=bodies,door_joint_position=torch.zeros(5,2))
+    fsm=NS(panel_body_idx=1,handle_body_idx=2,handle_joint_idx=1,
+        handle_joint_axis_panel_local=torch.tensor([[1.,0.,0.]]).expand(5,-1))
+    result=pc.qualify_grasp(planner,fsm,state,torch.tensor([4,1]))
     assert len(calls)==1
     assert result['diagnostics']['optimization_evaluations'].tolist()==[20,20]
     assert result['diagnostics']['route_attempts_total'].tolist()==[1,1]
@@ -114,6 +118,7 @@ def test_initial_curve_is_covariant_in_rotated_world_frame(monkeypatch):
 
 def test_initial_curve_retains_existing_publication_limits_and_stationary_start():
     from gr00t.rl.auto_open.ee_initial_route import initial_grasp_route
+    from gr00t.rl.robot_control.execution import GRIPPER_COMMAND_MAX_SPEED_RAD_S
     start=torch.tensor([[-.3,0.,.8],[0.,0.,1.]],dtype=torch.float64)
     end=torch.tensor([[0.,0.,1.],[0.,0.,1.]],dtype=torch.float64)
     q=torch.tensor([[1.,0.,0.,0.]]*2,dtype=torch.float64)
@@ -123,7 +128,7 @@ def test_initial_curve_retains_existing_publication_limits_and_stationary_start(
         count=int(length[i]);assert torch.allclose(p[i,0],start[i],atol=1e-7)
         assert torch.allclose(p[i,count-1],end[i],atol=1e-7)
         assert (p[i,1:count]-p[i,:count-1]).norm(dim=-1).max()<=.002001
-        assert (a[i,1:count]-a[i,:count-1]).abs().max()<=.010001
+        assert (a[i,1:count]-a[i,:count-1]).abs().max()<=GRIPPER_COMMAND_MAX_SPEED_RAD_S*.02+1e-6
     assert torch.allclose(p[1],end[1].expand_as(p[1]))
 
 

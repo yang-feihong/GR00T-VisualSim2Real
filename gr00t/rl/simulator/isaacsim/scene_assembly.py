@@ -208,7 +208,7 @@ class SceneAssembly:
         """
         if not self.spawned:
             raise RuntimeError("Spawn scenes before registering static replication")
-        if self.provider != "vlnverse":
+        if self.provider not in ("vlnverse", "manual"):
             return None
         if self._static_room_replication is not None:
             raise RuntimeError("Static room replication was already registered")
@@ -237,7 +237,7 @@ class SceneAssembly:
     def _finalize_rendering(self, stage, terrain_prim_path, *, explicit_renderables=False):
         if not self.spawned:
             raise RuntimeError("Spawn scenes before finalizing their rendering")
-        if self.provider == "vlnverse":
+        if self.provider in ("vlnverse", "manual"):
             from .scene_rendering import configure_vlnverse_scene_rendering
 
             configure_vlnverse_scene_rendering(

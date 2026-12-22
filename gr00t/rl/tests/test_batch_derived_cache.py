@@ -67,6 +67,25 @@ remove_batch_derived_cache
     assert not list(tmp_path.iterdir())
 
 
+def test_opt_in_persistent_cache_survives_cleanup_and_relaunch(tmp_path):
+    result = run_shell(
+        '''
+set -euo pipefail
+source "$SCRIPTS/batch_derived_cache.sh"
+export AUTO_OPEN_PERSISTENT_DERIVED_CACHE=1
+create_batch_derived_cache "$CACHE_PARENT"
+first="$AUTO_OPEN_DERIVED_CACHE_ROOT"
+touch "$first/verified-derivative"
+remove_batch_derived_cache
+create_batch_derived_cache "$CACHE_PARENT"
+test "$first" = "$AUTO_OPEN_DERIVED_CACHE_ROOT"
+test -f "$AUTO_OPEN_DERIVED_CACHE_ROOT/verified-derivative"
+remove_batch_derived_cache
+''', tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / 'verified-derivative').is_file()
+
+
 def test_shared_entry_keeps_exit_cleanup_for_all_collection_modes():
     launcher = (SCRIPTS / "run_auto_open.sh").read_text()
     container_entry = launcher[launcher.index('export AUTO_OPEN_FIXED_ENTRY='):]

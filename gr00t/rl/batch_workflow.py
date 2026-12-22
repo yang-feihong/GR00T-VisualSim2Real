@@ -262,6 +262,8 @@ def run_rank_batches(
                 f"stage=RANK_STARTUP wave={wave_indices[rank] + 1}/{len(waves[rank])}\n"
             )
         command = rank_command(entry, arguments, root, rank_seeds)
+        if os.environ.get('AUTO_OPEN_PERSISTENT_WORKER_ROOT'):
+            command = [sys.executable, '-m', 'gr00t.rl.auto_open.persistent', 'client', '--', *command]
         health[rank] = RankHealth(root / "logs" / f"rank{rank}-control", time.monotonic(), timeouts)
         console_tails[rank] = ""
         mode = "a" if wave_indices[rank] else "w"

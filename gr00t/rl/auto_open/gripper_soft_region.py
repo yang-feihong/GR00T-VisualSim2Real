@@ -5,9 +5,10 @@ from dataclasses import dataclass
 import torch
 
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
+from .gripper_soft_objective import distance_penalty
 
 
-RED_REGION_COST_WEIGHT = 1500.
+MAX_RED_QUERY_CELLS = 2_097_152
 
 
 def soft_scene(scene, panel_index, lever=None):
@@ -30,29 +31,13 @@ def soft_scene(scene, panel_index, lever=None):
     return result
 
 
-def red_region_penalty(gap, weights, volumes=None, reference_volume=None):
-    """Integrate all occupied red cells, retaining a small worst-depth term.
+def region_distance(gaps, active):
+    """Distance reduction over the atlas support, independent of packing/count.
 
-    The disjoint cuboid atlas represents volume, not equally sized samples.
-    A fixed atlas volume normalization prevents aperture or packing changes
-    from diluting an existing overlap. Every active overlap contributes even
-    when another location already has a deeper one. Nothing is an admission
-    condition, and obstacle membership/atlas support are unchanged.
+    Inactive padding cannot become part of the geometry. In particular there
+    is no volume-weighted sum of penalties and no repeated charge for overlap.
     """
-    loss=(.001-gap).clamp_min(0).square()*weights
-    if volumes is None:volumes=torch.ones_like(weights)
-    if reference_volume is None:
-        reference_volume=torch.where(weights>0,volumes,0.).sum(-1).clamp_min(1e-20)
-    integral=(loss*volumes).sum(-1)/reference_volume
-    return .95*integral+.05*loss.amax(-1)
-
-
-def trajectory_red_cost(per_pose, lengths=None):
-    """Exposure plus peak severity over actual published samples, not padding."""
-    if lengths is None:return .5*(per_pose.mean(-1)+per_pose.amax(-1))
-    active=torch.arange(per_pose.shape[-1],device=per_pose.device)[None]<lengths[:,None]
-    values=torch.where(active,per_pose,0.)
-    return .5*(values.sum(-1)/lengths.clamp_min(1)+values.amax(-1))
+    return gaps.masked_fill(active<=0,torch.inf).amin(-1)
 
 
 def select_red_routes(owners, scores, lengths, count):
@@ -81,10 +66,8 @@ class _PreparedSoftRegion:
     weights: torch.Tensor
     halves: torch.Tensor
     axes: list
-    reference_volume: torch.Tensor
-    integrate: bool
 
-    def penalty(self, positions, orientations):
+    def distance(self, positions, orientations):
         with torch.no_grad():
             gap, normal, witness = self.query_scene.overlap(
                 positions.detach(), orientations.detach(), self.local, self.halves, self.axes)
@@ -92,21 +75,16 @@ class _PreparedSoftRegion:
         # scoring uses the identical values without enabling gradients.
         live = positions[:, :, None] + _quat_rotate(orientations[:, :, None], witness)
         gap = gap + (((live-live.detach())*normal).sum(-1)).to(gap)
-        if not self.integrate:
-            return ((.001-gap).clamp_min(0).square()*self.weights).amax(-1)
-        return red_region_penalty(gap, self.weights, 8*self.halves.prod(-1), self.reference_volume)
+        return region_distance(gap,self.weights)
+
 
 
 class GripperSoftRegion:
     """The same registered 2cm exterior atlas and query at each jaw aperture."""
-    def __init__(self, model, scene, rows, panel_index, *, lever=None, integrate=True):
+    def __init__(self, model, scene, rows, panel_index, *, lever=None):
         from .ee_red_box_cover import build_box_cover
         from .ee_red_boxes_gpu import PackedRedBoxScene
         self.cover = build_box_cover(model)
-        self.integrate = integrate
-        # Fixed across angles and selected active bins; the conservative atlas
-        # geometry is untouched by this scalar normalization.
-        self.reference_volume=(8*self.cover.halves.prod(-1)*(self.cover.weights>0)).sum(-1).amax().clamp_min(1e-20)
         self.scene = soft_scene(scene, panel_index, lever)
         self.rows = rows
         self.query_scene = PackedRedBoxScene(self.scene, rows)
@@ -123,7 +101,29 @@ class GripperSoftRegion:
         local, weights, halves = self.cover.select_boxes(angles)
         active = (weights > 0).reshape(-1, weights.shape[-1]).any(0)
         return _PreparedSoftRegion(self.query_scene, local[..., active, :].float(), weights[..., active].float(),
-                                   halves[..., active, :], self.cover.local_axes, self.reference_volume, self.integrate)
+                                   halves[..., active, :], self.cover.local_axes)
 
-    def penalty(self, positions, orientations, angles):
-        return self.at_apertures(angles).penalty(positions, orientations)
+    def distance(self, positions, orientations, angles):
+        # Tile time, never individual environments. Checkpoint only the soft
+        # query so normals/cuboid workspaces are recomputed during backward
+        # instead of retaining the full path*environment*cell graph on GPU.
+        from torch.utils.checkpoint import checkpoint
+        if positions.ndim!=3:
+            return self.at_apertures(angles).distance(positions,orientations)
+        width=max(1,MAX_RED_QUERY_CELLS//max(1,len(positions)*self.cover.points.shape[-2]))
+        values=[]
+        for begin in range(0,positions.shape[1],width):
+            stop=min(begin+width,positions.shape[1])
+            bins=angles[:,begin:stop].detach()
+            def query(p,q,bins=bins):
+                return self.at_apertures(bins).distance(p,q)
+            p,q=positions[:,begin:stop],orientations[:,begin:stop]
+            if torch.is_grad_enabled() and (p.requires_grad or q.requires_grad):
+                value=checkpoint(query,p,q,use_reentrant=False,preserve_rng_state=False)
+            else:value=query(p,q)
+            values.append(value)
+        return torch.cat(values,dim=1)
+
+    def penalty(self,positions,orientations,angles):
+        """Red-only clients; the joint solver combines distances instead."""
+        return distance_penalty(self.distance(positions,orientations,angles))

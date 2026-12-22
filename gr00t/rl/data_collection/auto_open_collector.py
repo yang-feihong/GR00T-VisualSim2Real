@@ -105,6 +105,10 @@ class AutoOpenStandardEpisodeCollector:
         self.events = {}
         self.timing = defaultdict(float)
         self._pending = None
+        from .live_journal import LiveJournal
+        self.live_journal = LiveJournal(
+            None if video_staging_root is None else Path(video_staging_root).parent.parent / 'live_diagnostics',
+            metadata=dict(episode_index=self.episode_index, seed=self.seed, env_id=self.env_id))
         self.last_root_state = None
         self.last_root_state_frame_index = None
         self.last_root_state_source = None
@@ -131,7 +135,17 @@ class AutoOpenStandardEpisodeCollector:
     def contact_view_description(self):
         return self.contact_audit.description
 
+    def checkpoint_diagnostics(self, *, force=False, metadata=None):
+        if self.live_journal.enabled:
+            self.live_journal.checkpoint(self._diagnostic_buffers(), len(self.actions),
+                                         force=force, metadata=metadata)
+
+    def _diagnostic_buffers(self):
+        return dict(observation_state=self.states, action=self.actions,
+                    contacts=self.contacts, **{'audit/'+k: v for k, v in self.audit.items()})
+
     def close(self):
+        self.live_journal.close(self._diagnostic_buffers(), len(self.actions))
         if self._owns_contact_audit:
             self.contact_audit.detach()
         for encoder in self.video_encoders.values():
@@ -379,6 +393,7 @@ class AutoOpenStandardEpisodeCollector:
         self._record_events(post_state)
         self.timing["contact_finalize_s"] += time.perf_counter() - phase_start
         self._pending = None
+        self.checkpoint_diagnostics()
 
     def recorded_root_state(self, initial_full_root):
         """Return the last observed control boundary, including zero-step rows."""
@@ -447,7 +462,7 @@ class AutoOpenStandardEpisodeCollector:
             door_qd[self.controller.handle_joint_idx]
         )
         self.audit["post_door_latch_position"].append(
-            door_q[self.controller.latch_joint_idx]
+            self._door_latch_position(door_q)
         )
         self.audit["post_door_latch_state"].append(self._door_latch_label(state))
         self.audit["post_handle_finger_contact_forces_world"].append(
@@ -498,6 +513,10 @@ class AutoOpenStandardEpisodeCollector:
                     "source": getattr(self, "_latch_state_source", "not_recorded"),
                     "native_definition": "applied physics latch locked state, including release/relock memory",
                 },
+                "door_latch_position_source": (
+                    "measured_joint_position" if self.controller.latch_joint_idx >= 0
+                    else "virtual_bolt_from_actual_handle_angle_30mm_per_45deg"
+                ),
                 "door_gap_measurement": {
                     "version": "free_jamb_collider_section_angle_width_cap_v2",
                     "audit_field": "door_edge_gap_m",
@@ -512,6 +531,14 @@ class AutoOpenStandardEpisodeCollector:
             },
         )
 
+    def _door_latch_position(self, door_q):
+        if self.controller.latch_joint_idx >= 0:
+            return float(door_q[self.controller.latch_joint_idx])
+        # Two-joint native doors have a virtual bolt, not a measured bolt DOF.
+        from gr00t.rl.scene.door_physics import NativeLatchCfg
+        cfg = NativeLatchCfg()
+        return float(door_q[self.controller.handle_joint_idx]) * cfg.bolt_travel_m / cfg.handle_travel_rad
+
     def _door_latch_label(self, state):
         if "door_latch_locked" in state:
             if state["door_latch_locked"] is None:
@@ -520,6 +547,8 @@ class AutoOpenStandardEpisodeCollector:
             return "locked" if bool(_numpy(state["door_latch_locked"]).reshape(-1)[0]) else "unlocked"
         # Procedural doors without the native latch driver retain their existing
         # position-based definition, explicitly distinguished in provenance.
+        if self.controller.latch_joint_idx < 0:
+            raise RuntimeError('Native door requires its physical latch state')
         self._latch_state_source = "legacy_bolt_retraction_20mm"
         latch = float(_numpy(state["door_joint_position"])[0, self.controller.latch_joint_idx])
         return "unlocked" if latch >= 0.02 else "locked"
@@ -652,7 +681,7 @@ class AutoOpenStandardEpisodeCollector:
         self.audit["door_edge_gap_m"].append(float(door_gap_m))
         self.audit["handle_position"].append(value["door_q"][controller.handle_joint_idx])
         self.audit["handle_velocity"].append(value["door_qd"][controller.handle_joint_idx])
-        latch = float(value["door_q"][controller.latch_joint_idx])
+        latch = self._door_latch_position(value["door_q"])
         self.audit["door_latch_position"].append(latch)
         self.audit["door_latch_state"].append(value["door_latch_state"])
         self.audit["robot_clear_of_door"].append(

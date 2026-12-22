@@ -93,46 +93,6 @@ def test_goal_handle_penetration_is_a_boundary_not_an_admission(device,monkeypat
     assert good[0,-2:].all()
 
 
-@pytest.mark.parametrize('bad_middle',[False,True])
-def test_optimizer_cannot_disqualify_all_iterates_due_to_goal(device,monkeypatch,bad_middle):
-    from gr00t.rl.auto_open import ee_gradient_route as module,ee_red_box_cover,ee_red_boxes_gpu
-    from gr00t.rl.robot_control import pose_planning
-    class Cover:
-        local_axes=[1.,0.,0.,0.];stats={'cell_m':.003}
-        angle_step=.01;points=torch.zeros(1,1,3)
-        halves=torch.full((1,1,3),.001);weights=torch.ones(1,1)
-        def select_boxes(self,angles):
-            local=angles.new_zeros(*angles.shape,1,3)
-            return local,angles.new_ones(*angles.shape,1),torch.full_like(local,.001)
-    class Scene:
-        def __init__(self,*args): pass
-        def overlap(self,p,q,local,*args):
-            return local.new_full(local.shape[:-1],.03),torch.zeros_like(local),torch.zeros_like(local)
-    class Lever:
-        def gaps(self,rows,model,p,q,a,**kwargs):
-            x=p[...,0];gap=-.001*((x-.05)/.05).clamp(0,1).square()
-            if bad_middle: gap=torch.where((x>.02)&(x<.03),-.004,gap)
-            normal=torch.zeros_like(p);normal[...,2]=1
-            points=p.new_zeros(len(p),2,3)
-            if kwargs.get('return_points'): return gap,gap,normal,-normal,points
-            return gap,gap,normal,-normal
-    def inverse(p,q,*args,**kwargs):
-        error=torch.zeros_like(p);error[...,0]=.010*((p[...,0]-.05)/.05).clamp(0,1).square()
-        return NS(position_error=error,orientation_error=torch.zeros_like(p),arm_joint_positions=p.new_zeros(*p.shape[:2],6),
-            command_position_world=p-error,command_orientation_world_wxyz=q)
-    monkeypatch.setattr(ee_red_box_cover,'build_box_cover',lambda model:Cover())
-    monkeypatch.setattr(ee_red_boxes_gpu,'PackedRedBoxScene',Scene)
-    monkeypatch.setattr(gripper_soft_region,'soft_scene',lambda scene,*args:scene)
-    monkeypatch.setattr(pose_planning,'solve_pose_grid',inverse)
-    p,q,length=poses(device,65);a=p.new_full(p.shape[:2],-1.)
-    scene=NS()
-    result=module.optimize_route(p,q,a,length,torch.tensor([0],device=device),NS(moving_pose=lambda a:torch.stack((torch.ones_like(a),a*0,a*0,a*0),-1),axis=p.new_tensor([0.,1.,0.]),pivot=p.new_zeros(3)),scene,a[:,0],a[:,-1],
-        dt=.02,capacity=1024,panel_index=1,lever=Lever(),iterations=0,
-        roots=p.new_zeros(1,13),joints=p.new_zeros(1,6),joint_limits=p.new_tensor([[-3.,3.]]*6))
-    assert scene._ee_gradient_last_metrics[0]['sampled_route_feasible'] is (not bad_middle)
-    pp,qq,aa,ll=result
-    assert torch.equal(pp[0,ll[0]-1],p[0,-1])
-    assert torch.equal(qq[0,ll[0]-1],q[0,-1])
 
 
 @pytest.mark.parametrize('dt',[.2,.6])

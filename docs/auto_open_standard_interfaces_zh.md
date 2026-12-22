@@ -388,3 +388,75 @@ kept separately as a visual reference, not used as an assumed calibrated mask.
 |筐内抓取（含背筐）|0.127|0.145|+14.0%|
 
 这是静态小样本渲染评估，不能替代长批次补图吞吐测试。筐内样本有约14%的取图增量，不能视为零开销；无相机canonical不执行这些着色器。VLNVerse场景在切换材质后的首帧包含约60秒资源预热，两种外观均出现；表格不将该预热计入稳态取图。
+
+## Manual Door232 场景入口
+
+`DOOR_SCENE=manual` 只选择 dressed-soldiers 场景的 `Door232`，不从 VLNVerse 门目录随机选门。默认场景为 `$VLNVERSE_SCENES_ROOT/isaacsim-v1.2.4-dressed-soldiers-scene/scene.usda`（容器默认根目录 `/datasets/vlnverse_scenes`）；可用 `MANUAL_SCENE_USD` 指定搬迁后的入口文件。其他数采参数继续使用 `run_auto_open.sh` 的标准接口。
+
+开门机构复用 VLNVerse 的 `NativeLatch` 与物理铰链限位：实际把手按压达到 30° 才解锁；锁定时铰链限位为 `[0°,0°]`，解锁后为 `[0°,90°]`。门接近关闭且把手回弹后重新锁定。门锁状态读取物理驱动已施加的状态，不以夹爪目标或命令角度代替实际把手角度。源门没有独立锁舌关节，使用共用虚拟锁舌，不新增锁舌几何。派生资产保留源门碰撞几何，不做开门净空裁切。
+
+初始化二维采样地图覆盖门中心两侧各 5m，保留默认 3m 半径的起点采样范围及机身余量，避免源场景巨大地面撑大栅格；完整场景仍参与物理碰撞和三维规划。
+
+连续采集可设置 `AUTO_OPEN_PERSISTENT_DERIVED_CACHE=1` 与固定的 `AUTO_OPEN_DERIVED_CACHE_ROOT`，跨批次保留源资产及算法身份校验的派生结果和 SDK 内容缓存；退出时不删除此目录。默认值为 `0`，保持既有批次退出清理行为。缓存不包含 episode 输出，也不代替场景和任务成功率验证。相同场景的并行环境复用静态物理子树，门、机器狗及接触传感器分别绑定。
+
+机械臂初始化统一按 episode seed 独立抽样：40% 直接采用完整 preset 的关节角，60% 使用原有 preset 周围随机扰动（范围、限位处理及随机样本保持原逻辑）。此规则覆盖开门的离线起点预检与运行时 reset、外部抓取的 middle preset，以及背筐抓取的 back preset；选择整条机械臂，不逐关节独立选择。随机流独立于已有噪声，因此拆批、重排或改变并行数量不改变同一 seed 的选择。历史记录回放仍使用已记录的初始化角度。
+
+
+### manual Door232 常驻场景与单步流程验证（2026-12-22）
+
+manual 场景默认启用 `AUTO_OPEN_PERSISTENT_SCENE=1`。canonical 和轨迹补图分别保持常驻 worker，后续兼容批次复用同一 scene/robot/door 和低层策略；每批刷新 seed、亮度、外观及相机，重建任务控制器/规划器/collector，清空策略历史和初始化拒绝记录。设备、相机模式、环境数量、固定参数或源码指纹不同会使用独立 worker。`AUTO_OPEN_PERSISTENT_WORKER_ROOT` 指定进程池目录；`AUTO_OPEN_PERSISTENT_IDLE_S` 默认3600秒。关闭常驻使用 `AUTO_OPEN_PERSISTENT_SCENE=0`。常驻派生缓存自动保留；不要在worker存活时删除。
+
+流程验证使用正式启动脚本，设置 `AUTO_OPEN_MODE=flow_validation DOOR_SCENE=manual MAX_STEPS=1` 以及所需 GPU/seed 范围。该模式重置后直接执行并记录一个真实控制步，跳过专家规划和稳定性重试，再调用同一轨迹补图链路，输出保持quarantine，绝不计入成功率或发布release。`AUTO_OPEN_FLOW_VALIDATION_ROOT` 可指定独立输出目录。通常先跑一个seed，再换一个seed用相同参数重复；通过 `logs/rank*-control/persistent_scene.json` 核对PID及scene/robot/door身份和seed更新，并核对非图像表、视频帧数及instance ID映射。
+
+客户端被取消/失联或任务异常后worker不可继续复用。单个worker目录下创建 `STOP` 文件可结束该worker；活动任务将被终止，空闲worker正常退出。整轮有限评估结束后可对其专用worker目录逐一创建STOP，释放GPU。
+
+## 运行中详细诊断落盘（共享采集层）
+
+新启动的开门与抓放采集默认启用 `gr00t.rl.data_collection.live_journal.LiveJournal`，与任务、门来源及是否 DAgger 无关。设置工作进程环境变量 `COLLECTION_LIVE_JOURNAL=0` 可关闭；关闭不改变正式采集数据内容。已运行的冻结版本不受工作区改动影响。
+
+状态、动作、原始审计及接触记录在完整控制帧之后检查提交条件：累计50帧或距离上次提交5秒，在下一个控制边界提交新增记录；阶段切换、终止和正常收尾强制提交。长时间规划期间不额外访问仿真器，已提交的块继续由后台写入。即使终止时没有新增帧，也记录终止阶段与错误码。
+
+- 开门：每个 `episode-seed*/live_diagnostics/<session>/`。
+- 抓放：工作进程输出目录 `live_diagnostics/<session>/`，数组保留环境批次维度，接触记录包含 `episode_index`。
+- `index.json` 是原子发布的可读边界，列出已完成的 `chunk_*.npz`、各字段半开索引区间及阶段事件。读取器忽略尚未完成的 `.pending` 文件。每次启动使用独立 session，避免混入旧记录。
+- NPZ不压缩、不使用pickle；状态和动作使用数值数组，接触字典用JSON字符串，索引明确标注编码。抓放的 `pre/`、`post/` 字段有对应的 `/frame_index` 列，支持可选诊断字段稀疏出现。
+- 后台共享两个写入线程、最多8个在途任务，只追加新记录。磁盘持续落后会施加背压，写入错误向采集线程抛出，不静默丢弃。张量快照及必要的GPU到CPU传输仍在提交时完成，因此不是零开销；不逐帧强制刷盘。
+- 正常关闭后 `closed=true` 仅代表诊断记录完整提交，不代表任务成功或正式数据通过验收。异常退出时可读取已发布的块，最后尚未提交或未完成的块不保证保留；本机制不提供断电持久性保证。
+
+运行中查看索引和列长度：
+
+```bash
+python -m gr00t.rl.data_collection.live_journal /path/to/live_diagnostics/<session>
+```
+
+分析代码使用 `read_live_journal(path)` 获取同一份已发布索引快照与合并后的列；接触字典自动解码。正式episode manifest、训练数据与最终验收仍由原有 `EpisodeWriter` / `DatasetWriter` 负责。
+
+## 共享阶段耗时与显存追踪（2026-12-22）
+
+正式入口默认启用 `COLLECTION_RESOURCE_TRACE=1`（设为0关闭），开门、抓放和持久场景复用使用同一实现 `gr00t/rl/resource_trace.py`，不再依赖某轮实验目录里的注入探针。开关经宿主机启动脚本转发，也随持久进程的每个请求更新。当前已启动的冻结版本不加载此修改。
+
+来源核查：20261203T154231551945的四卡300seed实验使用独立 `probe_entry.py`、`detailed_probe.py` 和NVML采样生成函数耗时、规划阶段和峰值归属报告。其路径为 `/mnt/data2/yangfeihong/auto_open_experiments/work/auto_open_v1_seeds0-99_mixed_push_pull_work_full300_four_gpu_20261203T154231551945/`。这些探针未接入后来正式入口；20261222T085005的Door232评估虽有 `planning_latency.jsonl` 与启动计时，但缺少历史显存曲线，不能从慢规划或当前显存倒推出显存增长原因。
+
+新运行的rank日志目录包含 `resources.pid<PID>.<session>.jsonl`，运行中持续追加，正常结束另生成同名 `.summary.json`。持久进程每批使用新session，保留进程同一性和该批起始显存基线；异常退出前已有完整JSONL行仍可分析。
+
+记录内容：
+
+- 启动：已有启动计时器的每个phase begin/end附加资源快照；正式脚本默认开启 `AUTO_OPEN_STARTUP_TIMING=1`。Kit/native库等共享 `timed_call` 即使启动计时器关闭也有资源边界。
+- 规划：共享 `StagePlanningEvents.execute_plan` 记录每次调用的函数名、环境行索引、seed、请求阶段、实际服务的目标阶段、控制帧及前后资源快照。区分“回正时请求收臂规划”和“回正计算本身”。
+- 执行：约1秒记录一次资源和主线程调用栈；控制边界约每秒更新各env阶段及帧号。长规划期间仍采样，附上活动规划及其seed。
+- 显存：PyTorch allocated、reserved、unused reserved、allocator lifetime peak allocated/reserved；NVML设备UUID、设备总占用、计算进程列表。容器内按UUID定位GPU，不将逻辑cuda:0误认为物理GPU0。
+- 进程身份：有可验证宿主机namespace PID则匹配；仅有一个计算进程时明确标注 `sole_compute_process_on_device` 推断；多个计算进程且无法验证PID时不伪造本进程用量。进程显存与PyTorch reserved差额是观测差额，不等同于已证实的PhysX或渲染器占用。
+- 常驻记录：逐次规划后记录 `PlanningJournal` 的CUDA实际storage字节数与决策数。计数不读取张量内容、不复制到CPU；同一决策内共享storage只计一次，用于区分诊断张量常驻与分配器缓存。
+- 写盘：共享 `EpisodeWriter.write` 和 `DatasetWriter.finalize` 也记录阶段耗时及前后显存。无论正常返回、持久任务返回还是headless快速退出，都在退出前收尾资源记录。
+
+没有增加CUDA synchronize、清缓存或重置峰值计数。耗时是host inclusive墙钟，含原有等待；不能解释为独占GPU内核时间，父子时钟不能相加。峰值字段是分配器历史高水位，前后增加可证明该调用区间产生了新高水位；不能把已有全局峰值冒充本次调用峰值。NVML为约1Hz采样，可能遗漏短促的原生分配峰值；计算栈表明观测时正在执行什么，不能把所有常驻显存都归给当前函数。查询失败会保存 `resource_query_error`，汇总列出缺失来源。
+
+运行中或结束后生成同一口径汇总：
+
+```bash
+python -m gr00t.rl.resource_trace /path/to/resources.pid123.session.jsonl > resource_summary.json
+```
+
+汇总含各显存计数首次观测峰值时的阶段／活动调用／栈、各规划前后显存与耗时、逐次规划日志常驻字节数及查询错误。该命令只读取已完成的JSONL行。
+
+验证覆盖：真实CUDA分配与克隆保留计数、真实NVML UUID取数、嵌套阶段及异常、后台栈采样、容器PID歧义、开关与持久会话切换，以及共享规划的请求阶段／目标阶段／seed关联。未重启当前评估，未将短CUDA计数验证冒充完整场景性能实验。

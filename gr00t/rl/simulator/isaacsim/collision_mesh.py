@@ -9,7 +9,8 @@ def support_reader_fingerprint():
     """Invalidate normal-dependent evidence when any shared reader changes."""
     from pathlib import Path
     from gr00t.rl.scene import collision_grid, scene_geometry
-    modules = (__file__, collision_grid.__file__, scene_geometry.__file__)
+    from gr00t.rl.simulator.isaacsim import scene_semantics
+    modules = (__file__, collision_grid.__file__, scene_geometry.__file__, scene_semantics.__file__)
     return hashlib.sha256(b''.join(Path(p).read_bytes() for p in modules)).hexdigest()
 
 
@@ -24,7 +25,7 @@ def oriented_faces(prim, transform, faces):
     from pxr import UsdGeom
 
     reflected = np.linalg.det(np.asarray(transform)[:3, :3]) < 0
-    left = UsdGeom.Mesh(prim).GetOrientationAttr().Get() == UsdGeom.Tokens.leftHanded
+    left = UsdGeom.Gprim(prim).GetOrientationAttr().Get() == UsdGeom.Tokens.leftHanded
     return faces[:, [0, 2, 1]] if reflected != left else faces
 
 
@@ -35,12 +36,12 @@ def oriented_world_mesh(prim, transforms):
     return points, oriented_faces(prim, transform, faces)
 
 
-def enabled_collision_meshes(stage, *, omit_ground_paths=False, root=None):
+def enabled_collision_meshes(stage, *, omit_ground_paths=False, root=None, include_cubes=False):
     from pxr import Usd, UsdGeom, UsdPhysics
     from .scene_semantics import is_walkable_ground_path
 
     for prim in Usd.PrimRange(stage.GetPseudoRoot() if root is None else root, Usd.TraverseInstanceProxies()):
-        if not prim.IsA(UsdGeom.Mesh):
+        if not prim.IsA(UsdGeom.Mesh) and not (include_cubes and prim.IsA(UsdGeom.Cube)):
             continue
         if omit_ground_paths and is_walkable_ground_path(str(prim.GetPath())):
             continue
@@ -80,6 +81,17 @@ def indexed_world_mesh(prim, transforms):
 def _indexed_mesh(prim, transform):
     from pxr import UsdGeom
 
+    if prim.IsA(UsdGeom.Cube):
+        # Exact twelve-triangle boundary of the native box, query-only. Keep
+        # the authored Cube and its analytic PhysX shape unchanged.
+        half = float(UsdGeom.Cube(prim).GetSizeAttr().Get()) / 2
+        points = np.array([[x, y, z] for x in (-half, half)
+                           for y in (-half, half) for z in (-half, half)])
+        faces = np.array([[0,1,3],[0,3,2],[4,6,7],[4,7,5],
+                          [0,4,5],[0,5,1],[2,3,7],[2,7,6],
+                          [0,2,6],[0,6,4],[1,5,7],[1,7,3]], dtype=np.int32)
+        matrix = np.asarray(transform)
+        return points @ matrix[:3, :3] + matrix[3, :3], faces
     mesh = UsdGeom.Mesh(prim)
     points = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64)
     if not len(points):
@@ -109,7 +121,9 @@ def mesh_surface_identity(prim, transforms):
 
     mesh = UsdGeom.Mesh(prim)
     properties = []
-    for attr in (mesh.GetPointsAttr(), mesh.GetFaceVertexCountsAttr(), mesh.GetFaceVertexIndicesAttr()):
+    attributes = ((UsdGeom.Cube(prim).GetSizeAttr(),) if prim.IsA(UsdGeom.Cube)
+                  else (mesh.GetPointsAttr(), mesh.GetFaceVertexCountsAttr(), mesh.GetFaceVertexIndicesAttr()))
+    for attr in attributes:
         properties.append([(spec.layer.identifier, str(spec.path))
                            for spec in attr.GetPropertyStack(Usd.TimeCode.Default())])
     identity = (properties, str(transforms.GetLocalToWorldTransform(prim)))

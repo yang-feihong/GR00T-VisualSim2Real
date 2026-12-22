@@ -38,9 +38,10 @@ def test_shared_cost_batched_owners_matches_analytic_overlap_and_gradient():
     p.requires_grad_()
     q = torch.zeros(3, 3, 4, device='cuda'); q[..., 0] = 1.
     cost = region.select(owners).penalty(p, q, torch.zeros(3, 3, device='cuda'))
-    expected = torch.tensor([4e-6, 0., 0.], device='cuda').expand(3, -1)
+    expected = torch.tensor([.002541, .000361, 0.], device='cuda').expand(3, -1)
     torch.testing.assert_close(cost, expected, atol=2e-10, rtol=1e-4)
     cost.sum().backward()
-    torch.testing.assert_close(p.grad[:, 0, 0], torch.full((3,), -.004, device='cuda',
+    torch.testing.assert_close(p.grad[:, 0, 0], torch.full((3,), -2.242, device='cuda',
                                                         dtype=torch.float64), atol=2e-7, rtol=1e-4)
-    assert (p.grad[:, 1:] == 0).all()
+    torch.testing.assert_close(p.grad[:,1,0],torch.full((3,),-.038,device='cuda',dtype=torch.float64),atol=2e-7,rtol=1e-4)
+    assert (p.grad[:,2] == 0).all()

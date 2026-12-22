@@ -20,8 +20,8 @@ class VWBGripperContactForces:
         contacts = state.get('contact_forces_w')
         if contacts is None:
             raise ValueError('Gripper feedback requires measured finger contact forces')
-        names = tuple(getattr(getattr(env, 'contact_sensor', None), 'body_names', [])
-                      or getattr(env, 'body_names', []))
+        names = tuple(state.get('contact_body_names') or getattr(env, 'body_names', [])
+                      or getattr(getattr(env, 'contact_sensor', None), 'body_names', []))
         if len(names) != contacts.shape[1]:
             raise ValueError('Measured contact body mapping mismatch')
         if names != self._body_names or self._body_ids.device != rows.device:

@@ -30,13 +30,14 @@ def _dependencies_current(dependencies):
 
 @startup_phase('occupancy.load_or_build')
 def load_scene_occupancy(usd_path, *, excluded_prims=(), ground_z=0., resolution=.02,
-                         provider='vlnverse'):
+                         provider='vlnverse', map_bounds=None):
     """Generate once per scene configuration in this process; never read/write NPZ."""
     from gr00t.rl.simulator.isaacsim.scene_assets import resolve_scene_asset, vlnverse_map_bounds
 
     source = resolve_scene_asset(usd_path, provider=provider)
     excluded_prims = tuple(sorted(set(excluded_prims)))
-    identity = (str(source), excluded_prims, ground_z, resolution, provider)
+    map_bounds = None if map_bounds is None else tuple(tuple(float(x) for x in row) for row in map_bounds)
+    identity = (str(source), excluded_prims, ground_z, resolution, provider, map_bounds)
     # Only protect bookkeeping: independent scenes can be projected concurrently.
     with _map_lock:
         cached = _maps.get(identity)
@@ -51,7 +52,7 @@ def load_scene_occupancy(usd_path, *, excluded_prims=(), ground_z=0., resolution
     get_startup_timing().mark('occupancy_cache',outcome='build',reason='absent' if cached is None else 'dependencies_changed',asset=str(source))
     try:
         result = _generate_scene_occupancy(source, excluded_prims, ground_z, resolution,
-                                          provider, vlnverse_map_bounds)
+                                          provider, vlnverse_map_bounds, map_bounds=map_bounds)
         with _map_lock:
             _maps[identity] = result
         future.set_result(result[0])
@@ -85,7 +86,7 @@ def prepare_scene_occupancies(requests, *, max_workers=4):
 
 
 @startup_phase('occupancy.build')
-def _generate_scene_occupancy(source, excluded_prims, ground_z, resolution, provider, bounds):
+def _generate_scene_occupancy(source, excluded_prims, ground_z, resolution, provider, bounds, *, map_bounds=None):
     obstacles, support, dependencies = read_collision_surfaces(
         source, excluded_prims=excluded_prims, ground_z=ground_z, include_support=True)
     domain = np.concatenate((obstacles, support))
@@ -96,6 +97,12 @@ def _generate_scene_occupancy(source, excluded_prims, ground_z, resolution, prov
             raise ValueError('Scene collision grid exceeds safe cell limit')
         lower, upper = bounds(source)
         return lower - 1., upper + 1.
+    # Explicit map bounds limit raster allocation only, never scene collisions.
+    if map_bounds is not None:
+        lower, upper = np.asarray(map_bounds, dtype=float)
+        if lower.shape != (2,) or upper.shape != (2,) or not np.isfinite([lower, upper]).all() or not (upper > lower).all():
+            raise ValueError('Map bounds must be finite increasing XY corners')
+        domain = np.array([[[*lower, ground_z], [*upper, ground_z], [*lower, ground_z]]])
     grid = project_collision_grid(obstacles, resolution=resolution, ground_z=ground_z,
                                   domain=domain, fallback_bounds=fallback)
     floors = CollisionGrid(grid.lower, grid.lower, grid.resolution, np.zeros_like(grid.occupied))

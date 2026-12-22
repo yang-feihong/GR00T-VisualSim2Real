@@ -118,6 +118,9 @@ class StartupTiming:
 
     def mark(self,event,**fields):
         if not self.active:return
+        if event in ('phase_begin', 'phase_end'):
+            from gr00t.rl.resource_trace import report_boundary
+            report_boundary('startup_'+event, startup_span=fields)
         now=time.time()
         record=dict(schema_version=1,event=event,unix_s=now,
                     elapsed_s=time.perf_counter()-self.started,cpu_s=time.process_time(),
@@ -225,6 +228,14 @@ _disabled=_DisabledTiming()
 _timing=None
 
 
+def reset_startup_timing():
+    """Start a separate diagnostic window for the next resident-worker job."""
+    global _timing
+    if _timing is not None:
+        _timing.finish('persistent_batch_boundary')
+    _timing = None
+
+
 def get_startup_timing():
     global _timing
     if not enabled():return _disabled
@@ -277,7 +288,9 @@ def startup_methods(specifications):
 
 
 def timed_call(name,function,*args,**kwargs):
-    with get_startup_timing().phase(name):return function(*args,**kwargs)
+    from gr00t.rl.resource_trace import resource_phase
+    with resource_phase(name), get_startup_timing().phase(name):
+        return function(*args,**kwargs)
 
 
 if __name__=='__main__':

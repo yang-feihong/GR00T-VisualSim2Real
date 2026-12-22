@@ -291,7 +291,7 @@ def admit_pick_batch(runner, episodes, geometries, output, *, attempts=INITIALIZ
         )
         for row, episode in enumerate(episodes)
     ]
-    names = list(env.contact_sensor.body_names)
+    names = state.get('contact_body_names', list(env.contact_sensor.body_names))
     nonfoot = torch.tensor(
         [i for i, name in enumerate(names) if not name.lower().endswith("foot")], device=env.device
     )
