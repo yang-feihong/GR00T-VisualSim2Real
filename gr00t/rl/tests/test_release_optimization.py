@@ -80,6 +80,8 @@ def test_release_initializers_do_not_override_full_certificates(monkeypatch,reje
     calls=[]
     def optimized(p,q,a,length,owners,*args,**kwargs):
         guide=kwargs['guide'];calls.append(owners.tolist())
+        guide.main_objective_evaluations=20
+        guide.aperture_objective_evaluations=8
         assert not hasattr(guide,'eligible')
         # A disconnected DP has no certified backtracking solution to retain.
         torch.testing.assert_close(a[2],initializers['original'][2])
@@ -99,4 +101,7 @@ def test_release_initializers_do_not_override_full_certificates(monkeypatch,reje
     assert scene._ee_release_last_metrics['route_found']==[True,False,True]
     assert scene._ee_release_last_metrics['configured']==[True,True,False]
     assert set(scene._ee_release_last_metrics)=={'route_found','configured','fits_capacity',
-        'mesh_clear','inverse_checked','inverse_valid','admitted'}
+        'mesh_clear','inverse_checked','inverse_valid','admitted',
+        'main_objective_evaluations','aperture_objective_evaluations'}
+    assert scene._ee_release_last_metrics['main_objective_evaluations']==20
+    assert scene._ee_release_last_metrics['aperture_objective_evaluations']==8

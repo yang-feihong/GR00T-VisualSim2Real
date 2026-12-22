@@ -498,8 +498,6 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     Unresolved rows retain the Cartesian initializer fallback. All proposals
     preserve synchronized opening/closure and the original full certificates.
     """
-    import time
-    started=time.perf_counter()
     if control_dt<=0:
         raise ValueError('Joint grasp control timestep must be positive')
     # Scene owners can repeat while hypothetical starts occupy separate rows.
@@ -714,6 +712,7 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     # Geometric initializer selection consumes no trajectory optimization.
     refinement_before=start.new_zeros(n);refinement_after=start.new_zeros(n)
     refinement_used=torch.zeros_like(valid)
+    aperture_refinement_evaluations=torch.zeros_like(lengths)
     own=torch.where(valid & (optimization_queries==0))[0] if lever is not None else rows[:0]
     if len(own):
         from .grasp_red_refinement import refine_grasp
@@ -721,12 +720,12 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
             rows[own],state['root_states'][state_rows[own]].double(),
             state['dof_pos'][state_rows[own]][:,joint_ids].double(),joint_limits.double(),q_open[own],
             model=getattr(model,'refinement_model',model),scene=scene,lever=lever,center=center[own],axis=axis[own],
-            half=half[own],radius=radius[own],panel_index=panel_body_index,dt=control_dt,
-            planning_deadline=started+18.)
+            half=half[own],radius=radius[own],panel_index=panel_body_index,dt=control_dt)
         out_p[own],out_q[own],out_a[own],lengths[own],witness[own]=values[:5]
         diagnostic=values[5]
         valid[own] &= diagnostic['valid']
         optimization_queries[own]+=diagnostic['evaluations']*QUERIES
+        aperture_refinement_evaluations[own]=diagnostic['aperture_evaluations']
         refinement_before[own]=diagnostic['before'].to(refinement_before);refinement_after[own]=diagnostic['after'].to(refinement_after)
         refinement_used[own]=diagnostic['used']
     endpoint_index=ids[:,0]
@@ -746,6 +745,7 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         attempted_routes=attempted,selected_route=selected_route,
         route_geometry_queries=geometry_queries,route_inverse_queries=inverse_queries,
         optimization_evaluations=optimization_queries//QUERIES,
+        aperture_refinement_evaluations=aperture_refinement_evaluations,
         red_refinement_before=refinement_before,red_refinement_after=refinement_after,
         red_refinement_used=refinement_used,
         route_inverse_probe_queries=inverse_probe_queries,route_inverse_probe_rejections=inverse_probe_rejections,

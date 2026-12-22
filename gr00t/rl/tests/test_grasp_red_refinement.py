@@ -17,7 +17,9 @@ def test_refinement_returns_failure_instead_of_admitting_old_path(monkeypatch,re
         def penalty(self,p,q,a):return p[...,2].square()
     def optimize(pp,qq,aa,ll,rows,*args,**kw):
         calls.append((len(pp),rows.tolist(),kw['iterations']))
-        kw['guide'].future_clearance_history.extend([pp.new_zeros(len(pp))]*20)
+        kw['guide'].future_clearance_history.extend([pp.new_zeros(len(pp))]*28)
+        kw['guide'].main_objective_evaluations=20
+        kw['guide'].aperture_objective_evaluations=8
         kw['guide'].mesh_valid[:]=True;kw['guide'].inverse_valid[:]=True
         pp=pp.clone();pp[:,1:-1,2]=.3 if reject=='worse' else .1
         if reject=='boundary':pp[:,0,0]+=.01
@@ -43,6 +45,7 @@ def test_refinement_returns_failure_instead_of_admitting_old_path(monkeypatch,re
     assert result[-1]['used'].tolist()==[reject in (None,'worse')]*2
     assert result[-1]['valid'].tolist()==[reject in (None,'worse')]*2
     assert result[-1]['evaluations'].tolist()==[20,20]
+    assert result[-1]['aperture_evaluations'].tolist()==[8,8]
     if reject and reject!='worse':
         assert all(torch.equal(old,new) for old,new in zip(original,result[:5]))
     else:

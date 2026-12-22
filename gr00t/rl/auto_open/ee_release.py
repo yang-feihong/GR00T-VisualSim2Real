@@ -1,10 +1,7 @@
 """Joint release/withdrawal proposals and phase-aware original-mesh certificates."""
 import torch
-import time
 from .ee_aperture import aperture_comfort
 
-RELEASE_PLANNING_BUDGET_S=20.
-CERTIFICATE_RESERVE_S=2.
 from .gripper_transit_geometry import GripperTransitGeometry
 
 
@@ -133,7 +130,6 @@ def release_aperture_seed(p,q,a,rows,model,scene,nonhandle_scene,opened,closed,c
 
 def plan_release_route(planner,fsm,state,rows,end,end_q):
     """Continue the inherited command; jointly release, withdraw and close."""
-    started=time.perf_counter()
     from .ee_gradient_route import optimize_route, nlerp, QUERIES
     from .joint_route_guidance import ReleaseGuide
     from gr00t.rl.robot_control.ee_commands import previous_ee_target
@@ -183,15 +179,16 @@ def plan_release_route(planner,fsm,state,rows,end,end_q):
         planner.joint_limits.double(),future_levers=future_levers,sweep_slack=sweep_slack)
     # Initializers describe proposals, not path validity. Every evaluated
     # candidate remains eligible for the original full mesh/IK certificate.
-    # One initial EE curve, at most 20 evaluations. Exact endpoint/hold commands persist.
+    # Joint search and opening refinement have independent evaluation budgets.
     result=optimize_route(p,q,a,length,rows,planner.joint_grasp_model,scene,opened,closed,
         dt=dt,capacity=capacity,panel_index=planner.gpu_stage_constants['geometry']['panel_body_idx'],
-        grow_output=grow,guide=guide,
-        planning_deadline=started+RELEASE_PLANNING_BUDGET_S-CERTIFICATE_RESERVE_S)
+        grow_output=grow,guide=guide)
     rp,rq,ra,rl=result
     capacity=rp.shape[1]
     valid=(rl<=capacity) & guide.mesh_valid & guide.inverse_valid
     scene._ee_release_last_metrics=dict(route_found=found.tolist(),configured=configured.tolist(),
+        main_objective_evaluations=guide.main_objective_evaluations,
+        aperture_objective_evaluations=guide.aperture_objective_evaluations,
         fits_capacity=(rl<=capacity).tolist(),mesh_clear=guide.mesh_valid.tolist(),
         inverse_checked=guide.inverse_checked.tolist(),inverse_valid=guide.inverse_valid.tolist(),
         admitted=valid.tolist())

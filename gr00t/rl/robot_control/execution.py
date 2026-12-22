@@ -20,7 +20,8 @@ BASE_REVERSAL_CONFIRM_FRAMES = 3
 BASE_REVERSAL_LOCK_FRAMES = 5
 BASE_REVERSAL_EPSILON = 1.0e-4
 THROUGH_ENTRY_UPRIGHT_COS = math.cos(math.radians(10.0))
-GRIPPER_COMMAND_MAX_SPEED_RAD_S = 0.8
+from . import motion_limits
+from .motion_limits import GRIPPER_COMMAND_MAX_SPEED_RAD_S  # public re-export
 
 
 @dataclass
@@ -60,7 +61,7 @@ class TensorCommandBuffers:
         env.teleop_raw_ee_goal_cart.copy_(self.ee_cart)
         env.teleop_raw_ee_goal_orn_delta_rpy.copy_(self.ee_rpy)
         # Limit published task commands, independently of the low-level actuator limiter.
-        max_gripper_step = GRIPPER_COMMAND_MAX_SPEED_RAD_S * float(env.dt)
+        max_gripper_step = motion_limits.GRIPPER_COMMAND_MAX_SPEED_RAD_S * float(env.dt)
         env.gripper_pos_targets.add_(
             (self.gripper - env.gripper_pos_targets).clamp(-max_gripper_step, max_gripper_step)
         )

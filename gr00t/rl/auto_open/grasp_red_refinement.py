@@ -1,16 +1,14 @@
 """Optimize one grasp curve; uncertified results explicitly fail."""
 import torch
 
-from .ee_gradient_route import optimize_route
-
-REFINEMENT_EVALUATIONS=20
+from .ee_gradient_route import optimize_route, MAX_EVALUATIONS as REFINEMENT_EVALUATIONS
 from .gripper_soft_region import GripperSoftRegion
 from .gripper_soft_objective import published_soft_cost
 
 
 def refine_grasp(p,q,a,length,witness,rows,roots,joints,limits,opened,*,
-                 model,scene,lever,center,axis,half,radius,panel_index,dt,planning_deadline=None):
-    """One initial path and at most twenty evaluations, including jaw opening.
+                 model,scene,lever,center,axis,half,radius,panel_index,dt):
+    """One joint-search budget, followed by independent opening refinement.
 
     The shared optimizer ranks candidates by its complete objective. Final
     published commands must pass all gates; failure never admits the old path.
@@ -25,6 +23,7 @@ def refine_grasp(p,q,a,length,witness,rows,roots,joints,limits,opened,*,
     with torch.no_grad():
         before=published_soft_cost(soft,model,lever,p[:,:width],q[:,:width],a[:,:width],length,dt)
     count=len(rows);evaluations=torch.zeros_like(rows)
+    aperture_evaluations=torch.zeros_like(rows)
     used=torch.zeros(count,device=rows.device,dtype=torch.bool)
     proposed=before.clone();after=before.clone()
     valid=torch.ones(count,device=rows.device,dtype=torch.bool)
@@ -40,9 +39,9 @@ def refine_grasp(p,q,a,length,witness,rows,roots,joints,limits,opened,*,
         pp,qq,aa,ll=optimize_route(p[pending],q[pending],a[pending],length[pending],
             rows[pending],model,getattr(lever,'outer_scene',scene),opened[pending],
             a[pending,end],dt=dt,capacity=p.shape[1],panel_index=panel_index,
-            iterations=REFINEMENT_EVALUATIONS-1,guide=guide,
-            planning_deadline=planning_deadline)
-        evaluations[pending]=len(guide.future_clearance_history)
+            iterations=REFINEMENT_EVALUATIONS-1,guide=guide)
+        evaluations[pending]=guide.main_objective_evaluations
+        aperture_evaluations[pending]=guide.aperture_objective_evaluations
         width=min(pp.shape[1],int(ll.max()))
         with torch.no_grad():
             value=published_soft_cost(soft.select(pending),model,lever,pp[:,:width],qq[:,:width],aa[:,:width],ll.clamp_max(width),dt)
@@ -93,4 +92,5 @@ def refine_grasp(p,q,a,length,witness,rows,roots,joints,limits,opened,*,
             witness[owners]=torch.where(padding[...,None],terminal[:,None],values)
             used[owners]=True;valid[owners]=True;after[owners]=value[accepted]
     return p,q,a,length,witness,dict(before=before,proposed=proposed,after=after,
-                                    used=used,valid=valid,evaluations=evaluations)
+                                    used=used,valid=valid,evaluations=evaluations,
+                                    aperture_evaluations=aperture_evaluations)

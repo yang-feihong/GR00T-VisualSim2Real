@@ -5,11 +5,11 @@ control-rate geometry and IK; sparse screens can only reject proposals.
 """
 import torch
 from gr00t.rl.robot_control.planning_geometry import _slerp, _quat_rotate
-from gr00t.rl.robot_control.execution import GRIPPER_COMMAND_MAX_SPEED_RAD_S
+from gr00t.rl.robot_control import motion_limits
+from gr00t.rl.robot_control.motion_limits import (
+    GRIPPER_COMMAND_MAX_SPEED_RAD_S, EE_TRANSLATION_SPEED_M_S, EE_ROTATION_STEP_RAD)  # public re-exports
 from gr00t.rl.robot_control.precision import published_tensor
 
-EE_TRANSLATION_SPEED_M_S = .10
-EE_ROTATION_STEP_RAD = .025
 
 # Direct, tangent capture, then two lateral, two vertical and four diagonal corridors.
 # Offsets are in the final TCP frame; there is no required pregrasp waypoint.
@@ -132,8 +132,8 @@ def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,a
         rotation=4*torch.asin((chord/2).clamp_max(1))
     else:
         rotation = 2*(q[:, 1:]*q[:, :-1]).sum(-1).abs().clamp_max(1).acos()
-    ticks = torch.maximum(distance/(EE_TRANSLATION_SPEED_M_S*dt), rotation/EE_ROTATION_STEP_RAD)
-    ticks = torch.maximum(ticks, (a[:, 1:]-a[:, :-1]).abs()/(GRIPPER_COMMAND_MAX_SPEED_RAD_S*dt))
+    ticks = torch.maximum(distance/(motion_limits.EE_TRANSLATION_SPEED_M_S*dt), rotation/motion_limits.EE_ROTATION_STEP_RAD)
+    ticks = torch.maximum(ticks, (a[:, 1:]-a[:, :-1]).abs()/(motion_limits.GRIPPER_COMMAND_MAX_SPEED_RAD_S*dt))
     if joint is not None:
         # A near-singular wrist can move substantially while the TCP barely
         # moves. Bound the FK proposal's joint guide too, before sampling it.

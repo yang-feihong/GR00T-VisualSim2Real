@@ -57,3 +57,13 @@ def test_open_and_close_share_point8_publication_and_time_estimate():
     steps=torch.where(active,aa.diff(dim=1).abs(),0.)
     assert (steps<=.016001).all()
     assert (steps.amax(-1)>.015).all()
+    from gr00t.rl.auto_open.grasp_connection_search import published_rates_valid
+    assert published_rates_valid(pp,qq,aa,length,dt=.02).all()
+
+
+def test_final_rate_check_accepts_point8_in_both_directions_and_rejects_excess():
+    from gr00t.rl.auto_open.grasp_connection_search import published_rates_valid
+    p=torch.zeros(4,2,3,dtype=torch.float64)
+    q=p.new_tensor([1.,0.,0.,0.]).expand(4,2,4).clone()
+    a=p.new_tensor([[0.,-.016],[-.016,0.],[0.,-.0162],[-.0162,0.]])
+    assert published_rates_valid(p,q,a,torch.full((4,),2),dt=.02).tolist()==[True,True,False,False]

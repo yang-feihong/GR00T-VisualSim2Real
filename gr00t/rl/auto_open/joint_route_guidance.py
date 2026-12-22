@@ -193,13 +193,12 @@ def smooth_execution_seconds(p,q,a,dt):
     max(segment times) <= norm4(times) <= 3**.25*max(segment times).
     This is an optimization objective, never a wall-clock search cutoff.
     """
-    from .grasp_routes import EE_TRANSLATION_SPEED_M_S, EE_ROTATION_STEP_RAD
-    from gr00t.rl.robot_control.execution import GRIPPER_COMMAND_MAX_SPEED_RAD_S
+    from gr00t.rl.robot_control import motion_limits
     from gr00t.rl.robot_control.motion_math import _quat_multiply
     if dt<=0:raise ValueError('Positive control timestep required')
     relative=_quat_multiply(q[:,1:],_quat_conjugate(q[:,:-1]))
     turn=2*torch.atan2(relative[...,1:].norm(dim=-1),relative[...,0].abs().clamp_min(1e-12))
-    parts=torch.stack(((p[:,1:]-p[:,:-1]).norm(dim=-1)/EE_TRANSLATION_SPEED_M_S,
-        turn/(EE_ROTATION_STEP_RAD/dt),
-        (a[:,1:]-a[:,:-1]).abs()/GRIPPER_COMMAND_MAX_SPEED_RAD_S),-1)
+    parts=torch.stack(((p[:,1:]-p[:,:-1]).norm(dim=-1)/motion_limits.EE_TRANSLATION_SPEED_M_S,
+        turn/(motion_limits.EE_ROTATION_STEP_RAD/dt),
+        (a[:,1:]-a[:,:-1]).abs()/motion_limits.GRIPPER_COMMAND_MAX_SPEED_RAD_S),-1)
     return torch.linalg.vector_norm(parts,ord=4,dim=-1).sum(-1)

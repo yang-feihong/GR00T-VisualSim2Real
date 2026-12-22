@@ -75,7 +75,7 @@ def test_selected_initializer_keeps_state_owners_and_is_optimized_once(monkeypat
         assert torch.equal(roots,state['root_states'][state_rows])
         assert torch.equal(joints,state['dof_pos'][state_rows])
         calls.append(pp.clone());z=torch.zeros(2,dtype=torch.long)
-        return pp,qq,aa,ll,witness,dict(evaluations=z+20,before=z,after=z,used=z.bool(),valid=torch.full_like(z,refinement_valid,dtype=torch.bool))
+        return pp,qq,aa,ll,witness,dict(evaluations=z+20,aperture_evaluations=z+8,before=z,after=z,used=z.bool(),valid=torch.full_like(z,refinement_valid,dtype=torch.bool))
     monkeypatch.setattr(grasp_red_refinement,'refine_grasp',refine)
     probes=[]
     def inverse(pp,*args,**kwargs):
@@ -122,11 +122,12 @@ def test_primary_connections_feed_one_initializer_per_owner(monkeypatch):
     calls=[]
     def refine(pp,qq,aa,ll,witness,owners,roots,joints,*args,**kw):
         calls.append(owners.tolist());z=torch.zeros(2,dtype=torch.long)
-        return pp,qq,aa,ll,witness,dict(evaluations=z+20,before=z,after=z,used=z.bool(),valid=torch.ones_like(z,dtype=torch.bool))
+        return pp,qq,aa,ll,witness,dict(evaluations=z+20,aperture_evaluations=z+8,before=z,after=z,used=z.bool(),valid=torch.ones_like(z,dtype=torch.bool))
     monkeypatch.setattr(grasp_red_refinement,'refine_grasp',refine)
     result=joint_grasp.plan_joint_grasp(state,rows,None,NS(room=None),end,p.new_tensor([[0.,1.,0.]]).expand(2,-1),
         p.new_full((2,),.01),p.new_full((2,),.05),p.new_full((2,),-1.),p.new_zeros(2),eq,torch.arange(6),p.new_tensor([[-3.,3.]]*6),
         lever=NS(),state_rows=state_rows,capacity=4,door_normal=p.new_tensor([[1.,0.,0.]]).expand(2,-1),panel_body_index=1)
     assert result.valid.all() and result.diagnostics['optimization_evaluations'].tolist()==[20,20]
+    assert result.diagnostics['aperture_refinement_evaluations'].tolist()==[8,8]
     assert calls==[[2,0]]
     assert result.diagnostics['connection_route_attempts'].tolist()==[16,16]

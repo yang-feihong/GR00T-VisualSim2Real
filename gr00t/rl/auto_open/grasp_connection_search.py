@@ -249,15 +249,15 @@ def search_configuration_connections(start,start_q,end,end_q,roots,joints,goal_j
 def published_rates_valid(p,q,a,length,*,dt):
     """Check the dispatched curve, allowing only its source FP32 roundoff."""
     from gr00t.rl.robot_control.precision import position_quantization_radius
-    from .grasp_routes import EE_TRANSLATION_SPEED_M_S,EE_ROTATION_STEP_RAD
+    from gr00t.rl.robot_control import motion_limits
     active=torch.arange(p.shape[1]-1,device=p.device)[None]<(length-1)[:,None]
     radius=position_quantization_radius(p.float())
-    bound=EE_TRANSLATION_SPEED_M_S*dt+radius[:,1:]+radius[:,:-1]+2e-8
+    bound=motion_limits.EE_TRANSLATION_SPEED_M_S*dt+radius[:,1:]+radius[:,:-1]+2e-8
     unit=q/q.norm(dim=-1,keepdim=True).clamp_min(1e-12)
     chord=torch.minimum((unit[:,1:]-unit[:,:-1]).norm(dim=-1),
                         (unit[:,1:]+unit[:,:-1]).norm(dim=-1))
     angle=4*torch.asin((chord/2).clamp_max(1))
     valid=((p[:,1:]-p[:,:-1]).norm(dim=-1)<=bound)
-    valid &= angle<=EE_ROTATION_STEP_RAD+2e-5
-    valid &= (a[:,1:]-a[:,:-1]).abs()<=.5*dt+1e-6
+    valid &= angle<=motion_limits.EE_ROTATION_STEP_RAD+2e-5
+    valid &= (a[:,1:]-a[:,:-1]).abs()<=motion_limits.GRIPPER_COMMAND_MAX_SPEED_RAD_S*dt+1e-6
     return (valid|~active).all(-1)

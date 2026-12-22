@@ -1,19 +1,24 @@
 """Small-knot EE trajectory updates with asset-derived full red-region covers.
 
 Only proposals change. Existing original-mesh, contact, IK and follow-up
-certificates remain authoritative. Release refinement shares a bounded planning
-budget with certification; execution rates and acceptance rules stay unchanged.
+certificates remain authoritative. Execution rates and acceptance rules stay
+unchanged.
 """
 import math
-import time
 import torch
 from .gripper_soft_region import GripperSoftRegion
+from .route_progress import monotone_progress, sample_progress
+from .aperture_refinement import (contract_opening, trim_opening_peak,
+                                 opening_measures, subordinate_improvement,
+                                 opening_timing_steps)
 from gr00t.rl.robot_control.motion_math import _quat_multiply,_quat_conjugate
 
 MAX_EVALUATIONS=20
+APERTURE_REFINEMENT_EVALUATIONS=8
 ITERATIONS=MAX_EVALUATIONS-1
 KNOTS=9
 QUERIES=65
+PROGRESS_STEP=1/(KNOTS-1)
 from .gripper_soft_objective import (trajectory_soft_cost,SOFT_OBJECTIVE_SCALE,
                                     EXECUTION_TIME_WEIGHT,IK_WEIGHT,union_distance,distance_penalty)
 
@@ -23,8 +28,8 @@ def nlerp(a,b,u):
     v=torch.lerp(a,b,u[...,None])
     return v/v.norm(dim=-1,keepdim=True).clamp_min(1e-12)
 
-def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,panel_index,guide,iterations=ITERATIONS,grow_output=False,planning_deadline=None):
-    """Optimize one fixed-boundary trajectory per owner, at most 20 evaluations.
+def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,panel_index,guide,iterations=ITERATIONS,grow_output=False,aperture_evaluations=APERTURE_REFINEMENT_EVALUATIONS):
+    """Joint search and independently bounded subordinate opening refinement.
 
     Grasp and retract share this objective and update rule; only their existing
     full mesh/contact certificate adapters differ.
@@ -32,6 +37,8 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
     control_knots=KNOTS
     if not 0 <= iterations < MAX_EVALUATIONS:
         raise ValueError("EE optimization allows at most 20 objective evaluations")
+    if not isinstance(aperture_evaluations,int) or aperture_evaluations<0:
+        raise ValueError('Nonnegative integer aperture evaluation limit required')
     from .grasp_routes import retime_grasp_knots
     n=len(p);device=p.device
     valid=torch.arange(p.shape[1],device=device)[None]<length[:,None]
@@ -58,7 +65,12 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
         return (bp-anchor[:,None]).float(),bq.float(),ba.float()
     queryp,queryq,angles=original(QUERIES)
     aperture_delta=torch.nn.Parameter(torch.zeros(n,control_knots-2,1,device=device))
-    # Symmetric endpoint refinement; no release/grasp action phases.
+    pose_progress=torch.nn.Parameter(torch.zeros_like(aperture_delta))
+    aperture_progress=torch.nn.Parameter(torch.zeros_like(aperture_delta))
+    aperture_contraction=torch.nn.Parameter(torch.zeros(n,1,1,device=device))
+    aperture_peak_trim=torch.zeros_like(aperture_contraction)
+    # Pose and aperture have independent monotone progress. Their order is
+    # optimized; neither stage is assigned a hard-coded open/move phase.
     control_times=p.new_tensor([0.,.03125,.125,.25,.5,.75,.875,.96875,1.])[None].expand(n,-1)
     times=torch.linspace(0,1,QUERIES,device=device)[None].expand(n,-1).contiguous()
     ix=torch.searchsorted(control_times.contiguous(),times,right=True).sub(1).clamp(0,control_knots-2)
@@ -82,16 +94,24 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
         theta=rv.norm(dim=-1,keepdim=True)
         dq=torch.cat(((theta*.5).cos(),rv*.5*torch.sinc(theta/(2*math.pi))),-1)
         da=torch.cat((zero[:,:,:1],aperture_delta,zero[:,:,:1]),1)
-        return move,dq/dq.norm(dim=-1,keepdim=True),da
-    def aperture_path(da):
+        return move,dq/dq.norm(dim=-1,keepdim=True),da,pose_progress,aperture_progress,aperture_contraction,aperture_peak_trim
+    def aperture_path(da,progress,contraction,peak_trim):
         from .ee_aperture import single_open_close
-        raw=angles+interpolate(da)[...,0]
-        return single_open_close(raw,a[:,0].float(),closed.float(),opened.float(),
-                                 preserve_future=True)
-    def objective(knots,quats,da):
-        live_angles=aperture_path(da)
-        pp=queryp+interpolate(knots)
-        qq=_quat_multiply(interpolate(quats,quaternion=True),queryq)
+        raw=sample_progress((angles+interpolate(da)[...,0])[...,None],
+            monotone_progress(progress,control_times,interpolate))[...,0]
+        aperture=single_open_close(raw,a[:,0].float(),closed.float(),opened.float(),
+                                   preserve_future=True)
+        aperture=contract_opening(aperture,closed.float(),contraction)
+        aperture=trim_opening_peak(aperture,closed.float(),peak_trim)
+        return torch.cat((a[:,:1].float(),aperture[:,1:-1],closed[:,None].float()),-1)
+    def curve(knots,quats,da,pose_clock,aperture_clock,contraction,peak_trim):
+        progress=monotone_progress(pose_clock,control_times,interpolate)
+        pp=sample_progress(queryp+interpolate(knots),progress)
+        qq=sample_progress(_quat_multiply(interpolate(quats,quaternion=True),queryq),
+                           progress,quaternion=True)
+        return pp,qq,aperture_path(da,aperture_clock,contraction,peak_trim)
+    def objective(knots,quats,da,pose_clock,aperture_clock,contraction,peak_trim):
+        pp,qq,live_angles=curve(knots,quats,da,pose_clock,aperture_clock,contraction,peak_trim)
         # Forward angular difference: all 65 aperture derivatives in one
         # additional original-geometry query, not one query per variable.
         def aperture_distance(wp,wq,wa):
@@ -129,178 +149,395 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
         ik_cost=((position_residual-ptol).clamp_min(0).square()+.01*(rotation_residual-qtol).clamp_min(0).square()).mean(-1).float()
         from .joint_route_guidance import smooth_execution_seconds
         barrier=target_cost
-        cost=obstacle+target_cost+ik_cost*IK_WEIGHT+(EXECUTION_TIME_WEIGHT/SOFT_OBJECTIVE_SCALE)*smooth_execution_seconds(pp,qq,live_angles,dt)
+        execution_seconds=smooth_execution_seconds(pp,qq,live_angles,dt)
+        cost=obstacle+target_cost+ik_cost*IK_WEIGHT+(EXECUTION_TIME_WEIGHT/SOFT_OBJECTIVE_SCALE)*execution_seconds
         velocity=pp
         velocity=velocity[:,1:]-velocity[:,:-1]
         smooth=(velocity[:,1:]-velocity[:,:-1]).square().sum((-1,-2))
         position_weight=.001
         rotation_weight=.00003
         loss=cost*SOFT_OBJECTIVE_SCALE+smooth*.15+delta.square().sum((-1,-2))*position_weight+rotation.square().sum((-1,-2))*rotation_weight+aperture_delta.square().sum((-1,-2))*.00003
-        return loss,cost,obstacle,barrier,feasible
-    control_dimension=7*(control_knots-2)
-    dimension=control_dimension
+        primary=torch.stack((obstacle,target_cost,ik_cost,execution_seconds,smooth,
+            delta.square().sum((-1,-2)),rotation.square().sum((-1,-2)),
+            aperture_delta.square().sum((-1,-2))),-1).detach()
+        opening=opening_measures(livea,livelength,dt).float().detach()
+        return loss,cost,obstacle,barrier,feasible,primary,opening
+    parameters=(delta,rotation,aperture_delta,pose_progress,aperture_progress,aperture_contraction)
+    spatial_dimension=7*(control_knots-2)
+    dimension=9*(control_knots-2)+1
     from .ee_aperture import GAP_PER_RAD
-    aperture_scale=1/(GAP_PER_RAD*GAP_PER_RAD)
-    scale=p.new_tensor([1.]*(3*(control_knots-2))+[10.]*(3*(control_knots-2))+[aperture_scale]*(control_knots-2)).float()
+    scale=p.new_tensor([1.]*(3*(control_knots-2))+[10.]*(3*(control_knots-2))+
+        [1/(GAP_PER_RAD*GAP_PER_RAD)]*(control_knots-2)+[10.]*(2*(control_knots-2))+[1.]).float()
     identity=torch.eye(dimension,device=device)[None].expand(n,-1,-1)
     inverse=identity*scale[None,:,None]
-    base=None;base_loss=None;base_gradient=None;direction=None
-    alpha=torch.ones(n,device=device)
-    objective_budget_exhausted=False
+    base=None;base_loss=None;base_gradient=None
+    channel=torch.zeros(n,device=device,dtype=torch.long)
+    tried=torch.zeros(n,6,device=device,dtype=torch.bool)
+    step_sizes=torch.ones(n,16,device=device)
+    coordinates=torch.arange(dimension,device=device)
+    k=control_knots-2
+    blocks=torch.stack((torch.ones_like(coordinates,dtype=torch.bool),
+        (coordinates>=8*k)&(coordinates<9*k),(coordinates>=7*k)&(coordinates<8*k),
+        ((coordinates>=6*k)&(coordinates<7*k))|(coordinates==9*k),coordinates<3*k,
+        (coordinates>=3*k)&(coordinates<6*k)))
+    # Bidirectional channel-clock polls also reach timing changes whose
+    # local derivative vanishes in currently clear/constant-aperture spans.
+    # These are progress-space directions, not prescribed robot actions.
+    evaluated_channels=[]
+    incumbent_updates=[]
+    exploration_updates=[]
+    selected=torch.full((n,),-1,device=device,dtype=torch.long)
+    diagnostic_cost=bestcost.clone()
+    diagnostic_best=None
+    best_vector=None
+    best_gradient=None
+    best_primary=None;best_opening=None
+    primary_history=[];opening_history=[];refinement_updates=[]
+
+    def materialize(controls):
+        pp,qq,densea=curve(*controls)
+        pp,qq=world_knots(pp,qq)
+        return retime_grasp_knots(pp,qq,a[:,0],opened,closed,dt=dt,
+            capacity=None if grow_output else capacity,aperture_knots=densea.double(),
+            continuous_clock=True)
+
+    def bounded_step(proposed):
+        count=len(proposed)
+        position=proposed[:,:3*(control_knots-2)].reshape(count,control_knots-2,3)
+        orientation=proposed[:,3*(control_knots-2):6*(control_knots-2)].reshape_as(position)
+        aperture_step=proposed[:,6*(control_knots-2):spatial_dimension]
+        progress_step=proposed[:,spatial_dimension:9*k]
+        ratio=torch.maximum(position.norm(dim=-1).amax(-1)/position_step,
+            torch.maximum(orientation.norm(dim=-1).amax(-1)/rotation_step,
+            torch.maximum(aperture_step.abs().amax(-1)/.08,
+                          torch.maximum(progress_step.abs().amax(-1),proposed[:,-1].abs())/PROGRESS_STEP))).clamp_min(1)
+        return proposed/ratio[:,None]
+
+    def progress_polls(base):
+        # Recompute around the accepted base: repeated opening advances must
+        # stop at the current aperture peak, rather than shifting closure.
+        zero=base.new_zeros(n,1,1)
+        aperture=base[:,6*k:7*k,None]
+        raw=angles+interpolate(torch.cat((zero,aperture,zero),1))[...,0]
+        raw=torch.maximum(raw.clamp_max(0),opened[:,None].to(raw))
+        peak=raw.argmin(-1).to(base)/(QUERIES-1)
+        offsets=base[:,8*k:9*k,None]
+        clock=control_times.to(base)+torch.cat((zero,offsets,zero),1)[...,0]
+        canonical=clock.clamp(0,1).cummax(-1).values[:,1:-1]
+        current=clock[:,1:-1]
+        before=canonical<peak[:,None];after=canonical>peak[:,None]
+        forward_open=(peak[:,None]-canonical).clamp(0,PROGRESS_STEP)*before
+        backward_open=canonical.clamp(0,PROGRESS_STEP)*before
+        forward_close=(1-canonical).clamp(0,PROGRESS_STEP)*after
+        backward_close=(canonical-peak[:,None]).clamp(0,PROGRESS_STEP)*after
+        correction=canonical-current
+        polls=base.new_zeros(n,8,dimension)
+        polls[:,0,8*k:9*k]=correction+forward_open
+        polls[:,1,8*k:9*k]=correction-backward_open
+        polls[:,2,8*k:9*k]=correction+forward_close
+        polls[:,3,8*k:9*k]=correction-backward_close
+        polls[:,4,7*k:8*k]=PROGRESS_STEP
+        polls[:,5,7*k:8*k]=-PROGRESS_STEP
+        polls[:,6,7*k:8*k]=-forward_open
+        polls[:,6,8*k:9*k]=correction+forward_open
+        polls[:,7,7*k:8*k]=backward_open
+        polls[:,7,8*k:9*k]=correction-backward_open
+        return polls
+
     with torch.enable_grad():
         for tick in range(iterations+1):
-            delta.grad=None;rotation.grad=None;aperture_delta.grad=None
-            knots,quats,da=paths();loss,cost,obstacle,barrier,feasible=objective(knots,quats,da)
+            for parameter in parameters:parameter.grad=None
+            controls=paths()
+            loss,cost,obstacle,barrier,_,primary,opening=objective(*controls)
             if not torch.isfinite(loss).all():raise RuntimeError('Nonfinite EE optimization loss')
             loss.sum().backward()
-            gradient=torch.cat((delta.grad.flatten(1),rotation.grad.flatten(1),aperture_delta.grad.flatten(1)),1)
+            # The next search/certificate needs only small control vectors.
+            # Release the published soft-query graph before full checking.
+            guide.published_values=None
+            guide.published_body_gaps=None
+            gradient=torch.cat([parameter.grad.flatten(1) for parameter in parameters],1)
+            # The extra coherent contraction is a bounded polling coordinate.
+            # Keep its units out of the spatial BFGS metric; aperture controls
+            # and both clocks retain their ordinary joint gradients.
+            gradient[:,-1]=0
             if not torch.isfinite(gradient).all():raise RuntimeError('Nonfinite EE optimization gradient')
             if initial_aperture_gradient is None:initial_aperture_gradient=aperture_delta.grad.detach().norm(dim=(-1,-2))
-            current=torch.cat((delta.detach().flatten(1),rotation.detach().flatten(1),aperture_delta.detach().flatten(1)),1)
-            # Rank with the same regularized objective used by the step rule.
+            current=torch.cat([parameter.detach().flatten(1) for parameter in parameters],1)
             value=loss.detach()/SOFT_OBJECTIVE_SCALE
-            candidates.append((value.clone(),feasible.clone(),knots.detach().clone(),quats.detach().clone(),da.detach().clone(),obstacle.detach().clone(),barrier.detach().clone()))
-            if best_feasible is None:improved=value<bestcost
-            else:improved=(feasible&(~best_feasible|(value<bestcost)))|(~feasible&~best_feasible&(value<bestcost))
-            if initial is None:
-                initial=value.clone();initial_obstacle=obstacle.detach().clone();initial_barrier=barrier.detach().clone();best_feasible=feasible.clone()
-                best=(knots.detach().clone(),quats.detach().clone(),da.detach().clone());best_obstacle=obstacle.detach().clone();best_barrier=barrier.detach().clone()
-            else:
-                best=tuple(torch.where(improved[:,None,None],new.detach(),old) for new,old in zip((knots,quats,da),best))
-                best_obstacle=torch.where(improved,obstacle.detach(),best_obstacle);best_barrier=torch.where(improved,barrier.detach(),best_barrier)
-            bestcost=torch.where(improved,value,bestcost);best_feasible=torch.where(improved,feasible,best_feasible)
-            if tick==iterations:break
-            if planning_deadline is not None and time.perf_counter()+4.>=planning_deadline:
-                objective_budget_exhausted=True
-                break
+            detached=tuple(control.detach().clone() for control in controls)
             with torch.no_grad():
+                # Maintain an admitted incumbent independently of the smooth
+                # exploratory chain. Failed trials may inform exploration,
+                # but cannot replace the incumbent used by clock searches.
+                feasible=torch.zeros(n,device=device,dtype=torch.bool)
+                eligible=value<bestcost
+                pending=torch.where(eligible)[0]
+                if len(pending):
+                    trial=materialize(detached)
+                    feasible[pending]=guide.certify(*(part[pending] for part in trial),owners=pending)
+                candidates.append((value.clone(),feasible.clone(),*detached,
+                                   obstacle.detach().clone(),barrier.detach().clone()))
+                evaluated_channels.append(channel.clone())
+                if initial is None:
+                    initial=value.clone();initial_obstacle=obstacle.detach().clone()
+                    initial_barrier=barrier.detach().clone()
+                    best=detached;diagnostic_best=detached
+                    best_vector=current.clone()
+                    best_gradient=gradient.detach().clone()
+                improved=feasible&eligible
+                incumbent_updates.append(improved.clone())
+                best=tuple(torch.where(improved[:,None,None],new,old)
+                           for new,old in zip(detached,best))
+                best_vector=torch.where(improved[:,None],current,best_vector)
+                best_gradient=torch.where(improved[:,None],gradient.detach(),best_gradient)
+                if best_primary is None:
+                    best_primary=primary.clone();best_opening=opening.clone()
+                best_primary=torch.where(improved[:,None],primary,best_primary)
+                best_opening=torch.where(improved[:,None],opening,best_opening)
+                primary_history.append(primary.clone());opening_history.append(opening.clone())
+                refinement_updates.append(torch.zeros_like(improved))
+                bestcost=torch.where(improved,value,bestcost)
+                selected=torch.where(improved,torch.full_like(selected,tick),selected)
+                diagnostic=value<diagnostic_cost
+                diagnostic_best=tuple(torch.where(diagnostic[:,None,None],new,old)
+                                      for new,old in zip(detached,diagnostic_best))
+                diagnostic_cost=torch.minimum(value,diagnostic_cost)
                 if base is None:
                     accepted=torch.ones(n,device=device,dtype=torch.bool)
-                    base=current.clone();base_loss=loss.detach().clone();base_gradient=gradient.detach().clone()
+                    base=current.clone();base_loss=loss.detach().clone()
+                    base_gradient=gradient.detach().clone()
                 else:
                     step=current-base
-                    accepted=loss.detach()<=base_loss+1.e-4*(base_gradient*step).sum(-1)
+                    armijo=loss.detach()<=base_loss+1.e-4*(base_gradient*step).sum(-1)
+                    # A single infeasible trial must not terminate global
+                    # descent. Timing polls instead restart from the admitted
+                    # incumbent, so exploration cannot drag that branch into
+                    # a collision corridor. A poll rebases descent only when
+                    # it also improves its soft search objective.
+                    polling=(channel>=6)&(channel!=15)
+                    restarting=channel==15
+                    accepted=restarting|(armijo&(~polling|feasible))
                     change=gradient.detach()-base_gradient
                     curvature=(step*change).sum(-1)
-                    update=accepted&(curvature>1.e-10)
+                    update=accepted&(curvature>1.e-10)&~restarting
                     rho=curvature.clamp_min(1.e-10).reciprocal()
                     transform=identity-rho[:,None,None]*step[:,:,None]*change[:,None,:]
                     revised=transform@inverse@transform.transpose(-1,-2)+rho[:,None,None]*step[:,:,None]*step[:,None,:]
                     update &= torch.isfinite(revised).all((-1,-2))
                     inverse=torch.where(update[:,None,None],revised,inverse)
+                    inverse=torch.where(restarting[:,None,None],identity*scale[None,:,None],inverse)
                     base=torch.where(accepted[:,None],current,base)
                     base_loss=torch.where(accepted,loss.detach(),base_loss)
                     base_gradient=torch.where(accepted[:,None],gradient.detach(),base_gradient)
-                proposed=-torch.bmm(inverse,base_gradient[:,:,None])[:,:,0]
-                # One common trust scaling preserves a descent direction even
-                # when inverse curvature couples different control points.
-                position=proposed[:,:3*(control_knots-2)].reshape(n,control_knots-2,3)
-                orientation=proposed[:,3*(control_knots-2):6*(control_knots-2)].reshape(n,control_knots-2,3)
-                aperture_step=proposed[:,6*(control_knots-2):control_dimension]
-                ratio=torch.maximum(position.norm(dim=-1).amax(-1)/position_step,
-                    torch.maximum(orientation.norm(dim=-1).amax(-1)/rotation_step,aperture_step.abs().amax(-1)/.08)).clamp_min(1)
-                proposed=proposed/ratio[:,None]
-                fallback=-base_gradient*scale
-                fp=fallback[:,:3*(control_knots-2)].reshape(n,control_knots-2,3)
-                fr=fallback[:,3*(control_knots-2):6*(control_knots-2)].reshape(n,control_knots-2,3)
-                fa=fallback[:,6*(control_knots-2):control_dimension]
-                factor=torch.maximum(fp.norm(dim=-1).amax(-1)/position_step,
-                    torch.maximum(fr.norm(dim=-1).amax(-1)/rotation_step,fa.abs().amax(-1)/.08)).clamp_min(1)
-                fallback=fallback/factor[:,None]
-                descending=(proposed*base_gradient).sum(-1)<0
-                proposed=torch.where(descending[:,None],proposed,fallback)
-                if direction is None:direction=proposed
-                else:direction=torch.where(accepted[:,None],proposed,direction)
-                # Retain a successful local step size for the nonsmooth return
-                # envelope instead of spending the next evaluations re-bracketing
-                # the same overlarge trust step. Grasp's existing search is intact.
-                growth=(alpha*1.5).clamp_max(1)
-                alpha=torch.where(accepted,growth,alpha*.5)
-                trial=base+alpha[:,None]*direction
-                dp=trial[:,:3*(control_knots-2)].reshape_as(delta)
-                dr=trial[:,3*(control_knots-2):6*(control_knots-2)].reshape_as(rotation)
-                ad=trial[:,6*(control_knots-2):control_dimension].reshape_as(aperture_delta)
-                # Local line-search trust steps bound each move. Do not impose the
-                # previous 8cm box around an unnecessarily high seed corridor.
-                dr=dr*(math.pi/dr.norm(dim=-1,keepdim=True).clamp_min(math.pi))
-                delta.copy_(dp);rotation.copy_(dr);aperture_delta.copy_(ad.clamp(-1.0472,1.0472))
-    def materialize(controls):
-        knots,quats,da=controls
-        densea=aperture_path(da).detach()
-        pp=queryp+interpolate(knots)
-        qq=_quat_multiply(interpolate(quats,quaternion=True),queryq)
-        pp,qq=world_knots(pp,qq)
-        return retime_grasp_knots(pp,qq,a[:,0],opened,closed,dt=dt,
-            capacity=None if grow_output else capacity,aperture_knots=densea.double(),
-            continuous_clock=True)
-    # Each environment ranks only its own evaluated iterates. Certification
-    # visits unresolved rows, retaining their original scene owner indices.
-    values=torch.stack([candidate[0] for candidate in candidates])
-    rank=values.argsort(dim=0,stable=True)
-    # A surface/IK proposal screen cannot rank a worse soft solution
-    # ahead of a lower-cost iterate. Only full certification admits it.
-    selected=torch.full((n,),-1,device=device,dtype=torch.long)
-    retained=[torch.stack([candidate[i] for candidate in candidates]) for i in range(2,5)]
-    # Check candidates strictly by increasing objective, including iteration 0
-    # at its ordinary rank. No initial-path certificate or reserved fallback.
-    settled=torch.zeros(n,device=device,dtype=torch.bool)
-    budget_exhausted=torch.zeros_like(settled)
-    last_seconds=.125
-    last_work=None
-    for depth in range(len(candidates)):
-        indices=rank[depth]
-        pending=torch.where(~settled)[0]
-        if not len(pending):break
-        controls=tuple(value[indices,owner] for value in retained)
-        trial=materialize(controls)
-        work=trial[3][pending].sum().clamp_min(1).item()
-        estimate=.25 if last_work is None else max(.25,2*last_seconds*work/last_work)
-        if planning_deadline is not None and time.perf_counter()+estimate>=planning_deadline:
-            budget_exhausted[~settled]=True
-            break
-        began=time.perf_counter()
-        accepted=guide.certify(*(value[pending] for value in trial),owners=pending)
-        last_seconds=time.perf_counter()-began;last_work=work
-        good=pending[accepted]
-        selected[good]=indices[good];settled[good]=True
-    guide.certificate_budget_exhausted=budget_exhausted
-    # Success requires an actually certified candidate. Exhausting the budget
-    # without one is failure, even when the input path looked usable.
-    for field in ('mesh_valid','inverse_checked','inverse_valid'):
-        if hasattr(guide,field):getattr(guide,field).copy_(selected>=0)
-    take=selected.clamp_min(0)
+                exploration_updates.append(accepted.clone())
+                if tick==iterations:break
+                proposed=bounded_step(-torch.bmm(inverse,base_gradient[:,:,None])[:,:,0])
+                fallback=bounded_step(-base_gradient*scale)
+                proposed=torch.where(((proposed*base_gradient).sum(-1)<0)[:,None],proposed,fallback)
+                # Failure of a coupled step need not shrink every channel.
+                # Rank independent channel directions by their predicted
+                # reduction, then try another direction from the exploratory
+                # base. Clock polls use the separate admitted incumbent.
+                partial=-base_gradient[:,None]*scale[None,None]*blocks[None]
+                partial=bounded_step(partial.reshape(-1,dimension)).reshape(n,6,dimension)
+                partial[:,0]=proposed
+                poll_base=torch.where((selected>=0)[:,None],best_vector,base)
+                # Spatial/aperture descent must also revisit the admitted
+                # incumbent. Otherwise a cheaper colliding exploratory chain
+                # permanently owns all gradient evaluations, leaving only
+                # timing changes available around the executable solution.
+                admitted_gradient=torch.where((selected>=0)[:,None],best_gradient,base_gradient)
+                admitted_step=bounded_step(-torch.bmm(inverse,admitted_gradient[:,:,None])[:,:,0])
+                admitted_fallback=bounded_step(-admitted_gradient*scale)
+                admitted_step=torch.where(((admitted_step*admitted_gradient).sum(-1)<0)[:,None],
+                    admitted_step,admitted_fallback)
+                wide=poll_base.new_zeros(n,dimension)
+                at=(control_times[:,1:-1]*(QUERIES-1)).long()
+                wide[:,6*k:7*k]=opened[:,None].float()-angles.gather(1,at)-poll_base[:,6*k:7*k]
+                partial=torch.cat((partial,progress_polls(poll_base),admitted_step[:,None],wide[:,None]),1)
+                previous=step_sizes[owner,channel]
+                successful=torch.where(channel>=6,improved,accepted)
+                step_sizes[owner,channel]=torch.where(successful,(previous*1.5).clamp_max(1),previous*.5)
+                tried=torch.where(accepted[:,None],torch.zeros_like(tried),tried)
+                gradient_rows=torch.where(channel<6)[0]
+                tried[gradient_rows,channel[gradient_rows]]|=~accepted[gradient_rows]
+                tried=torch.where(tried.all(-1,keepdim=True),torch.zeros_like(tried),tried)
+                predicted=-(partial[:,:6]*base_gradient[:,None]).sum(-1)
+                next_channel=predicted.masked_fill(tried,-torch.inf).argmax(-1)
+                channel=torch.where(channel>=6,torch.zeros_like(channel),
+                                    torch.where(accepted,channel,next_channel))
+                # A flat/unreliable local timing derivative cannot indefinitely
+                # starve a clock direction. Interleave signed clock polls with
+                # gradient updates, within the SAME objective-evaluation cap.
+                if tick%2==1:
+                    poll=tick//2
+                    channel=(torch.full_like(channel,6+poll) if poll<8 else
+                        torch.where(selected>=0,torch.full_like(channel,14),channel))
+                elif tick%4==0:
+                    channel=torch.where(selected>=0,torch.full_like(channel,14),channel)
+                if tick==0:channel=torch.full_like(channel,15)
+                zero_poll=partial[owner,channel].abs().amax(-1)==0
+                fallback_channel=torch.where(selected>=0,torch.full_like(channel,14),torch.zeros_like(channel))
+                channel=torch.where(zero_poll,fallback_channel,channel)
+                direction=partial[owner,channel]
+                origin=torch.where((channel>=6)[:,None],poll_base,base)
+                trial=origin+step_sizes[owner,channel,None]*direction
+                offset=0
+                for parameter in parameters:
+                    size=parameter[0].numel()
+                    parameter.copy_(trial[:,offset:offset+size].reshape_as(parameter))
+                    offset+=size
+                rotation.mul_(math.pi/rotation.norm(dim=-1,keepdim=True).clamp_min(math.pi))
+                aperture_delta.clamp_(-1.0472,1.0472)
+                pose_progress.clamp_(-1,1);aperture_progress.clamp_(-1,1)
+                aperture_contraction.clamp_(0,1)
+
+    main_evaluations=tick+1
+    main_selected=selected.clone()
+    main_cost=bestcost.clone()
+    main_primary=best_primary.clone();main_opening=best_opening.clone()
+    aperture_count=0
+    # This budget is independent of the twenty joint-search evaluations.
+    # Keep the admitted pose curve; aperture amplitude and its progress may
+    # change anywhere along it. Retiming still couples all command channels.
+    # There is no prescribed stop, closing waypoint, or closing interval.
+    if aperture_evaluations and (selected>=0).any():
+        with torch.no_grad():
+            offset=0
+            for parameter in parameters:
+                size=parameter[0].numel()
+                parameter.copy_(best_vector[:,offset:offset+size].reshape_as(parameter))
+                offset+=size
+            opening_steps=torch.ones(n,5,device=device)
+            timing_failures=torch.zeros(n,2,device=device,dtype=torch.long)
+            brackets=p.new_tensor([1.,1.5,.5,.25]).float()
+            retry_window=torch.ones(n,device=device,dtype=torch.bool)
+            for opening_tick in range(aperture_evaluations):
+                # Give both timing edges their own opportunity and step size.
+                # A rejected opening delay says nothing about earlier closure,
+                # or vice versa; never couple their acceptance/backtracking.
+                # Reserve opportunities for both independent timing edges
+                # inside the same eight-evaluation opening budget. Repeated
+                # plateau trims retain the escape ramp while reducing width.
+                mode=(2,4,0,2,4,1,1,3)[opening_tick%8]
+                trim_instead=(~retry_window) if opening_tick%8==4 else torch.zeros_like(retry_window)
+                trial=list(control.clone() for control in best)
+                step=opening_steps[:,mode]*PROGRESS_STEP
+                if mode==0:
+                    trial[5]=(trial[5]+step[:,None,None]).clamp(0,1)
+                elif mode==2:
+                    trial[6]=(trial[6]+step[:,None,None]).clamp(0,1)
+                elif mode==4:
+                    raw=angles+interpolate(best[2])[...,0]
+                    raw=torch.maximum(raw.clamp_max(0),opened[:,None].to(raw))
+                    peak_mask=raw==raw.amin(-1,keepdim=True)
+                    indices=torch.arange(QUERIES,device=device)[None].expand(n,-1)
+                    centre=(indices.masked_fill(~peak_mask,QUERIES).amin(-1)+
+                        indices.masked_fill(~peak_mask,-1).amax(-1)).to(raw)/(2*(QUERIES-1))
+                    canonical=(control_times[:,1:-1].to(raw)+best[4][...,0]).clamp(0,1).cummax(-1).values
+                    trial[4]=(best[4]+((canonical-centre[:,None])*step[:,None])[...,None]).clamp(-1,1)
+                    trial[4]=torch.where(trim_instead[:,None,None],best[4],trial[4])
+                    trimmed=(best[6]+(opening_steps[:,2]*PROGRESS_STEP)[:,None,None]).clamp(0,1)
+                    trial[6]=torch.where(trim_instead[:,None,None],trimmed,best[6])
+                else:
+                    raw=aperture_path(best[2],torch.zeros_like(best[4]),best[5],best[6])
+                    delay_open,advance_close=opening_timing_steps(
+                        raw,best[4],control_times,PROGRESS_STEP)
+                    edge=0 if mode==1 else 1
+                    factor=brackets[timing_failures[:,edge].clamp_max(len(brackets)-1)]
+                    timing_step=(delay_open if mode==1 else advance_close)*factor[:,None]
+                    trial[4]=(best[4]+timing_step[...,None]).clamp(-1,1)
+                loss,cost,obstacle,barrier,_,primary,opening=objective(*trial)
+                if not torch.isfinite(loss).all():
+                    raise RuntimeError('Nonfinite opening refinement loss')
+                guide.published_values=None;guide.published_body_gaps=None
+                value=loss/SOFT_OBJECTIVE_SCALE
+                eligible=(selected>=0)&(value<=bestcost)&subordinate_improvement(
+                    primary,opening,best_primary,best_opening)
+                if opening_tick%8==1:
+                    # Backtrack a coupled window with a single blocking term.
+                    # If it has multiple conflicts, spend that retry on peak
+                    # width instead; independent edge trials stay reserved.
+                    tolerance=8*torch.finfo(primary.dtype).eps*best_primary.abs()
+                    retry_window=(~eligible)&((primary>best_primary+tolerance).sum(-1)<=1)
+                feasible=torch.zeros_like(eligible)
+                pending=torch.where(eligible)[0]
+                if len(pending):
+                    published=materialize(trial)
+                    feasible[pending]=guide.certify(*(part[pending] for part in published),owners=pending)
+                improved=eligible&feasible
+                candidates.append((value.clone(),feasible.clone(),*trial,
+                    obstacle.clone(),barrier.clone()))
+                selected=torch.where(improved,torch.full_like(selected,len(candidates)-1),selected)
+                best=tuple(torch.where(improved[:,None,None],new,old) for new,old in zip(trial,best))
+                bestcost=torch.where(improved,value,bestcost)
+                best_primary=torch.where(improved[:,None],primary,best_primary)
+                best_opening=torch.where(improved[:,None],opening,best_opening)
+                primary_history.append(primary.clone());opening_history.append(opening.clone())
+                refinement_channel=torch.full_like(channel,16+mode)
+                refinement_channel=torch.where(trim_instead,18,refinement_channel)
+                evaluated_channels.append(refinement_channel)
+                incumbent_updates.append(improved.clone());refinement_updates.append(improved.clone())
+                exploration_updates.append(torch.zeros_like(improved))
+                active_mode=torch.where(trim_instead,2,torch.full_like(channel,mode))
+                previous=opening_steps[owner,active_mode]
+                opening_steps[owner,active_mode]=torch.where(improved,(previous*1.5).clamp_max(1),previous*.5)
+                if mode in (1,3):
+                    # Clipping and control-rate sampling make timing polls
+                    # nonmonotone. Cover both sides of a rejected step; do not
+                    # spend all remaining trials in an unchanged flat region.
+                    timing_failures[:,edge]=torch.where(improved,0,timing_failures[:,edge]+1)
+                aperture_count+=1
+
+    guide.main_objective_evaluations=main_evaluations
+    guide.aperture_objective_evaluations=aperture_count
     good=selected>=0
-    best=tuple(torch.where(good[:,None,None],value[take,owner],old)
-               for value,old in zip(retained,best))
-    bestcost=torch.where(good,values[take,owner],torch.full_like(bestcost,float('inf')))
-    obstacles=torch.stack([candidate[5] for candidate in candidates])
-    barriers=torch.stack([candidate[6] for candidate in candidates])
-    best_obstacle=torch.where(good,obstacles[take,owner],best_obstacle)
-    best_barrier=torch.where(good,barriers[take,owner],best_barrier)
+    best=tuple(torch.where(good[:,None,None],value,other)
+               for value,other in zip(best,diagnostic_best))
+    values=torch.stack([candidate[0] for candidate in candidates])
+    take=torch.where(good,selected,values.argmin(0))
+    obstacles=torch.stack([candidate[-2] for candidate in candidates])
+    barriers=torch.stack([candidate[-1] for candidate in candidates])
+    best_obstacle=obstacles[take,owner];best_barrier=barriers[take,owner]
     best_feasible=good
     result=materialize(best)
     guide.selected_objective_evaluation=selected
-    knots,quats,da=best
-    densea=aperture_path(da).detach()
-    # Batch export after GPU computation. No per-environment compute/log loop,
-    # and no full published trajectory/autograd graph retained in diagnostics.
+    for field in ('mesh_valid','inverse_checked','inverse_valid'):
+        if hasattr(guide,field):getattr(guide,field).copy_(good)
+    densea=curve(*best)[2].detach()
     chosen_cost=torch.stack(guide.future_clearance_history)[take,owner]
     diagnostics=dict(initial_cost=initial,final_cost=bestcost,
         initial_obstacle_cost=initial_obstacle,final_obstacle_cost=best_obstacle,
         initial_future_handle_clearance_cost=initial_barrier,final_future_handle_clearance_cost=best_barrier,
         initial_aperture_gradient_norm=initial_aperture_gradient,
-        max_aperture_control_change_rad=da.abs().amax((-1,-2)),
+        max_aperture_control_change_rad=best[2].abs().amax((-1,-2)),
         max_aperture_path_change_rad=(densea-angles).abs().amax(-1),
+        max_pose_progress_change=best[3].abs().amax((-1,-2)),
+        max_aperture_progress_change=best[4].abs().amax((-1,-2)),
         sampled_route_feasible=best_feasible,selected_objective_evaluation=selected,
         full_certificate_attempts=guide.certificate_attempts,
-        certificate_budget_exhausted=guide.certificate_budget_exhausted,
+        evaluated_channels=torch.stack(evaluated_channels).transpose(0,1),
+        evaluated_certificates=torch.stack([candidate[1] for candidate in candidates]).transpose(0,1),
+        incumbent_updates=torch.stack(incumbent_updates).transpose(0,1),
+        exploration_updates=torch.stack(exploration_updates).transpose(0,1),
         evaluated_costs=values.transpose(0,1),future_handle_clearance_cost=chosen_cost)
+    diagnostics.update(evaluated_primary_terms=torch.stack(primary_history).transpose(0,1),
+        evaluated_opening_measures=torch.stack(opening_history).transpose(0,1),
+        subordinate_updates=torch.stack(refinement_updates).transpose(0,1),
+        final_primary_terms=best_primary,final_opening_measures=best_opening,
+        main_search_primary_terms=main_primary,main_search_opening_measures=main_opening,
+        main_search_cost=main_cost,main_search_selected_evaluation=main_selected,
+        aperture_contraction=best[5].flatten(1),aperture_peak_trim=best[6].flatten(1))
     metrics={key:value.detach().cpu().tolist() for key,value in diagnostics.items()}
-    metrics.update(optimizer='single_curve_joint_pose_aperture_duration',
-        iterations=tick,objective_evaluations=tick+1,knots=control_knots,
-        optimization_variables=dimension,red_points=int(soft_region.cover.points.shape[-2]),
-        distance_queries='red cuboid triangle SAT',red_cell_m=soft_region.cover.stats['cell_m'],
-        objective_budget_exhausted=objective_budget_exhausted)
+    metrics.update(optimizer='joint_search_with_subordinate_opening_refinement',
+        primary_term_names=['union_avoidance','future_handle','ik','smooth_execution_seconds',
+            'position_smoothness','position_offset_squared','rotation_offset_squared','aperture_offset_squared'],
+        opening_measure_names=['peak_rad','opening_exposure_rad_s','open_seconds'],
+        iterations=tick,objective_evaluations=main_evaluations+aperture_count,
+        main_objective_evaluations=main_evaluations,main_evaluation_limit=MAX_EVALUATIONS,
+        aperture_objective_evaluations=aperture_count,aperture_evaluation_limit=aperture_evaluations,
+        knots=control_knots,optimization_variables=dimension+1,red_points=int(soft_region.cover.points.shape[-2]),
+        distance_queries='red cuboid triangle SAT',red_cell_m=soft_region.cover.stats['cell_m'])
     scene._ee_gradient_last_metrics=metrics
     guide.published_values=None
     guide.published_body_gaps=None

@@ -453,13 +453,13 @@ class GPUStagePlanningMixin:
         at the published command speed limit, holding the terminal EE pose, so
         execution starts from a plan that actually reaches full closure.
         """
-        from gr00t.rl.robot_control.execution import GRIPPER_COMMAND_MAX_SPEED_RAD_S
+        from gr00t.rl.robot_control import motion_limits
         capacity=fsm.grasp_path.capacity
         n=len(rows)
         index=(lengths-1).clamp_min(0)
         last=apertures.gather(1,index[:,None])[:,0]
         goal=fsm.q_closed[rows].to(apertures.dtype)
-        step=GRIPPER_COMMAND_MAX_SPEED_RAD_S*float(fsm.dt)
+        step=motion_limits.GRIPPER_COMMAND_MAX_SPEED_RAD_S*float(fsm.dt)
         extra=((goal-last).clamp_min(0)/step).ceil().long()
         torch._assert_async((lengths+extra<=capacity).all(),
             'Grasp closure tail exceeds the padded path capacity')
