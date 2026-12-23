@@ -199,15 +199,17 @@ def test_autoopen_collector_saves_default_labels_from_the_supplied_rgb_snapshot(
 
 
 @pytest.mark.parametrize('dagger',[False,True])
-def test_collection_default_and_explicit_opt_out(dagger):
+def test_collection_default_off_and_explicit_opt_in(dagger):
     from gr00t.rl.apps.manipulation_cli import _parser
     from legged_gym.utils.helpers import _apply_cli_rgb_camera_args
     extra=['--dagger'] if dagger else []
-    for option,enabled in [([],True),(['--collection_instance_ids','off'],False)]:
+    for option,enabled in [([],False),(['--collection_instance_ids','off'],False),
+                           (['--collection_instance_ids','on'],True)]:
         args=_parser().parse_args(['--collection_camera_mode','dual',*extra,*option])
         cfg=NS();_apply_cli_rgb_camera_args(cfg,args)
         assert cfg.rgb_camera_instance_ids is enabled
-    args=_parser().parse_args(['--collection_camera_mode','none',*extra])
+    args=_parser().parse_args(['--collection_camera_mode','none',
+                              '--collection_instance_ids','on',*extra])
     cfg=NS();_apply_cli_rgb_camera_args(cfg,args)
     assert not cfg.rgb_camera_instance_ids  # No label render during physics-only collection.
 

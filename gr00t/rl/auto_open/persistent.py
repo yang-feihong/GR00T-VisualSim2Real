@@ -18,6 +18,9 @@ import threading
 import time
 import traceback
 import uuid
+from gr00t.rl.data_collection.cancellation import (
+    CollectionCancelled, collection_stop_signals, shutdown_grace_s,
+)
 
 
 def atomic_json(path, value):
@@ -33,10 +36,59 @@ def worker_key(command, environ):
     parser.add_argument('--episode_seeds', nargs='+')
     parser.add_argument('--output_dir')
     parser.add_argument('--replay_source_dataset_dir')
+    parser.add_argument('--batched_envs', type=int)
+    parser.add_argument('--replay_render_batch_size', type=int, default=8)
     options, static = parser.parse_known_args(command[2:])
+    replay = bool(options.replay_source_dataset_dir)
+    binding = None
+    if replay and options.episode_seeds:
+        provenance = Path(options.replay_source_dataset_dir) / 'shards' / (
+            'episode-seed' + options.episode_seeds[0]) / 'meta/simulation_provenance.json'
+        if provenance.is_file():
+            record = json.loads(provenance.read_text()).get('episodes', {}).get('0', {}).get('vlnverse_doorway') or {}
+            binding = {name: record.get(name) for name in (
+                'scene_provider', 'scene_id', 'original_scene_usd', 'source_prim',
+                'manual_binding_version', 'hinge_parameters')}
+    # A short final replay wave uses the existing pool's active prefix. Physics
+    # batches still require an exact pool size; phases keep separate workers.
+    pool_size = options.replay_render_batch_size if replay else options.batched_envs
     payload = [command[:2], static, bool(options.replay_source_dataset_dir),
-               environ.get('CUDA_VISIBLE_DEVICES'), environ.get('AUTO_OPEN_SOURCE_FINGERPRINT')]
+               pool_size, options.replay_render_batch_size, binding,
+               environ.get('CUDA_VISIBLE_DEVICES'), environ.get('AUTO_OPEN_SOURCE_FINGERPRINT'),
+               environ.get('AUTO_OPEN_STARTUP_TIMING', '0'),
+               environ.get('PYTORCH_ALLOC_CONF'), environ.get('PYTORCH_CUDA_ALLOC_CONF')]
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:24]
+
+
+def requested_handoff(command, environ):
+    """Opt future ranks into reuse without disturbing an already-running wave.
+
+    The supervisor may publish this explicit control file inside its own batch
+    cache. Existing processes never poll it; a new rank reads it before Kit.
+    """
+    if environ.get('AUTO_OPEN_PERSISTENT_SERVER_DIR'):
+        return None
+    cache = environ.get('AUTO_OPEN_DERIVED_CACHE_ROOT')
+    if not cache:
+        return None
+    control = Path(cache) / 'manual_persistent_handoff.json'
+    if not control.is_file():
+        return None
+    policy = json.loads(control.read_text())
+    if int(environ.get('AUTO_OPEN_RANK_WAVE', '1')) < int(policy['from_wave']):
+        return None
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument('--door_scene')
+    parser.add_argument('--task_kind', default='door')
+    options, _ = parser.parse_known_args(command[2:])
+    if options.door_scene != 'manual' or options.task_kind != 'door':
+        raise ValueError('Manual scene handoff cannot be applied to another scene or task')
+    names = ('worker_root', 'derived_cache_root', 'source_fingerprint_sha256')
+    if any(not policy.get(name) for name in names):
+        raise ValueError('Incomplete manual scene handoff policy')
+    if any(not Path(policy[name]).is_absolute() for name in names[:2]):
+        raise ValueError('Manual scene handoff roots must be absolute')
+    return policy
 
 
 def process_identity(pid):
@@ -53,17 +105,19 @@ def alive(metadata):
 
 
 def client(command):
+    with collection_stop_signals() as stop:
+        return _client(command, stop)
+
+
+def _client(command, stop):
     from gr00t.rl.batch_workflow import bind_rank_parent_lifetime, check_launch_lease
     bind_rank_parent_lifetime()
-    def interrupted(signum, frame):
-        raise InterruptedError(f'persistent client interrupted by signal {signum}')
-    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(signum, interrupted)
     root = Path(os.environ['AUTO_OPEN_PERSISTENT_WORKER_ROOT'])/worker_key(command, os.environ)
     root.mkdir(parents=True, exist_ok=True)
     with (root/'client.lock').open('a') as lock:
         # Nonblocking acquisition keeps cancellation/lease checks live while queued.
         while True:
+            stop.raise_if_requested()
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
@@ -81,7 +135,10 @@ def client(command):
         heartbeat.touch()
         rank_env = {name: os.environ.get(name) for name in
                     ('AUTO_OPEN_RANK', 'AUTO_OPEN_RANK_WAVE', 'AUTO_OPEN_RANK_STARTED_NS',
-                     'AUTO_OPEN_STARTUP_TIMING_FILE', 'COLLECTION_LIVE_JOURNAL', 'COLLECTION_RESOURCE_TRACE')}
+                     'AUTO_OPEN_STARTUP_TIMING_FILE', 'AUTO_OPEN_STARTUP_TIMING',
+                     'AUTO_OPEN_RENDER_DIAGNOSTICS', 'AUTO_OPEN_RENDER_DIAGNOSTIC_CAPTURES',
+                     'AUTO_OPEN_REPLAY_BENCHMARK_WINDOW', 'AUTO_OPEN_REPLAY_BENCHMARK_ROUNDS',
+                     'COLLECTION_RESOURCE_TRACE', 'COLLECTION_SHUTDOWN_GRACE_S')}
         atomic_json(request, dict(argv=command[2:], rank_env=rank_env))
         if not alive(metadata):
             (root/'STOP').unlink(missing_ok=True)
@@ -94,10 +151,28 @@ def client(command):
             metadata = dict(pid=process.pid, identity=process_identity(process.pid))
             atomic_json(metadata_path, metadata)
         completed = False
+        deadline = None
         try:
             while not done.exists():
-                check_launch_lease()
+                try:
+                    check_launch_lease()
+                except InterruptedError as error:
+                    stop.request(str(error))
+                if stop.requested:
+                    (root/'STOP').touch()
+                    if deadline is None:
+                        deadline = time.monotonic()+shutdown_grace_s()
+                        if alive(metadata):
+                            try:
+                                os.killpg(metadata['pid'], signal.SIGTERM)
+                            except ProcessLookupError:
+                                pass
+                    if time.monotonic() >= deadline:
+                        raise CollectionCancelled('Persistent worker abort publication timed out')
                 if not alive(metadata):
+                    if done.exists():
+                        break
+                    stop.raise_if_requested()
                     raise RuntimeError(f'Persistent worker exited; see {log}')
                 heartbeat.touch()
                 if log.exists():
@@ -110,16 +185,35 @@ def client(command):
                 time.sleep(.2)
             result = json.loads(done.read_text())
             completed = True
+            if result.get('cancelled'):
+                raise CollectionCancelled('Persistent worker finalized manual abort')
             if not result['ok']:
                 raise RuntimeError(result['error'])
+            stop.raise_if_requested()
             print(f'[persistent-scene] completed worker_pid={metadata["pid"]} job={job}', flush=True)
         finally:
             heartbeat.unlink(missing_ok=True)
+            if stop.requested:
+                (root/'STOP').touch()
             if not completed and alive(metadata):
-                os.killpg(metadata['pid'], signal.SIGKILL)
+                (root/'STOP').touch()
+                try:
+                    os.killpg(metadata['pid'], signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                deadline = deadline or time.monotonic()+shutdown_grace_s()
+                while alive(metadata) and time.monotonic() < deadline:
+                    time.sleep(.1)
+                if alive(metadata):
+                    os.killpg(metadata['pid'], signal.SIGKILL)
 
 
 def serve():
+    with collection_stop_signals() as stop:
+        return _serve(stop)
+
+
+def _serve(stop):
     from gr00t.rl.apps.manipulation import prepare_arguments
     from gr00t.rl.data_collection.recording import prepare_recording_runtime
     from gr00t.rl.apps.runtime_cache import configure_derived_cache
@@ -136,13 +230,15 @@ def serve():
                 except FileNotFoundError:
                     expired = True
                 if expired or (root/'STOP').exists():
+                    stop.request('persistent_client_lost' if expired else 'persistent_stop_file')
+                if stop.requested and time.time()-stop.details['requested_unix_s'] > shutdown_grace_s():
                     os._exit(143)
             time.sleep(1)
 
     threading.Thread(target=watchdog, daemon=True).start()
     launched = False
     idle_since = time.monotonic()
-    while not (root/'STOP').exists():
+    while not (root/'STOP').exists() and not stop.requested:
         requests = sorted(root.glob('*.request.json'), key=lambda p: p.stat().st_mtime_ns)
         requests = [p for p in requests if not p.with_name(p.name.replace('.request.', '.done.')).exists()]
         if not requests:
@@ -175,16 +271,23 @@ def serve():
                 prepare_recording_runtime(video=args.collection_camera_mode != 'none')
                 configure_derived_cache(args)
                 launch_app(args)
+                stop.install_signal_handlers()
                 launched = True
             if args.replay_source_dataset_dir is not None:
                 from gr00t.rl.auto_open.replay import run_trajectory_replay
                 run_trajectory_replay(args)
             else:
                 from gr00t.rl.auto_open.runtime import _run_batched
-                from gr00t.rl.scripts.doorman_auto_open import DoorController, Stage
+                from gr00t.rl.auto_open.controller import DoorController, Stage
                 _run_batched(args, controller_cls=DoorController, stage_enum=Stage)
+            stop.raise_if_requested()
             from gr00t.rl.startup_timing import get_startup_timing
             get_startup_timing().finish('persistent_job_finished')
+            # One handoff per completed job/wave, never per simulation step or
+            # completed seed. Keep the live scene/model while returning idle
+            # scratch segments before another worker claims this GPU.
+            from gr00t.rl.scene.resources import release_idle_torch_cache
+            release_idle_torch_cache(args.device)
             from gr00t.rl.resource_trace import get_trace
             if get_trace() is not None:
                 get_trace().close('persistent_job_finished')
@@ -192,6 +295,14 @@ def serve():
             active[0] = None
             atomic_json(done, dict(ok=True, pid=os.getpid()))
             idle_since = time.monotonic()
+        except CollectionCancelled:
+            from gr00t.rl.resource_trace import finish
+            finish('manual_abort')
+            active[0] = None
+            atomic_json(done, dict(ok=False, cancelled=True, pid=os.getpid(), interruption=stop.details))
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(130)
         except BaseException:
             from gr00t.rl.resource_trace import finish
             finish('error')
@@ -210,4 +321,8 @@ def serve():
 if __name__ == '__main__':
     if sys.argv[1:2] != ['client'] or '--' not in sys.argv:
         raise SystemExit('Use persistent client -- <existing rank command>')
-    client(sys.argv[sys.argv.index('--')+1:])
+    try:
+        client(sys.argv[sys.argv.index('--')+1:])
+    except CollectionCancelled as error:
+        print(f'[collection] {error}', flush=True)
+        raise SystemExit(error.exit_code)

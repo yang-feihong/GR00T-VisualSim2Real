@@ -6,8 +6,11 @@ import torch
 
 @pytest.mark.parametrize('reject',[None,'mesh','inverse','rates','boundary','worse','overflow'])
 def test_refinement_returns_failure_instead_of_admitting_old_path(monkeypatch,reject):
-    from gr00t.rl.auto_open import grasp_red_refinement as module, joint_grasp, grasp_connection_search
+    from gr00t.rl.auto_open import grasp_red_refinement as module, grasp_connection_search
     from gr00t.rl.robot_control import pose_planning
+    from gr00t.rl.auto_open import red_handle_acceptance
+    monkeypatch.setattr(red_handle_acceptance,'target_region',lambda *a,**kw:None)
+    monkeypatch.setattr(red_handle_acceptance,'region_rejection_counts',lambda red,p,q,a,length,dt:torch.zeros_like(length))
     p=torch.zeros(2,8,3,dtype=torch.float64);p[:,:,2]=.2
     q=p.new_tensor([1.,0.,0.,0.]).expand(2,8,4).clone();a=p.new_full((2,8),-.2)
     length=torch.full((2,),8);witness=p.new_zeros(2,8,6);calls=[]
@@ -20,7 +23,9 @@ def test_refinement_returns_failure_instead_of_admitting_old_path(monkeypatch,re
         kw['guide'].future_clearance_history.extend([pp.new_zeros(len(pp))]*28)
         kw['guide'].main_objective_evaluations=20
         kw['guide'].aperture_objective_evaluations=8
-        kw['guide'].mesh_valid[:]=True;kw['guide'].inverse_valid[:]=True
+        # The optimizer publishes the current guide's mesh certificate.
+        # The former grasp_route_geometry hook is no longer this certificate.
+        kw['guide'].mesh_valid[:]=reject!='mesh';kw['guide'].inverse_valid[:]=True
         pp=pp.clone();pp[:,1:-1,2]=.3 if reject=='worse' else .1
         if reject=='boundary':pp[:,0,0]+=.01
         return pp,qq.clone(),aa.clone(),ll+int(reject=='overflow')
@@ -30,8 +35,6 @@ def test_refinement_returns_failure_instead_of_admitting_old_path(monkeypatch,re
     monkeypatch.setattr(module,'optimize_route',optimize)
     monkeypatch.setattr(grasp_connection_search,'published_rates_valid',lambda p,*args,**kw:
         torch.full((len(p),),reject!='rates',dtype=torch.bool))
-    monkeypatch.setattr(joint_grasp,'grasp_route_geometry',lambda *args,**kw:
-        (torch.full_like(kw['query_mask'],reject!='mesh'),{}))
     monkeypatch.setattr(pose_planning,'solve_pose_targets',lambda p,*args,**kw:NS(arm_joint_positions=p.new_zeros(len(p),6)))
     monkeypatch.setattr(pose_planning,'solve_pose_grid',lambda p,*args,**kw:
         NS(arm_joint_positions=p.new_zeros(*p.shape[:2],6)))

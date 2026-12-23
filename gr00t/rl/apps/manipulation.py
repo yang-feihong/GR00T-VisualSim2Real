@@ -7,6 +7,7 @@ import os
 import sys
 import traceback
 from pathlib import Path
+from gr00t.rl.data_collection.cancellation import CollectionCancelled, collection_stop_signals, get_stop_request
 from gr00t.rl.startup_timing import get_startup_timing,timed_call
 
 from gr00t.rl.apps.bootstrap import configure_lowlevel_import_path
@@ -71,10 +72,27 @@ def prepare_arguments(argv=None):
     return args
 
 
+@collection_stop_signals()
 def main():
     if os.environ.get('AUTO_OPEN_PERSISTENT_SERVER_DIR'):
         from gr00t.rl.auto_open.persistent import serve
         return serve()
+    from gr00t.rl.auto_open.persistent import requested_handoff
+    command = [sys.executable, *sys.argv]
+    handoff = requested_handoff(command, os.environ)
+    if handoff is not None:
+        os.environ.update(AUTO_OPEN_PERSISTENT_WORKER_ROOT=handoff['worker_root'],
+                          AUTO_OPEN_DERIVED_CACHE_ROOT=handoff['derived_cache_root'],
+                          AUTO_OPEN_SOURCE_FINGERPRINT=handoff['source_fingerprint_sha256'])
+        benchmark = int(os.environ.get('AUTO_OPEN_RANK_WAVE', '1')) == int(handoff['from_wave'])
+        os.environ['AUTO_OPEN_REPLAY_BENCHMARK_WINDOW'] = str(handoff.get('replay_benchmark_window', 0) if benchmark else 0)
+        os.environ['AUTO_OPEN_REPLAY_BENCHMARK_ROUNDS'] = str(handoff.get('replay_benchmark_rounds', 4))
+        from gr00t.rl.auto_open.persistent import client
+        print('[persistent-scene] adopting supervisor handoff before Kit launch', flush=True)
+        try:
+            return client(command)
+        except CollectionCancelled:
+            raise SystemExit(130)
     from gr00t.rl.batch_workflow import bind_rank_parent_lifetime
     bind_rank_parent_lifetime()
     args = prepare_arguments()
@@ -96,6 +114,8 @@ def main():
 
     configure_derived_cache(args)
     simulation_app = timed_call('kit.launch',launch_app,args)
+    # AppLauncher installs its own SIGTERM abort callback during construction.
+    get_stop_request().install_signal_handlers()
     try:
         if args.task_kind != "door":
             from gr00t.rl.pick.scene import run_shared_rank
@@ -109,10 +129,18 @@ def main():
             return
         from gr00t.rl.auto_open.runtime import _run_batched
 
-        from gr00t.rl.scripts.doorman_auto_open import DoorController, Stage
+        from gr00t.rl.auto_open.controller import DoorController, Stage
 
         _run_batched(args, controller_cls=DoorController, stage_enum=Stage)
         return
+    except CollectionCancelled:
+        from gr00t.rl.resource_trace import finish
+        finish('manual_abort')
+        get_startup_timing().finish('manual_abort')
+        print('[collection] manually aborted; captured episodes finalized', flush=True)
+        if args.headless:
+            os._exit(130)
+        raise
     except BaseException:
         from gr00t.rl.resource_trace import get_trace
         if get_trace() is not None:

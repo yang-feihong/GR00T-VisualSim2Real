@@ -286,6 +286,9 @@ class GripperContactModel:
         self.original_mesh_spec.contact_part_bodies = torch.tensor(
             [0]*len(self.fixed_parts)+[1]*len(self.moving_parts), device=self.device)
         self.original_mesh_spec.contact_model = self
+        from .jaw_transit_acceptance import JawTransitGeometry
+        self.jaw_transit_geometry=JawTransitGeometry(self.fixed_parts,self.moving_parts)
+        self.jaw_transit_pivot=tuple(self.pivot.tolist())
         self.axis=self.pivot.new_tensor([0.,1.,0.])
         _prepare_grasp_kernels(str(self.device))
         cross=torch.cross(self.fixed_triangles[:,1]-self.fixed_triangles[:,0],self.fixed_triangles[:,2]-self.fixed_triangles[:,0],dim=-1)
@@ -546,210 +549,45 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     chosen_angle=chosen_angle.gather(1,ids)
     eligible=eligible.gather(1,ids)
     endpoint_joints=endpoint_joints.gather(1,ids[...,None].expand(n,k,6))
-    from gr00t.rl.auto_open.ee_initial_route import (initial_grasp_route_bank,
-        GRASP_ROUTE_CANDIDATE_COUNT)
-    from gr00t.rl.auto_open.ee_gradient_route import QUERIES
-    from gr00t.rl.robot_control.pose_planning import validate_pose_path
+    # Endpoint qualification selects the task boundary; it is not a route
+    # feasibility gate. Unqualified endpoints consume no trajectory budget.
+    from .ee_endpoint_route import plan_endpoint_route
+    full_model=getattr(model,'refinement_model',model)
+    zero=torch.zeros(n,device=rows.device,dtype=torch.long)
     out_p=published_tensor(start[:,None].expand(n,capacity,3).clone())
     out_q=published_tensor(start_q[:,None].expand(n,capacity,4).clone())
     out_a=published_tensor(q0[:,None].expand(n,capacity).clone())
+    lengths=torch.ones_like(zero);valid=zero.bool();evaluations=zero.clone();opening_evaluations=zero.clone()
     witness=start.new_full((n,capacity,6),torch.nan)
-    lengths=torch.ones(n,device=rows.device,dtype=torch.long)
-    valid=torch.zeros(n,device=rows.device,dtype=torch.bool)
-    attempted=torch.zeros(n,device=rows.device,dtype=torch.long)
-    geometric_routes=torch.zeros_like(attempted);inverse_routes=torch.zeros_like(attempted)
-    geometry_queries=torch.zeros_like(attempted);inverse_queries=torch.zeros_like(attempted)
-    inverse_probe_queries=torch.zeros_like(attempted)
-    inverse_probe_rejections=torch.zeros_like(attempted)
-    optimization_queries=torch.zeros_like(attempted)
-    selected_route=torch.full_like(attempted,-1)
-    # Sample kinematically valid connections first. Cartesian optimization is
-    # a bounded fallback, not repeated work before an already usable connection.
-    connection_attempts=torch.zeros_like(attempted)
-    connection_selected=torch.full_like(attempted,-1)
-    pending=torch.where(~valid & eligible[:,0])[0] if lever is not None else rows[:0]
-    if len(pending):
-        from .grasp_connection_search import search_configuration_connections
-        roots=state['root_states'][state_rows[pending]].double()
-        joints=state['dof_pos'][state_rows[pending]][:,joint_ids].double()
-        cp,cq,ca,cl,okay,cd=search_configuration_connections(
-            start[pending],start_q[pending],chosen[pending,0],chosen_q[pending,0],
-            roots,joints,endpoint_joints[pending,0],q0[pending],q_open[pending],
-            chosen_angle[pending,0],joint_limits.double(),dt=control_dt,capacity=capacity,
-            model=model,lever=lever,scene=scene,rows=rows[pending],center=center[pending],
-            axis=axis[pending],half=half[pending],radius=radius[pending],panel_index=panel_body_index)
-        connection_attempts[pending]=cd['attempts']
-        attempted[pending]+=cd['attempts']
-        inverse_queries[pending]+=cd['inverse_queries'];geometry_queries[pending]+=cd['geometry_queries']
-        inverse_routes[pending]+=cd['inverse_routes'];geometric_routes[pending]+=cd['geometry_routes']
-        good=pending[okay]
-        out_p[good],out_q[good],out_a[good]=cp[okay],cq[okay],ca[okay]
-        lengths[good]=cl[okay];valid[good]=True
-        if "joint_witness" in cd:witness[good]=cd["joint_witness"][okay]
-        selected_route[good]=GRASP_ROUTE_CANDIDATE_COUNT+1+cd['selected'][okay]
-        connection_selected[pending]=cd['selected']
-    # The ranked target is fixed before trajectory optimization. All initial
-    # routes are initializer candidates; only the selected curve is optimized.
-    for endpoint in (0,):
-        own=torch.where(eligible[:,endpoint] & ~valid)[0]
-        if not len(own):continue
-        bank=initial_grasp_route_bank(start[own],start_q[own],chosen[own,endpoint],
-            chosen_q[own,endpoint],q0[own],q_open[own],chosen_angle[own,endpoint],
-            dt=control_dt,capacity=capacity,candidate_count=GRASP_ROUTE_CANDIDATE_COUNT)
-        route=torch.arange(GRASP_ROUTE_CANDIDATE_COUNT,device=rows.device).repeat(len(own))
-        own=own.repeat_interleave(GRASP_ROUTE_CANDIDATE_COUNT)
-        p,q,a,length=(value.flatten(0,1) for value in bank)
-        # Candidate geometry supplies an initializer only. Optimize exactly
-        # one selected curve per owner below, never this entire route bank.
-        attempted.index_add_(0,own,torch.ones_like(own))
-        fits=length<=capacity
-        local=torch.where(fits)[0]
-        if not len(local):continue
-        own,route=own[local],route[local];p,q,a,length=p[local],q[local],a[local],length[local]
-        active=torch.arange(capacity,device=rows.device)[None]<(length-1)[:,None]
-        probe=torch.zeros_like(active)
-        indices=((length-1)[:,None]*start.new_tensor([0.,.125,.25,.5,.75,.875,1.])[None]).long()
-        probe.scatter_(1,indices,True)
-        probe &= active
-        # An original-sample IK failure already makes this route impossible.
-        # Preserve the full path and initial residual-fade reference; survivors
-        # still receive the original dense mesh and complete interior IK checks.
-        inverse_probe = probe & (torch.arange(capacity,device=rows.device)[None] < (length-1)[:,None])
-        inverse_probe_queries.index_add_(0,own,inverse_probe.sum(-1))
-        inverse_queries.index_add_(0,own,inverse_probe.sum(-1))
-        roots=state['root_states'][state_rows[own]].double()
-        joints=state['dof_pos'][state_rows[own]][:,joint_ids].double()
-        preliminary,_=validate_pose_path(p,q,length,roots,joints,joint_limits.double(),
-            start_residual_fade_m=.05,terminal_residual_fade_m=.05,deduplicate_requests=True,checked_mask=inverse_probe)
-        inverse_probe_rejections.index_add_(0,own,(~preliminary).long())
-        if not preliminary.any():continue
-        own,route=own[preliminary],route[preliminary];p,q,a,length,active,probe=(p[preliminary],q[preliminary],a[preliminary],
-            length[preliminary],active[preliminary],probe[preliminary])
-        geometry_queries.index_add_(0,own,probe.sum(-1))
-        clear,_=grasp_route_geometry(model,scene,rows[own],p,q,a,center[own],axis[own],half[own],radius[own],length,control_dt,lever=lever,query_mask=probe)
-        keep=clear.all(-1)
-        if not keep.any():continue
-        own,route=own[keep],route[keep];p,q,a,length,active,probe=p[keep],q[keep],a[keep],length[keep],active[keep],probe[keep]
-        geometry_queries.index_add_(0,own,(active & ~probe).sum(-1))
-        clear,_=grasp_route_geometry(model,scene,rows[own],p,q,a,center[own],axis[own],half[own],radius[own],length,control_dt,lever=lever,query_mask=active)
-        keep=clear.all(-1)
-        geometric_routes.index_add_(0,own,keep.long())
-        if not keep.any():continue
-        own,route=own[keep],route[keep];p,q,a,length=p[keep],q[keep],a[keep],length[keep]
-        roots=state['root_states'][state_rows[own]].double()
-        joints=state['dof_pos'][state_rows[own]][:,joint_ids].double()
-        interior=torch.arange(capacity,device=rows.device)[None]<(length-1)[:,None]
-        inverse_queries.index_add_(0,own,interior.sum(-1))
-        reachable,_=validate_pose_path(p,q,length,roots,joints,joint_limits.double(),
-            start_residual_fade_m=.05,terminal_residual_fade_m=.05,deduplicate_requests=True,checked_mask=interior)
-        inverse_routes.index_add_(0,own,reachable.long())
-        # Keep candidate identity while the scene owners repeat. Select only
-        # after every candidate has passed the same complete path gates.
-        # Rank the actually published curves with the same soft objective as
-        # the connection bank. Hard-certified positive red costs remain valid.
-        from .gripper_soft_region import GripperSoftRegion,select_red_routes
-        scores=p.new_full((len(p),),torch.inf)
-        certified=torch.where(reachable)[0]
-        if len(certified):
-            soft=GripperSoftRegion(model,getattr(lever,'outer_scene',scene),rows[own[certified]],panel_body_index,lever=lever)
-            width=int(length[certified].max())
-            from .gripper_soft_objective import published_soft_cost
-            scores[certified]=published_soft_cost(soft,model,lever,p[certified,:width],q[certified,:width],a[certified,:width],length[certified],control_dt).to(scores)
-        best=select_red_routes(own,scores,length,n)
-        take=reachable & (torch.arange(len(p),device=rows.device)==best[own])
-        good=own[take]
-        out_p[good],out_q[good],out_a[good]=p[take],q[take],a[take]
-        lengths[good]=length[take];valid[good]=True
-        selected_route[good]=route[take]
-        if valid.all():break
-    # A Cartesian chord may cross a constrained inverse branch even when its
-    # endpoint is reachable. Reuse an FK-guided proposal only for unresolved
-    # owners; certify its continuous command samples with the same gates.
-    branch_attempts=torch.zeros_like(attempted)
-    own=torch.where(~valid & eligible[:,0]
-        & ((inverse_probe_rejections>0) | (geometric_routes>0)))[0]
-    if len(own):
-        from gr00t.rl.auto_open.ee_initial_route import configuration_grasp_route
-        roots=state['root_states'][state_rows[own]].double()
-        joints=state['dof_pos'][state_rows[own]][:,joint_ids].double()
-        # Continue the previous EE target, using measured joints only as
-        # an inverse seed. Never introduce an FK(measured) waypoint.
-        from gr00t.rl.robot_control.pose_planning import solve_pose_targets
-        inverse_start=solve_pose_targets(start[own],start_q[own],
-            base_position_world=roots[:,:3],base_orientation_world_xyzw=roots[:,[4,5,6,3]],
-            initial_arm_joint_positions=joints,joint_limits=joint_limits.double(),
-            position_tolerance_m=1e-7,orientation_tolerance=1e-7,iterations_per_waypoint=120)
-        joints=inverse_start.arm_joint_positions
-        p,q,a,length,seeds=configuration_grasp_route(start[own],start_q[own],
-            chosen[own,0],chosen_q[own,0],roots,joints,endpoint_joints[own,0],
-            q0[own],q_open[own],chosen_angle[own,0],dt=control_dt,capacity=capacity,
-            aperture_context=(model,lever,rows[own]) if lever is not None else None)
-        branch_attempts[own]=1
-        attempted[own]+=1
-        fits=length<=capacity
-        if fits.any():
-            own,roots,joints,p,q,a,length,seeds=(v[fits] for v in
-                (own,roots,joints,p,q,a,length,seeds))
-            active=torch.arange(capacity,device=rows.device)[None]<(length-1)[:,None]
-            inverse_queries.index_add_(0,own,active.sum(-1))
-            reachable,_=validate_pose_path(p,q,length,roots,joints,joint_limits.double(),
-                start_residual_fade_m=.05,terminal_residual_fade_m=.05,
-                checked_mask=active,sample_seeds=seeds,max_joint_step_rad=3.*control_dt)
-            inverse_routes.index_add_(0,own,reachable.long())
-            if reachable.any():
-                own,p,q,a,length,active=(v[reachable] for v in (own,p,q,a,length,active))
-                geometry_queries.index_add_(0,own,active.sum(-1))
-                clear,_=grasp_route_geometry(model,scene,rows[own],p,q,a,center[own],
-                    axis[own],half[own],radius[own],length,control_dt,lever=lever,query_mask=active)
-                okay=clear.all(-1)
-                geometric_routes.index_add_(0,own,okay.long())
-                good=own[okay]
-                out_p[good],out_q[good],out_a[good]=p[okay],q[okay],a[okay]
-                lengths[good]=length[okay];valid[good]=True
-                selected_route[good]=GRASP_ROUTE_CANDIDATE_COUNT
-    # Hard feasibility is the start of soft refinement, not its stopping
-    # criterion. Optimize only one already admitted path per scene owner;
-    # Geometric initializer selection consumes no trajectory optimization.
-    refinement_before=start.new_zeros(n);refinement_after=start.new_zeros(n)
-    refinement_used=torch.zeros_like(valid)
-    aperture_refinement_evaluations=torch.zeros_like(lengths)
-    own=torch.where(valid & (optimization_queries==0))[0] if lever is not None else rows[:0]
-    if len(own):
-        from .grasp_red_refinement import refine_grasp
-        values=refine_grasp(out_p[own],out_q[own],out_a[own],lengths[own],witness[own],
-            rows[own],state['root_states'][state_rows[own]].double(),
-            state['dof_pos'][state_rows[own]][:,joint_ids].double(),joint_limits.double(),q_open[own],
-            model=getattr(model,'refinement_model',model),scene=scene,lever=lever,center=center[own],axis=axis[own],
-            half=half[own],radius=radius[own],panel_index=panel_body_index,dt=control_dt)
-        out_p[own],out_q[own],out_a[own],lengths[own],witness[own]=values[:5]
-        diagnostic=values[5]
-        valid[own] &= diagnostic['valid']
-        optimization_queries[own]+=diagnostic['evaluations']*QUERIES
-        aperture_refinement_evaluations[own]=diagnostic['aperture_evaluations']
-        refinement_before[own]=diagnostic['before'].to(refinement_before);refinement_after[own]=diagnostic['after'].to(refinement_after)
-        refinement_used[own]=diagnostic['used']
-    endpoint_index=ids[:,0]
-    final_stop_gap=palm_clearance.gather(1,endpoint_index[:,None])[:,0]
-    final_tip_clear=tip_clearance.gather(1,endpoint_index[:,None])[:,0]
-    from gr00t.rl.auto_open.grasp_capture import closure_is_monotone
-    monotone=closure_is_monotone(out_a,lengths)
-    valid &= monotone
+    mesh=valid.clone();inverse_ok=valid.clone()
+    before=start.new_zeros(n);after=before.clone()
+    requested=torch.where(eligible[:,0])[0]
+    if len(requested):
+        pp,qq,aa,ll,okay,guide=plan_endpoint_route(full_model,scene,lever,state,rows[requested],
+            chosen[requested,0],chosen_q[requested,0],chosen_angle[requested,0],q_open[requested],joint_ids,
+            joint_limits.double(),dt=control_dt,capacity=capacity,panel_index=panel_body_index,
+            state_rows=state_rows[requested])
+        out_p[requested],out_q[requested],out_a[requested],lengths[requested],valid[requested]=pp,qq,aa,ll,okay
+        if guide.inverse_witness is not None:witness[requested]=guide.inverse_witness
+        evaluations[requested]=guide.main_objective_evaluations
+        opening_evaluations[requested]=guide.aperture_objective_evaluations
+        mesh[requested]=guide.mesh_valid;inverse_ok[requested]=guide.inverse_valid
+        metrics=scene._ee_gradient_last_metrics
+        before[requested]=metrics['initial_obstacle_cost'].to(before)
+        after[requested]=metrics['final_obstacle_cost'].to(after)
+    from .grasp_capture import closure_is_monotone
     return JointGraspPlan(out_p,out_q,out_a,lengths,valid,dict(
-        contact_candidates=torch.full((n,),k,device=rows.device,dtype=torch.long),
-        endpoint_clear_candidates=endpoint_clear.sum(-1),geometry_routes=geometric_routes,
+        contact_candidates=torch.full_like(zero,k),endpoint_clear_candidates=endpoint_clear.sum(-1),
         refined_contact_candidates=refined_contact_count,reachable_endpoint_candidates=reachable_endpoint_count,
-        followup_endpoint_candidates=followup_endpoint_count,
-        inverse_routes=inverse_routes,published_route_checked=valid.clone(),
-        branch_route_attempts=branch_attempts,
-        connection_route_attempts=connection_attempts,connection_selected=connection_selected,
-        attempted_routes=attempted,selected_route=selected_route,
-        route_geometry_queries=geometry_queries,route_inverse_queries=inverse_queries,
-        optimization_evaluations=optimization_queries//QUERIES,
-        aperture_refinement_evaluations=aperture_refinement_evaluations,
-        red_refinement_before=refinement_before,red_refinement_after=refinement_after,
-        red_refinement_used=refinement_used,
-        route_inverse_probe_queries=inverse_probe_queries,route_inverse_probe_rejections=inverse_probe_rejections,
+        followup_endpoint_candidates=followup_endpoint_count,geometry_routes=mesh.long(),
+        inverse_routes=inverse_ok.long(),published_route_checked=valid.clone(),
+        branch_route_attempts=zero,connection_route_attempts=zero,connection_selected=zero-1,
+        attempted_routes=eligible[:,0].long(),selected_route=zero,
+        route_geometry_queries=zero,route_inverse_queries=zero,
+        optimization_evaluations=evaluations,aperture_refinement_evaluations=opening_evaluations,
+        red_refinement_before=before,red_refinement_after=after,
+        red_refinement_used=valid.clone(),route_inverse_probe_queries=zero,route_inverse_probe_rejections=zero,
         selected_target_position_world_m=chosen[:,0],selected_target_orientation_world_wxyz=chosen_q[:,0],
-        selected_target_aperture_rad=chosen_angle[:,0],
-        closure_monotone=monotone,
-        final_backstop_gap_m=final_stop_gap,final_tip_panel_6mm_clear=final_tip_clear),joint_witness=witness)
+        selected_target_aperture_rad=chosen_angle[:,0],closure_monotone=closure_is_monotone(out_a,lengths),
+        final_backstop_gap_m=palm_clearance.gather(1,ids[:,:1])[:,0],
+        final_tip_panel_6mm_clear=tip_clearance.gather(1,ids[:,:1])[:,0]),joint_witness=witness)

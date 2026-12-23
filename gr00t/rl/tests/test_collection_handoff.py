@@ -27,7 +27,7 @@ def test_handoff_preserves_original_failure_and_frontier_and_is_idempotent(tmp_p
         assert q.claim('gpu1')['state'] == 'unacknowledged'
         assert q.state['next_seed'] == frontier
         q.finish('gpu1', busy['id'], 0, 'recovered.log')
-        assert q.claim('gpu0')['job']['seeds'] == list(range(frontier, frontier+50))
+        assert q.claim('gpu0')['job']['seeds'] == list(range(frontier, frontier+len(original['seeds'])))
     finally:
         q.close()
 

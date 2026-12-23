@@ -16,20 +16,19 @@ def _parts(geometry):
 def managed_owner_partitions(scene, owners):
     """Group poses by their immutable room meshes without materializing handles."""
     groups=([scene.room] if scene.room is not None else [])+[g for _,g in scene.mesh_groups]
-    managed=[]
+    managed={}
     for group in groups:
         components=[list(_parts(g)) for g in group.geometries]
         if any(getattr(p,'_acceleration_cache',None) is not None for parts in components for p in parts):
-            managed.append((components,group.scene_indices[owners].detach().cpu().tolist()))
+            for parts in components:
+                for part in parts:
+                    if getattr(part,'_acceleration_cache',None) is not None:
+                        managed[id(part)]=part
     if not managed:
         return None
-    partitions={}
-    for row in range(len(owners)):
-        parts={id(p):p for components,indices in managed if indices[row]>=0
-               for p in components[indices[row]] if getattr(p,'_acceleration_cache',None) is not None}
-        key=tuple(sorted(parts))
-        partitions.setdefault(key,[[],list(parts.values())])[0].append(row)
-    return [(torch.tensor(rows,device=owners.device),parts) for rows,parts in partitions.values()]
+    # All referenced immutable meshes share one resident query bank. Runtime
+    # owner selection stays on CUDA rather than grouping environments on CPU.
+    return [(torch.arange(len(owners),device=owners.device),list(managed.values()))]
 
 
 def _version(tensor):
@@ -56,13 +55,11 @@ def mesh_bank(scene,device,selected_owners=None):
         # mesh IDs occupy one bank; pose queries below have a single GPU launch.
         components=[list(_parts(geometry))for geometry in group.geometries]
         width=max(map(len,components),default=0)
-        indices=group.scene_indices.detach().cpu().numpy()
-        selected_indices=indices if selected_owners is None else indices[selected_owners.detach().cpu().numpy()]
+        indices=group.scene_indices.long()
         for slot in range(width):
-            values=np.zeros(len(indices),dtype=np.uint64)
-            for index,parts in enumerate(components):
-                if slot<len(parts) and np.any(selected_indices==index):
-                    values[indices==index]=parts[slot].mesh.id
+            table=torch.tensor([parts[slot].mesh.id if slot<len(parts) else 0
+                                for parts in components],device=device,dtype=torch.int64)
+            values=torch.where(indices>=0,table[indices.clamp_min(0)],0)
             columns.append(values)
             origins.append(group.origins.double())
             if group.orientations is None:
@@ -71,8 +68,9 @@ def mesh_bank(scene,device,selected_owners=None):
             else:
                 turns.append(group.orientations.double())
     if columns:
-        ids=np.stack(columns,1)
-        bank=NS(meshes=wp.array(ids,dtype=wp.uint64,device=str(device)),
+        ids=torch.stack(columns,1).contiguous()
+        bank=NS(meshes=wp.array(ptr=ids.data_ptr(),shape=tuple(ids.shape),
+                               dtype=wp.uint64,device=str(device),copy=False),mesh_ids=ids,
             origins=torch.stack(origins,1).contiguous(),turns=torch.stack(turns,1).contiguous(),
             signature=signature,slots=len(columns))
     else:
@@ -99,7 +97,7 @@ class PackedSoftScene:
         self.axes=torch.cat(rotations,1).float().contiguous() if rotations else torch.empty((n,0,3,3),device=self.device)
         self.half=torch.cat(halves,1).contiguous() if halves else torch.empty((n,0,3),device=self.device)
         if not self.bank.slots:
-            self.meshes=wp.zeros((int(self.owners.max())+1,0),dtype=wp.uint64,device=str(self.device));self.origins=wp.zeros((int(self.owners.max())+1,0),dtype=wp.vec3d,device=str(self.device));self.turns=wp.zeros((int(self.owners.max())+1,0),dtype=wp.vec4d,device=str(self.device))
+            self.meshes=wp.zeros((0,0),dtype=wp.uint64,device=str(self.device));self.origins=wp.zeros((0,0),dtype=wp.vec3d,device=str(self.device));self.turns=wp.zeros((0,0),dtype=wp.vec4d,device=str(self.device))
         else:
             self.meshes=self.bank.meshes;self.origins=wp.from_torch(self.bank.origins,dtype=wp.vec3d);self.turns=wp.from_torch(self.bank.turns,dtype=wp.vec4d)
 

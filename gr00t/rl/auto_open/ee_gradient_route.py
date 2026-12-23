@@ -6,7 +6,7 @@ unchanged.
 """
 import math
 import torch
-from .gripper_soft_region import GripperSoftRegion
+from .gripper_soft_region import GripperObjectSoftRegions as GripperSoftRegion
 from .route_progress import monotone_progress, sample_progress
 from .aperture_refinement import (contract_opening, trim_opening_peak,
                                  opening_measures, subordinate_improvement,
@@ -41,6 +41,7 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
         raise ValueError('Nonnegative integer aperture evaluation limit required')
     from .grasp_routes import retime_grasp_knots
     n=len(p);device=p.device
+    guide.publication_capacity=capacity
     valid=torch.arange(p.shape[1],device=device)[None]<length[:,None]
     anchor=p.masked_fill(~valid[...,None],float('inf')).amin(1).double()
     owner=torch.arange(n,device=device)
@@ -48,13 +49,17 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
     def world_knots(local_positions,orientations):
         # Endpoints are fixed optimization constraints, including their actual
         # command representation, not just zero-valued displacement variables.
-        world=local_positions.double()+anchor[:,None]
+        # Subtract the same local representation before adding the command
+        # start. Frozen prefix coordinates then remain bit-exact, including
+        # when a float control curve is evaluated at a double world origin.
+        world=(local_positions.double()-queryp[:,:1].double())+p[:,:1].double()
         turns=orientations.double().clone()
         world[:,0],world[:,-1]=p[:,0],end
         turns[:,0],turns[:,-1]=q[:,0],end_q
         return world,turns
     roots,joints,joint_limits=guide.roots,guide.joints,guide.limits
-    soft_region=GripperSoftRegion(model,scene,rows,panel_index,lever=guide.lever)
+    # Endpoint and release-panel allowances apply to hard acceptance only.
+    soft_region=GripperSoftRegion(model,scene,rows,None,lever=guide.lever)
     def original(width):
         t=torch.linspace(0,1,width,device=device)[None]*(length[:,None]-1)
         j=t.long();nextj=torch.minimum(j+1,length[:,None]-1);u=t-j
@@ -69,6 +74,9 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
     aperture_progress=torch.nn.Parameter(torch.zeros_like(aperture_delta))
     aperture_contraction=torch.nn.Parameter(torch.zeros(n,1,1,device=device))
     aperture_peak_trim=torch.zeros_like(aperture_contraction)
+    releasing=getattr(guide,'in_place_release',False)
+    release_progress=torch.nn.Parameter(torch.zeros(n,1,1,device=device))
+    initial_release_progress=getattr(guide,'initial_release_progress',p.new_zeros(n)).float()[:,None]
     # Pose and aperture have independent monotone progress. Their order is
     # optimized; neither stage is assigned a hard-coded open/move phase.
     control_times=p.new_tensor([0.,.03125,.125,.25,.5,.75,.875,.96875,1.])[None].expand(n,-1)
@@ -86,6 +94,7 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
     position_step=.03
     rotation_step=.20
     best=None;bestcost=p.new_full((n,),float('inf')).float();initial=None
+    best_avoidance=bestcost.clone()
     initial_aperture_gradient=None
     initial_obstacle=None;initial_barrier=None;best_obstacle=None;best_barrier=None;best_feasible=None
     def paths():
@@ -94,7 +103,7 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
         theta=rv.norm(dim=-1,keepdim=True)
         dq=torch.cat(((theta*.5).cos(),rv*.5*torch.sinc(theta/(2*math.pi))),-1)
         da=torch.cat((zero[:,:,:1],aperture_delta,zero[:,:,:1]),1)
-        return move,dq/dq.norm(dim=-1,keepdim=True),da,pose_progress,aperture_progress,aperture_contraction,aperture_peak_trim
+        return move,dq/dq.norm(dim=-1,keepdim=True),da,pose_progress,aperture_progress,aperture_contraction,aperture_peak_trim,release_progress
     def aperture_path(da,progress,contraction,peak_trim):
         from .ee_aperture import single_open_close
         raw=sample_progress((angles+interpolate(da)[...,0])[...,None],
@@ -104,38 +113,75 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
         aperture=contract_opening(aperture,closed.float(),contraction)
         aperture=trim_opening_peak(aperture,closed.float(),peak_trim)
         return torch.cat((a[:,:1].float(),aperture[:,1:-1],closed[:,None].float()),-1)
-    def curve(knots,quats,da,pose_clock,aperture_clock,contraction,peak_trim):
+    def curve(knots,quats,da,pose_clock,aperture_clock,contraction,peak_trim,phase):
         progress=monotone_progress(pose_clock,control_times,interpolate)
         pp=sample_progress(queryp+interpolate(knots),progress)
         qq=sample_progress(_quat_multiply(interpolate(quats,quaternion=True),queryq),
                            progress,quaternion=True)
+        if releasing:
+            fraction=(initial_release_progress+phase[:,:,0]).clamp(0,1)
+            moving=((progress-fraction)/(1-fraction).clamp_min(1e-6)).clamp(0,1)
+            moved=sample_progress(queryp+interpolate(knots),moving)
+            pp=torch.cat((moved[...,:2],pp[...,2:]),-1)
+            qq=sample_progress(_quat_multiply(interpolate(quats,quaternion=True),queryq),
+                               moving,quaternion=True)
+            qq=torch.where((moving==0)[...,None],q[:,:1].double(),qq.double())
         return pp,qq,aperture_path(da,aperture_clock,contraction,peak_trim)
-    def objective(knots,quats,da,pose_clock,aperture_clock,contraction,peak_trim):
-        pp,qq,live_angles=curve(knots,quats,da,pose_clock,aperture_clock,contraction,peak_trim)
+    def objective(knots,quats,da,pose_clock,aperture_clock,contraction,peak_trim,phase):
+        pp,qq,live_angles=curve(knots,quats,da,pose_clock,aperture_clock,contraction,peak_trim,phase)
         # Forward angular difference: all 65 aperture derivatives in one
         # additional original-geometry query, not one query per variable.
         def aperture_distance(wp,wq,wa):
-            exact=soft_region.distance(wp,wq,wa.detach())
+            def distance(x,y,z):
+                if hasattr(soft_region,'distance_active'):
+                    return soft_region.distance_active(x,y,z,livelength)
+                return soft_region.distance(x,y,z)
+            exact=distance(wp,wq,wa.detach())
             step=soft_region.cover.angle_step
             probe=(wa.detach()+step).clamp_max(0)
             probe=torch.where((probe-wa.detach()).abs()>1e-8,probe,
                               torch.maximum(wa.detach()-step,opened[:,None].float()))
             difference=probe-wa.detach()
+            if exact.ndim>wa.ndim:difference=difference[...,None]
             with torch.no_grad():
-                shifted=soft_region.distance(wp.detach(),wq.detach(),probe)
-                angular_gradient=(shifted-exact.detach())/torch.where(difference<0,difference.clamp_max(-1e-12),difference.clamp_min(1e-12))
-            return exact+(wa-wa.detach())*angular_gradient
+                shifted=distance(wp.detach(),wq.detach(),probe)
+                angular_gradient=torch.where(torch.isfinite(exact),
+                    (shifted-exact.detach())/torch.where(difference<0,difference.clamp_max(-1e-12),difference.clamp_min(1e-12)),0.)
+            angular_change=wa-wa.detach()
+            if exact.ndim>wa.ndim:angular_change=angular_change[...,None]
+            return exact+angular_change*angular_gradient
         rp_world,rq_world=world_knots(pp,qq)
         _,target_cost,feasible=guide(rp_world,rq_world,live_angles)
         livep,liveq,livea,livelength=guide.published_values
-        gap=union_distance(guide.published_body_gaps,aperture_distance(livep,liveq,livea))
-        obstacle=trajectory_soft_cost(distance_penalty(gap),livelength,dt).float()
+        gap=aperture_distance(livep,liveq,livea)
+        if gap.ndim>livea.ndim:
+            target=soft_region.target_object
+            if target is not None:
+                gap=torch.stack([torch.minimum(gap[...,i],guide.published_body_gaps.amin(-1))
+                    if i==target else gap[...,i] for i in range(gap.shape[-1])],-1)
+            penalties=distance_penalty(gap).sum(-1)
+            if releasing and target is not None:
+                # Optimize the user's existing separation-at-departure
+                # constraint as well as checking it. Pure time exposure can
+                # otherwise favor immediate XY escape while still gripping.
+                # This is a constraint merit term, not another collision gate
+                # or an endpoint/panel exemption from the ordinary soft cost.
+                boundary=guide.release_phase_samples.clamp(0,livep.shape[1]-1)
+                target_cost=target_cost+distance_penalty(gap[owner,boundary,target])
+        else:
+            gap=union_distance(guide.published_body_gaps,gap)
+            penalties=distance_penalty(gap)
+        obstacle=trajectory_soft_cost(penalties,livelength,dt).float()
         # IK is an optimization guide here; the complete path certificate
         # independently decides continuous reachability after retiming.
         from gr00t.rl.robot_control.pose_planning import solve_pose_grid,PLANNING_POSITION_TOLERANCE_M
         from gr00t.rl.robot_control.path_acceptance import prefix_weight,terminal_weight
         with torch.no_grad():
-            inverse=solve_pose_grid(rp_world.detach(),rq_world.detach(),roots,joints,joint_limits)
+            reference={}
+            if hasattr(guide,'reference_positions'):
+                reference['sample_seeds']=guide.inverse_seeds(rp_world.detach(),
+                    torch.full((n,),QUERIES,device=device,dtype=torch.long),owner,q=rq_world.detach())
+            inverse=solve_pose_grid(rp_world.detach(),rq_world.detach(),roots,joints,joint_limits,**reference)
             weight=prefix_weight(rp_world.detach(),rq_world.detach(),.05)
             arrival=terminal_weight(rp_world.detach(),rq_world.detach(),torch.full((n,),QUERIES,device=device,dtype=torch.long),.05)
             pe=inverse.position_error.norm(dim=-1)
@@ -162,12 +208,12 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
             aperture_delta.square().sum((-1,-2))),-1).detach()
         opening=opening_measures(livea,livelength,dt).float().detach()
         return loss,cost,obstacle,barrier,feasible,primary,opening
-    parameters=(delta,rotation,aperture_delta,pose_progress,aperture_progress,aperture_contraction)
+    parameters=(delta,rotation,aperture_delta,pose_progress,aperture_progress)+((release_progress,) if releasing else ())+ (aperture_contraction,)
     spatial_dimension=7*(control_knots-2)
-    dimension=9*(control_knots-2)+1
+    dimension=9*(control_knots-2)+1+int(releasing)
     from .ee_aperture import GAP_PER_RAD
     scale=p.new_tensor([1.]*(3*(control_knots-2))+[10.]*(3*(control_knots-2))+
-        [1/(GAP_PER_RAD*GAP_PER_RAD)]*(control_knots-2)+[10.]*(2*(control_knots-2))+[1.]).float()
+        [1/(GAP_PER_RAD*GAP_PER_RAD)]*(control_knots-2)+[10.]*(2*(control_knots-2))+([10.] if releasing else [])+[1.]).float()
     identity=torch.eye(dimension,device=device)[None].expand(n,-1,-1)
     inverse=identity*scale[None,:,None]
     base=None;base_loss=None;base_gradient=None
@@ -177,8 +223,8 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
     coordinates=torch.arange(dimension,device=device)
     k=control_knots-2
     blocks=torch.stack((torch.ones_like(coordinates,dtype=torch.bool),
-        (coordinates>=8*k)&(coordinates<9*k),(coordinates>=7*k)&(coordinates<8*k),
-        ((coordinates>=6*k)&(coordinates<7*k))|(coordinates==9*k),coordinates<3*k,
+        (coordinates>=8*k)&(coordinates<9*k),((coordinates>=7*k)&(coordinates<8*k))|((coordinates==9*k)&releasing),
+        ((coordinates>=6*k)&(coordinates<7*k))|(coordinates==dimension-1),coordinates<3*k,
         (coordinates>=3*k)&(coordinates<6*k)))
     # Bidirectional channel-clock polls also reach timing changes whose
     # local derivative vanishes in currently clear/constant-aperture spans.
@@ -188,6 +234,8 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
     exploration_updates=[]
     selected=torch.full((n,),-1,device=device,dtype=torch.long)
     diagnostic_cost=bestcost.clone()
+    diagnostic_avoidance=bestcost.clone()
+    diagnostic_selected=torch.zeros(n,device=device,dtype=torch.long)
     diagnostic_best=None
     best_vector=None
     best_gradient=None
@@ -197,7 +245,8 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
     def materialize(controls):
         pp,qq,densea=curve(*controls)
         pp,qq=world_knots(pp,qq)
-        return retime_grasp_knots(pp,qq,a[:,0],opened,closed,dt=dt,
+        retime=getattr(guide,'retime',retime_grasp_knots)
+        return retime(pp,qq,a[:,0],opened,closed,dt=dt,
             capacity=None if grow_output else capacity,aperture_knots=densea.double(),
             continuous_clock=True)
 
@@ -206,7 +255,7 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
         position=proposed[:,:3*(control_knots-2)].reshape(count,control_knots-2,3)
         orientation=proposed[:,3*(control_knots-2):6*(control_knots-2)].reshape_as(position)
         aperture_step=proposed[:,6*(control_knots-2):spatial_dimension]
-        progress_step=proposed[:,spatial_dimension:9*k]
+        progress_step=proposed[:,spatial_dimension:-1]
         ratio=torch.maximum(position.norm(dim=-1).amax(-1)/position_step,
             torch.maximum(orientation.norm(dim=-1).amax(-1)/rotation_step,
             torch.maximum(aperture_step.abs().amax(-1)/.08,
@@ -270,7 +319,7 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
                 # exploratory chain. Failed trials may inform exploration,
                 # but cannot replace the incumbent used by clock searches.
                 feasible=torch.zeros(n,device=device,dtype=torch.bool)
-                eligible=value<bestcost
+                eligible=(obstacle.detach()<best_avoidance)|((obstacle.detach()==best_avoidance)&(value<bestcost))
                 pending=torch.where(eligible)[0]
                 if len(pending):
                     trial=materialize(detached)
@@ -297,11 +346,14 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
                 primary_history.append(primary.clone());opening_history.append(opening.clone())
                 refinement_updates.append(torch.zeros_like(improved))
                 bestcost=torch.where(improved,value,bestcost)
+                best_avoidance=torch.where(improved,obstacle.detach(),best_avoidance)
                 selected=torch.where(improved,torch.full_like(selected,tick),selected)
-                diagnostic=value<diagnostic_cost
+                diagnostic=(obstacle.detach()<diagnostic_avoidance)|((obstacle.detach()==diagnostic_avoidance)&(value<diagnostic_cost))
                 diagnostic_best=tuple(torch.where(diagnostic[:,None,None],new,old)
                                       for new,old in zip(detached,diagnostic_best))
-                diagnostic_cost=torch.minimum(value,diagnostic_cost)
+                diagnostic_cost=torch.where(diagnostic,value,diagnostic_cost)
+                diagnostic_avoidance=torch.where(diagnostic,obstacle.detach(),diagnostic_avoidance)
+                diagnostic_selected=torch.where(diagnostic,torch.full_like(diagnostic_selected,tick),diagnostic_selected)
                 if base is None:
                     accepted=torch.ones(n,device=device,dtype=torch.bool)
                     base=current.clone();base_loss=loss.detach().clone()
@@ -309,14 +361,12 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
                 else:
                     step=current-base
                     armijo=loss.detach()<=base_loss+1.e-4*(base_gradient*step).sum(-1)
-                    # A single infeasible trial must not terminate global
-                    # descent. Timing polls instead restart from the admitted
-                    # incumbent, so exploration cannot drag that branch into
-                    # a collision corridor. A poll rebases descent only when
-                    # it also improves its soft search objective.
+                    # Exploratory steps use objective descent, including before
+                    # a feasible incumbent exists. Rejected-sample counts do
+                    # not override this objective or force a restart.
                     polling=(channel>=6)&(channel!=15)
                     restarting=channel==15
-                    accepted=restarting|(armijo&(~polling|feasible))
+                    accepted=armijo&(~polling|feasible|(selected<0))
                     change=gradient.detach()-base_gradient
                     curvature=(step*change).sum(-1)
                     update=accepted&(curvature>1.e-10)&~restarting
@@ -390,6 +440,7 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
                 rotation.mul_(math.pi/rotation.norm(dim=-1,keepdim=True).clamp_min(math.pi))
                 aperture_delta.clamp_(-1.0472,1.0472)
                 pose_progress.clamp_(-1,1);aperture_progress.clamp_(-1,1)
+                release_progress.clamp_(-1,1)
                 aperture_contraction.clamp_(0,1)
 
     main_evaluations=tick+1
@@ -452,7 +503,8 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
                     raise RuntimeError('Nonfinite opening refinement loss')
                 guide.published_values=None;guide.published_body_gaps=None
                 value=loss/SOFT_OBJECTIVE_SCALE
-                eligible=(selected>=0)&(value<=bestcost)&subordinate_improvement(
+                preferred=(obstacle<best_avoidance)|((obstacle==best_avoidance)&(value<=bestcost))
+                eligible=(selected>=0)&preferred&subordinate_improvement(
                     primary,opening,best_primary,best_opening)
                 if opening_tick%8==1:
                     # Backtrack a coupled window with a single blocking term.
@@ -471,6 +523,7 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
                 selected=torch.where(improved,torch.full_like(selected,len(candidates)-1),selected)
                 best=tuple(torch.where(improved[:,None,None],new,old) for new,old in zip(trial,best))
                 bestcost=torch.where(improved,value,bestcost)
+                best_avoidance=torch.where(improved,obstacle,best_avoidance)
                 best_primary=torch.where(improved[:,None],primary,best_primary)
                 best_opening=torch.where(improved[:,None],opening,best_opening)
                 primary_history.append(primary.clone());opening_history.append(opening.clone())
@@ -495,7 +548,7 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
     best=tuple(torch.where(good[:,None,None],value,other)
                for value,other in zip(best,diagnostic_best))
     values=torch.stack([candidate[0] for candidate in candidates])
-    take=torch.where(good,selected,values.argmin(0))
+    take=torch.where(good,selected,diagnostic_selected)
     obstacles=torch.stack([candidate[-2] for candidate in candidates])
     barriers=torch.stack([candidate[-1] for candidate in candidates])
     best_obstacle=obstacles[take,owner];best_barrier=barriers[take,owner]
@@ -528,7 +581,10 @@ def optimize_route(p,q,a,length,rows,model,scene,opened,closed,*,dt,capacity,pan
         main_search_primary_terms=main_primary,main_search_opening_measures=main_opening,
         main_search_cost=main_cost,main_search_selected_evaluation=main_selected,
         aperture_contraction=best[5].flatten(1),aperture_peak_trim=best[6].flatten(1))
-    metrics={key:value.detach().cpu().tolist() for key,value in diagnostics.items()}
+    diagnostics['release_progress_offset']=best[7].flatten(1)
+    # Keep diagnostics on the device. Offline/reporting clients serialize them
+    # only after planning has completed.
+    metrics={key:value.detach() for key,value in diagnostics.items()}
     metrics.update(optimizer='joint_search_with_subordinate_opening_refinement',
         primary_term_names=['union_avoidance','future_handle','ik','smooth_execution_seconds',
             'position_smoothness','position_offset_squared','rotation_offset_squared','aperture_offset_squared'],

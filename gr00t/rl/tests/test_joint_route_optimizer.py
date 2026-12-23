@@ -57,7 +57,10 @@ def test_one_curve_fixed_boundaries_and_bounded_evaluations(monkeypatch,reverse,
     assert torch.equal(qq[:,0].double(),q[:,0].float().double())
     assert aa[0,0]==a[0,0] and aa[0,length[0]-1]==a[0,-1]
     assert torch.isfinite(pp).all() and torch.isfinite(qq).all() and torch.isfinite(aa).all()
-    metrics=scene._ee_gradient_last_metrics
+    raw_metrics=scene._ee_gradient_last_metrics
+    assert raw_metrics['evaluated_costs'].device==p.device
+    metrics={key:value.detach().cpu().tolist() if torch.is_tensor(value) else value
+             for key,value in raw_metrics.items()}
     evaluations=3
     assert metrics['objective_evaluations']==evaluations
     assert len(guide.future_clearance_history)==evaluations
@@ -66,7 +69,8 @@ def test_one_curve_fixed_boundaries_and_bounded_evaluations(monkeypatch,reverse,
             admitted=[evaluation for evaluation,owners,accepted in guide.checked_evaluations
                       for owner,passed in zip(owners,accepted) if owner==row and passed]
             assert admitted
-            expected=min(admitted,key=lambda evaluation:metrics['evaluated_costs'][row][evaluation])
+            expected=min(admitted,key=lambda evaluation:(metrics['evaluated_primary_terms'][row][evaluation][0],
+                                                         metrics['evaluated_costs'][row][evaluation]))
             assert metrics['selected_objective_evaluation'][row]==expected
             assert metrics['final_cost'][row]==metrics['evaluated_costs'][row][expected]
             assert int(guide.certificate_attempts[row])==sum(row in owners for _,owners,_ in guide.checked_evaluations)
@@ -78,7 +82,7 @@ def test_one_curve_fixed_boundaries_and_bounded_evaluations(monkeypatch,reverse,
         assert all(value==float('inf') for value in metrics['final_cost'])
         assert guide.certificate_attempts.tolist()==[evaluations]*count
     assert guide.published_values is None
-    assert not any(torch.is_tensor(v) for v in scene._ee_gradient_last_metrics.values())
+    assert all(v.device==p.device for v in raw_metrics.values() if torch.is_tensor(v))
     assert pp.device.type==p.device.type
 
 

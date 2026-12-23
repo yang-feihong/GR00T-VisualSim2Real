@@ -68,7 +68,8 @@ def subordinate_improvement(primary, opening, reference_primary, reference_openi
     comparison, never a new collision or penetration admission condition.
     """
     eps = torch.finfo(primary.dtype).eps
-    no_primary_increase = (primary <= reference_primary + 8*eps*reference_primary.abs()).all(-1)
+    # Opening is subordinate to avoidance, not to each unrelated regularizer.
+    no_primary_increase = primary[:,0] <= reference_primary[:,0] + 8*eps*reference_primary[:,0].abs()
     no_opening_increase = (opening <= reference_opening + 8*eps*reference_opening.abs()).all(-1)
     reduced = (opening < reference_opening - 8*eps*reference_opening.abs()).any(-1)
     return no_primary_increase & no_opening_increase & reduced

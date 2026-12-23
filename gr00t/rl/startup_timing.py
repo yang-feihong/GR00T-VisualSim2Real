@@ -9,7 +9,8 @@ from pathlib import Path
 import sys
 import threading
 import time
-import traceback
+
+from gr00t.rl.diagnostic_stacks import thread_stack_locations
 
 SWITCH = 'AUTO_OPEN_STARTUP_TIMING'
 
@@ -171,9 +172,8 @@ class StartupTiming:
             with self.lock:
                 phases=[dict(span_id=key,name=value['name'],duration_s=time.perf_counter()-value['started'])
                         for key,value in self.open.items()]
-            frame=sys._current_frames().get(self.main_thread)
-            stack=[] if frame is None else [dict(file=s.filename,line=s.lineno,function=s.name)
-                                           for s in traceback.extract_stack(frame)[-24:]]
+            locations=thread_stack_locations(limit=24)
+            stack=locations.get(self.main_thread,[])
             counters={}
             for name in ('io','status'):
                 try:
@@ -182,10 +182,8 @@ class StartupTiming:
                                     if ':' in line and (name=='io' or line.startswith(('VmRSS:','VmHWM:','Threads:')))}
                 except OSError:pass
             threads={thread.ident:thread.name for thread in threading.enumerate()}
-            stacks=[dict(thread_id=ident,name=threads.get(ident,'unknown'),frames=[
-                dict(file=s.filename,line=s.lineno,function=s.name)
-                for s in traceback.extract_stack(frame)[-24:]])
-                for ident,frame in sys._current_frames().items() if ident!=threading.get_ident()]
+            stacks=[dict(thread_id=ident,name=threads.get(ident,'unknown'),frames=frames)
+                for ident,frames in locations.items() if ident!=threading.get_ident()]
             self.mark('heartbeat',active_phases=phases,main_thread_stack=stack,
                       python_threads=stacks,process=counters,resources=process_resources())
 

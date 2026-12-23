@@ -3,9 +3,17 @@ set -euo pipefail
 export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
 export MKL_NUM_THREADS="${MKL_NUM_THREADS:-4}"
+if [[ -z "${PYTORCH_ALLOC_CONF:-}" && -z "${PYTORCH_CUDA_ALLOC_CONF:-}" ]]; then
+    export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+fi
 export AUTO_OPEN_ENTRY_STARTED_NS="${AUTO_OPEN_ENTRY_STARTED_NS:-$(date +%s%N)}"
 export AUTO_OPEN_STARTUP_TIMING="${AUTO_OPEN_STARTUP_TIMING:-1}"
 export AUTO_OPEN_RENDER_DIAGNOSTICS="${AUTO_OPEN_RENDER_DIAGNOSTICS:-1}"
+export COLLECTION_SHUTDOWN_GRACE_S="${COLLECTION_SHUTDOWN_GRACE_S:-300}"
+if [[ ! "${COLLECTION_SHUTDOWN_GRACE_S}" =~ ^[1-9][0-9]*$ ]]; then
+    echo 'COLLECTION_SHUTDOWN_GRACE_S must be a positive integer.' >&2
+    exit 2
+fi
 if [[ "${AUTO_OPEN_STARTUP_TIMING}" != 0 && "${AUTO_OPEN_STARTUP_TIMING}" != 1 ]]; then
     echo 'AUTO_OPEN_STARTUP_TIMING must be 0 or 1.' >&2
     exit 2
@@ -60,10 +68,10 @@ if [[ ! -d /workspace/isaaclab ]]; then
     docker_args=(exec -e "AUTO_OPEN_LAUNCH_LEASE=${CONTAINER_LEASE}")
     for name in DAGGER_ADMISSION_SECONDS DAGGER_MAX_MODEL_ENVS DAGGER_START_MODE DAGGER_EXPERT_MIN_SECONDS DAGGER_EXPERT_MAX_SECONDS DAGGER_MODEL_MIN_SECONDS DAGGER_KEEP_PROGRESS_DEG DAGGER_ADJUST_PROGRESS_DEG DAGGER_ENDPOINT DAGGER_MODE DAGGER_MODEL_SECONDS DAGGER_INSTRUCTION DAGGER_TIMEOUT_SECONDS DAGGER_IMAGE_HZ DAGGER_TARGET_REALTIME_FACTOR SEED_START SEED_END DEBUG_SEEDS EPISODE_SEEDS AUTO_OPEN_MODE DAGGER_ENABLED AUTO_OPEN_TASK AUTO_OPEN_ENTRY_STARTED_NS DOOR_MOTION GPU_IDS EE_RECORDING_MODE \
         STOP_AFTER_STAGE MAX_STEPS REPLAY_RENDER_BATCH_SIZE DAGGER_RENDER_BATCH_SIZE AUTO_OPEN_CONTINUOUS AUTO_OPEN_QUEUE_ROOT AUTO_OPEN_QUEUE_BATCH_SIZE AUTO_OPEN_QUEUE_WORKER \
-        AUTO_OPEN_INIT_TIMEOUT_S AUTO_OPEN_PROGRESS_TIMEOUT_S AUTO_OPEN_CLEANUP_TIMEOUT_S AUTO_OPEN_STARTUP_TIMING AUTO_OPEN_RENDER_DIAGNOSTICS AUTO_OPEN_DEBUG_TRACE COLLECTION_LIVE_JOURNAL COLLECTION_RESOURCE_TRACE \
+        AUTO_OPEN_INIT_TIMEOUT_S AUTO_OPEN_PROGRESS_TIMEOUT_S AUTO_OPEN_CLEANUP_TIMEOUT_S AUTO_OPEN_STARTUP_TIMING AUTO_OPEN_RENDER_DIAGNOSTICS AUTO_OPEN_RENDER_DIAGNOSTIC_CAPTURES AUTO_OPEN_DEBUG_TRACE COLLECTION_RESOURCE_TRACE COLLECTION_SHUTDOWN_GRACE_S \
         DOOR_SCENE MANUAL_SCENE_USD DOORWAY_CATALOG DOORWAY_ID DOOR_SCENE_ID VLNVERSE_SCENES_ROOT \
         MAX_ENVS_PER_RANK PICK_EPISODE_MANIFEST PICK_OPERATION PICK_SEMANTIC_SAMPLING_CONFIG REUSE_CANONICAL_ROOT AUTO_OPEN_PERSISTENT_SCENE AUTO_OPEN_PERSISTENT_WORKER_ROOT AUTO_OPEN_PERSISTENT_IDLE_S AUTO_OPEN_FLOW_VALIDATION_ROOT \
-        OPENBLAS_NUM_THREADS OMP_NUM_THREADS MKL_NUM_THREADS PICK_GEOMETRY_BACKEND USDC_USE_PREAD AUTO_OPEN_DERIVED_CACHE_ROOT AUTO_OPEN_PERSISTENT_DERIVED_CACHE BASKET_APPEARANCE_RANDOMIZATION ARM_COLOR_RANDOMIZATION; do
+        OPENBLAS_NUM_THREADS OMP_NUM_THREADS MKL_NUM_THREADS PYTORCH_ALLOC_CONF PYTORCH_CUDA_ALLOC_CONF COLLECTION_INSTANCE_IDS PICK_GEOMETRY_BACKEND USDC_USE_PREAD AUTO_OPEN_DERIVED_CACHE_ROOT AUTO_OPEN_PERSISTENT_DERIVED_CACHE BASKET_APPEARANCE_RANDOMIZATION ARM_COLOR_RANDOMIZATION; do
         if [[ -v "${name}" ]]; then
             docker_args+=(-e "${name}=${!name}")
         fi
@@ -360,7 +368,8 @@ BATCH_DERIVED_CACHE_DIR=""
 source "${REPO_ROOT}/gr00t/rl/scripts/batch_derived_cache.sh"
 cleanup() {
     local pid deadline any_alive
-    trap - HUP INT PIPE TERM EXIT
+    trap '' HUP INT PIPE TERM
+    trap - EXIT
     if [[ -n "${LEASE_WATCHDOG_PID}" ]]; then
         kill "${LEASE_WATCHDOG_PID}" 2>/dev/null || true
         wait "${LEASE_WATCHDOG_PID}" 2>/dev/null || true
@@ -374,8 +383,8 @@ cleanup() {
     for pid in "${ACTIVE_PIDS[@]:-}"; do
         kill -TERM -- "-${pid}" 2>/dev/null || kill -TERM "${pid}" 2>/dev/null || true
     done
-    # The rank supervisor needs up to 10 seconds to kill TERM-ignoring workers.
-    deadline=$((SECONDS + 20))
+    # Let the rank/client drain the existing terminal publication queue first.
+    deadline=$((SECONDS + COLLECTION_SHUTDOWN_GRACE_S + 40))
     while (( SECONDS < deadline )); do
         any_alive=false
         for pid in "${ACTIVE_PIDS[@]:-}"; do
@@ -441,6 +450,7 @@ run_phase() {
         --device cuda:0
         --max_steps "${MAX_STEPS}"
         --collection_camera_mode "${camera_mode}"
+        --collection_instance_ids "${COLLECTION_INSTANCE_IDS:-off}"
         --basket_appearance_randomization "${BASKET_APPEARANCE_RANDOMIZATION:-on}"
         --arm_color_randomization "${ARM_COLOR_RANDOMIZATION:-on}"
         --ee_recording_mode "${EE_RECORDING_MODE}"
@@ -542,6 +552,10 @@ run_phase() {
     wait "${ACTIVE_PIDS[0]}" || phase_status="$?"
     ACTIVE_PIDS=()
     if (( phase_status != 0 )); then
+        if (( phase_status == 130 || phase_status == 143 )); then
+            echo "[workflow] manually aborted; saved data retained: ${dataset_root}; see interruption.json for publication status" >&2
+            return "${phase_status}"
+        fi
         echo "Collection ${camera_mode} phase failed; aggregation was skipped." >&2
         return "${phase_status}"
     fi
@@ -734,8 +748,8 @@ if sorted(report['requested_seeds']) != sorted(requested) or report['total_episo
 if report.get('ee_recording_mode') != os.environ['EXPECTED_EE_MODE'] or report.get('exceptions'):
     raise SystemExit('canonical reuse recording mode differs or worker exceptions exist')
 accepted = [row['seed'] for row in report['episodes'] if row['accepted']]
-if len(accepted) != report['accepted_episodes'] or not accepted:
-    raise SystemExit('canonical reuse acceptance report is inconsistent or empty')
+if len(accepted) != report['accepted_episodes']:
+    raise SystemExit('canonical reuse acceptance report is inconsistent')
 for seed in accepted:
     manifest = json.loads((root/'shards'/f'episode-seed{seed}'/'episodes/episode_000000/manifest.json').read_text())
     task = manifest['task']
@@ -817,9 +831,8 @@ source_path.write_text(
 PY
 fi
 
-AUTO_OPEN_MODE="${AUTO_OPEN_MODE}" python - "${canonical_root}/acceptance_report.json" "${accepted_seed_file}" <<'PY'
+python - "${canonical_root}/acceptance_report.json" "${accepted_seed_file}" <<'PY'
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -831,8 +844,6 @@ accepted = sorted(
 )
 if len(accepted) != int(report.get("accepted_episodes", -1)):
     raise SystemExit("accepted seed extraction disagrees with aggregate report")
-if not accepted and os.environ["AUTO_OPEN_MODE"] in ("official", "dagger"):
-    raise SystemExit("no canonical episode passed strict acceptance")
 Path(sys.argv[2]).write_text(
     "".join(f"{seed}\n" for seed in accepted), encoding="utf-8"
 )
@@ -848,6 +859,13 @@ if [[ "${AUTO_OPEN_MODE}" == canonical ]]; then
 fi
 
 accepted_count="${#ACCEPTED_SEEDS[@]}"
+if (( accepted_count == 0 )); then
+    rm -f "${accepted_seed_file}"
+    rmdir "${work_root}"
+    echo "[workflow] no accepted canonical episodes; camera replay skipped: ${canonical_root}"
+    echo "[workflow] ${AUTO_OPEN_MODE} workflow completed without camera release (0/${#ALL_SEEDS[@]} accepted)"
+    exit 0
+fi
 release_root="$(output_path releases "episodes${accepted_count}_dual_camera")"
 release_name="$(basename "${release_root}")"
 pending_root="${work_root}/${release_name}.pending"

@@ -11,6 +11,7 @@ from gr00t.rl.robot_control.motion_math import _quat_conjugate
 from gr00t.rl.auto_open.grasp_routes import retime_grasp_knots
 from gr00t.rl.auto_open.ee_release import release_path_clear
 from gr00t.rl.robot_control.pose_planning import validate_pose_path
+from .red_handle_acceptance import red_handle_rejection_counts
 
 
 from .gripper_soft_objective import clearance_penalty
@@ -25,9 +26,11 @@ def certify_continuous_ik(p,q,length,roots,joints,limits,dt,*,witness=None,check
     and the existing 3 rad/s adjacent-step standard remain unchanged.
     """
     from gr00t.rl.robot_control.pose_planning import solve_pose_grid,solve_pose_targets
+    seed=joints if witness is None else torch.where(
+        torch.isfinite(witness[:,0]).all(-1,keepdim=True),witness[:,0],joints)
     initial=solve_pose_targets(p[:,0],q[:,0],base_position_world=roots[:,:3],
         base_orientation_world_xyzw=roots[:,[4,5,6,3]],
-        initial_arm_joint_positions=joints,joint_limits=limits).arm_joint_positions
+        initial_arm_joint_positions=seed,joint_limits=limits).arm_joint_positions
     seeds=initial[:,None].expand(-1,p.shape[1],-1).clone() if witness is None else witness.clone()
     seeds=torch.where(torch.isfinite(seeds).all(-1,keepdim=True),seeds,initial[:,None])
     seeds[:,0]=initial
@@ -35,14 +38,29 @@ def certify_continuous_ik(p,q,length,roots,joints,limits,dt,*,witness=None,check
     query=active if checked_mask is None else checked_mask.clone()
     query[torch.arange(len(p),device=p.device),(length-1).clamp(0,p.shape[1]-1)]=True
     inverse=solve_pose_grid(p,q,roots,initial,limits,sample_seeds=seeds,query_mask=query)
+    # Reference knots are numerical inverse seeds, never executed joints.
+    # Validate continuity of the solved witness; nearest-reference seed jumps
+    # must not add a second, unrelated hard rejection of an already smooth IK.
     valid,metrics=validate_pose_path(p,q,length,roots,initial,limits,
-        sample_seeds=seeds,inverse_result=inverse,checked_mask=checked_mask,
+        sample_seeds=inverse.arm_joint_positions,inverse_result=inverse,checked_mask=checked_mask,
         start_residual_fade_m=.05,terminal_residual_fade_m=.05 if terminal_fade else None,
         max_joint_step_rad=3*dt)
     return valid,inverse,metrics
 
 
 class JointRouteGuide:
+    def retime(self,p,q,initial,opened,closed,**kwargs):
+        if getattr(self,'in_place_release',False):
+            from .release_constraints import release_departure_sample
+            count=torch.full((len(p),),p.shape[1],device=p.device,dtype=torch.long)
+            kwargs['command_boundary']=release_departure_sample(p,q,count)
+        result=retime_grasp_knots(p,q,initial,opened,closed,**kwargs)
+        if getattr(self,'in_place_release',False):
+            from .release_constraints import release_departure_sample
+            rp,rq,_,length=result
+            self.release_phase_samples=release_departure_sample(rp,rq,length)
+        return result
+
     def __init__(self,model,scene,nonhandle,lever,rows,opened,closed,dt,roots,joints,limits,*,future_levers=(),sweep_slack=None):
         self.model=copy(model)
         if model is not None:
@@ -50,22 +68,41 @@ class JointRouteGuide:
         self.scene,self.nonhandle,self.lever=scene,nonhandle,lever
         self.rows,self.opened,self.closed,self.dt=rows,opened,closed,dt
         self.roots,self.joints,self.limits=roots,joints,limits
-        self.future_levers=future_levers
+        self.future_levers=()  # The optimization task concerns the given geometry.
         self.sweep_slack=roots.new_zeros(len(rows)) if sweep_slack is None else sweep_slack
-        self.query_cap=.08+float(self.sweep_slack.max())
+        self.query_cap=.08
         self.future_clearance_history=[]
         self.certificate_attempts=torch.zeros_like(rows)
         self.mesh_valid=torch.zeros_like(rows,dtype=torch.bool)
         self.inverse_valid=torch.zeros_like(self.mesh_valid)
         self.inverse_checked=torch.zeros_like(self.mesh_valid)
+        self.inverse_witness=None
+
+    def inverse_seeds(self,p,length,owners,q=None):
+        if not hasattr(self,'reference_positions'):
+            return None
+        ref=self.reference_positions[owners]
+        score=(p[:,:,None]-ref[:,None]).square().sum(-1)
+        if q is not None:
+            dot=(q[:,:,None]*self.reference_orientations[owners,None]).sum(-1).abs().clamp_max(1)
+            score=score+.02*(1-dot)
+        nearest=score.argmin(-1)
+        seeds=self.reference_joints[owners].gather(1,nearest[...,None].expand(-1,-1,6))
+        return torch.where(torch.isfinite(seeds).all(-1,keepdim=True),seeds,self.joints[owners,None])
+
+    def remember_inverse(self,owners,result):
+        value=result.arm_joint_positions.detach()
+        if self.inverse_witness is None or self.inverse_witness.shape[1]!=value.shape[1]:
+            self.inverse_witness=value.new_full((len(self.rows),value.shape[1],6),torch.nan)
+        self.inverse_witness[owners]=value
 
     def __call__(self,p,q,a):
         n=len(p);device=p.device
         # Differentiate spatial interpolation AND its rate-limited clock.
         # Frozen clocks can reverse the aperture gradient: opening changes
         # which part of the curve is evaluated at every controller tick.
-        rp_live,rq_live,ra_live,rl=retime_grasp_knots(p,q,a[:,0],self.opened,self.closed,
-            dt=self.dt,capacity=None,aperture_knots=a.double(),continuous_clock=True,
+        rp_live,rq_live,ra_live,rl=self.retime(p,q,a[:,0],self.opened,self.closed,
+            dt=self.dt,capacity=getattr(self,'publication_capacity',None),aperture_knots=a.double(),continuous_clock=True,
             differentiable_clock=True)
         with torch.no_grad():
             rp,rq,ra=rp_live.detach(),rq_live.detach(),ra_live.detach()
@@ -132,20 +169,62 @@ class ReleaseGuide(JointRouteGuide):
         if owners is None:
             owners=torch.arange(len(self.rows),device=self.rows.device)
         self.certificate_attempts[owners]+=1
+        if getattr(self,'in_place_release',False):
+            from .release_constraints import release_departure_sample
+            if not hasattr(self,'release_phase_samples'):
+                self.release_phase_samples=torch.zeros_like(self.rows)
+            # A certificate belongs to these commands, never the last trial.
+            self.release_phase_samples[owners]=release_departure_sample(p,q,length)
         mesh=torch.zeros_like(length,dtype=torch.bool)
+        rates=torch.zeros_like(mesh);monotone=torch.zeros_like(mesh)
+        release_counts=torch.zeros_like(length);collisions=torch.zeros_like(length)
+        transits=torch.zeros((len(length),2),device=length.device,dtype=torch.long)
         fits=torch.where((length>0)&(length<=p.shape[1]))[0]
         if len(fits):
-            mesh[fits]=release_path_clear(self.model,self.scene,self.nonhandle,self.rows[owners[fits]],
-                p[fits],q[fits],a[fits],length[fits],self.dt)
+            phase={}
+            if getattr(self,'in_place_release',False):
+                phase=dict(panel_index=self.release_panel_index,handoff=self.release_phase_samples[owners[fits]])
+            from .grasp_connection_search import published_rates_valid
+            from .grasp_capture import closure_is_monotone
+            rates[fits]=published_rates_valid(p[fits],q[fits],a[fits],length[fits],dt=self.dt)
+            monotone[fits]=closure_is_monotone(a[fits],length[fits])
+            mesh[fits]=rates[fits]&monotone[fits]
+            if getattr(self,'in_place_release',False):
+                from .release_constraints import release_constraint_counts
+                release_counts[fits]=release_constraint_counts(self,p[fits],q[fits],a[fits],length[fits],owners=owners[fits])
+                mesh[fits] &= release_counts[fits]==0
+            from .route_collision_acceptance import collision_counts
+            collision = collision_counts(self.model,self.scene,self.lever,self.rows[owners[fits]],
+                p[fits],q[fits],a[fits],length[fits],self.dt,
+                panel_index=phase.get('panel_index'),release_handoff=phase.get('handoff'))
+            mesh[fits] &= collision==0
+            collisions[fits]=collision
+        from .jaw_transit_acceptance import jaw_transit_counts
+        check=torch.where(mesh)[0]
+        if len(check):
+            transits[check]=jaw_transit_counts(self.model,self.lever,self.rows[owners[check]],
+                p[check],q[check],a[check],length[check])
+            mesh[check] &= transits[check].sum(-1)==0
         inverse=torch.zeros_like(mesh);check=torch.where(mesh)[0]
         if len(check):
             source=owners[check]
-            inverse[check],_,_=certify_continuous_ik(p[check].double(),q[check].double(),length[check],
+            inverse[check],solved,_=certify_continuous_ik(p[check].double(),q[check].double(),length[check],
                 self.roots[source],self.joints[source],
-                self.limits if self.limits.ndim==2 else self.limits[source],self.dt)
+                self.limits if self.limits.ndim==2 else self.limits[source],self.dt,
+                witness=self.inverse_seeds(p[check],length[check],source,q=q[check]),
+                terminal_fade=getattr(self,'terminal_residual_fade',False))
+            self.remember_inverse(source,solved)
         self.mesh_valid[owners]=mesh
         self.inverse_checked[owners]=mesh
         self.inverse_valid[owners]=inverse
+        if not hasattr(self,'certificate_components'):self.certificate_components=[]
+        components={}
+        for key,value in dict(rates=rates,monotone=monotone,release_counts=release_counts,
+                              collisions=collisions,jaw_fixed_transits=transits[:,0],
+                              jaw_moving_transits=transits[:,1],ik=inverse,admitted=mesh&inverse).items():
+            full=torch.full((len(self.rows),),-1,device=value.device,dtype=torch.long)
+            full[owners]=value.long();components[key]=full
+        self.certificate_components.append(components)
         return mesh&inverse
 
 
@@ -156,7 +235,9 @@ class GraspGuide(JointRouteGuide):
         self.center,self.axis,self.half,self.radius=center,axis,half,radius
         self.witness,self.reference_length=witness,reference_length
 
-    def inverse_seeds(self,p,length,owners):
+    def inverse_seeds(self,p,length,owners,q=None):
+        if hasattr(self,'reference_positions'):
+            return super().inverse_seeds(p,length,owners,q=q)
         ticks=torch.arange(p.shape[1],device=p.device)[None]
         time=ticks.to(p)/(length[:,None]-1).clamp_min(1)*(self.reference_length[owners,None]-1)
         left=time.long().clamp(0,self.witness.shape[1]-1)
@@ -167,22 +248,25 @@ class GraspGuide(JointRouteGuide):
 
     @torch.no_grad()
     def certify(self,p,q,a,length,*,owners=None):
-        from .joint_grasp import grasp_route_geometry
         from .grasp_connection_search import published_rates_valid
+        from .grasp_capture import closure_is_monotone
         if owners is None:owners=torch.arange(len(self.rows),device=self.rows.device)
         self.certificate_attempts[owners]+=1
-        active=torch.arange(p.shape[1],device=p.device)[None]<(length[:,None]-1)
-        clear,_=grasp_route_geometry(self.model,self.scene,self.rows[owners],p,q,a,
-            self.center[owners],self.axis[owners],self.half[owners],self.radius[owners],length,self.dt,
-            lever=self.lever,query_mask=active)
-        mesh=clear.all(-1)&published_rates_valid(p,q,a,length,dt=self.dt)
+        active=torch.arange(p.shape[1],device=p.device)[None]<length[:,None]
+        mesh=(length>0)&(length<=p.shape[1])&published_rates_valid(p,q,a,length,dt=self.dt)
+        mesh &= closure_is_monotone(a,length)
+        from .route_collision_acceptance import collision_counts
+        collision = collision_counts(self.model,self.scene,self.lever,self.rows[owners],
+                                     p,q,a,length,self.dt)
+        mesh &= collision==0
         inverse=torch.zeros_like(mesh);check=torch.where(mesh)[0]
         if len(check):
             source=owners[check]
             limits=self.limits if self.limits.ndim==2 else self.limits[source]
-            seeds=self.inverse_seeds(p[check],length[check],source)
-            inverse[check],_,_=certify_continuous_ik(p[check],q[check],length[check],self.roots[source],
+            seeds=self.inverse_seeds(p[check],length[check],source,q=q[check])
+            inverse[check],solved,_=certify_continuous_ik(p[check],q[check],length[check],self.roots[source],
                 self.joints[source],limits,self.dt,witness=seeds,checked_mask=active[check],terminal_fade=True)
+            self.remember_inverse(source,solved)
         self.mesh_valid[owners]=mesh;self.inverse_checked[owners]=mesh;self.inverse_valid[owners]=inverse
         return mesh&inverse
 

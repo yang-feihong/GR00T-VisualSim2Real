@@ -31,7 +31,7 @@ def release_handoff(p, q, lengths):
 
 @torch.no_grad()
 def release_path_clear(model, scene, nonhandle_scene, rows, p, q, a, lengths, dt,
-                       *, allow_initial_contacts=None):
+                       *, allow_initial_contacts=None, panel_index=None, handoff=None):
     """Certify one continuous path with the existing start-contact grace.
 
     The one-second clock starts at trajectory sample zero. A stationary opening
@@ -40,10 +40,12 @@ def release_path_clear(model, scene, nonhandle_scene, rows, p, q, a, lengths, dt
     """
     if allow_initial_contacts is None:
         allow_initial_contacts=torch.ones_like(rows,dtype=torch.bool)
-    full=GripperTransitGeometry(scene,rows,model,a)
-    clear=full.departure_clear(p,q,lengths,dt,allow_initial_contacts,margin=0.)
-    nonhandle=GripperTransitGeometry(nonhandle_scene,rows,model,a)
-    clear &= nonhandle.departure_clear(p,q,lengths,dt,allow_initial_contacts,margin=.003)
+    from .release_constraints import departure_checks
+    clear=torch.ones_like(rows,dtype=torch.bool)
+    for query_scene,margin,ignored in departure_checks(scene,nonhandle_scene,panel_index,handoff):
+        geometry=GripperTransitGeometry(query_scene,rows,model,a)
+        clear &= geometry.departure_clear(p,q,lengths,dt,allow_initial_contacts,
+            margin=margin,ignored_prefix=ignored)
     end=(lengths-1).clamp(0,p.shape[1]-1)
     owner=torch.arange(len(rows),device=p.device)
     terminal=GripperTransitGeometry(scene,rows,model,a[owner,end,None])
@@ -129,67 +131,18 @@ def release_aperture_seed(p,q,a,rows,model,scene,nonhandle_scene,opened,closed,c
 
 
 def plan_release_route(planner,fsm,state,rows,end,end_q):
-    """Continue the inherited command; jointly release, withdraw and close."""
-    from .ee_gradient_route import optimize_route, nlerp, QUERIES
-    from .joint_route_guidance import ReleaseGuide
-    from gr00t.rl.robot_control.ee_commands import previous_ee_target
-    from gr00t.rl.robot_control.ee_planning import plan_ee_path
-    from gr00t.rl.auto_open.retract_guidance import with_retract_guidance, sample_retract_nodes
-    from gr00t.rl.robot_control.ee_commands import ee_contact_origin
-    p0,q0=previous_ee_target(state,rows)
-    p0,q0=p0.double(),q0.double()
-    initial=state['gripper_command'][rows,0].double()
-    opened,closed=fsm.q_open[rows].double(),fsm.q_closed[rows].double()
+    """Shared fixed-endpoint optimization with the in-place release exception."""
+    from .ee_endpoint_route import plan_endpoint_route
     lever=planner.joint_grasp_lever;lever.update(state)
     scene=planner.retract_scene;scene.update(state)
-    nonhandle=planner.joint_grasp_scene;nonhandle.update(state)
-    width=QUERIES;capacity=fsm.release_restore_path.capacity;dt=planner.planning_environment.dt
-    recovery=getattr(fsm,'dagger_recovery_rows',None)
-    recovery=None if recovery is None else recovery[rows]
-    grow=recovery is not None and bool(recovery.any())
-    u=torch.linspace(0,1,width,device=rows.device,dtype=torch.float64)[None]
-    # Reuse the existing open-hand roadmap only to initialize one EE corridor.
-    # Its aperture is a geometry probe, not the commanded release opening.
-    geometry=GripperTransitGeometry(scene,rows,planner.joint_grasp_model,opened[:,None])
-    local=dict(ee_pos=p0,ee_orn=q0,root_states=state['root_states'][rows],**ee_contact_origin(state,rows))
-    local['arm_joint_positions']=state['dof_pos'][rows][:,planner.arm_joint_ids]
-    local=with_retract_guidance(local,opened)
-    points,quats,sizes,found=plan_ee_path(local,end,end_q,planner.joint_limits,geometry,geometry,
-        dt=dt,node_sampler=sample_retract_nodes,max_pose_nodes=160)
-    # Initialize one curve with the existing release corridor. All interior
-    # poses remain free optimization variables, including its opening prefix.
-    t=((u-.25)/.75).clamp(0,1)*(sizes[:,None]-1)
-    i=t.long().clamp_max(points.shape[1]-2);j=i+1;f=t-i
-    def gather(v,ix):return v.gather(1,ix[...,None].expand(-1,-1,v.shape[-1]))
-    p=torch.lerp(gather(points,i),gather(points,j),f[...,None])
-    q=nlerp(gather(quats,i),gather(quats,j),f)
-    p[:,0],p[:,-1]=p0,end;q[:,0],q[:,-1]=q0,end_q
-    opening=(u/.25).clamp(0,1);closing=((u-.25)/.75).clamp(0,1)
-    original=initial[:,None]+opening*(opened-initial)[:,None]+closing*(closed-opened)[:,None]
-    a,comfort=aperture_comfort(p,q,original,rows,planner.joint_grasp_model,lever,opened,closed,grasp=False)
-    a,configured=release_aperture_seed(p,q,a,rows,planner.joint_grasp_model,scene,nonhandle,opened,closed,comfort,original,lever=lever)
-    # A failed DP has no usable backtracking solution. Keep the original
-    # continuous aperture schedule as the optimizer's seed instead.
-    a=torch.where(configured[:,None],a,original)
-    length=torch.full_like(rows,width)
-    from .withdrawal_envelope import handle_return_envelope
-    future_levers,sweep_slack=handle_return_envelope(lever,fsm,state,rows)
-    guide=ReleaseGuide(planner.joint_grasp_model,scene,nonhandle,lever,rows,opened,closed,dt,
-        local['root_states'].double(),local['arm_joint_positions'].double(),
-        planner.joint_limits.double(),future_levers=future_levers,sweep_slack=sweep_slack)
-    # Initializers describe proposals, not path validity. Every evaluated
-    # candidate remains eligible for the original full mesh/IK certificate.
-    # Joint search and opening refinement have independent evaluation budgets.
-    result=optimize_route(p,q,a,length,rows,planner.joint_grasp_model,scene,opened,closed,
-        dt=dt,capacity=capacity,panel_index=planner.gpu_stage_constants['geometry']['panel_body_idx'],
-        grow_output=grow,guide=guide)
-    rp,rq,ra,rl=result
-    capacity=rp.shape[1]
-    valid=(rl<=capacity) & guide.mesh_valid & guide.inverse_valid
-    scene._ee_release_last_metrics=dict(route_found=found.tolist(),configured=configured.tolist(),
+    p,q,a,length,valid,guide=plan_endpoint_route(planner.joint_grasp_model,scene,lever,
+        state,rows,end,end_q,fsm.q_closed[rows],fsm.q_open[rows],planner.arm_joint_ids,
+        planner.joint_limits.double(),dt=planner.planning_environment.dt,
+        capacity=fsm.release_restore_path.capacity,release=True,
+        panel_index=planner.gpu_stage_constants['geometry']['panel_body_idx'])
+    scene._ee_release_last_metrics=dict(
         main_objective_evaluations=guide.main_objective_evaluations,
         aperture_objective_evaluations=guide.aperture_objective_evaluations,
-        fits_capacity=(rl<=capacity).tolist(),mesh_clear=guide.mesh_valid.tolist(),
-        inverse_checked=guide.inverse_checked.tolist(),inverse_valid=guide.inverse_valid.tolist(),
-        admitted=valid.tolist())
-    return rp,rq,ra,rl,valid,release_handoff(rp,rq,rl.clamp_max(capacity))
+        fits_capacity=length<=p.shape[1],mesh_clear=guide.mesh_valid,
+        inverse_checked=guide.inverse_checked,inverse_valid=guide.inverse_valid,admitted=valid)
+    return p,q,a,length,valid,guide.release_phase_samples

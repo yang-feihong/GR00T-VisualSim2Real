@@ -194,9 +194,13 @@ class StagePlanningEvents:
                 planning_journal_entries=len(self.planning_journal.entries))
         return result
 
-    def finish_recording(self):
+    def finish_recording(self, rows=None):
         """Materialize the append-only trace once, independently of summary policy."""
         if hasattr(self, "planning_journal"):
-            for controller, records in zip(self.controllers,
-                    self.planning_journal.episodes(len(self.controllers)), strict=True):
-                controller.planning_records = records
+            if rows is None:
+                for controller, records in zip(self.controllers,
+                        self.planning_journal.episodes(len(self.controllers)), strict=True):
+                    controller.planning_records = records
+            else:
+                for row in rows:
+                    self.controllers[row].planning_records = self.planning_journal.episode(row)

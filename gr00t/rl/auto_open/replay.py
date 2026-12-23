@@ -5,10 +5,13 @@ from __future__ import annotations
 from gr00t.rl.data_collection.episode import EpisodeData
 
 import hashlib
+import copy
 import json
 import os
 import re
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -239,6 +242,7 @@ def _write_replayed_episode(
     encoders: dict[str, StreamingVideoEncoder],
     camera_timing=(),
     instance_segmentation=None,
+    simulation_provenance=None,
 ):
     import pyarrow.parquet as pq
 
@@ -270,7 +274,8 @@ def _write_replayed_episode(
             },
         }
     )
-    simulation = standard_simulation_provenance(args, runner, seed)
+    simulation = (standard_simulation_provenance(args, runner, seed)
+                  if simulation_provenance is None else dict(simulation_provenance))
     simulation.update(frame_metadata)
     simulation.update(
         {
@@ -458,8 +463,83 @@ def run_trajectory_replay(args):
     sampled_frame_hashes = {}
     capture_timing_by_env = {}
     instance_recorders = {}
+    from gr00t.rl.data_collection.cancellation import get_stop_request
+    stop_request = get_stop_request()
+    from gr00t.rl.data_collection.replay_pipeline import (
+        ReplayFramePipeline, benchmark_async_mode, owned_rgb_images,
+    )
+    benchmark_window = int(os.environ.get('AUTO_OPEN_REPLAY_BENCHMARK_WINDOW', '0'))
+    benchmark_rounds = int(os.environ.get('AUTO_OPEN_REPLAY_BENCHMARK_ROUNDS', '4'))
+    benchmark_async_mode(0, benchmark_window, benchmark_rounds)
+    cpu_mask_rigs = {}
+    apply_mask = type(env)._apply_rgb_camera_valid_circle_mask
+    image_processing_seconds = []
+    frame_timings = []
+    finalizations = []
+    finalizer = ThreadPoolExecutor(max_workers=1, thread_name_prefix='replay-finalize')
+
+    def consume_images(batch):
+        started = time.perf_counter()
+        for item in batch:
+            images = {}
+            for name, image in item['images'].items():
+                mask = item['masks'][name]
+                key = (name, json.dumps(mask, sort_keys=True))
+                rig = cpu_mask_rigs.setdefault(key, {'valid_circle_mask': mask})
+                images[name] = apply_mask(image, rig)
+            transformed = transform_collection_images(images, args.collection_camera_mode)
+            for key, image in transformed.items():
+                item['encoders'][key].append(image)
+                frame, length = item['frame'], item['length']
+                if frame % 50 == 0 or frame == length - 1:
+                    item['hashes'][key].append((frame, hashlib.sha256(image.tobytes()).hexdigest()))
+                if frame in (0, length // 2, length - 1) or (benchmark_window and frame == benchmark_window):
+                    from PIL import Image
+                    folder = Path(args.output_dir)/'replay_quality_samples'/f"seed-{item['seed']}"
+                    folder.mkdir(parents=True, exist_ok=True)
+                    Image.fromarray(image).save(folder/f'{key}_frame{frame:06d}.png')
+        image_processing_seconds.append(time.perf_counter() - started)
+
+    image_pipeline = ReplayFramePipeline(consume_images)
+    previous_defer = getattr(env, '_defer_rgb_cpu_postprocessing', False)
+    env._defer_rgb_cpu_postprocessing = True
+
+    def write_pipeline_metrics():
+        buckets = {}
+        for tick, asynchronous, duration, count in frame_timings:
+            # Exclude camera graph warmup and the short mode-transition drain.
+            if tick < 10 or (benchmark_window and tick % benchmark_window < 5):
+                continue
+            window = tick // benchmark_window if benchmark_window else None
+            key = ('async' if asynchronous else 'serial') + (f'_window{window}' if window is not None else '')
+            bucket = buckets.setdefault(key, dict(batches=0, frames=0, seconds=0., durations=[]))
+            bucket['batches'] += 1
+            bucket['frames'] += count
+            bucket['seconds'] += duration
+            bucket['durations'].append(duration)
+        for bucket in buckets.values():
+            durations = sorted(bucket.pop('durations'))
+            bucket['batches_per_s'] = bucket['batches']/bucket['seconds']
+            bucket['images_per_s'] = len(streams)*bucket['frames']/bucket['seconds']
+            bucket['median_batch_s'] = durations[len(durations)//2]
+            bucket['p95_batch_s'] = durations[min(len(durations)-1, int(len(durations)*.95))]
+        report = dict(version='owned_cpu_frames_v1', rendered_batches=len(frame_timings),
+            image_batches_completed=len(image_processing_seconds),
+            image_processing_seconds=sum(image_processing_seconds),
+            queue_wait_seconds=image_pipeline.wait_seconds, queue_high_watermark=image_pipeline.high_watermark,
+            benchmark_window=benchmark_window, benchmark_rounds=benchmark_rounds, windows=buckets,
+            finalizations_queued=len(finalizations), finalizations_completed=sum(f.done() for f in finalizations),
+            quality_samples=str(Path(args.output_dir)/'replay_quality_samples'),
+            sdk_render_order_unchanged=True, physics_steps=0)
+        path = Path(args.output_dir)/'replay_pipeline.json'
+        pending = path.with_suffix('.pending')
+        pending.write_text(json.dumps(report, indent=2)+'\n')
+        pending.replace(path)
 
     def start_next(slot):
+        if stop_request.requested:
+            active_by_slot.pop(slot, None)
+            return
         env_id = next(slot_queues[slot], None)
         if env_id is None:
             active_by_slot.pop(slot, None)
@@ -489,35 +569,39 @@ def run_trajectory_replay(args):
             flush=True,
         )
 
-    def finish_env(slot, env_id):
-        for encoder in encoders_by_env[env_id].values():
-            encoder.close()
+    def finish_env(slot, env_id, images_ready):
         seed = seeds[env_id]
-        for key, samples in sampled_frame_hashes[env_id].items():
-            second_half = {digest for frame, digest in samples if frame >= lengths[env_id] // 2}
-            if len(second_half) < 2 and not getattr(args, 'workflow_validation', False):
-                raise RuntimeError(
-                    f"seed {seed} camera {key} is temporally frozen in the "
-                    f"second half ({len(second_half)} unique sampled frames)"
-                )
         source_episode_root, source_paths, source_tables, source_episode = loaded[env_id]
-        _write_replayed_episode(
-            args,
-            runner,
-            seed,
-            source_episode_root,
-            source_paths,
-            source_tables,
-            source_episode,
-            encoders_by_env[env_id],
-            camera_timing=capture_timing_by_env[env_id],
-            instance_segmentation=instance_recorders[env_id].finish(),
-        )
-        print(
-            f"[replay] slot={slot} seed={seed} "
-            f"frames={source_tables['data'].num_rows} non_image_tables=exact",
-            flush=True,
-        )
+        # Snapshot all SDK/config-derived provenance on the render thread. The
+        # background job receives independent CPU metadata and its own encoders.
+        simulation = standard_simulation_provenance(args, runner, seed)
+        writer_args = copy.copy(args)
+        for name in ('camera_mount_randomizations', 'episode_camera_configs', 'replay_alignment_validations'):
+            setattr(writer_args, name, {seed: copy.deepcopy(getattr(args, name)[seed])})
+        encoders = encoders_by_env[env_id]
+        hashes = sampled_frame_hashes[env_id]
+        timing = capture_timing_by_env[env_id]
+        segmentation = instance_recorders[env_id].finish()
+
+        def publish():
+            try:
+                images_ready.result()
+                for encoder in encoders.values():
+                    encoder.close()
+                for key, samples in hashes.items():
+                    second_half = {digest for frame, digest in samples if frame >= lengths[env_id] // 2}
+                    if len(second_half) < 2 and not getattr(writer_args, 'workflow_validation', False):
+                        raise RuntimeError(f'seed {seed} camera {key} is temporally frozen in the second half')
+                _write_replayed_episode(writer_args, None, seed, source_episode_root,
+                    source_paths, source_tables, source_episode, encoders,
+                    camera_timing=timing, instance_segmentation=segmentation,
+                    simulation_provenance=simulation)
+                print(f"[replay] slot={slot} seed={seed} frames={source_tables['data'].num_rows} "
+                      'non_image_tables=exact', flush=True)
+            finally:
+                for encoder in encoders.values():
+                    encoder.close()
+        finalizations.append(finalizer.submit(publish))
         del frame_by_env[env_id]
         del encoders_by_env[env_id]
         del sampled_frame_hashes[env_id]
@@ -528,9 +612,18 @@ def run_trajectory_replay(args):
     for slot in range(render_pool_size):
         start_next(slot)
 
+    from gr00t.rl.data_collection.progress import CompletedProgress
+    completed_progress = CompletedProgress(Path(args.output_dir))
     queue_tick = 0
     try:
         while active_by_slot:
+            stop_request.raise_if_requested()
+            image_pipeline.poll()
+            for future in finalizations:
+                if future.done():
+                    future.result()
+            tick_started = time.perf_counter()
+            asynchronous = benchmark_async_mode(queue_tick, benchmark_window, benchmark_rounds)
             active_env_ids = list(active_by_slot.values())
             robot_position = env.robot.data.joint_pos.clone()
             robot_velocity = env.robot.data.joint_vel.clone()
@@ -595,7 +688,9 @@ def run_trajectory_replay(args):
                 root_error = verify_scene_position(measured_roots[env_id],
                     audits[env_id]['root_position_world'][frame], source_origin, replay_origins[env_id])
                 ee_error = verify_scene_position(measured_ee[env_id],
-                    audits[env_id]['ee_pose_world_xyzw'][frame][:3], source_origin, replay_origins[env_id])
+                    audits[env_id]['ee_pose_world_xyzw'][frame][:3], source_origin, replay_origins[env_id],
+                    parent_actual=measured_roots[env_id],
+                    parent_recorded=audits[env_id]['root_position_world'][frame])
                 validation['frames_verified'] += 1
                 validation['max_root_scene_error_m'] = max(validation['max_root_scene_error_m'], root_error)
                 validation['max_ee_scene_error_m'] = max(validation['max_ee_scene_error_m'], ee_error)
@@ -610,6 +705,7 @@ def run_trajectory_replay(args):
             rendered_by_env = manager.render_images_batch(
                 env_ids=active_env_ids, rig_names=source_names
             )
+            image_batch = []
             for env_id in active_env_ids:
                 frame = frame_by_env[env_id]
                 rendered = rendered_by_env[env_id]
@@ -627,16 +723,21 @@ def run_trajectory_replay(args):
                             f"{len(frames)} images at frame {frame}"
                         )
                     source_images[name] = np.asarray(frames[0])
-                transformed = transform_collection_images(
-                    source_images, args.collection_camera_mode
-                )
-                for key, image in transformed.items():
-                    encoders_by_env[env_id][key].append(image)
-                    if frame % 50 == 0 or frame == lengths[env_id] - 1:
-                        sampled_frame_hashes[env_id][key].append(
-                            (frame, hashlib.sha256(image.tobytes()).hexdigest())
-                        )
+                image_batch.append(dict(seed=seeds[env_id], frame=frame, length=lengths[env_id],
+                    images=owned_rgb_images(source_images),
+                    masks={name: copy.deepcopy(env._rgb_camera_rigs[name].get('valid_circle_mask'))
+                           for name in source_names},
+                    encoders=encoders_by_env[env_id], hashes=sampled_frame_hashes[env_id]))
                 frame_by_env[env_id] += 1
+            images_ready = image_pipeline.submit(image_batch, asynchronous=asynchronous)
+
+            if queue_tick == 0:
+                # This lane never calls the expert's decision milestones.
+                # Startup is complete only after real restored-state images
+                # have been rendered/read and submitted to their encoders.
+                from gr00t.rl.startup_timing import get_startup_timing
+                images_ready.result()
+                get_startup_timing().finish('replay_first_image_capture_complete')
 
             completed = [
                 (slot, env_id)
@@ -644,12 +745,16 @@ def run_trajectory_replay(args):
                 if frame_by_env[env_id] >= lengths[env_id]
             ]
             for slot, env_id in completed:
-                finish_env(slot, env_id)
+                finish_env(slot, env_id, images_ready)
 
-            if queue_tick % 250 == 0:
-                from gr00t.rl.data_collection.progress import write_progress_text
+            frame_timings.append((queue_tick, asynchronous, time.perf_counter()-tick_started, len(active_env_ids)))
+            if queue_tick % 25 == 0 or not active_by_slot:
+                write_pipeline_metrics()
 
-                write_progress_text(args.output_dir, f"stage=CAMERA_REPLAY queue_tick={queue_tick}\n")
+            if completed_progress.completed(queue_tick,
+                    f"stage=CAMERA_REPLAY queue_tick={queue_tick} "
+                    f"image_pipeline={'async' if asynchronous else 'serial'}\n",
+                    force=not active_by_slot):
                 print(
                     f"[replay] queue_tick={queue_tick} "
                     f"active_seeds={[seeds[env_id] for env_id in active_by_slot.values()]}",
@@ -657,11 +762,20 @@ def run_trajectory_replay(args):
                 )
             queue_tick += 1
     finally:
-        for recorder in instance_recorders.values():
-            recorder.finish()
-        for encoders in encoders_by_env.values():
-            for encoder in encoders.values():
-                encoder.close()
+        try:
+            image_pipeline.close()
+            for future in finalizations:
+                future.result()
+        finally:
+            finalizer.shutdown(wait=True)
+            env._defer_rgb_cpu_postprocessing = previous_defer
+            for recorder in instance_recorders.values():
+                recorder.finish()
+            for encoders in encoders_by_env.values():
+                for encoder in encoders.values():
+                    encoder.close()
+            write_pipeline_metrics()
+    stop_request.raise_if_requested()
     if getattr(args, '_persistent_scene', False):
         return
     if args.headless:

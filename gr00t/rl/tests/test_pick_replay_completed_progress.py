@@ -2,6 +2,17 @@ import pytest
 
 from gr00t.rl.pick.replay import completed_render_frames
 from gr00t.rl.rank_health import RankHealth, RankTimeouts
+from gr00t.rl.data_collection.cancellation import CollectionCancelled, collection_stop_signals
+
+
+def test_manual_stop_retains_completed_progress_without_starting_next_frame(tmp_path):
+    with collection_stop_signals() as stop:
+        frames = completed_render_frames([3], 1, tmp_path)
+        assert next(frames) == (0, [0])
+        stop.request('manual_test')
+        with pytest.raises(CollectionCancelled):
+            next(frames)
+        assert 'frame=0/3' in (tmp_path/'progress.txt').read_text()
 
 
 def test_first_render_uses_initialization_budget_until_readback_completes(tmp_path):

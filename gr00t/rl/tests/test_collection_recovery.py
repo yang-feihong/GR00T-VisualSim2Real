@@ -87,7 +87,7 @@ def test_retries_are_bounded_and_do_not_allocate_replacement_seeds(tmp_path):
     result = subprocess.run([
         sys.executable, '-m', 'gr00t.rl.collection_queue', 'manager', '--root',
         str(tmp_path / 'queue'), '--task', 'pick_basket', '--start', '10', '--end', '59',
-        '--gpus', '0', '--launcher', str(launcher),
+        '--batch-size', '50', '--gpus', '0', '--launcher', str(launcher),
     ], env=env, capture_output=True, text=True, timeout=15)
     assert result.returncode == 1, result.stdout + result.stderr
     assert len((tmp_path / 'attempts').read_text().splitlines()) == 2
@@ -115,7 +115,7 @@ def test_retry_success_reuses_canonical_and_finishes_same_job(tmp_path):
         env.pop(key,None)
     result=subprocess.run([sys.executable,'-m','gr00t.rl.collection_queue','manager',
         '--root',str(tmp_path/'queue'),'--task','pick_basket','--start','10','--end','59',
-        '--gpus','0','--launcher',str(launcher)],env=env,capture_output=True,text=True,timeout=15)
+        '--batch-size','50','--gpus','0','--launcher',str(launcher)],env=env,capture_output=True,text=True,timeout=15)
     assert result.returncode==0,result.stdout+result.stderr
     jobs=json.loads((tmp_path/'queue/queue.json').read_text())['jobs']
     assert len(jobs)==1 and jobs[0]['state']=='complete' and jobs[0]['seeds']==seeds

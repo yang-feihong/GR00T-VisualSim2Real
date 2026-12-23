@@ -79,6 +79,36 @@ def write_progress_text(output_dir, text):
     temporary.replace(path)
 
 
+
+class CompletedProgress:
+    """Publish completed work at a wall-time cadence, never a timer heartbeat.
+
+    Call only after a real control/render work item returns. Slow work is not
+    falsely declared stalled by a fixed frame interval; a hung work item still
+    produces no progress and remains subject to the watchdog.
+    """
+    def __init__(self, output_dir, *, interval_s=5., clock=time.monotonic):
+        if interval_s <= 0:
+            raise ValueError('Completed progress interval must be positive')
+        self.output_dir = output_dir
+        self.interval_s = interval_s
+        self.clock = clock
+        self.last_write = float('-inf')
+        self.last_completed = -1
+
+    def completed(self, step, text, *, force=False):
+        if type(step) is not int or step < 0:
+            raise ValueError('Completed progress requires a nonnegative integer step')
+        if step <= self.last_completed:
+            return False
+        self.last_completed = step
+        now = self.clock()
+        if not force and now-self.last_write < self.interval_s:
+            return False
+        write_progress_text(self.output_dir, text)
+        self.last_write = now
+        return True
+
 def _write_stage_progress(output_dir, stage_enum, fsm, episode_step, elapsed_s):
     stages = fsm.stage.detach().cpu().numpy()
     stage_steps = fsm.stage_steps.detach().cpu().numpy()

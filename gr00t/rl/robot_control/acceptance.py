@@ -230,102 +230,111 @@ class StageAcceptanceMixin:
                 device=self.device,
             ),
         )
-        for name, (passed, value, comparison, threshold) in normalized.items():
-            key = (int(stage), name)
-            entry = self._acceptance.get(key)
-            if entry is None:
-                entry = {
-                    "comparison": comparison,
-                    "updated": torch.zeros(self.num_envs, dtype=torch.bool, device=self.device),
-                    "current": torch.zeros(self.num_envs, dtype=torch.bool, device=self.device),
-                    "true_frames": torch.zeros_like(self.stage_steps),
-                    "streak": torch.zeros_like(self.stage_steps),
-                    "max_streak": torch.zeros_like(self.stage_steps),
-                    "sole_blocker_frames": torch.zeros_like(self.stage_steps),
-                    "value": torch.full((self.num_envs,), torch.nan, device=self.device),
-                    "min_value": torch.full((self.num_envs,), torch.inf, device=self.device),
-                    "max_value": torch.full((self.num_envs,), -torch.inf, device=self.device),
-                    "min_failed_value": torch.full((self.num_envs,), torch.inf, device=self.device),
-                    "max_failed_value": torch.full(
-                        (self.num_envs,), -torch.inf, device=self.device
-                    ),
-                    "min_value_step": torch.full_like(self.stage_steps, -1),
-                    "max_value_step": torch.full_like(self.stage_steps, -1),
-                    "min_failed_value_step": torch.full_like(self.stage_steps, -1),
-                    "max_failed_value_step": torch.full_like(self.stage_steps, -1),
-                    "failed_streak": torch.zeros_like(self.stage_steps),
-                    "max_failed_streak": torch.zeros_like(self.stage_steps),
-                    "max_failed_streak_end_step": torch.full_like(self.stage_steps, -1),
-                    "threshold": torch.full((self.num_envs,), torch.nan, device=self.device),
-                    "observed_stage_step": torch.full_like(self.stage_steps, -1),
-                    "observed_stage_visit": torch.full_like(self.stage_steps, -1),
-                }
-                self._acceptance[key] = entry
-            entry["updated"][rows] = True
-            entry["observed_stage_step"][rows] = self.stage_steps[rows]
-            entry["observed_stage_visit"][rows] = self.stage_visit[rows, int(stage)]
-            entry["current"][rows] = passed
-            entry["true_frames"][rows] += passed.to(torch.int32)
-            streak = torch.where(passed, entry["streak"][rows] + 1, 0)
-            entry["streak"][rows] = streak
-            entry["max_streak"][rows] = torch.maximum(entry["max_streak"][rows], streak)
-            entry["value"][rows] = value
-            new_min = value < entry["min_value"][rows]
-            new_max = value > entry["max_value"][rows]
-            entry["min_value"][rows] = torch.minimum(entry["min_value"][rows], value)
-            entry["max_value"][rows] = torch.maximum(entry["max_value"][rows], value)
-            entry["min_value_step"][rows] = torch.where(
-                new_min, self.stage_steps[rows], entry["min_value_step"][rows]
-            )
-            entry["max_value_step"][rows] = torch.where(
-                new_max, self.stage_steps[rows], entry["max_value_step"][rows]
-            )
-            failed = ~passed
-            new_failed_min = failed & (value < entry["min_failed_value"][rows])
-            new_failed_max = failed & (value > entry["max_failed_value"][rows])
-            entry["min_failed_value"][rows] = torch.where(
-                failed,
-                torch.minimum(entry["min_failed_value"][rows], value),
-                entry["min_failed_value"][rows],
-            )
-            entry["max_failed_value"][rows] = torch.where(
-                failed,
-                torch.maximum(entry["max_failed_value"][rows], value),
-                entry["max_failed_value"][rows],
-            )
-            entry["min_failed_value_step"][rows] = torch.where(
-                new_failed_min,
-                self.stage_steps[rows],
-                entry["min_failed_value_step"][rows],
-            )
-            entry["max_failed_value_step"][rows] = torch.where(
-                new_failed_max,
-                self.stage_steps[rows],
-                entry["max_failed_value_step"][rows],
-            )
-            failed_streak = torch.where(failed, entry["failed_streak"][rows] + 1, 0)
-            longer_failed_streak = failed_streak > entry["max_failed_streak"][rows]
-            entry["failed_streak"][rows] = failed_streak
-            entry["max_failed_streak"][rows] = torch.maximum(
-                entry["max_failed_streak"][rows], failed_streak
-            )
-            entry["max_failed_streak_end_step"][rows] = torch.where(
-                longer_failed_streak,
-                self.stage_steps[rows],
-                entry["max_failed_streak_end_step"][rows],
-            )
-            entry["threshold"][rows] = threshold
-            if name != "all_conditions":
-                other_conditions = [
-                    item[0]
-                    for other_name, item in normalized.items()
-                    if other_name not in (name, "all_conditions")
-                ]
-                if other_conditions:
-                    others_passed = torch.stack(other_conditions).all(dim=0)
-                    entry["sole_blocker_frames"][rows] += ((~passed) & others_passed).to(
-                        torch.int32
-                    )
+        names = tuple(normalized)
+        banks = getattr(self, '_acceptance_banks', None)
+        if banks is None:
+            banks = self._acceptance_banks = {}
+        cached = banks.get(int(stage))
+        if cached is None or cached[0] != names:
+            for name, (passed, value, comparison, threshold) in normalized.items():
+                key = (int(stage), name)
+                entry = self._acceptance.get(key)
+                if entry is None:
+                    entry = {
+                        "comparison": comparison,
+                        "updated": torch.zeros(self.num_envs, dtype=torch.bool, device=self.device),
+                        "current": torch.zeros(self.num_envs, dtype=torch.bool, device=self.device),
+                        "true_frames": torch.zeros_like(self.stage_steps),
+                        "streak": torch.zeros_like(self.stage_steps),
+                        "max_streak": torch.zeros_like(self.stage_steps),
+                        "sole_blocker_frames": torch.zeros_like(self.stage_steps),
+                        "value": torch.full((self.num_envs,), torch.nan, device=self.device),
+                        "min_value": torch.full((self.num_envs,), torch.inf, device=self.device),
+                        "max_value": torch.full((self.num_envs,), -torch.inf, device=self.device),
+                        "min_failed_value": torch.full((self.num_envs,), torch.inf, device=self.device),
+                        "max_failed_value": torch.full(
+                            (self.num_envs,), -torch.inf, device=self.device
+                        ),
+                        "min_value_step": torch.full_like(self.stage_steps, -1),
+                        "max_value_step": torch.full_like(self.stage_steps, -1),
+                        "min_failed_value_step": torch.full_like(self.stage_steps, -1),
+                        "max_failed_value_step": torch.full_like(self.stage_steps, -1),
+                        "failed_streak": torch.zeros_like(self.stage_steps),
+                        "max_failed_streak": torch.zeros_like(self.stage_steps),
+                        "max_failed_streak_end_step": torch.full_like(self.stage_steps, -1),
+                        "threshold": torch.full((self.num_envs,), torch.nan, device=self.device),
+                        "observed_stage_step": torch.full_like(self.stage_steps, -1),
+                        "observed_stage_visit": torch.full_like(self.stage_steps, -1),
+                    }
+                    self._acceptance[key] = entry
+            entries = [self._acceptance[(int(stage), name)] for name in names]
+            bank = {field: torch.stack([entry[field] for entry in entries])
+                    for field in entries[0] if field != 'comparison'}
+            for index, entry in enumerate(entries):
+                for field, column in bank.items():
+                    entry[field] = column[index]
+            banks[int(stage)] = (names, bank)
+        entry = banks[int(stage)][1]
+        passed = torch.stack([item[0] for item in normalized.values()])
+        value = torch.stack([item[1] for item in normalized.values()])
+        threshold = torch.stack([item[3] for item in normalized.values()])
+        entry["updated"][:, rows] = True
+        entry["observed_stage_step"][:, rows] = self.stage_steps[rows][None, :]
+        entry["observed_stage_visit"][:, rows] = self.stage_visit[rows, int(stage)][None, :]
+        entry["current"][:, rows] = passed
+        entry["true_frames"][:, rows] += passed.to(torch.int32)
+        streak = torch.where(passed, entry["streak"][:, rows] + 1, 0)
+        entry["streak"][:, rows] = streak
+        entry["max_streak"][:, rows] = torch.maximum(entry["max_streak"][:, rows], streak)
+        entry["value"][:, rows] = value
+        new_min = value < entry["min_value"][:, rows]
+        new_max = value > entry["max_value"][:, rows]
+        entry["min_value"][:, rows] = torch.minimum(entry["min_value"][:, rows], value)
+        entry["max_value"][:, rows] = torch.maximum(entry["max_value"][:, rows], value)
+        entry["min_value_step"][:, rows] = torch.where(
+            new_min, self.stage_steps[rows][None, :], entry["min_value_step"][:, rows]
+        )
+        entry["max_value_step"][:, rows] = torch.where(
+            new_max, self.stage_steps[rows][None, :], entry["max_value_step"][:, rows]
+        )
+        failed = ~passed
+        new_failed_min = failed & (value < entry["min_failed_value"][:, rows])
+        new_failed_max = failed & (value > entry["max_failed_value"][:, rows])
+        entry["min_failed_value"][:, rows] = torch.where(
+            failed,
+            torch.minimum(entry["min_failed_value"][:, rows], value),
+            entry["min_failed_value"][:, rows],
+        )
+        entry["max_failed_value"][:, rows] = torch.where(
+            failed,
+            torch.maximum(entry["max_failed_value"][:, rows], value),
+            entry["max_failed_value"][:, rows],
+        )
+        entry["min_failed_value_step"][:, rows] = torch.where(
+            new_failed_min,
+            self.stage_steps[rows][None, :],
+            entry["min_failed_value_step"][:, rows],
+        )
+        entry["max_failed_value_step"][:, rows] = torch.where(
+            new_failed_max,
+            self.stage_steps[rows][None, :],
+            entry["max_failed_value_step"][:, rows],
+        )
+        failed_streak = torch.where(failed, entry["failed_streak"][:, rows] + 1, 0)
+        longer_failed_streak = failed_streak > entry["max_failed_streak"][:, rows]
+        entry["failed_streak"][:, rows] = failed_streak
+        entry["max_failed_streak"][:, rows] = torch.maximum(
+            entry["max_failed_streak"][:, rows], failed_streak
+        )
+        entry["max_failed_streak_end_step"][:, rows] = torch.where(
+            longer_failed_streak,
+            self.stage_steps[rows][None, :],
+            entry["max_failed_streak_end_step"][:, rows],
+        )
+        entry["threshold"][:, rows] = threshold
+        failed_conditions = ~passed[:-1]
+        sole = failed_conditions & (failed_conditions.sum(dim=0, keepdim=True) == 1)
+        entry['sole_blocker_frames'][:-1, rows] += sole.to(torch.int32)
         return combined
 
     def begin_acceptance_frame(self) -> None:

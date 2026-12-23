@@ -42,6 +42,12 @@ def test_pregrasp_memory_partitions_keep_request_owners(monkeypatch, recording):
             assert len(searches) == 1
             assert searches[0]['parameters']['position_world_m'][0, 0] == row
         assert histories[1] == []
+        for row in owners.tolist():
+            actual = journal.episode(row)
+            assert actual[0]['stage'] == histories[row][0]['stage']
+            torch.testing.assert_close(torch.as_tensor(actual[0]['searches'][0]['parameters']['position_world_m']),
+                torch.as_tensor(histories[row][0]['searches'][0]['parameters']['position_world_m']))
+        assert journal.episode(1) == []
 
 
 def test_nested_partition_restores_owner_context_after_exception():

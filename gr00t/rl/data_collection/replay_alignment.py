@@ -1,7 +1,7 @@
 """Scene-relative replay coordinates, independent of robot reset sampling."""
 import numpy as np
 
-ALIGNMENT_VERSION = 'scene_origin_v2'
+ALIGNMENT_VERSION = 'scene_origin_v3_parent_rounding'
 
 
 def replay_scene_translation(provenance, replay_origin):
@@ -14,7 +14,8 @@ def replay_scene_translation(provenance, replay_origin):
     return target - source
 
 
-def verify_scene_position(actual, recorded, source_origin, replay_origin):
+def verify_scene_position(actual, recorded, source_origin, replay_origin, *,
+                          parent_actual=None, parent_recorded=None):
     """Check measured SDK positions in the room frame, allowing FP32 rounding."""
     actual, recorded = np.asarray(actual), np.asarray(recorded)
     source_origin = np.asarray(source_origin, dtype=np.float64)
@@ -31,6 +32,16 @@ def verify_scene_position(actual, recorded, source_origin, replay_origin):
     error = np.abs((actual.astype(np.float64) - replay_origin) -
                    (recorded.astype(np.float64) - source_origin))
     tolerance = 1.e-5 + 2 * (spacing(actual) + spacing(recorded))
+    if parent_actual is not None or parent_recorded is not None:
+        # Articulation link positions inherit FP32 root translation rounding
+        # in addition to their own world-coordinate rounding. The root can
+        # cross a power-of-two boundary while its EE lies on the other side.
+        parent_actual = np.asarray(parent_actual)
+        parent_recorded = np.asarray(parent_recorded)
+        if (parent_actual.shape != (3,) or parent_recorded.shape != (3,)
+                or not np.isfinite([parent_actual, parent_recorded]).all()):
+            raise ValueError('Replay parent positions must be finite xyz vectors')
+        tolerance += 2 * (spacing(parent_actual) + spacing(parent_recorded))
     if np.any(error > tolerance):
         raise RuntimeError(f'Replay scene-relative position mismatch: error={error.tolist()}, tolerance={tolerance.tolist()}')
     return float(error.max())

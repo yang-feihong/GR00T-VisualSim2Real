@@ -86,6 +86,12 @@ EXPECTED_SUCCESSORS = {
 
 
 def test_stage_spec_is_the_complete_ordered_runtime_contract():
+    from gr00t.rl.auto_open.controller import (
+        DoorController as SharedController, Stage as SharedStage, STAGE_SPECS as shared_specs,
+    )
+    assert DoorController is SharedController
+    assert Stage is SharedStage
+    assert STAGE_SPECS is shared_specs
     assert tuple(STAGE_SPECS) == EXPECTED_STAGES
     assert {stage: spec.budget_steps for stage, spec in STAGE_SPECS.items()} == (EXPECTED_BUDGETS)
     assert {stage: spec.successors for stage, spec in STAGE_SPECS.items()} == (EXPECTED_SUCCESSORS)

@@ -431,10 +431,8 @@ def run_shared_rank(args):
                 contacts={} if audit is None else audit.end_tick_by_env(),
             )
 
-        journal_stages = fsm.stage.clone()
 
         def report_tick(step, stage_before, events):
-            nonlocal journal_stages
             if step == 0:
                 args.pick_initialization_timing["first_formal_step_s"] = (
                     time.monotonic() - args.pick_initialization_started
@@ -450,178 +448,190 @@ def run_shared_rank(args):
             if args.debug_trace:
                 for row, values in enumerate(fsm.acceptance_frame_rows(step)):
                     traces[row].extend(values)
-            if collector.live_journal.enabled and bool((journal_stages != fsm.stage).any().item()):
-                collector.checkpoint_diagnostics(force=True, metadata=dict(
-                    frame_index=step+1, stage_after=fsm.stage.detach().cpu().tolist(),
-                    failure_code=fsm.failure_code.detach().cpu().tolist()))
-                journal_stages = fsm.stage.clone()
             transition_frames.append((step + 1, stage_before.clone(), fsm.stage.clone()))
             if step % 50 == 0:
                 _write_stage_progress(
                     args.output_dir, fsm.Stage, fsm, step + 1, time.monotonic() - started
                 )
 
-        for _, state, _ in loop.run_stages(
-            fsm,
-            planner,
-            state,
-            buffers,
-            timing=timing,
-            prepare=prepare_tick,
-            capture_before=capture_before,
-            capture_after=capture_after,
-            report=report_tick,
-            dagger_args=args,
-        ):
-            pass
-        fsm.fail(torch.where(fsm.active_mask())[0], 8)
-        planner.finish_diagnostics()
-        planner.finish_recording()
-        for step, before_stage, after_stage in to_host(transition_frames):
-            for row, (before_value, after_value) in enumerate(
-                zip(before_stage, after_stage, strict=True)
-            ):
-                if before_value != after_value:
-                    transitions[row].append(
-                        {
-                            "step": step,
-                            "from": fsm.Stage(before_value).name,
-                            "to": fsm.Stage(after_value).name,
-                        }
-                    )
-        for group in encoders.values():
-            for encoder in group.values():
-                encoder.close()
-        final_host = to_host(
-            {
-                "workflow_retries": fsm.workflow_retries,
-                "failure_code": fsm.failure_code,
-                "failure_stage": fsm.failure_from_stage,
-                "failure_detected_stage": getattr(fsm, 'failure_detected_stage', fsm.failure_from_stage),
-                "failure_is_planning": getattr(fsm, 'failure_is_planning', fsm.failure_code == -1),
-                "stage": fsm.stage,
-                "steps": loop.step_counts,
-                "command_compensation_peak_m": (
-                    fsm.command_compensation.peak
-                    if fsm.command_compensation is not None
-                    else torch.zeros_like(fsm.hold_yaw)
-                ),
-            }
-        )
-        if collector.states:
-            collector.prepare_finish()
-        acceptance_reports = fsm.acceptance_diagnostics_batch(fsm.Stage)
-        for row, controller in enumerate(controllers):
-            seed, output = seeds[row], args.output_dir / f"seed_{seeds[row]}"
-            code = final_host["failure_code"][row]
-            failed_stage = fsm.Stage(final_host["failure_stage"][row]).name if code else None
-            success = final_host["stage"][row] == int(fsm.Stage.SUCCESS)
-            reason = (
-                _planning_failure_reason(controller, failed_stage)
-                if code == 9
-                else FAILURES.get(code)
-            )
-            if code == 10:
-                reason, failed_stage = "initial_state_admission_failed", "INITIALIZATION"
-            summary = {
-                "seed": seed,
-                "task_type": args.task_kind,
-                "scene_id": controller.episode["scene_id"],
-                "pick_operation": controller.episode.get("pick_operation", "pick_only"),
-                "asset": controller.episode["asset"]["name"],
-                "success": success,
-                "full_workflow_success": success and requested_terminal == "SUCCESS",
-                "workflow_retries": final_host["workflow_retries"][row],
-                "result": {"requested_terminal_stage": requested_terminal},
-                "failure": reason,
-                "failed_stage": failed_stage,
-                "failure_detected_stage": (fsm.Stage(final_host['failure_detected_stage'][row]).name
-                                           if code else None),
-                "failure_phase": ('initialization' if code == 10 else
-                                  'planning' if final_host['failure_is_planning'][row] else 'execution') if code else None,
-                "initial_accepted": checks[row]["accepted"],
-                "mode": (
-                    "dagger" if getattr(args, "dagger", False)
-                    else ("debug" if args.debug_trace else "canonical")
-                ),
-                "camera_mode": args.collection_camera_mode,
-                "ee_recording_mode": args.ee_recording_mode,
-                "elapsed_s": time.monotonic() - started,
-                "planning": controller.planning_diagnostics,
-                "transitions": transitions[row],
-                "acceptance_diagnostics": acceptance_reports[row],
-                "target_semantics": controller.episode["target_semantics"],
-                "command_compensation": {
-                    "enabled": True,
-                    "controller": "shared_cartesian_all_ee",
-                    "own_correction_limit_per_axis_m": fsm.motion_feedback.config.correction_limit_m,
-                    "peak_applied_abs_m": final_host["command_compensation_peak_m"][row],
-                    "physical_reference_unchanged": True,
-                },
-            }
-            count = final_host["steps"][row]
-            shard = args.dataset_dir / f"episode-seed{seed}"
-            if count:
-                record = collector.finish(env_id=row, frame_count=count)
-                record["runtime_config"] = {
-                    "ckpt_path": args.ckpt_path,
-                    "run_metadata_path": args.run_metadata_path,
+        from gr00t.rl.data_collection.terminal_writer import TerminalEpisodeWriter
+        terminal_writer = TerminalEpisodeWriter(args.output_dir)
+        published_rows = set()
+        from gr00t.rl.data_collection.cancellation import get_stop_request
+        stop_request = get_stop_request()
+        interrupted_rows = {}
+
+        def publish_completed(rows):
+            rows = [row for row in rows if row not in published_rows]
+            if not rows:
+                return
+            planner.finish_diagnostics()
+            planner.finish_recording(rows=rows)
+            for step, before_stage, after_stage in to_host(transition_frames):
+                for row, (before_value, after_value) in enumerate(
+                    zip(before_stage, after_stage, strict=True)
+                ):
+                    if before_value != after_value:
+                        transitions[row].append(
+                            {
+                                "step": step,
+                                "from": fsm.Stage(before_value).name,
+                                "to": fsm.Stage(after_value).name,
+                            }
+                        )
+            transition_frames.clear()
+            for row in rows:
+                for encoder in encoders[row].values():
+                    encoder.close()
+            final_host = to_host(
+                {
+                    "workflow_retries": fsm.workflow_retries,
+                    "failure_code": fsm.failure_code,
+                    "failure_stage": fsm.failure_from_stage,
+                    "failure_detected_stage": getattr(fsm, 'failure_detected_stage', fsm.failure_from_stage),
+                    "failure_is_planning": getattr(fsm, 'failure_is_planning', fsm.failure_code == -1),
+                    "stage": fsm.stage,
+                    "steps": loop.step_counts,
+                    "command_compensation_peak_m": (
+                        fsm.command_compensation.peak
+                        if fsm.command_compensation is not None
+                        else torch.zeros_like(fsm.hold_yaw)
+                    ),
                 }
-                record["contact_body_names"] = list(env.body_names)
-                record["robot_body_names"] = list(env.body_names)
-                episode_data = build_episode(
-                    controller.episode,
-                    record,
-                    summary,
-                    checks[row],
-                    staged_videos={key: encoder.path for key, encoder in encoders[row].items()},
-                    contact_audit={} if audit is None else audit.description,
-                    planning_records=getattr(controller, "planning_records", ()),
+            )
+            acceptance_reports = fsm.acceptance_diagnostics_batch(fsm.Stage)
+            for row in rows:
+                controller = controllers[row]
+                seed, output = seeds[row], args.output_dir / f"seed_{seeds[row]}"
+                code = final_host["failure_code"][row]
+                failed_stage = fsm.Stage(final_host["failure_stage"][row]).name if code else None
+                success = final_host["stage"][row] == int(fsm.Stage.SUCCESS)
+                reason = (
+                    _planning_failure_reason(controller, failed_stage)
+                    if code == 9
+                    else FAILURES.get(code)
                 )
-                episode_data.instance_segmentation = instance_recorders[row].finish()
-                episode_data.diagnostics = {**episode_data.diagnostics, "geometry": collision_model,
-                    "trace": {"acceptance": traces[row], "events": transitions[row]},
-                    "initialization_history": env.pick_initialization_history[row],
-                    "initialization_proposals": env.pick_initialization_proposals[row],
-                    "initialization_samples": ([] if initialization_recorder is None else [
-                        {key: value[row].numpy() if torch.is_tensor(value) else value
-                         for key, value in frame.items()} for frame in initialization_recorder.state_frames]),
-                    "initialization_video_frames": ([] if initialization_recorder is None else initialization_recorder.frames)}
-                writer = DatasetWriter(
-                    shard,
-                    camera_calibration=getattr(args, "camera_mount_randomizations", {}).get(seed) or {},
-                    simulation_provenance={"task_type": args.task_kind, "scene": controller.episode,
-                                           "camera_mode": args.collection_camera_mode,
-                                           **{key: record[key] for key in ("ee_recording_mode", "action_semantics_version")}},
-                )
-                writer.write_episode(episode_data)
-                report = writer.finalize()
-            else:
-                writer = DatasetWriter(shard, simulation_provenance={
-                    "physics_started": True, "camera_mode": "none", "ee_recording_mode": args.ee_recording_mode})
-                writer.write_episode(EpisodeData(
-                    episode_index=0, seed=seed,
-                    task={"kind": "object_pick", "variant": args.task_kind.removeprefix("pick_")},
-                    outcome={"execution_status": "rejected", "failure_stage": failed_stage,
-                             "failure_detected_stage": summary['failure_detected_stage'],
-                             "failure_phase": summary['failure_phase'],
-                             "failure_reason": reason, "task_success": None},
-                    acceptance_reasons=(reason or "no_control_frames",),
-                    planning=getattr(controller, "planning_records", ()),
-                    diagnostics={"initialization": checks[row], "geometry": collision_model,
-                                 "trace": {"acceptance": traces[row], "events": transitions[row]},
-                                 "initialization_history": env.pick_initialization_history[row],
-                                 "initialization_proposals": env.pick_initialization_proposals[row]},
-                    provenance={"scene": controller.episode, "images_enabled": False,
-                                "ee_recording_mode": args.ee_recording_mode,
-                                "action_semantics_version": ACTION_SEMANTICS_VERSION}))
-                report = writer.finalize()
-            summary["data_collection"] = {
-                "dataset": os.path.relpath(shard, output),
-                "accepted_episodes": report["accepted_episodes"],
-                "quarantined_episodes": report["quarantined_episodes"],
-            }
-            _write(output / "summary.json", summary)
+                if code == 10:
+                    reason, failed_stage = "initial_state_admission_failed", "INITIALIZATION"
+                summary = {
+                    "seed": seed,
+                    "task_type": args.task_kind,
+                    "scene_id": controller.episode["scene_id"],
+                    "pick_operation": controller.episode.get("pick_operation", "pick_only"),
+                    "asset": controller.episode["asset"]["name"],
+                    "success": success,
+                    "full_workflow_success": success and requested_terminal == "SUCCESS",
+                    "workflow_retries": final_host["workflow_retries"][row],
+                    "result": {"requested_terminal_stage": requested_terminal},
+                    "failure": reason,
+                    "failed_stage": failed_stage,
+                    "failure_detected_stage": (fsm.Stage(final_host['failure_detected_stage'][row]).name
+                                               if code else None),
+                    "failure_phase": ('initialization' if code == 10 else
+                                      'planning' if final_host['failure_is_planning'][row] else 'execution') if code else None,
+                    "initial_accepted": checks[row]["accepted"],
+                    "mode": (
+                        "dagger" if getattr(args, "dagger", False)
+                        else ("debug" if args.debug_trace else "canonical")
+                    ),
+                    "camera_mode": args.collection_camera_mode,
+                    "ee_recording_mode": args.ee_recording_mode,
+                    "elapsed_s": time.monotonic() - started,
+                    "planning": controller.planning_diagnostics,
+                    "transitions": transitions[row],
+                    "acceptance_diagnostics": acceptance_reports[row],
+                    "target_semantics": controller.episode["target_semantics"],
+                    "command_compensation": {
+                        "enabled": True,
+                        "controller": "shared_cartesian_all_ee",
+                        "own_correction_limit_per_axis_m": fsm.motion_feedback.config.correction_limit_m,
+                        "peak_applied_abs_m": final_host["command_compensation_peak_m"][row],
+                        "physical_reference_unchanged": True,
+                    },
+                }
+                count = final_host["steps"][row]
+                if stop_request.requested and final_host['stage'][row] not in (int(fsm.Stage.SUCCESS), int(fsm.Stage.FAILURE)):
+                    interrupted_rows[row] = stop_request.episode(fsm.Stage(final_host['stage'][row]).name, count)
+                    summary.update(execution_status='aborted', termination_reason='manual_abort')
+                shard = args.dataset_dir / f"episode-seed{seed}"
+                if count:
+                    record = collector.finish(env_id=row, frame_count=count)
+                    record["runtime_config"] = {
+                        "ckpt_path": args.ckpt_path,
+                        "run_metadata_path": args.run_metadata_path,
+                    }
+                    record["contact_body_names"] = list(env.body_names)
+                    record["robot_body_names"] = list(env.body_names)
+                    episode_data = build_episode(
+                        controller.episode,
+                        record,
+                        summary,
+                        checks[row],
+                        staged_videos={key: encoder.path for key, encoder in encoders[row].items()},
+                        contact_audit={} if audit is None else audit.description,
+                        planning_records=getattr(controller, "planning_records", ()),
+                    )
+                    episode_data.instance_segmentation = instance_recorders[row].finish()
+                    episode_data.diagnostics = {**episode_data.diagnostics, "geometry": collision_model,
+                        "trace": {"acceptance": traces[row], "events": transitions[row]},
+                        "initialization_history": env.pick_initialization_history[row],
+                        "initialization_proposals": env.pick_initialization_proposals[row],
+                        "initialization_samples": ([] if initialization_recorder is None else [
+                            {key: value[row].numpy() if torch.is_tensor(value) else value
+                             for key, value in frame.items()} for frame in initialization_recorder.state_frames]),
+                        "initialization_video_frames": ([] if initialization_recorder is None else initialization_recorder.frames)}
+                    writer_kwargs = dict(
+                        camera_calibration=getattr(args, "camera_mount_randomizations", {}).get(seed) or {},
+                        simulation_provenance={"task_type": args.task_kind, "scene": controller.episode,
+                                               "camera_mode": args.collection_camera_mode,
+                                               **{key: record[key] for key in ("ee_recording_mode", "action_semantics_version")}},
+                    )
+                else:
+                    writer_kwargs = dict(simulation_provenance={
+                        "physics_started": True, "camera_mode": "none", "ee_recording_mode": args.ee_recording_mode})
+                    episode_data = EpisodeData(
+                        episode_index=0, seed=seed,
+                        task={"kind": "object_pick", "variant": args.task_kind.removeprefix("pick_")},
+                        outcome={"execution_status": "rejected", "failure_stage": failed_stage,
+                                 "failure_detected_stage": summary['failure_detected_stage'],
+                                 "failure_phase": summary['failure_phase'],
+                                 "failure_reason": reason, "task_success": None},
+                        acceptance_reasons=(reason or "no_control_frames",),
+                        planning=getattr(controller, "planning_records", ()),
+                        diagnostics={"initialization": checks[row], "geometry": collision_model,
+                                     "trace": {"acceptance": traces[row], "events": transitions[row]},
+                                     "initialization_history": env.pick_initialization_history[row],
+                                     "initialization_proposals": env.pick_initialization_proposals[row]},
+                        provenance={"scene": controller.episode, "images_enabled": False,
+                                    "ee_recording_mode": args.ee_recording_mode,
+                                    "action_semantics_version": ACTION_SEMANTICS_VERSION})
+                from copy import deepcopy
+                terminal_writer.submit(seed, deepcopy(episode_data), dataset_dir=shard,
+                    writer_kwargs=deepcopy(writer_kwargs), summary_path=output / "summary.json",
+                    summary=deepcopy(summary), interruption=interrupted_rows.get(row))
+            published_rows.update(rows)
+
+        try:
+            publish_completed(torch.where(~fsm.active_mask())[0].cpu().tolist())
+            for _, state, _ in loop.run_stages(
+                fsm,
+                planner,
+                state,
+                buffers,
+                timing=timing,
+                prepare=prepare_tick,
+                capture_before=capture_before,
+                capture_after=capture_after,
+                report=report_tick,
+                dagger_args=args,
+            ):
+                terminal_writer.poll()
+                publish_completed(torch.where(~fsm.active_mask())[0].cpu().tolist())
+            if not stop_request.requested:
+                fsm.fail(torch.where(fsm.active_mask())[0], 8)
+            publish_completed(range(env.num_envs))
+        finally:
+            terminal_writer.close()
         _write(
             args.output_dir / "summary.json",
             {
@@ -630,10 +640,13 @@ def run_shared_rank(args):
                 "physics_steps": loop.physics_steps,
                 "policy_physics_s": loop.policy_physics_s,
                 "successes": int((fsm.stage == int(fsm.Stage.SUCCESS)).sum()),
+                "manual_aborted_seeds": [seeds[row] for row in interrupted_rows],
+                "completed_episodes": env.num_envs - len(interrupted_rows),
                 "elapsed_s": time.monotonic() - started,
                 "execution_model": "persistent_gpu_rank_batched_environments",
             },
         )
+        stop_request.raise_if_requested()
     finally:
         for recorder in instance_recorders.values():
             recorder.finish()

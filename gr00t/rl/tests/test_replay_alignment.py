@@ -74,3 +74,24 @@ def test_numpy_and_tensor_translation_preserve_recorded_inputs():
     np.testing.assert_array_equal(tensor_result.numpy(), numpy_result.astype(np.float32))
     assert tensor_result.dtype == tensor.dtype and tensor_result.device == tensor.device
     verify_scene_position(tensor_result[0].numpy(), points[0], [1040, 640, 2], [0, 80, 5])
+
+
+@pytest.mark.parametrize('error,parent_y', [(4.1484832763671875e-5,256.), (8.344650268554688e-5,512.)])
+def test_ee_quantization_includes_parent_root_binade_boundary(error,parent_y):
+    # Source EE and root straddle different FP32 ULP scales; the simulator
+    # reconstructs child world positions from the rounded parent transform.
+    recorded=np.array([1.,parent_y-.01,.8],dtype=np.float32)
+    origin=np.array([0.,parent_y-4.,0.])
+    actual=recorded.astype(np.float64)-origin+[0.,error,0.]
+    verify_scene_position(actual,recorded,origin,[0,0,0],
+        parent_actual=[0.,4.,.5], parent_recorded=[0.,parent_y,.5])
+    shifted=actual.copy();shifted[1]+=.001
+    with pytest.raises(RuntimeError,match='mismatch'):
+        verify_scene_position(shifted,recorded,origin,[0,0,0],
+            parent_actual=[0.,4.,.5],parent_recorded=[0.,parent_y,.5])
+
+
+def test_invalid_parent_cannot_increase_replay_tolerance():
+    with pytest.raises(ValueError,match='parent'):
+        verify_scene_position([0,0,0],[0,0,0],[0,0,0],[0,0,0],
+                              parent_actual=[0,0,0],parent_recorded=[0,np.nan,0])

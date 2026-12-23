@@ -24,13 +24,17 @@ def clearance_penalty(gaps):
 
 
 def distance_penalty(gaps):
-    """One signed-distance loss for the complete gripper and red region.
+    """Contact exposure first; depth never scores or admits a candidate.
 
-    Linear depth retains an escape gradient near contact; depth is never a
-    threshold, a monotonicity condition or a relative-to-start admission test.
+    The zero-valued straight-through term supplies a separation direction in
+    occupied cells. Its forward value is exactly zero for every depth, so it
+    cannot reward shallow penetration, penalize deep penetration differently,
+    or change the contact-time comparison.
     """
-    depth=(-gaps).clamp_min(0)
-    return INTRUSION_WEIGHT*(depth.square()+CLEARANCE_M*depth)+clearance_penalty(gaps)
+    contact=gaps<=0
+    outside=clearance_penalty(gaps.clamp_min(0))
+    escape=torch.where(contact,-INTRUSION_WEIGHT*CLEARANCE_M*(gaps-gaps.detach()),0.)
+    return INTRUSION_WEIGHT*contact.to(gaps)+outside+escape
 
 
 def union_distance(body_gaps, red_gap):

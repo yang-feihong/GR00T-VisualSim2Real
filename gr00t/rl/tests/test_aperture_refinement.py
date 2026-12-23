@@ -65,7 +65,7 @@ def test_peak_trimming_retains_escape_ramp_and_zero_retains_original_gradient():
     torch.testing.assert_close(trimmed,torch.tensor([[0., -.2, -.75, -.75, -.75, -.4, 0.]]))
 
 
-def test_no_weight_can_trade_away_another_loss_for_less_opening():
+def test_opening_is_subordinate_to_avoidance_without_freezing_other_terms():
     primary=torch.tensor([[1., 0., 4.]]).expand(4, -1).clone()
     reference=primary.clone()
     primary[1, 0] += .0001
@@ -73,7 +73,7 @@ def test_no_weight_can_trade_away_another_loss_for_less_opening():
     primary[3, 2] += .0001
     opening=torch.tensor([[.5, 1., 2.]]).expand(4, -1)
     old=torch.tensor([[1., 2., 3.]]).expand(4, -1)
-    assert subordinate_improvement(primary, opening, reference, old).tolist() == [True, False, False, False]
+    assert subordinate_improvement(primary, opening, reference, old).tolist() == [True, False, True, True]
 
 
 def test_exposure_reduction_cannot_buy_a_larger_peak_or_longer_open_duration():

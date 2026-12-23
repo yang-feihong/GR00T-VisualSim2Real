@@ -272,9 +272,15 @@ URDF、构建模板和实际USD使用相同定义。初始化时将载荷比例�
 
 共享入口 `doorman_auto_open.py` 默认使用16次直射光采样、每帧渲染2遍后取图。开门、外部和背筐的debug及正式补图共用该配置；命令行显式设置可以覆盖默认值。无相机canonical不增加逐帧取图工作。
 
+### 显存与持久化任务交接
+
+共享数采脚本在未显式配置 `PYTORCH_ALLOC_CONF` 或 `PYTORCH_CUDA_ALLOC_CONF` 时使用 `expandable_segments:True`，减少规划工作区尺寸变化造成的显存池膨胀；显式配置保留。持久化worker兼容key包含分配器配置，不能将新环境变量误用于已经初始化旧分配器的进程。每个完整job/wave结束、确认完成之前清理一次闲置PyTorch显存池，保留存活的场景和模型；不逐控制步或逐完成seed清池。共享资源记录另含inactive split、active/requested bytes、segment数、分配重试及OOM计数，均为CPU分配器计数，不读取GPU张量内容。
+
 ### 逐像素物体身份
 
-有图像的数采默认同时输出原生 `instance_id_segmentation_fast`，开门、抓取、DAgger 在线数采及 canonical 相机回放共用该链路。`--collection_instance_ids off` 可关闭；无图像 canonical 不创建标签输出。标签与 RGB 附着于同一个相机 render product，不为标签额外调用场景渲染或推进物理。
+逐像素物体身份默认关闭，开门、抓取、DAgger 在线数采及 canonical 相机回放共用这一默认值。确需标签时使用 `--collection_instance_ids on`，正式脚本对应 `COLLECTION_INSTANCE_IDS=on`；无图像 canonical 始终不创建标签输出。关闭时不附着 `instance_id_segmentation_fast` annotator，也不读取映射、转出标签像素或压缩保存标签；RGB 正常记录，manifest 如实标记标签未记录。既有标签数据及读取接口保留。
+
+2026-12-23 实测发现显著额外开销：Replicator 的公开 `get_data()` 每次都会读取、解析全场景 `idToLabels`；就绪检查和 Camera 更新均调用它，随后保存端还逐帧复制、规范化并排序序列化映射。一个三环境回放的映射含12,283项、JSON约1.97MB，即使整个episode只有一个映射版本仍重复处理。原生 `get_data()` 没有仅返回像素、跳过额外映射数据的参数；`device=cuda`、数组复制开关和输出结构开关均不跳过映射。标签共享RGB的render product、不额外推进物理，并不代表GPU标注、CPU映射读取、像素转出及保存免费，因此正式采集停用此链路。未来如需重新默认开启，须先验证端到端耗时及动态ID映射正确性，不能仅缓存首帧映射并假设后续不变。
 
 每个 episode 的 `manifest.json` 新增 `instance_segmentation`，按 RGB 的 camera key 指向标签 `index.json`。同目录 `ids.zlib` 逐帧无损压缩 uint32 ID 和独立有效像素掩码；索引记录 frame index、仿真时间、数据偏移及映射版本。`idToLabels` 给出原生 ID 对应的 USD 叶级几何路径，背景为0；ID不保证跨进程或重建场景稳定，必须使用各帧引用的映射。标签执行与 RGB 相同的像素旋转，鱼眼遮罩外的合成镜头边缘标为无效，不冒充物体身份。
 
@@ -389,6 +395,10 @@ kept separately as a visual reference, not used as an assumed calibrated mask.
 
 这是静态小样本渲染评估，不能替代长批次补图吞吐测试。筐内样本有约14%的取图增量，不能视为零开销；无相机canonical不执行这些着色器。VLNVerse场景在切换材质后的首帧包含约60秒资源预热，两种外观均出现；表格不将该预热计入稳态取图。
 
+## 正式采集的零合格批次
+
+所有场景与任务共用逐卡独立的48-seed队列。某批canonical严格验收通过数为0时，保留完整canonical数据与验收报告，跳过补图，不创建空release，并正常结束该批，让本卡继续领取下一批。复用已完成的零合格canonical同样处理；验收报告不一致或实际运行错误仍按错误上报。
+
 ## Manual Door232 场景入口
 
 `DOOR_SCENE=manual` 只选择 dressed-soldiers 场景的 `Door232`，不从 VLNVerse 门目录随机选门。默认场景为 `$VLNVERSE_SCENES_ROOT/isaacsim-v1.2.4-dressed-soldiers-scene/scene.usda`（容器默认根目录 `/datasets/vlnverse_scenes`）；可用 `MANUAL_SCENE_USD` 指定搬迁后的入口文件。其他数采参数继续使用 `run_auto_open.sh` 的标准接口。
@@ -410,26 +420,17 @@ manual 场景默认启用 `AUTO_OPEN_PERSISTENT_SCENE=1`。canonical 和轨迹�
 
 客户端被取消/失联或任务异常后worker不可继续复用。单个worker目录下创建 `STOP` 文件可结束该worker；活动任务将被终止，空闲worker正常退出。整轮有限评估结束后可对其专用worker目录逐一创建STOP，释放GPU。
 
-## 运行中详细诊断落盘（共享采集层）
+## 按已结束 seed 保存（共享采集层）
 
-新启动的开门与抓放采集默认启用 `gr00t.rl.data_collection.live_journal.LiveJournal`，与任务、门来源及是否 DAgger 无关。设置工作进程环境变量 `COLLECTION_LIVE_JOURNAL=0` 可关闭；关闭不改变正式采集数据内容。已运行的冻结版本不受工作区改动影响。
+开门与抓放均在 seed 成功、失败或达到步数上限后，立即提交该 seed 的完整标准 episode。共享 `TerminalEpisodeWriter` 用单个后台线程按提交顺序写盘；其他尚在执行的 seed 继续控制，不等待写盘队列。批次退出时等待已提交 episode 完整发布，写盘错误回传，不静默丢弃。`terminal_publications.jsonl` 记录每个 seed 的排队、开始、完成及耗时，可在同批其他 seed 仍运行时分析已发布的失败数据。
 
-状态、动作、原始审计及接触记录在完整控制帧之后检查提交条件：累计50帧或距离上次提交5秒，在下一个控制边界提交新增记录；阶段切换、终止和正常收尾强制提交。长时间规划期间不额外访问仿真器，已提交的块继续由后台写入。即使终止时没有新增帧，也记录终止阶段与错误码。
+不再对执行中的 seed 做50帧/5秒检查点、阶段切换快照或重复全历史索引保存。canonical 状态/动作原始数据由共享设备缓冲按块持有，在 seed 结束时只选择该行集中转到CPU；抓放同样先选结束行再转出，避免每个结束事件重复复制整个活动批次。必要的控制输入仍按原频率读取。接触审计保留每个物理子步，并在GPU归并每个物体对的极值、最强接触位置与法向，再集中转出紧凑结果；不降低碰撞验收精度。
 
-- 开门：每个 `episode-seed*/live_diagnostics/<session>/`。
-- 抓放：工作进程输出目录 `live_diagnostics/<session>/`，数组保留环境批次维度，接触记录包含 `episode_index`。
-- `index.json` 是原子发布的可读边界，列出已完成的 `chunk_*.npz`、各字段半开索引区间及阶段事件。读取器忽略尚未完成的 `.pending` 文件。每次启动使用独立 session，避免混入旧记录。
-- NPZ不压缩、不使用pickle；状态和动作使用数值数组，接触字典用JSON字符串，索引明确标注编码。抓放的 `pre/`、`post/` 字段有对应的 `/frame_index` 列，支持可选诊断字段稀疏出现。
-- 后台共享两个写入线程、最多8个在途任务，只追加新记录。磁盘持续落后会施加背压，写入错误向采集线程抛出，不静默丢弃。张量快照及必要的GPU到CPU传输仍在提交时完成，因此不是零开销；不逐帧强制刷盘。
-- 正常关闭后 `closed=true` 仅代表诊断记录完整提交，不代表任务成功或正式数据通过验收。异常退出时可读取已发布的块，最后尚未提交或未完成的块不保证保留；本机制不提供断电持久性保证。
+保存沿用正式 `DatasetWriter`、标准表和验收规则，成功与失败均保留。历史 `live_diagnostics` 的NPZ/pack文件继续由 `python -m gr00t.rl.data_collection.live_journal <目录>` 或 `read_live_journal(path)` 读取；新采集不生成这类文件，旧 `COLLECTION_LIVE_JOURNAL` 开关已移除。
 
-运行中查看索引和列长度：
+人工中止也走同一个保存出口：收到 SIGINT、SIGTERM、SIGHUP 或启动租约撤销后，不再开始新的控制步；当前步的采样前后配对完成，再将尚未结束的 seed 交给原有 `TerminalEpisodeWriter`，等待 `DatasetWriter.finalize()` 完成后退出。已经发布的 seed 不重写；未结束的 seed 保存实际已有帧、动作、接触和诊断，记录 `execution_status=aborted`、`termination_reason=manual_abort`、中止阶段与已完成控制步数，不伪造成功、步数超限或任务失败原因。数据仍完整保留在标准 shard 中，验收标为不合格，不计入已完成任务的成功率。零控制帧也保留中止记录，不补造轨迹。
 
-```bash
-python -m gr00t.rl.data_collection.live_journal /path/to/live_diagnostics/<session>
-```
-
-分析代码使用 `read_live_journal(path)` 获取同一份已发布索引快照与合并后的列；接触字典自动解码。正式episode manifest、训练数据与最终验收仍由原有 `EpisodeWriter` / `DatasetWriter` 负责。
+队列将人工中止记为 `aborted`，退出码130，不自动重试或领取下一批；四卡调度与常驻 worker 都等待现有写盘队列收尾。补图中断不算补图成功，不进入 release；原 canonical 数据及已写出的补图中间视频保留，不因中断修改原 canonical 任务结果。`interruption.json` 记录原请求 seed、已落盘／未落盘 seed 及超时强退的 rank。`COLLECTION_SHUTDOWN_GRACE_S` 默认300秒，可按存储速度调整；SIGKILL、原生崩溃、断电或超过收尾期限的强退无法保证尚在内存中的数据落盘。
 
 ## 共享阶段耗时与显存追踪（2026-12-22）
 
@@ -460,3 +461,9 @@ python -m gr00t.rl.resource_trace /path/to/resources.pid123.session.jsonl > reso
 汇总含各显存计数首次观测峰值时的阶段／活动调用／栈、各规划前后显存与耗时、逐次规划日志常驻字节数及查询错误。该命令只读取已完成的JSONL行。
 
 验证覆盖：真实CUDA分配与克隆保留计数、真实NVML UUID取数、嵌套阶段及异常、后台栈采样、容器PID歧义、开关与持久会话切换，以及共享规划的请求阶段／目标阶段／seed关联。未重启当前评估，未将短CUDA计数验证冒充完整场景性能实验。
+
+
+启动渲染的重型native profile默认每个启动窗口最多一次（`AUTO_OPEN_RENDER_DIAGNOSTIC_CAPTURES=1`），防止回放等没有专家决策里程碑的入口逐帧生成完整Chrome trace。`AUTO_OPEN_RENDER_DIAGNOSTICS=0`一键关闭，需额外启动样本时显式提高次数。轨迹补图在首个真实状态图像完成读回并交给编码器后关闭启动窗口，后续保留轻量资源采样，不持续录制native启动profile。
+
+
+开门与抓放的相机回放使用共享 `CompletedProgress`：只在真实帧读回/编码提交完成后更新进度，按墙钟5秒限频并强制发布最后一帧；不再等待固定250帧。相同已完成帧号不会重复刷新，真正卡住的渲染仍会触发看门狗。

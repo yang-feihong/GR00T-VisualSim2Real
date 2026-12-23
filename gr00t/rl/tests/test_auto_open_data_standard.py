@@ -9,7 +9,7 @@ import pytest
 from gr00t.rl.data_collection.schema import ACTION_NAMES, OBSERVATION_STATE_NAMES, dataset_tool_quaternion_from_gripper_quaternion, height_invariant_pose, dataset_tool_pose_from_gripper_pose, pack_action, pack_observation_state, transform_dataset_images, camera_streams_for_mode, transform_collection_images
 from gr00t.rl.data_collection.auto_open_standard import derive_stage_boundaries
 from gr00t.rl.data_collection.dataset import DatasetWriter
-from gr00t.rl.data_collection.door_acceptance import _contact_acceptance_summary, _episode_acceptance_metrics, _grasp_hold_targets_valid, _physical_acceptance_reasons, _short_round_trips
+from gr00t.rl.data_collection.door_acceptance import _contact_acceptance_summary, _episode_acceptance_metrics, _grasp_hold_targets_valid, _gripper_release_start, _gripper_sequence_reasons, _physical_acceptance_reasons, _short_round_trips
 from gr00t.rl.data_collection.dataset_review import aggregate_standard_shards, write_six_camera_mosaics
 from gr00t.rl.data_collection.recording import StreamingVideoEncoder, _verify_video
 from gr00t.rl.data_collection.auto_open_collector import AutoOpenStandardEpisodeCollector
@@ -42,6 +42,38 @@ def test_grasp_hold_accepts_only_continued_closing_slew():
     broken_stages[0] = "GRASP_HANDLE"
     broken_stages[1:7] = "OPEN_DOOR_WITH_HANDLE"
     assert not _grasp_hold_targets_valid(broken_stages, targets)
+
+
+@pytest.mark.parametrize("grasp_peak,release_peak", [(.0005, .0003), (.005, .02), (.75, .57), (1.2, 1.8)])
+def test_gripper_accepts_two_complete_cycles_without_a_peak_aperture_requirement(grasp_peak, release_peak):
+    commands = [0., -grasp_peak/2, -grasp_peak, -grasp_peak/2, 0., 0.,
+                -release_peak/2, -release_peak, -release_peak/2, 0., 0.]
+    assert _gripper_sequence_reasons(commands) == []
+    assert _gripper_release_start(commands) == 6
+
+
+@pytest.mark.parametrize("commands", [
+    [], [0., 0., 0.], [0., -.4, 0.],  # Fewer than two cycles.
+    [0., -.4, 0., -.2],  # The second opening never closes.
+    [0., -.4, -.1, -.3, 0.],  # A partial closure does not complete the first cycle.
+    [-.4, 0., -.2, 0.],  # An initial closed command is required.
+    [0., -.4, 0., -.2, float("nan"), 0.],
+    [0., -.4, 0., -float("inf"), 0.],
+    [0., -.4, 0., .2, 0.],  # The recorded command convention opens in the negative direction.
+])
+def test_gripper_rejects_missing_or_incomplete_open_close_cycles(commands):
+    assert _gripper_sequence_reasons(commands) == ["invalid_gripper_closed_open_grasp_open_closed_sequence"]
+
+
+@pytest.mark.parametrize("tail", [[-.1], [-.1, 0.]])
+def test_gripper_rejects_a_third_opening_after_two_complete_cycles(tail):
+    assert _gripper_sequence_reasons([0., -.4, 0., -.2, 0.] + tail) == [
+        "gripper_reopened_after_final_close"]
+
+
+def test_gripper_release_starts_only_after_the_first_complete_cycle():
+    assert _gripper_release_start([0., -.4, -.1, -.3, 0.]) is None
+    assert _gripper_release_start([0., -.4, 0., -.001]) == 3
 
 
 def _fsm_stage_names(frames, stage2_start, stage3_start):
@@ -614,7 +646,7 @@ def test_contact_aggregation_drops_zero_rows_and_merges_mirrors():
     assert aggregated[0].contact_normal_world == (1.0, 0.0, 0.0)
 
 
-def test_physical_validator_requires_standard_full_open_target():
+def test_physical_validator_accepts_two_complete_gripper_cycles():
     frames = 145
     base = np.zeros((frames, 3), dtype=np.float32)
     base[10:40, 0] = 0.2
@@ -765,6 +797,14 @@ def test_physical_validator_requires_standard_full_open_target():
     )
 
     episode.action[68:72, 14] = -0.785
+    episode.action[78:84, 14] = -0.03
+    assert _physical_acceptance_reasons(episode, boundary) == []
+    metrics = _episode_acceptance_metrics(episode, boundary, [])
+    assert metrics["physical_result"]["max_door_gap_before_release_m"] == pytest.approx(0.03)
+    episode.event_frames["door_gap_20mm"] = 78
+    assert "gripper_released_before_20mm_door_gap" in _physical_acceptance_reasons(episode, boundary)
+    episode.event_frames["door_gap_20mm"] = 77
+    episode.action[72:78, 14] = -0.01
     assert "invalid_gripper_closed_open_grasp_open_closed_sequence" in (
         _physical_acceptance_reasons(episode, boundary)
     )

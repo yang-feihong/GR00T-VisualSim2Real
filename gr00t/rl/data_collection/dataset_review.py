@@ -302,6 +302,8 @@ def aggregate_standard_shards(
         "requested_seeds": [int(seed) for seed in seeds],
         "total_episodes": len(episode_rows),
         "accepted_episodes": accepted,
+        "manual_aborted_episodes": sum(row.get('termination_reason') == 'manual_abort' for row in episode_rows),
+        "completed_episodes": sum(row.get('termination_reason') != 'manual_abort' for row in episode_rows),
         "quarantined_episodes": len(episode_rows) - accepted,
         "collection_wall_time_s": int(collection_wall_time_s),
         "delivery_metrics": delivery_metrics,

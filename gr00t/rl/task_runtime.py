@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass
 
 import torch
+from gr00t.rl.data_collection.cancellation import get_stop_request
 
 
 def reset_task_rows(runner, rows, *, preserve_robot=None):
@@ -146,6 +147,8 @@ class BatchedTaskLoop:
         if stage.shape != (self.env.num_envs,) or stage.device != self.step_counts.device:
             raise ValueError("Stage must be a GPU batch vector on the environment device")
         for step in range(self.max_steps):
+            if get_stop_request().requested:
+                return
             active = (stage != self.success_stage) & (stage != self.failure_stage)
             if not bool(active.any()):
                 return
@@ -287,7 +290,8 @@ class BatchedTaskLoop:
                         report(step,stage_before,events)
                     started=time.perf_counter()
                     fsm.recording_frame=self.physics_steps
-                    planner.plan_events(fsm,state,events)
+                    if not get_stop_request().requested:
+                        planner.plan_events(fsm,state,events)
                     timing['planning_s']+=time.perf_counter()-started
                     yield step,state,events
                     continue
@@ -331,7 +335,7 @@ class BatchedTaskLoop:
                     timing["advance_s"] += time.perf_counter() - started
                 if report is not None:
                     report(step, stage_before, events)
-                if not model_control:
+                if not model_control and not get_stop_request().requested:
                     started = time.perf_counter()
                     fsm.recording_frame = self.physics_steps
                     planner.plan_events(fsm, state, events)

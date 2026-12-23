@@ -178,9 +178,11 @@ def _finish_standard_collection(
     initial_gripper_position,
     door_randomization,
     door_asset_snapshot,
+    terminal_writer=None,
 ):
     success = controller.stage.name == "SUCCESS"
-    reasons = (
+    interruption = getattr(controller, 'collection_interruption', None)
+    reasons = ('manual_abort',) if interruption is not None else (
         ()
         if success
         else (
@@ -252,14 +254,24 @@ def _finish_standard_collection(
     else:
         from gr00t.rl.data_collection.door_acceptance import evaluate_door_episode
 
-    writer = DatasetWriter(
-        dataset_dir,
+    writer_kwargs = dict(
         acceptance=evaluate_door_episode,
         camera_calibration=camera_calibration,
         simulation_provenance=_standard_simulation_provenance(args, runner, episode_seed),
     )
-    writer.write_episode(episode)
-    writer.finalize()
+    if terminal_writer is None:
+        writer = DatasetWriter(dataset_dir, **writer_kwargs)
+        writer.write_episode(episode)
+        writer.finalize()
+    else:
+        from copy import deepcopy
+        # Controller metadata can still be revisited by batched diagnostic
+        # materializers. The writer owns an independent terminal snapshot.
+        episode.provenance = deepcopy(episode.provenance)
+        episode.diagnostics = deepcopy(episode.diagnostics)
+        terminal_writer.submit(episode_seed, episode, dataset_dir=dataset_dir,
+                               writer_kwargs=deepcopy(writer_kwargs), interruption=interruption)
+
 
 
 def _run_tensor_fsm_loop(
@@ -409,46 +421,62 @@ def _run_tensor_fsm_loop(
 
         return {"finger_clearance": clearance}
 
+    from gr00t.rl.data_collection.device_episode_buffer import DeviceEpisodeBuffer
+    deferred_capture = args.collection_camera_mode == "none"
+    episode_buffer = DeviceEpisodeBuffer(num_envs) if deferred_capture else None
+    pre_buffer = DeviceEpisodeBuffer(num_envs) if deferred_capture else None
+    capture_counts = [0] * num_envs
+    captured_contacts = []
+
     def capture_before(step, active, device_state):
         nonlocal capture_env_ids, capture_root_states
         standard_capture_start = time.perf_counter()
         capture_rows = torch.where(active)[0]
         capture_env_ids = capture_rows.detach().cpu().tolist()
         from gr00t.rl.auto_open.gap_clearance_scene import runtime_clearance
-        door_gaps = runtime_clearance(
-            fsm, capture_rows,
-            device_state["door_joint_position"][capture_rows, fsm.hinge_idx],
-        ).detach().cpu().numpy()
-        capture_root_states = device_state["root_states"].detach().clone()
-        capture_state_host = _control_state_to_host(device_state, num_envs)
-        capture_states = _slice_all_control_states(capture_state_host, num_envs)
-        high_batch = (
-            torch.cat(
-                (buffers.base, buffers.ee_cart, buffers.ee_rpy, env.gripper_pos_targets),
-                dim=1,
-            )
-            .detach()
-            .cpu()
-            .numpy()
+        door_gap_device = runtime_clearance(
+            fsm, torch.arange(num_envs, device=env.device),
+            device_state["door_joint_position"][:, fsm.hinge_idx],
         )
-        stages_before_step = fsm.stage.detach().cpu().numpy()
-        rendered_by_env = None
-        if args.collection_camera_mode == "dual":
-            # Share replay's batch renderer; per-episode writers only encode
-            # their own row and must not render the entire scene again.
-            rendered_by_env = runner.rgb_camera_manager.render_images_batch(
-                capture_env_ids, rig_names=tuple(standard_collectors[0].camera_streams)
+        door_gaps = None if deferred_capture else door_gap_device.detach().cpu().numpy()
+        capture_root_states = device_state["root_states"].detach().clone()
+        if deferred_capture:
+            pre_buffer.append({**{"pre/"+key: value for key, value in device_state.items()
+                                  if torch.is_tensor(value) and value.ndim and value.shape[0] == num_envs},
+                               "high": torch.cat((buffers.base, buffers.ee_cart, buffers.ee_rpy,
+                                                  env.gripper_pos_targets), dim=1),
+                               "stage": fsm.stage, "gap": door_gap_device})
+        else:
+            capture_state_host = _control_state_to_host(device_state, num_envs)
+            capture_states = _slice_all_control_states(capture_state_host, num_envs)
+            high_batch = (
+                torch.cat(
+                    (buffers.base, buffers.ee_cart, buffers.ee_rpy, env.gripper_pos_targets),
+                    dim=1,
+                )
+                .detach()
+                .cpu()
+                .numpy()
             )
+            stages_before_step = fsm.stage.detach().cpu().numpy()
+            rendered_by_env = None
+            if args.collection_camera_mode == "dual":
+                # Share replay's batch renderer; per-episode writers only encode
+                # their own row and must not render the entire scene again.
+                rendered_by_env = runner.rgb_camera_manager.render_images_batch(
+                    capture_env_ids, rig_names=tuple(standard_collectors[0].camera_streams)
+                )
         standard_collectors[0].contact_audit.begin_tick()
-        for env_id, door_gap in zip(capture_env_ids, door_gaps):
-            standard_collectors[env_id].capture_before_step(
-                capture_states[env_id],
-                high_batch[env_id],
-                stage_name=Stage(int(stages_before_step[env_id])).name,
-                door_gap_m=float(door_gap),
-                begin_contact_tick=False,
-                rendered_images=None if rendered_by_env is None else rendered_by_env[env_id],
-            )
+        if not deferred_capture:
+            for env_id, door_gap in zip(capture_env_ids, door_gaps):
+                standard_collectors[env_id].capture_before_step(
+                    capture_states[env_id],
+                    high_batch[env_id],
+                    stage_name=Stage(int(stages_before_step[env_id])).name,
+                    door_gap_m=float(door_gap),
+                    begin_contact_tick=False,
+                    rendered_images=None if rendered_by_env is None else rendered_by_env[env_id],
+                )
         timing["standard_capture_s"] += time.perf_counter() - standard_capture_start
 
     def capture_after(step, active, result):
@@ -470,43 +498,51 @@ def _run_tensor_fsm_loop(
         post_state["doorway_projection_gap_m"] = fsm._doorway_gap(
             post_state, torch.arange(num_envs, device=env.device)
         )
-        post_state_host = _control_state_to_host(post_state, num_envs)
-        post_states = _slice_all_control_states(post_state_host, num_envs)
-        target_poses = (
-            _target_height_invariant_poses_gpu(
-                capture_root_states, result["state"]["arm_position_target"],
-                ee_recording_mode=args.ee_recording_mode,
+        if deferred_capture:
+            episode_buffer.append({**{"post/"+key: value for key, value in post_state.items()
+                                      if torch.is_tensor(value) and value.ndim and value.shape[0] == num_envs},
+                                   "joint_mode": env.teleop_arm_joint_control_mask})
+            captured_contacts.append(contacts_by_env)
+            for env_id in capture_env_ids:
+                capture_counts[env_id] += 1
+        else:
+            post_state_host = _control_state_to_host(post_state, num_envs)
+            post_states = _slice_all_control_states(post_state_host, num_envs)
+            target_poses = (
+                _target_height_invariant_poses_gpu(
+                    capture_root_states, result["state"]["arm_position_target"],
+                    ee_recording_mode=args.ee_recording_mode,
+                )
+                .detach()
+                .cpu()
+                .numpy()
             )
-            .detach()
-            .cpu()
-            .numpy()
-        )
-        from gr00t.rl.data_collection.ee_commands import command_height_invariant_poses
+            from gr00t.rl.data_collection.ee_commands import command_height_invariant_poses
 
-        command_poses = command_height_invariant_poses(
-            capture_root_states,
-            result["state"]["ee_goal_cart_world"],
-            result["state"]["ee_goal_orn_quat_world"],
-            ee_recording_mode=args.ee_recording_mode,
-        ).detach().cpu().numpy()
-        inverse_output_world, _, _ = b2z1_gripper_pose_and_jacobian(
-            capture_root_states[:, :3],
-            capture_root_states[:, [4, 5, 6, 3]],
-            result["state"]["arm_position_target"],
-        )
-        inverse_input_host = result["state"]["ee_goal_cart_world"].detach().cpu().numpy()
-        inverse_output_host = inverse_output_world.detach().cpu().numpy()
-        joint_modes = env.teleop_arm_joint_control_mask.detach().cpu().numpy()
-        for env_id in capture_env_ids:
-            standard_collectors[env_id].complete_after_step(
-                {"state": post_states[env_id]},
-                contacts=contacts_by_env.get(env_id, ()),
-                target_height_invariant_pose=target_poses[env_id],
-                command_height_invariant_pose=command_poses[env_id],
-                joint_mode=joint_modes[env_id],
-                ee_inverse_input_world=inverse_input_host[env_id],
-                ee_inverse_output_world=inverse_output_host[env_id],
+            command_poses = command_height_invariant_poses(
+                capture_root_states,
+                result["state"]["ee_goal_cart_world"],
+                result["state"]["ee_goal_orn_quat_world"],
+                ee_recording_mode=args.ee_recording_mode,
+            ).detach().cpu().numpy()
+            inverse_output_world, _, _ = b2z1_gripper_pose_and_jacobian(
+                capture_root_states[:, :3],
+                capture_root_states[:, [4, 5, 6, 3]],
+                result["state"]["arm_position_target"],
             )
+            inverse_input_host = result["state"]["ee_goal_cart_world"].detach().cpu().numpy()
+            inverse_output_host = inverse_output_world.detach().cpu().numpy()
+            joint_modes = env.teleop_arm_joint_control_mask.detach().cpu().numpy()
+            for env_id in capture_env_ids:
+                standard_collectors[env_id].complete_after_step(
+                    {"state": post_states[env_id]},
+                    contacts=contacts_by_env.get(env_id, ()),
+                    target_height_invariant_pose=target_poses[env_id],
+                    command_height_invariant_pose=command_poses[env_id],
+                    joint_mode=joint_modes[env_id],
+                    ee_inverse_input_world=inverse_input_host[env_id],
+                    ee_inverse_output_world=inverse_output_host[env_id],
+                )
         timing["standard_complete_s"] += time.perf_counter() - standard_complete_start
         device_state = result["state"]
         hinge_speed = device_state["door_joint_velocity"][:, fsm.hinge_idx].abs()
@@ -568,12 +604,6 @@ def _run_tensor_fsm_loop(
                         }
                     )
         if step % 50 == 0 or bool(torch.any(fsm.stage != last_progress_stages).item()):
-            changed_rows = (torch.where(fsm.stage != last_progress_stages)[0].detach().cpu().tolist()
-                            if standard_collectors[0].live_journal.enabled else [])
-            for env_id in changed_rows:
-                standard_collectors[env_id].checkpoint_diagnostics(force=True, metadata=dict(
-                    frame_index=step+1, stage_after=Stage(int(fsm.stage[env_id])).name,
-                    failure_code=int(fsm.failure_code[env_id])))
             last_progress_stages = _write_stage_progress(
                 args.output_dir,
                 Stage,
@@ -590,302 +620,388 @@ def _run_tensor_fsm_loop(
         runner.rgb_camera_manager.begin_shared_capture(
             active_rows.detach().cpu().tolist(), tuple(standard_collectors[0].camera_streams))
 
-    for step, device_state, events in batch_loop.run_stages(
-        fsm,
-        planner,
-        device_state,
-        buffers,
-        timing=timing,
-        prepare=prepare_tick,
-        geometry=scene_geometry,
-        capture_before=capture_before,
-        capture_after=capture_after,
-        report=report_tick,
-        dagger_args=args,
-    ):
-        pass
+    from gr00t.rl.data_collection.terminal_writer import TerminalEpisodeWriter
+    published_rows = set()
+    from gr00t.rl.data_collection.cancellation import get_stop_request
+    stop_request = get_stop_request()
+    interrupted_rows = {}
+    failure_acceptance = {}
+    base_seed = int(args.seed if args.seed is not None else 0)
 
+    def publish_completed(rows, terminal_state):
+        debug_trace_summaries = [None] * num_envs
+        rows = [row for row in rows if row not in published_rows]
+        if rows:
+            if deferred_capture:
+                for row in rows:
+                    count = capture_counts[row]
+                    before_frames = pre_buffer.materialize(row, count=count)
+                    after_frames = episode_buffer.materialize(row, count=count)
+                    collector = standard_collectors[row]
+                    if count:
+                        roots = torch.as_tensor(np.concatenate([v['pre/root_states'] for v in before_frames]))
+                        arm = torch.as_tensor(np.concatenate([v['post/arm_position_target'] for v in after_frames]))
+                        target_poses = _target_height_invariant_poses_gpu(
+                            roots, arm, ee_recording_mode=args.ee_recording_mode).numpy()
+                        from gr00t.rl.data_collection.ee_commands import command_height_invariant_poses
+                        command_poses = command_height_invariant_poses(roots,
+                            torch.as_tensor(np.concatenate([v['post/ee_goal_cart_world'] for v in after_frames])),
+                            torch.as_tensor(np.concatenate([v['post/ee_goal_orn_quat_world'] for v in after_frames])),
+                            ee_recording_mode=args.ee_recording_mode).numpy()
+                        inverse_positions, _, _ = b2z1_gripper_pose_and_jacobian(
+                            roots[:, :3], roots[:, [4,5,6,3]], arm)
+                    for frame, (before, after) in enumerate(zip(before_frames, after_frames)):
+                        pre = {key[4:]: value for key, value in before.items() if key.startswith('pre/')}
+                        post = {key[5:]: value for key, value in after.items() if key.startswith('post/')}
+                        collector.capture_before_step(pre, before['high'][0],
+                            door_gap_m=float(before['gap'][0]),
+                            stage_name=Stage(int(before['stage'][0])).name,
+                            begin_contact_tick=False)
+                        collector.complete_after_step({'state': post},
+                            contacts=captured_contacts[frame].get(row, ()),
+                            joint_mode=after['joint_mode'][0],
+                            target_height_invariant_pose=target_poses[frame],
+                            command_height_invariant_pose=command_poses[frame],
+                            ee_inverse_input_world=post['ee_goal_cart_world'][0],
+                            ee_inverse_output_world=inverse_positions[frame].numpy())
+            planner.finalize_diagnostics()
+            planner.finish_recording(rows=rows)
+        # Only per-environment samples belong in target-noise metadata. Shared
+        # optimizer batches and timings are retained in the planning journal.
+        # Output-only materialization; samples never return to CPU for planning.
+        approach_noise_host = {
+            name: value.detach().cpu().numpy() for name, value in approach_noise_record.items()
+            if torch.is_tensor(value) and value.ndim > 0 and value.shape[0] == num_envs
+        }
+        latch_extra_host = fsm.press_handle_latch_extra_m.detach().cpu().tolist()
+        through_offset_host = fsm.through_lateral_offset.detach().cpu().tolist()
+        passage_requested_host = fsm.passage_requested_offset.detach().cpu().tolist()
+        through_forward_host = fsm.through_forward_delta.detach().cpu().tolist()
+        if hasattr(env,'vlnverse_doorways'):
+            effective_xy=fsm.station_xy
+            fields={
+                'approach_requested_scene_xy_m':approach_command_targets[0]-env.scene.env_origins[:,:2],
+                'approach_effective_scene_xy_m':effective_xy-env.scene.env_origins[:,:2],
+                'approach_yaw_scene_rad':fsm.station_yaw,
+                'through_requested_depth_m':fsm.room_original_traversal_depth,
+                'through_effective_depth_m':fsm.room_traversal_depth,
+                'through_goal_scene_xy_m':fsm.through_command_xy-env.scene.env_origins[:,:2],
+                'passage_requested_tangent_m':fsm.passage_requested_offset,
+                'passage_effective_tangent_m':fsm.through_lateral_offset,
+            }
+            fields={key:value.detach().cpu().tolist() for key,value in fields.items()}
+            for row in rows:
+                record = env.vlnverse_doorways[row]
+                record['episode_targets']={key:value[row] for key,value in fields.items()}
+                record['episode_targets']['coordinate_frame']='original_scene_xy_z_up_metres'
+                record['episode_targets']['forward_gait_and_braking_reserve_m']=.15
+        for env_id in rows:
+            controller = controllers[env_id]
+            config = controller.target_noise.config
+            if config.through_forward_m:
+                delta = through_forward_host[env_id]
+                controller.target_noise._samples["base:through"] = {
+                    "normal_delta_m": delta,
+                    "tangent_delta_m": 0.0,
+                    "yaw_delta_rad": 0.0,
+                    "world_position_delta_m": delta * np.asarray(controller.door_forward[:2]),
+                }
+            if config.passage_tangent_m:
+                controller.target_noise._samples["shared:passage_tangent_m"] = {
+                    "tangent_delta_m": passage_requested_host[env_id],
+                    "effective_tangent_delta_m": through_offset_host[env_id],
+                }
+            if config.press_handle_latch_extra_m:
+                controller.target_noise._samples["positive:press_handle_latch_extra_m"] = {
+                    "delta": latch_extra_host[env_id],
+                }
+            controller.target_noise._samples['base:approach'] = {
+                'sampling_policy':'height_motion_full_joint_distribution_body_only_intersection',
+                **{key: value[env_id] for key,value in approach_noise_host.items()},
+                'arm_posture_policy':'minimum_retraction_on_fixed_base_route',
+            }
+
+        final_state = _control_state_to_host(terminal_state, num_envs)
+        initial_control_roots_host = initial_control_roots.cpu().numpy()
+        state_rows = _slice_all_control_states(final_state, num_envs)
+        stages = fsm.stage.detach().cpu().numpy()
+        stage_steps = fsm.stage_steps.detach().cpu().numpy()
+        failure_codes = fsm.failure_code.detach().cpu().numpy()
+        failure_from_stages = fsm.failure_from_stage.detach().cpu().numpy()
+        failure_detected_stages = getattr(fsm, 'failure_detected_stage', fsm.failure_from_stage).detach().cpu().numpy()
+        failure_planning = getattr(fsm, 'failure_is_planning', fsm.failure_code == -1).detach().cpu().numpy()
+        from gr00t.rl.robot_control.stages import failure_stage_name
+
+        def attributed_stage(env_id):
+            origin = int(failure_from_stages[env_id]) or int(stages[env_id])
+            return failure_stage_name(Stage, origin, failure_codes[env_id], initialization_codes=(60,))
+
+        def failure_phase(env_id):
+            return 'initialization' if failure_codes[env_id] == 60 else 'planning' if failure_planning[env_id] else 'execution'
+        failure_reason_by_code = {
+            2: "finger_contact_force_exceeded_600_n",
+            20: "push_door_overspeed_for_3_frames",
+            21: "push_door_no_progress_for_300_frames",
+            22: "door_hinge_angle_exceeded_94_deg",
+            23: "panel_push_goal_not_reached_after_3_attempts",
+            30: "through_robot_fallen",
+            31: "through_door_swung_back_before_tail_clearance",
+            32: "through_base_made_no_progress_for_150_frames",
+            33: "original_crossing_line_has_no_body_clear_endpoint_beyond_frame",
+            40: "pregrasp_path_planning_failed",
+            43: "joint_grasp_path_planning_failed",
+            44: "arm_path_planning_failed",
+            45: "panel_contact_inverse_mapping_failed",
+            46: "arm_retract_pose_sampling_failed",
+            47: "pregrasp_no_feasible_joint_grasp_pitch",
+            49: "panel_path_inverse_residual_exceeded",
+            50: "pull_panel_entry_geometry_invalid",
+            51: "pull_panel_arc_no_progress",
+            52: "pull_panel_door_overspeed",
+            55: "pull_initial_station_no_clearance_and_full_insertion_feasible_candidate",
+            56: "approach_no_body_route_in_height_conditioned_ideal_region",
+            57: "approach_no_collision_free_arm_retraction_on_fixed_base_route",
+            58: "doorway_clear_endpoint_exists_but_no_certified_body_route",
+            60: "initial_robot_not_settled_before_planning",
+            61: "opening_gap_geometry_or_target_unavailable",
+            62: "joint_grasp_search_count_exhausted",
+            63: "aligned_dog_cannot_fit_door_frame_with_5cm_each_side",
+        }
+
+        def failure_reason(code, origin):
+            if code == 0:
+                return "max_steps_before_terminal_stage"
+            if code >= 100:
+                return f"{Stage(origin).name.lower()}_acceptance_timeout"
+            return failure_reason_by_code.get(code, f"unknown_failure_code_{code}")
+
+        step_counts_np = step_counts.detach().cpu().numpy()
+        max_forces_np = max_finger_forces.detach().cpu().numpy()
+        max_hinge_np = max_hinge_speeds.detach().cpu().numpy()
+        first_actions_np = first_actions.detach().cpu().numpy()
+        arrival_settle_np = fsm.base_arrival_settle_steps.detach().cpu().numpy()
+        arrival_max_settle_np = fsm.base_arrival_max_settle_steps.detach().cpu().numpy()
+        arrival_distance_np = fsm.pending_station_distance.detach().cpu().numpy()
+        arrival_yaw_np = fsm.pending_yaw_error.detach().cpu().numpy()
+        successes = 0
+        base_seed = int(args.seed if args.seed is not None else 0)
+        if args.debug_trace:
+            from gr00t.rl.auto_open.debug_trace import summarize_acceptance_trace
+
+            debug_trace_summaries = [summarize_acceptance_trace(rows) for rows in debug_acceptance_rows]
+
+        def acceptance_unmet(condition):
+            return (not condition["current"]) or (condition.get("window_satisfied") is False)
+
+        for env_id in rows:
+            controller = controllers[env_id]
+            controller.stage = Stage(int(stages[env_id]))
+            controller.stage_steps = int(stage_steps[env_id])
+            if stop_request.requested and controller.stage not in (Stage.SUCCESS, Stage.FAILURE):
+                interrupted_rows[env_id] = stop_request.episode(controller.stage.name, step_counts_np[env_id])
+                controller.collection_interruption = interrupted_rows[env_id]
+                controller.failure_reason = controller.failure_stage = None
+            elif controller.stage not in (Stage.SUCCESS, Stage.FAILURE):
+                controller.failure_stage = controller.stage.name
+                controller.stage = Stage.FAILURE
+                controller.failure_reason = f"max_steps:{args.max_steps}"
+            elif controller.stage == Stage.FAILURE and controller.failure_reason is None:
+                origin = int(failure_from_stages[env_id])
+                code = int(failure_codes[env_id])
+                controller.failure_reason = failure_reason(code, origin)
+                controller.failure_stage = attributed_stage(env_id)
+            if controller.stage == Stage.FAILURE:
+                controller.failure_detected_stage = Stage(int(failure_detected_stages[env_id]) or int(stages[env_id])).name
+                controller.failure_phase = failure_phase(env_id)
+            root, root_frame, root_source = standard_collectors[env_id].recorded_root_state(
+                initial_control_roots_host[env_id])
+            if int(fsm.stage_visit[env_id,int(Stage.GRASP_HANDLE)].item()):
+                feedback=fsm.grasp_feedback
+                controller.last_acceptance_diagnostics['joint_grasp_feedback']={
+                    'height_control_side':('none','fixed','moving')[int(feedback.side[env_id].item())],
+                    'height_reference_m':float(feedback.height[env_id].item()) if feedback.side[env_id].item() else None,
+                    'route_index':int(fsm.grasp_path.index[env_id].item()),
+                    'route_length':int(fsm.grasp_path.length[env_id].item()),
+                }
+            if fsm.pull_door and int(fsm.stage_visit[env_id, int(Stage.MOVE_TO_GAP_STATION)].item()):
+                from gr00t.rl.auto_open.gap_stance_sampling import distribution_metadata
+
+                controller.last_acceptance_diagnostics["pull_clear_sweep_plan"] = {
+                    "target_xy_world_m": fsm.pull_initial_station_xy[env_id].detach().cpu().tolist(),
+                    "target_yaw_rad": float(fsm.pull_initial_station_yaw[env_id].item()),
+                    "gap_center_xy_world_m": fsm.pull_gap_xy[env_id].detach().cpu().tolist(),
+                    "frame_free_boundary_from_hinge_m": float(fsm.pull_frame_edge[env_id].item()),
+                    "planned_base_frame_clearance_m": float(
+                        fsm.pull_planned_frame_clearance[env_id].item()
+                    ),
+                    "wall_front_from_hinge_m": float(fsm.pull_wall_front[env_id].item()),
+                    "planned_base_wall_clearance_m": float(
+                        fsm.pull_planned_wall_clearance[env_id].item()
+                    ),
+                    "required_wall_clearance_m": fsm.pull_station_config.wall_clearance_m,
+                    "extra_planning_margin_m": fsm.pull_station_config.planning_margin_m,
+                    "sampling_joint_distribution": distribution_metadata(),
+                    "candidate_planning": fsm.pull_initial_station_history[env_id],
+                    "required_clearance_m": fsm.pull_station_config.clearance_m,
+                }
+                if int(fsm.stage_visit[env_id, int(Stage.INSERT_INTO_DOOR_GAP)].item()):
+                    controller.last_acceptance_diagnostics["pull_panel_result"] = {
+                        "cycles": fsm.pull_cycle_history[env_id],
+                        "needs_base_reposition": bool(fsm.pull_finished_for_reposition[env_id].item()),
+                        "comfort_radius_m": float(fsm.pry_comfort_reach_radius[env_id].item()),
+                        "pry_command_mode": "fixed_angular_speed",
+                        "pry_command_angular_speed_rad_s": float(fsm.pry_command_angular_speed[env_id].item()),
+                        "target_door_speed_rad_s": float(fsm.push_target_angular_speed[env_id].item()),
+                    }
+            diagnostic_stage = int(failure_from_stages[env_id]) or int(stages[env_id])
+            # A rejected plan has not executed this stage. Its previous visit's
+            # acceptance values must not masquerade as this planning rejection.
+            stage_acceptance = {} if failure_planning[env_id] else fsm.acceptance_diagnostics(env_id, diagnostic_stage)
+            failure_acceptance[env_id] = stage_acceptance
+            controller.last_acceptance_diagnostics.update(
+                {
+                    "stage": Stage(diagnostic_stage).name,
+                    "conditions": stage_acceptance,
+                    "unmet_conditions": [
+                        name
+                        for name, condition in stage_acceptance.items()
+                        if acceptance_unmet(condition)
+                    ],
+                    "debug_trace": (
+                        {
+                            "schema_version": debug_trace_summaries[env_id]["schema_version"],
+                            "rows": debug_trace_summaries[env_id]["rows"],
+                            "path": "episodes/episode_000000/diagnostics.json",
+                            "pointer": "/trace/acceptance",
+                        }
+                        if args.debug_trace
+                        else None
+                    ),
+                    "base_arrival_settle_steps": int(arrival_settle_np[env_id]),
+                    "base_arrival_max_settle_steps": int(arrival_max_settle_np[env_id]),
+                    "base_arrival_distance_m": float(arrival_distance_np[env_id]),
+                    "base_arrival_yaw_error_rad": float(arrival_yaw_np[env_id]),
+                    "base_arrival_state_frame_index": root_frame,
+                    "base_arrival_state_source": root_source,
+                    "base_arrival_linear_speed_m_s": float(np.linalg.norm(root[7:10])),
+                    "base_arrival_angular_speed_rad_s": float(np.linalg.norm(root[10:13])),
+                    "base_arrival_planar_speed_m_s": float(np.linalg.norm(root[7:9])),
+                    "base_arrival_yaw_rate_rad_s": float(abs(root[12])),
+                    "base_arrival_velocity_xyz_m_s": root[7:10].astype(float).tolist(),
+                    "base_arrival_angular_velocity_xyz_rad_s": root[10:13].astype(float).tolist(),
+                }
+            )
+            controller.episode_runtime_diagnostics = _episode_runtime_diagnostics(
+                args,
+                controller,
+                runner,
+                state_rows[env_id],
+                env_id,
+                int(episode_seeds[env_id]),
+                step_counts_np[env_id],
+                max_forces_np[env_id],
+                max_hinge_np[env_id],
+                initial_root_states[env_id],
+                initial_dof_positions[env_id],
+                initial_policy_observations[env_id],
+                first_actions_np[env_id],
+            )
+        if args.terminal_stage == "APPROACH_HANDLE" and hasattr(fsm, "approach_completion_roots"):
+            from gr00t.rl.auto_open.approach_planning import completion_geometry
+            for row, values in completion_geometry(env, fsm, approach_command_targets[2]).items():
+                controllers[row].completion_geometry = values
+        standard_finalize_start = time.perf_counter()
+        if getattr(args, 'dagger', False):
+            control_log = Path(args.output_dir)/'dagger_control.jsonl'
+            control_records = ([json.loads(line) for line in control_log.read_text().splitlines()]
+                               if control_log.exists() or not stop_request.requested else [])
+            terminal_clearance = dagger_terminal.clearance.detach().cpu().tolist()
+            terminal_open = dagger_terminal.opened.detach().cpu().tolist()
+            terminal_frames = dagger_terminal.state_frame.detach().cpu().tolist()
+            terminal_middle_error = dagger_terminal.middle_error.detach().cpu().tolist()
+            from gr00t.rl.data_collection.dagger_batch_io import environment_records
+            for row in rows:
+                controller = controllers[row]
+                local_records=environment_records(control_records,row)
+                controller.dagger_diagnostics = dict(
+                    control_sources=[record['source'] for record in local_records if record['event']=='control'],
+                    terminal=dict(tail_clearance_m=terminal_clearance[row], door_open=terminal_open[row],
+                                  middle_joint_error_rad=terminal_middle_error[row],
+                                  state_frame_index=terminal_frames[row]),
+                    switches=[record for record in local_records if record['event'] in
+                              ('stage_control', 'expert_reentry', 'panel_takeover', 'ee_handoff')])
+        for env_id in rows:
+            collector = standard_collectors[env_id]
+            episode_seed = int(episode_seeds[env_id])
+            controllers[env_id].diagnostic_trace = {"acceptance": debug_acceptance_rows[env_id],
+                                                      "events": debug_event_rows[env_id]}
+            _finish_standard_collection(
+                args,
+                collector=collector,
+                controller=controllers[env_id],
+                runner=runner,
+                episode_seed=episode_seed,
+                dataset_dir=(Path(args.dataset_dir) / f"episode-seed{episode_seed}"),
+                initial_root_state=initial_root_states[env_id],
+                initial_dof_position=initial_dof_positions[env_id],
+                initial_gripper_position=initial_gripper_positions[env_id],
+                door_randomization=standard_door_randomizations[env_id],
+                door_asset_snapshot=standard_door_asset_snapshots[env_id],
+                terminal_writer=terminal_writer,
+            )
+        timing["standard_finalize_s"] += time.perf_counter()-standard_finalize_start
+        return dict(stages=stages, stage_steps=stage_steps, failure_codes=failure_codes,
+                    failure_from_stages=failure_from_stages,
+                    failure_detected_stages=failure_detected_stages,
+                    attributed_stage=attributed_stage, failure_phase=failure_phase,
+                    failure_reason=failure_reason, acceptance_unmet=acceptance_unmet,
+                    debug_trace_summaries=debug_trace_summaries)
+
+    terminal_writer = TerminalEpisodeWriter(args.output_dir)
+    try:
+        initial_done = torch.where((fsm.stage == int(Stage.SUCCESS)) | (fsm.stage == int(Stage.FAILURE)))[0].cpu().tolist()
+        if initial_done:
+            publish_completed(initial_done, device_state)
+            published_rows.update(initial_done)
+        for step, device_state, events in batch_loop.run_stages(
+            fsm,
+            planner,
+            device_state,
+            buffers,
+            timing=timing,
+            prepare=prepare_tick,
+            geometry=scene_geometry,
+            capture_before=capture_before,
+            capture_after=capture_after,
+            report=report_tick,
+            dagger_args=args,
+        ):
+            terminal_writer.poll()
+            done = torch.where((fsm.stage == int(Stage.SUCCESS)) | (fsm.stage == int(Stage.FAILURE)))[0].cpu().tolist()
+            fresh = [row for row in done if row not in published_rows]
+            if fresh:
+                publish_completed(fresh, device_state)
+                published_rows.update(fresh)
+
+        final_output = publish_completed(range(num_envs), device_state)
+    finally:
+        terminal_writer.close()
+    if torch.is_tensor(planner.stats.get("errors")):
+        planner.stats["errors"] = int(planner.stats["errors"].item())
+    stages = final_output['stages']
+    stage_steps = final_output['stage_steps']
+    failure_codes = final_output['failure_codes']
+    failure_from_stages = final_output['failure_from_stages']
+    failure_detected_stages = final_output['failure_detected_stages']
+    attributed_stage = final_output['attributed_stage']
+    failure_phase = final_output['failure_phase']
+    failure_reason = final_output['failure_reason']
+    acceptance_unmet = final_output['acceptance_unmet']
+    debug_trace_summaries = final_output['debug_trace_summaries']
+    successes = sum(controller.stage == Stage.SUCCESS for controller in controllers)
     from gr00t.rl.startup_timing import get_startup_timing
     get_startup_timing().finish('run_completed_before_startup_window_end')
-    planner.finalize_diagnostics()
-    planner.finish_recording()
-    # Only per-environment samples belong in target-noise metadata. Shared
-    # optimizer batches and timings are retained in the planning journal.
-    # Output-only materialization; samples never return to CPU for planning.
-    approach_noise_host = {
-        name: value.detach().cpu().numpy() for name, value in approach_noise_record.items()
-        if torch.is_tensor(value) and value.ndim > 0 and value.shape[0] == num_envs
-    }
-    latch_extra_host = fsm.press_handle_latch_extra_m.detach().cpu().tolist()
-    through_offset_host = fsm.through_lateral_offset.detach().cpu().tolist()
-    passage_requested_host = fsm.passage_requested_offset.detach().cpu().tolist()
-    through_forward_host = fsm.through_forward_delta.detach().cpu().tolist()
-    if hasattr(env,'vlnverse_doorways'):
-        effective_xy=fsm.station_xy
-        fields={
-            'approach_requested_scene_xy_m':approach_command_targets[0]-env.scene.env_origins[:,:2],
-            'approach_effective_scene_xy_m':effective_xy-env.scene.env_origins[:,:2],
-            'approach_yaw_scene_rad':fsm.station_yaw,
-            'through_requested_depth_m':fsm.room_original_traversal_depth,
-            'through_effective_depth_m':fsm.room_traversal_depth,
-            'through_goal_scene_xy_m':fsm.through_command_xy-env.scene.env_origins[:,:2],
-            'passage_requested_tangent_m':fsm.passage_requested_offset,
-            'passage_effective_tangent_m':fsm.through_lateral_offset,
-        }
-        fields={key:value.detach().cpu().tolist() for key,value in fields.items()}
-        for row,record in enumerate(env.vlnverse_doorways):
-            record['episode_targets']={key:value[row] for key,value in fields.items()}
-            record['episode_targets']['coordinate_frame']='original_scene_xy_z_up_metres'
-            record['episode_targets']['forward_gait_and_braking_reserve_m']=.15
-    for env_id, controller in enumerate(controllers):
-        config = controller.target_noise.config
-        if config.through_forward_m:
-            delta = through_forward_host[env_id]
-            controller.target_noise._samples["base:through"] = {
-                "normal_delta_m": delta,
-                "tangent_delta_m": 0.0,
-                "yaw_delta_rad": 0.0,
-                "world_position_delta_m": delta * np.asarray(controller.door_forward[:2]),
-            }
-        if config.passage_tangent_m:
-            controller.target_noise._samples["shared:passage_tangent_m"] = {
-                "tangent_delta_m": passage_requested_host[env_id],
-                "effective_tangent_delta_m": through_offset_host[env_id],
-            }
-        if config.press_handle_latch_extra_m:
-            controller.target_noise._samples["positive:press_handle_latch_extra_m"] = {
-                "delta": latch_extra_host[env_id],
-            }
-        controller.target_noise._samples['base:approach'] = {
-            'sampling_policy':'height_motion_full_joint_distribution_body_only_intersection',
-            **{key: value[env_id] for key,value in approach_noise_host.items()},
-            'arm_posture_policy':'minimum_retraction_on_fixed_base_route',
-        }
-
-    final_state = _control_state_to_host(device_state, num_envs)
-    initial_control_roots_host = initial_control_roots.cpu().numpy()
-    state_rows = _slice_all_control_states(final_state, num_envs)
-    stages = fsm.stage.detach().cpu().numpy()
-    stage_steps = fsm.stage_steps.detach().cpu().numpy()
-    failure_codes = fsm.failure_code.detach().cpu().numpy()
-    failure_from_stages = fsm.failure_from_stage.detach().cpu().numpy()
-    failure_detected_stages = getattr(fsm, 'failure_detected_stage', fsm.failure_from_stage).detach().cpu().numpy()
-    failure_planning = getattr(fsm, 'failure_is_planning', fsm.failure_code == -1).detach().cpu().numpy()
-    from gr00t.rl.robot_control.stages import failure_stage_name
-
-    def attributed_stage(env_id):
-        origin = int(failure_from_stages[env_id]) or int(stages[env_id])
-        return failure_stage_name(Stage, origin, failure_codes[env_id], initialization_codes=(60,))
-
-    def failure_phase(env_id):
-        return 'initialization' if failure_codes[env_id] == 60 else 'planning' if failure_planning[env_id] else 'execution'
-    failure_reason_by_code = {
-        2: "finger_contact_force_exceeded_600_n",
-        20: "push_door_overspeed_for_3_frames",
-        21: "push_door_no_progress_for_300_frames",
-        22: "door_hinge_angle_exceeded_94_deg",
-        23: "panel_push_goal_not_reached_after_3_attempts",
-        30: "through_robot_fallen",
-        31: "through_door_swung_back_before_tail_clearance",
-        32: "through_base_made_no_progress_for_150_frames",
-        33: "original_crossing_line_has_no_body_clear_endpoint_beyond_frame",
-        40: "pregrasp_path_planning_failed",
-        43: "joint_grasp_path_planning_failed",
-        44: "arm_path_planning_failed",
-        45: "panel_contact_inverse_mapping_failed",
-        46: "arm_retract_pose_sampling_failed",
-        47: "pregrasp_no_feasible_joint_grasp_pitch",
-        49: "panel_path_inverse_residual_exceeded",
-        50: "pull_panel_entry_geometry_invalid",
-        51: "pull_panel_arc_no_progress",
-        52: "pull_panel_door_overspeed",
-        55: "pull_initial_station_no_clearance_and_full_insertion_feasible_candidate",
-        56: "approach_no_body_route_in_height_conditioned_ideal_region",
-        57: "approach_no_collision_free_arm_retraction_on_fixed_base_route",
-        58: "doorway_clear_endpoint_exists_but_no_certified_body_route",
-        60: "initial_robot_not_settled_before_planning",
-        61: "opening_gap_geometry_or_target_unavailable",
-        62: "joint_grasp_search_count_exhausted",
-        63: "aligned_dog_cannot_fit_door_frame_with_5cm_each_side",
-    }
-
-    def failure_reason(code, origin):
-        if code == 0:
-            return "max_steps_before_terminal_stage"
-        if code >= 100:
-            return f"{Stage(origin).name.lower()}_acceptance_timeout"
-        return failure_reason_by_code.get(code, f"unknown_failure_code_{code}")
-
-    step_counts_np = step_counts.detach().cpu().numpy()
-    max_forces_np = max_finger_forces.detach().cpu().numpy()
-    max_hinge_np = max_hinge_speeds.detach().cpu().numpy()
-    first_actions_np = first_actions.detach().cpu().numpy()
-    arrival_settle_np = fsm.base_arrival_settle_steps.detach().cpu().numpy()
-    arrival_max_settle_np = fsm.base_arrival_max_settle_steps.detach().cpu().numpy()
-    arrival_distance_np = fsm.pending_station_distance.detach().cpu().numpy()
-    arrival_yaw_np = fsm.pending_yaw_error.detach().cpu().numpy()
-    successes = 0
-    base_seed = int(args.seed if args.seed is not None else 0)
-    failure_acceptance = {}
-    debug_trace_summaries = [None] * num_envs
-    if args.debug_trace:
-        from gr00t.rl.auto_open.debug_trace import summarize_acceptance_trace
-
-        debug_trace_summaries = [summarize_acceptance_trace(rows) for rows in debug_acceptance_rows]
-
-    def acceptance_unmet(condition):
-        return (not condition["current"]) or (condition.get("window_satisfied") is False)
-
-    for env_id, controller in enumerate(controllers):
-        controller.stage = Stage(int(stages[env_id]))
-        controller.stage_steps = int(stage_steps[env_id])
-        if controller.stage not in (Stage.SUCCESS, Stage.FAILURE):
-            controller.failure_stage = controller.stage.name
-            controller.stage = Stage.FAILURE
-            controller.failure_reason = f"max_steps:{args.max_steps}"
-        elif controller.stage == Stage.FAILURE and controller.failure_reason is None:
-            origin = int(failure_from_stages[env_id])
-            code = int(failure_codes[env_id])
-            controller.failure_reason = failure_reason(code, origin)
-            controller.failure_stage = attributed_stage(env_id)
-        if controller.stage == Stage.FAILURE:
-            controller.failure_detected_stage = Stage(int(failure_detected_stages[env_id]) or int(stages[env_id])).name
-            controller.failure_phase = failure_phase(env_id)
-        root, root_frame, root_source = standard_collectors[env_id].recorded_root_state(
-            initial_control_roots_host[env_id])
-        if int(fsm.stage_visit[env_id,int(Stage.GRASP_HANDLE)].item()):
-            feedback=fsm.grasp_feedback
-            controller.last_acceptance_diagnostics['joint_grasp_feedback']={
-                'height_control_side':('none','fixed','moving')[int(feedback.side[env_id].item())],
-                'height_reference_m':float(feedback.height[env_id].item()) if feedback.side[env_id].item() else None,
-                'route_index':int(fsm.grasp_path.index[env_id].item()),
-                'route_length':int(fsm.grasp_path.length[env_id].item()),
-            }
-        if fsm.pull_door and int(fsm.stage_visit[env_id, int(Stage.MOVE_TO_GAP_STATION)].item()):
-            from gr00t.rl.auto_open.gap_stance_sampling import distribution_metadata
-
-            controller.last_acceptance_diagnostics["pull_clear_sweep_plan"] = {
-                "target_xy_world_m": fsm.pull_initial_station_xy[env_id].detach().cpu().tolist(),
-                "target_yaw_rad": float(fsm.pull_initial_station_yaw[env_id].item()),
-                "gap_center_xy_world_m": fsm.pull_gap_xy[env_id].detach().cpu().tolist(),
-                "frame_free_boundary_from_hinge_m": float(fsm.pull_frame_edge[env_id].item()),
-                "planned_base_frame_clearance_m": float(
-                    fsm.pull_planned_frame_clearance[env_id].item()
-                ),
-                "wall_front_from_hinge_m": float(fsm.pull_wall_front[env_id].item()),
-                "planned_base_wall_clearance_m": float(
-                    fsm.pull_planned_wall_clearance[env_id].item()
-                ),
-                "required_wall_clearance_m": fsm.pull_station_config.wall_clearance_m,
-                "extra_planning_margin_m": fsm.pull_station_config.planning_margin_m,
-                "sampling_joint_distribution": distribution_metadata(),
-                "candidate_planning": fsm.pull_initial_station_history[env_id],
-                "required_clearance_m": fsm.pull_station_config.clearance_m,
-            }
-            if int(fsm.stage_visit[env_id, int(Stage.INSERT_INTO_DOOR_GAP)].item()):
-                controller.last_acceptance_diagnostics["pull_panel_result"] = {
-                    "cycles": fsm.pull_cycle_history[env_id],
-                    "needs_base_reposition": bool(fsm.pull_finished_for_reposition[env_id].item()),
-                    "comfort_radius_m": float(fsm.pry_comfort_reach_radius[env_id].item()),
-                    "pry_command_mode": "fixed_angular_speed",
-                    "pry_command_angular_speed_rad_s": float(fsm.pry_command_angular_speed[env_id].item()),
-                    "target_door_speed_rad_s": float(fsm.push_target_angular_speed[env_id].item()),
-                }
-        diagnostic_stage = int(failure_from_stages[env_id]) or int(stages[env_id])
-        # A rejected plan has not executed this stage. Its previous visit's
-        # acceptance values must not masquerade as this planning rejection.
-        stage_acceptance = {} if failure_planning[env_id] else fsm.acceptance_diagnostics(env_id, diagnostic_stage)
-        failure_acceptance[env_id] = stage_acceptance
-        controller.last_acceptance_diagnostics.update(
-            {
-                "stage": Stage(diagnostic_stage).name,
-                "conditions": stage_acceptance,
-                "unmet_conditions": [
-                    name
-                    for name, condition in stage_acceptance.items()
-                    if acceptance_unmet(condition)
-                ],
-                "debug_trace": (
-                    {
-                        "schema_version": debug_trace_summaries[env_id]["schema_version"],
-                        "rows": debug_trace_summaries[env_id]["rows"],
-                        "path": "episodes/episode_000000/diagnostics.json",
-                        "pointer": "/trace/acceptance",
-                    }
-                    if args.debug_trace
-                    else None
-                ),
-                "base_arrival_settle_steps": int(arrival_settle_np[env_id]),
-                "base_arrival_max_settle_steps": int(arrival_max_settle_np[env_id]),
-                "base_arrival_distance_m": float(arrival_distance_np[env_id]),
-                "base_arrival_yaw_error_rad": float(arrival_yaw_np[env_id]),
-                "base_arrival_state_frame_index": root_frame,
-                "base_arrival_state_source": root_source,
-                "base_arrival_linear_speed_m_s": float(np.linalg.norm(root[7:10])),
-                "base_arrival_angular_speed_rad_s": float(np.linalg.norm(root[10:13])),
-                "base_arrival_planar_speed_m_s": float(np.linalg.norm(root[7:9])),
-                "base_arrival_yaw_rate_rad_s": float(abs(root[12])),
-                "base_arrival_velocity_xyz_m_s": root[7:10].astype(float).tolist(),
-                "base_arrival_angular_velocity_xyz_rad_s": root[10:13].astype(float).tolist(),
-            }
-        )
-        successes += int(controller.stage == Stage.SUCCESS)
-        controller.episode_runtime_diagnostics = _episode_runtime_diagnostics(
-            args,
-            controller,
-            runner,
-            state_rows[env_id],
-            env_id,
-            int(episode_seeds[env_id]),
-            step_counts_np[env_id],
-            max_forces_np[env_id],
-            max_hinge_np[env_id],
-            initial_root_states[env_id],
-            initial_dof_positions[env_id],
-            initial_policy_observations[env_id],
-            first_actions_np[env_id],
-        )
-    if args.terminal_stage == "APPROACH_HANDLE" and hasattr(fsm, "approach_completion_roots"):
-        from gr00t.rl.auto_open.approach_planning import completion_geometry
-        for row, values in completion_geometry(env, fsm, approach_command_targets[2]).items():
-            controllers[row].completion_geometry = values
-    standard_finalize_start = time.perf_counter()
-    if getattr(args, 'dagger', False):
-        control_log = Path(args.output_dir)/'dagger_control.jsonl'
-        control_records = [json.loads(line) for line in control_log.read_text().splitlines()]
-        terminal_clearance = dagger_terminal.clearance.detach().cpu().tolist()
-        terminal_open = dagger_terminal.opened.detach().cpu().tolist()
-        terminal_frames = dagger_terminal.state_frame.detach().cpu().tolist()
-        terminal_middle_error = dagger_terminal.middle_error.detach().cpu().tolist()
-        from gr00t.rl.data_collection.dagger_batch_io import environment_records
-        for row, controller in enumerate(controllers):
-            local_records=environment_records(control_records,row)
-            controller.dagger_diagnostics = dict(
-                control_sources=[record['source'] for record in local_records if record['event']=='control'],
-                terminal=dict(tail_clearance_m=terminal_clearance[row], door_open=terminal_open[row],
-                              middle_joint_error_rad=terminal_middle_error[row],
-                              state_frame_index=terminal_frames[row]),
-                switches=[record for record in local_records if record['event'] in
-                          ('stage_control', 'expert_reentry', 'panel_takeover', 'ee_handoff')])
-    for env_id, collector in enumerate(standard_collectors):
-        episode_seed = int(episode_seeds[env_id])
-        controllers[env_id].diagnostic_trace = {"acceptance": debug_acceptance_rows[env_id],
-                                                  "events": debug_event_rows[env_id]}
-        _finish_standard_collection(
-            args,
-            collector=collector,
-            controller=controllers[env_id],
-            runner=runner,
-            episode_seed=episode_seed,
-            dataset_dir=(Path(args.dataset_dir) / f"episode-seed{episode_seed}"),
-            initial_root_state=initial_root_states[env_id],
-            initial_dof_position=initial_dof_positions[env_id],
-            initial_gripper_position=initial_gripper_positions[env_id],
-            door_randomization=standard_door_randomizations[env_id],
-            door_asset_snapshot=standard_door_asset_snapshots[env_id],
-        )
     standard_collectors[0].contact_audit.detach()
-    timing["standard_finalize_s"] += time.perf_counter() - standard_finalize_start
     timing.update(
         {
             f"collector_{name}": float(value)
@@ -901,7 +1017,9 @@ def _run_tensor_fsm_loop(
         "num_envs": num_envs,
         "active_env_ids": list(range(num_envs)),
         "successes": successes,
-        "success_rate": successes / num_envs,
+        "manual_aborted_seeds": [int(episode_seeds[row]) for row in interrupted_rows],
+        "completed_episodes": num_envs - len(interrupted_rows),
+        "success_rate": successes / (num_envs-len(interrupted_rows)) if num_envs > len(interrupted_rows) else None,
         "engine": "tensor_fsm",
         "requested_terminal_stage": args.terminal_stage,
         "door_open_io": args.doorman_door_open_io,
@@ -914,9 +1032,9 @@ def _run_tensor_fsm_loop(
         },
         "failure_from_stages": {
             stage: sum(attributed_stage(i) == stage for i in range(num_envs)
-                       if int(stages[i]) != int(Stage.SUCCESS))
+                       if int(stages[i]) != int(Stage.SUCCESS) and i not in interrupted_rows)
             for stage in {attributed_stage(i) for i in range(num_envs)
-                          if int(stages[i]) != int(Stage.SUCCESS)}
+                          if int(stages[i]) != int(Stage.SUCCESS) and i not in interrupted_rows}
         },
         "failures": [
             {
@@ -937,7 +1055,7 @@ def _run_tensor_fsm_loop(
                 ],
             }
             for env_id in range(num_envs)
-            if int(stages[env_id]) != int(Stage.SUCCESS)
+            if int(stages[env_id]) != int(Stage.SUCCESS) and env_id not in interrupted_rows
         ],
         "panel_terminal_diagnostics": {
             "finger_clearance_m": fsm.panel_last_finger_clearance.detach().cpu().tolist(),
@@ -978,6 +1096,7 @@ def _run_tensor_fsm_loop(
         else {},
     }
     (args.output_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    stop_request.raise_if_requested()
     print(
         "[doorman][batch-timing] "
         + " ".join(f"{name}={value:.3f}" for name, value in timing.items()),

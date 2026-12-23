@@ -125,8 +125,6 @@ class PickEpisodeCollector:
 
         if abs(float(env.dt) - CONTROL_DT) > 1e-8:
             raise ValueError("Pick collection requires the shared 50 Hz control rate")
-        from gr00t.rl.data_collection.live_journal import LiveJournal
-        self.live_journal = LiveJournal(diagnostic_root, metadata=dict(num_envs=env.num_envs))
         self.env = env
         self.ee_recording_mode = validate_ee_recording_mode(ee_recording_mode)
         self.debug = debug
@@ -135,7 +133,6 @@ class PickEpisodeCollector:
             [list(env.dof_names).index(name) for name in B2_JOINT_NAMES], device=env.device
         )
         self.gripper_id = int(env.gripper_joint_ids[0])
-        self._live_columns = {}
         self.previous_arm = None
         self._packed = None
         self.camera_timing = [[] for _ in range(env.num_envs)]
@@ -188,34 +185,12 @@ class PickEpisodeCollector:
                     }
                 )
 
-        if self.live_journal.enabled:
-            for group in ('pre', 'post'):
-                for key, value in getattr(self, group)[-1].items():
-                    self._live_columns.setdefault(group+'/'+key, []).append(value)
-                    self._live_columns.setdefault(group+'/'+key+'/frame_index', []).append(len(self.states)-1)
-        self.checkpoint_diagnostics()
-
-    def _diagnostic_buffers(self):
-        buffers = dict(observation_state=self.states, action=self.actions,
-                       stage=self.stages, sim_time=self.sim_times, contacts=self.contacts)
-        buffers.update(self._live_columns)
-        return buffers
-
-    def checkpoint_diagnostics(self, *, force=False, metadata=None):
-        # Avoid even constructing column views when diagnostics are disabled.
-        journal = self.live_journal
-        if journal.enabled:
-            import time
-            if force or len(self.states)-journal.last_frame >= journal.frames or time.monotonic()-journal.last_time >= journal.seconds:
-                journal.checkpoint(self._diagnostic_buffers(), len(self.states), force=True, metadata=metadata)
-
     def prepare_finish(self):
         """Assemble/transfer each batch field once, independent of shard count."""
         if self._packed is not None:
             return self._packed
         if not self.states:
             raise ValueError("No control frames were collected")
-        self.live_journal.close(self._diagnostic_buffers(), len(self.states))
         contacts = [[] for _ in range(self.env.num_envs)]
         for contact in self.contacts:
             contacts[contact["episode_index"]].append(contact)
@@ -250,7 +225,24 @@ class PickEpisodeCollector:
         if not 0 < count <= len(self.states):
             raise ValueError("Invalid shard frame count")
 
-        packed = self.prepare_finish()
+        # Select the terminal row before crossing the host boundary; active
+        # peers keep recording and are never repeatedly materialized.
+        if self._packed is None:
+            def selected(values):
+                return torch.stack([value[env_id] for value in values[:count]]).cpu()[:, None]
+            packed = {
+                "observation_state": selected(self.states), "action": selected(self.actions),
+                "pre": {key: selected([frame[key] for frame in self.pre[:count]]) for key in self.PRE_KEYS},
+                "post": {key: selected([frame[key] for frame in self.post[:count]]) for key in self.post[0]},
+                "stages": selected(self.stages) if torch.is_tensor(self.stages[0]) else self.stages,
+                "arm_joint_ids": self.arm_ids.cpu(), "b2_joint_ids": self.b2_ids.cpu(),
+                "contacts": [[contact for contact in self.contacts if contact['episode_index'] == env_id]],
+            }
+            source_env_id = env_id
+            env_id = 0
+        else:
+            packed = self._packed
+            source_env_id = env_id
 
         def row(values):
             # Materialize an independent episode row, never retain batch storage.
@@ -271,7 +263,7 @@ class PickEpisodeCollector:
             "post": {key: row(value) for key, value in packed["post"].items()},
             "stages": stages,
             "sim_times": self.sim_times[:count],
-            "camera_timing": [row for row in self.camera_timing[env_id] if row["frame_index"] < count],
+            "camera_timing": [row for row in self.camera_timing[source_env_id] if row["frame_index"] < count],
             "contacts": [
                 {**contact, "episode_index": 0}
                 for contact in packed["contacts"][env_id]

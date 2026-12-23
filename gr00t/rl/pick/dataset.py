@@ -44,7 +44,9 @@ def pick_acceptance_reasons(record, summary, initial_checks, *, episode=None):
     reasons = []
     if summary.get("result", {}).get("requested_terminal_stage", "SUCCESS") != "SUCCESS":
         reasons.append("debug_partial_workflow_not_full_grasp")
-    if not summary["success"]:
+    if summary.get('termination_reason') == 'manual_abort':
+        reasons.append('manual_abort')
+    elif not summary["success"]:
         reasons.append(f"task_failed:{summary.get('failure')}")
     if not initial_checks["accepted"]:
         reasons.append("initial_state_admission_failed")

@@ -54,6 +54,19 @@ def render_diagnostics(sim):
     if not timing.active or os.environ.get('AUTO_OPEN_RENDER_DIAGNOSTICS', '1') != '1':
         yield
         return
+    # A replay has no expert/model decision milestones. Independently bound
+    # heavyweight native captures even if its startup window stays open.
+    limit = int(os.environ.get('AUTO_OPEN_RENDER_DIAGNOSTIC_CAPTURES', '1'))
+    if limit < 0:
+        raise ValueError('AUTO_OPEN_RENDER_DIAGNOSTIC_CAPTURES must be nonnegative')
+    used = getattr(timing, '_native_render_captures', 0)
+    if used >= limit:
+        if not getattr(timing, '_native_render_limit_reported', False):
+            timing._native_render_limit_reported = True
+            timing.mark('render_diagnostic_capture_limit', limit=limit)
+        yield
+        return
+    timing._native_render_captures = used + 1
     if timing.path is None:
         timing.mark('render_diagnostics_unavailable', reason='startup trace path is not configured')
         yield

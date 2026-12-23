@@ -1,0 +1,358 @@
+"""Reusable AutoOpen controller metadata and stage definitions."""
+from __future__ import annotations
+
+import math
+from enum import IntEnum
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+from gr00t.rl.apps.bootstrap import LOWLEVEL_ROOT
+from gr00t.rl.apps.manipulation_cli import (
+    DEFAULT_ARM_RETRACT_POSE_LOCAL,
+    DEFAULT_ARM_RETRACT_POSITION_NOISE_RADIUS_M,
+    DEFAULT_ARM_RETRACT_ROTATION_NOISE_DEG,
+)
+from gr00t.rl.auto_open.geometry import _resolved_door_prim_path
+from gr00t.rl.auto_open.target_noise import EpisodeTargetNoise
+from gr00t.rl.robot_control.arm_model import read_arm_joint_limits
+from gr00t.rl.robot_control.stages import StageSpec
+
+if TYPE_CHECKING:
+    from legged_gym.scripts.manip_loco_interface import ManipLoco_Policy
+
+
+class Stage(IntEnum):
+    APPROACH_HANDLE = 1
+    # IDs 2, 3, 9 and 10 are retired; recordings retain stable remaining IDs.
+    GRASP_HANDLE = 5
+    PRESS_HANDLE = 6
+    OPEN_DOOR_WITH_HANDLE = 7
+    RESET_HANDLE = 8
+    STOW_ARM_AND_CLOSE_GRIPPER = 11
+    MOVE_TO_GAP_STATION = 20
+    INSERT_INTO_DOOR_GAP = 21
+    PRY_DOOR_OPEN = 22
+    STOW_ARM_AFTER_PULL = 23
+    FOLLOW_WALL_TO_PANEL = 24
+    MOVE_TO_PANEL_STATION = 12
+    MOVE_TO_PANEL_STANDOFF = 13
+    PUSH_PANEL_OPEN = 14
+    STOW_ARM_AFTER_PUSH = 15
+    ADVANCE_TO_NEXT_PUSH_STATION = 16
+    PASS_THROUGH_DOORWAY = 17
+    SUCCESS = 18
+    FAILURE = 19
+
+
+# This is the executable AutoOpen stage graph. DoorController derives timeout
+# budgets from it and validates every runtime stage transition against it.
+STAGE_SPECS = {
+    Stage.APPROACH_HANDLE: StageSpec(
+        "track the door-relative base station and its coordinated arm-joint trajectory",
+        "base pose and measured velocity remain inside the approach window",
+        1000,
+        (Stage.GRASP_HANDLE, Stage.SUCCESS),
+    ),
+    Stage.GRASP_HANDLE: StageSpec(
+        "approach from the current pose with late opening and closure on one planned EE/aperture trajectory",
+        "stable bilateral clamping, or a fully closed gripper enclosing the handle",
+        1200,
+        (Stage.PRESS_HANDLE, Stage.OPEN_DOOR_WITH_HANDLE, Stage.SUCCESS),
+    ),
+    Stage.PRESS_HANDLE: StageSpec(
+        "rotate the grasped handle until the latch releases",
+        "the native physical latch is unlocked, or the legacy release threshold is reached",
+        900,
+        (Stage.OPEN_DOOR_WITH_HANDLE,),
+    ),
+    Stage.OPEN_DOOR_WITH_HANDLE: StageSpec(
+        "push or pull the grasped handle along the door-hinge arc",
+        "door gap and slow-hinge release conditions hold while grasp is retained",
+        900,
+        (Stage.RESET_HANDLE,),
+    ),
+    Stage.RESET_HANDLE: StageSpec(
+        "return the handle along its release path while retaining the grasp",
+        "the final return command has been emitted",
+        150,
+        (Stage.STOW_ARM_AND_CLOSE_GRIPPER,),
+    ),
+    Stage.STOW_ARM_AND_CLOSE_GRIPPER: StageSpec(
+        "execute one jointly planned release, arm retraction and gripper closure trajectory",
+        "restore path is complete and measured arm pose is stable",
+        500,
+        (Stage.MOVE_TO_PANEL_STATION, Stage.MOVE_TO_GAP_STATION),
+    ),
+    Stage.MOVE_TO_GAP_STATION: StageSpec(
+        "back up 0.20 m at entry heading, then move to a clearance- and insertion-validated "
+        "station while holding restored arm joints",
+        "base is stable at its sampled station and its collider projection clears the frame",
+        1000,
+        (Stage.INSERT_INTO_DOOR_GAP,),
+    ),
+    Stage.INSERT_INTO_DOOR_GAP: StageSpec(
+        "hold the base and insert closed jaws behind the free panel edge",
+        "closed jaws settle at the inner-panel standoff; physical contact is not required",
+        900,
+        (Stage.PRY_DOOR_OPEN, Stage.STOW_ARM_AFTER_PULL, Stage.MOVE_TO_GAP_STATION),
+    ),
+    Stage.PRY_DOOR_OPEN: StageSpec(
+        "hold the base, publish the planned hinge-centered arc at fixed angular speed, "
+        "and follow its planned EE orientations",
+        "door reaches the opening goal or the certified trajectory ends "
+        "at its comfort, IK or collision boundary",
+        900,
+        (Stage.STOW_ARM_AFTER_PULL,),
+    ),
+    Stage.STOW_ARM_AFTER_PULL: StageSpec(
+        "hold the base and retract closed jaws along the shared restore planner",
+        "restore path is complete and measured arm pose is stable",
+        500,
+        (Stage.FOLLOW_WALL_TO_PANEL, Stage.PASS_THROUGH_DOORWAY),
+    ),
+    Stage.FOLLOW_WALL_TO_PANEL: StageSpec(
+        "hold retracted joints and follow the precomputed shoulder/arcsin-heading curve "
+        "with monotonic outward wall/frame correction; advance or hold targets using full-robot "
+        "panel clearance at the current door angle",
+        "panel clearance holds the reference and base settles with door speed below 2 deg/s "
+        "throughout the shared stability window, or the door reaches the opening threshold "
+        "and enters PASS_THROUGH_DOORWAY directly",
+        1000,
+        (Stage.MOVE_TO_PANEL_STANDOFF, Stage.PASS_THROUGH_DOORWAY),
+    ),
+    Stage.MOVE_TO_PANEL_STATION: StageSpec(
+        "track the panel-aligned base station while holding arm joints",
+        "base reaches and stabilizes at the panel station",
+        400,
+        (Stage.MOVE_TO_PANEL_STANDOFF,),
+    ),
+    Stage.MOVE_TO_PANEL_STANDOFF: StageSpec(
+        "hold the base and slew the EE to the selected panel standoff",
+        "panel-relative EE standoff pose is reached and stable",
+        400,
+        (Stage.PUSH_PANEL_OPEN, Stage.PASS_THROUGH_DOORWAY),
+    ),
+    Stage.PUSH_PANEL_OPEN: StageSpec(
+        "advance the EE push target while holding the base",
+        "projected clearance reaches 10 cm or hinge reaches 85 degrees; arm extension can request repositioning",
+        900,
+        (Stage.STOW_ARM_AFTER_PUSH, Stage.PASS_THROUGH_DOORWAY, Stage.STOW_ARM_AFTER_PULL),
+    ),
+    Stage.STOW_ARM_AFTER_PUSH: StageSpec(
+        "retract the arm from the panel while holding the base",
+        "arm is clear and stable for base repositioning",
+        500,
+        (Stage.ADVANCE_TO_NEXT_PUSH_STATION, Stage.PASS_THROUGH_DOORWAY),
+    ),
+    Stage.ADVANCE_TO_NEXT_PUSH_STATION: StageSpec(
+        "advance toward the monotonic shoulder-safe recontact station",
+        "base is stable and the panel contact point is back in arm reach",
+        900,
+        (Stage.MOVE_TO_PANEL_STANDOFF, Stage.PASS_THROUGH_DOORWAY),
+    ),
+    Stage.PASS_THROUGH_DOORWAY: StageSpec(
+        "execute the coordinated base/arm trajectory to the door-frame-relative tail-clear target and middle preset",
+        "tail clearance, pose, robot, arm, gripper, and door speeds are stable",
+        1100,
+        (Stage.SUCCESS,),
+    ),
+    Stage.SUCCESS: StageSpec("hold final commands", "terminal success", None, ()),
+    Stage.FAILURE: StageSpec("hold failure commands", "terminal failure", None, ()),
+}
+
+THROUGH_ENTRY_STABILITY_FRAMES = 10
+THROUGH_ENTRY_UPRIGHT_COS = math.cos(math.radians(10.0))
+
+
+class DoorController:
+    def __init__(
+        self,
+        runner: ManipLoco_Policy,
+        robot_side: str = "positive_x",
+        env_id: int = 0,
+        shared_arm_joint_limits=None,
+        shared_robot_geometry=None,
+        target_noise_seed=0,
+        target_noise_config=None,
+        arm_retract_pose_local=DEFAULT_ARM_RETRACT_POSE_LOCAL,
+        arm_retract_position_noise_radius_m=DEFAULT_ARM_RETRACT_POSITION_NOISE_RADIUS_M,
+        arm_retract_rotation_noise_deg=DEFAULT_ARM_RETRACT_ROTATION_NOISE_DEG,
+    ):
+        self.runner = runner
+        self.env = runner.env
+        self.robot_side = robot_side
+        self.env_id = int(env_id)
+        self.shared_robot_geometry = shared_robot_geometry
+        self.target_noise = EpisodeTargetNoise(
+            seed=int(target_noise_seed), config=target_noise_config
+        )
+        self.arm_retract_pose_local = np.asarray(arm_retract_pose_local, dtype=np.float32)
+        if (
+            self.arm_retract_pose_local.shape != (6,)
+            or not np.isfinite(self.arm_retract_pose_local).all()
+        ):
+            raise ValueError(
+                "arm_retract_pose_local must contain six finite values: x, y, z, roll, pitch, yaw"
+            )
+        self.arm_retract_position_noise_radius_m = float(arm_retract_position_noise_radius_m)
+        self.arm_retract_rotation_noise_deg = float(arm_retract_rotation_noise_deg)
+        if self.arm_retract_position_noise_radius_m < 0.0:
+            raise ValueError("arm retract position noise radius must be non-negative")
+        if not 0.0 <= self.arm_retract_rotation_noise_deg <= 180.0:
+            raise ValueError("arm retract rotation noise must be within [0, 180] deg")
+        self.arm_retract_random_seed = int(target_noise_seed)
+        self.arm_retract_entry_count = 0
+        self.arm_retract_randomization_records = []
+        self.active_arm_retract_pose_local = self.arm_retract_pose_local.copy()
+        self.stage = Stage.APPROACH_HANDLE
+        self.stage_steps = 0
+        self.stage_specs = STAGE_SPECS
+        self.stage_limits = {
+            stage: spec.budget_steps
+            for stage, spec in STAGE_SPECS.items()
+            if spec.budget_steps is not None
+        }
+        self.hinge_idx = None
+        self.handle_joint_idx = None
+        self.latch_joint_idx = None
+        self.handle_body_idx = None
+        self.grasp_target_body_idx = None
+        self.panel_body_idx = None
+        self._introspect()
+        self.pregrasp_target_world = None
+        self.base_arrival_settle_steps = 0
+        self.base_arrival_confirmed = False
+        self.turn_release_max_hinge_speed = math.radians(2.0)
+        # The inverse steady-state model removes the systematic load error,
+        # but the measured PhysX equilibrium retains about 5.6 mm for B2Z1.
+        self.pregrasp_position_tolerance = 0.010
+        self.release_return_steps = 60
+        self.panel_center_world = None
+        self.panel_push_world = None
+        self.panel_bottom_z = None
+        self.panel_top_z = None
+        self.panel_hinge_to_free_direction = None
+        self.panel_push_tangent_offset = 0.4
+        self.panel_push_height_offset = 1.0
+        self.panel_contact_edge_margin = 0.05
+        self.panel_push_preload = 0.004
+        self.panel_standoff_target_clearance = 0.03
+        self.panel_standoff_acceptance_clearance = 0.05
+        self.panel_station_xy = None
+        self.push_goal_hinge_angle = math.radians(90.0)
+        self.push_target_angular_speed = math.radians(20.0)
+        self.pry_command_angular_speed = math.radians(10.0)
+        self.push_max_angular_speed = math.radians(30.0)
+        self.push_speed_kp = 0.45
+        from gr00t.rl.auto_open.panel_motion import PUSH_TIP_MAX_ANGULAR_LEAD_RAD
+
+        self.push_tip_max_angular_lead = PUSH_TIP_MAX_ANGULAR_LEAD_RAD
+        self.push_reengage_reach_radius = 0.4
+        self.push_reengage_release_radius = 0.45
+        self.push_reengage_target_lead = 0.05
+        # A 0.155 m planar envelope around each front hip covers the B2 base
+        # box, front camera enclosure, and the laterally offset upper-leg
+        # collider in the deployment URDF.  Door thickness is added at run
+        # time, so this margin remains a true free-space allowance.
+        self.push_shoulder_collision_radius = 0.155
+        self.push_shoulder_safety_margin = 0.020
+        self.through_station_xy = None
+        self.through_station_yaw = None
+        self.through_min_base_height = float(self.env.cfg.rewards.base_height_target_min)
+        self.hinge_world = None
+        self.hinge_axis_sign = None
+        self.handle_lower_z = None
+        self.handle_upper_z = None
+        self.handle_collider_center_local = None
+        self.handle_axis_local = None
+        self.handle_free_axis_local = None
+        self.handle_free_axis_world = None
+        self.handle_joint_axis_panel_local = None
+        self.handle_half_length = None
+        self.handle_collider_path = None
+        self.panel_half_thickness = 0.03
+        self.panel_hinge_to_free_edge = None
+        self.grasp_orientation_tolerance = 0.050
+        self.default_ee_goal_local = None
+        self.initial_arm_joint_target = None
+        self.middle_arm_joint_target = None
+        # Cartesian targets are rate-limited in world coordinates.  The
+        # low-level IK consumes incremental targets, so a large target jump at
+        # a stage transition can overshoot the fingers into the door.
+        # Rolling-horizon replanning period.  Stage endpoints remain fixed;
+        # only the measured path start is refreshed at these boundaries.
+        self.fixed_inner_center_local = None
+        self.fixed_surface_target_z = None
+        self.grasp_orientation_quat = None
+        self.q_open = None
+        self.q_closed = None
+        self.center_standoff_ee_world = None
+        self.orientation_standoff_ee_world = None
+        self.center_standoff_nominal_world = None
+        self.initial_ee_orientation = None
+        self.target_tip_mid_world = None
+        self.center_geometry = None
+        self.geometry_report = None
+        arm_urdf = LOWLEVEL_ROOT / "resources/robots/b2z1/urdf" / "b2z1.urdf"
+        self.arm_joint_limits = (
+            read_arm_joint_limits(arm_urdf)
+            if shared_arm_joint_limits is None
+            else shared_arm_joint_limits
+        )
+        self.failure_reason = None
+        self.failure_stage = None
+        self.last_acceptance_diagnostics = {}
+        self.stage_exit_diagnostics = {}
+        self.batched_handle_center = None
+        robot_body_names = [name.lower() for name in self.env.body_names]
+        self.front_shoulder_body_indices = np.asarray(
+            [robot_body_names.index("fl_hip"), robot_body_names.index("fr_hip")],
+            dtype=np.int64,
+        )
+        # The fixed jaw mesh is welded into link06 in the imported USD.  The
+        # separate gripper_link body is only the tiny EE reference frame.
+        self.fixed_finger_body_idx = robot_body_names.index("link06")
+        self.moving_finger_body_idx = robot_body_names.index("grippermover")
+
+    def _introspect(self):
+        if self.env.door is None:
+            raise RuntimeError("DoorMan scene is disabled; pass --enable_doorman_scene")
+        data = self.env.door.data
+        self.door_joint_names = list(getattr(data, "joint_names", []))
+        self.door_body_names = list(getattr(data, "body_names", []))
+        hinge = [i for i, n in enumerate(self.door_joint_names) if "hinge" in n.lower()]
+        handle = [i for i, n in enumerate(self.door_joint_names) if "handle" in n.lower()]
+        latch = [i for i, n in enumerate(self.door_joint_names) if "latch" in n.lower()]
+        body_name_to_idx = {name.lower(): i for i, name in enumerate(self.door_body_names)}
+        handle_body_idx = body_name_to_idx.get("door_handle", body_name_to_idx.get("handle"))
+        grasp_target_body_idx = body_name_to_idx.get("grasp_target")
+        panel_body_idx = body_name_to_idx.get("door_panel")
+        if (
+            not hinge
+            or not handle
+            or (not latch and not getattr(self.env.cfg, 'manual_door232', False))
+            or handle_body_idx is None
+            or panel_body_idx is None
+        ):
+            raise RuntimeError(
+                "Unable to resolve DoorMan articulation names. "
+                f"joints={self.door_joint_names}, bodies={self.door_body_names}"
+            )
+        self.hinge_idx = hinge[0]
+        self.handle_joint_idx = handle[0]
+        self.latch_joint_idx = latch[0] if latch else -1
+        self.handle_body_idx = handle_body_idx
+        self.grasp_target_body_idx = grasp_target_body_idx
+        self.panel_body_idx = panel_body_idx
+        print(f"[doorman] door joints={self.door_joint_names}; bodies={self.door_body_names}")
+        print(
+            f"[doorman] hinge={self.hinge_idx}, handle_joint={self.handle_joint_idx}, "
+            f"latch_joint={self.latch_joint_idx}, "
+            f"physical_handle_body={self.handle_body_idx}, "
+            f"grasp_reference_body={self.grasp_target_body_idx}, "
+            f"panel_body={self.panel_body_idx}"
+        )
+
+    def _door_prim_path(self):
+        return _resolved_door_prim_path(self.env, self.env_id)

@@ -290,12 +290,12 @@ class ConvexParts:
         self._wp_graph=tuple(wp.from_torch(value)for value in
             (self.graph_offsets,self.graph_neighbors,self.graph_seeds,self.graph_enabled))
 
-    def select_parts(self, indices):
+    def select_parts(self, indices, *, owners=None):
         """Retain exact registered topology without rebuilding convex hulls."""
         from copy import copy
         selected = copy(self)
         selected.__dict__.pop('_query_partitions', None)
-        owners = indices.tolist()
+        owners = indices.tolist() if owners is None else owners
         if hasattr(self, 'contact_part_bodies'):
             selected.contact_part_bodies = self.contact_part_bodies[indices]
         for name in ('parts', 'source_indices', 'vertex_sizes', 'face_sizes', 'edge_sizes'):
@@ -522,10 +522,7 @@ def scene_mesh_pairs(scene,rows,vertices,spec,margin,*,panel_index=None,hinge=No
         # A dense trajectory chunk often contains poses from only one owner.
         # Visit every referenced mesh once, rather than launching a where for
         # all other environments' unrelated CAD meshes on every small chunk.
-        referenced=torch.unique(scene.scene_indices[rows]).tolist()
-        for index in referenced:
-            if index<0:continue
-            mesh=scene.geometries[index]
+        for index,mesh in enumerate(scene.geometries):
             selected=torch.where(scene.scene_indices[rows]==index)[0]
             if not len(selected):continue
             owner=rows[selected];local=vertices[selected]-scene.origins[owner,None,None]
@@ -645,7 +642,7 @@ class OriginalMeshScene:
             partitions = []
             for indices in groups.values():
                 ids = torch.tensor(indices, device=corners.device, dtype=torch.long)
-                partitions.append((ids, self.spec.select_parts(ids)))
+                partitions.append((ids, self.spec.select_parts(ids,owners=indices)))
             self.spec._query_partitions = partitions
         from copy import copy
         pairs = strict = None

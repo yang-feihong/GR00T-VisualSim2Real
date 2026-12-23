@@ -81,7 +81,8 @@ def test_search_changes_timing_without_losing_admitted_base(monkeypatch, device,
         torch.arange(count, device=device), None, scene, p.new_full((count,), -1.),
         a[:, -1], dt=.02, capacity=512, panel_index=1, guide=guide,
         aperture_evaluations=opening_budget)
-    metrics = scene._ee_gradient_last_metrics
+    metrics = {key:value.detach().cpu().tolist() if torch.is_tensor(value) else value
+               for key,value in scene._ee_gradient_last_metrics.items()}
     assert metrics['main_objective_evaluations'] == 20
     assert metrics['aperture_objective_evaluations'] == opening_budget
     assert metrics['objective_evaluations'] == 20+opening_budget
@@ -130,8 +131,17 @@ def test_search_changes_timing_without_losing_admitted_base(monkeypatch, device,
         # Both timing edges get independent evaluations even when the other
         # one fails; neither consumes/backtracks the other's opportunity.
         assert channels[25:28] == [17,17,19]
-    best = costs.masked_fill(~certified, torch.inf).argmin(-1)
-    assert metrics['selected_objective_evaluation'] == best.tolist()
+    # Subordinate opening improvements may tie the minimum total loss after
+    # float rounding. Their later index is valid; the selected loss must still
+    # equal the minimum over certified candidates.
+    selected = torch.tensor(metrics['selected_objective_evaluation'])
+    assert certified[torch.arange(count), selected].all()
+    avoidance=primary[...,0].masked_fill(~certified,torch.inf)
+    best_avoidance=avoidance.amin(-1)
+    assert torch.equal(avoidance[torch.arange(count),selected],best_avoidance)
+    tied=certified & (avoidance==best_avoidance[:,None])
+    assert torch.equal(costs[torch.arange(count), selected],
+                       costs.masked_fill(~tied, torch.inf).amin(-1))
     pp, qq, aa, length = result
     from gr00t.rl.auto_open.grasp_connection_search import published_rates_valid
     assert published_rates_valid(pp, qq, aa, length, dt=.02).all()

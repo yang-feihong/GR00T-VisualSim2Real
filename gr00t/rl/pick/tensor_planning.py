@@ -868,3 +868,4 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
                         }
                     attempts.append(report)
                 self.controllers[row].planning_diagnostics[name] = report
+        self.carry_diagnostics.clear()

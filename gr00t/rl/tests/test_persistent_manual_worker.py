@@ -5,8 +5,14 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import time
+from types import SimpleNamespace
 
-from gr00t.rl.auto_open.persistent import alive, worker_key
+import pytest
+
+from gr00t.rl.data_collection.episode import EpisodeReader
+
+from gr00t.rl.auto_open.persistent import alive, requested_handoff, worker_key
 
 
 def command(seed=0, output='/first', replay=None, count=2):
@@ -23,7 +29,40 @@ def test_worker_identity_retains_only_compatible_scenes():
     assert worker_key(command(), env) != worker_key(command(count=3), env)
     assert worker_key(command(), env) != worker_key(command(), dict(env, AUTO_OPEN_SOURCE_FINGERPRINT='two'))
     assert worker_key(command(), env) != worker_key(command(), dict(env, CUDA_VISIBLE_DEVICES='1'))
+    assert worker_key(command(), env) != worker_key(command(), dict(env, AUTO_OPEN_STARTUP_TIMING='1'))
+    assert worker_key(command(), env) != worker_key(command(), dict(env, PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True'))
+    assert worker_key(command(), env) != worker_key(command(), dict(env, PYTORCH_ALLOC_CONF='expandable_segments:True'))
     assert not alive(dict(pid=999999999, identity=None))
+
+
+def test_replay_tail_reuses_pool_but_recorded_physics_versions_do_not(tmp_path):
+    env = dict(CUDA_VISIBLE_DEVICES='0', AUTO_OPEN_SOURCE_FINGERPRINT='one')
+    first = command(replay=str(tmp_path/'old'), count=8)
+    tail = command(12, replay=str(tmp_path/'old'), count=7)
+    assert worker_key(first, env) == worker_key(tail, env)
+    for root, seed, version in [('old', 0, 'v5'), ('old', 12, 'v5'), ('new', 0, 'v6')]:
+        path = tmp_path/root/f'shards/episode-seed{seed}/meta/simulation_provenance.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({'episodes': {'0': {'vlnverse_doorway': {
+            'scene_provider': 'manual', 'manual_binding_version': version}}}}))
+    assert worker_key(first, env) == worker_key(tail, env)
+    assert worker_key(first, env) != worker_key(command(replay=str(tmp_path/'new'), count=8), env)
+
+
+def test_handoff_starts_only_on_requested_new_wave(tmp_path):
+    env = dict(AUTO_OPEN_DERIVED_CACHE_ROOT=str(tmp_path), AUTO_OPEN_RANK_WAVE='1')
+    assert requested_handoff(command(), env) is None
+    policy = dict(from_wave=2, worker_root=str(tmp_path/'workers'),
+                  derived_cache_root=str(tmp_path/'derived'), source_fingerprint_sha256='current')
+    (tmp_path/'manual_persistent_handoff.json').write_text(json.dumps(policy))
+    assert requested_handoff(command(), env) is None
+    env['AUTO_OPEN_RANK_WAVE'] = '2'
+    assert requested_handoff(command(), env) == policy
+    assert requested_handoff(command(), dict(env, AUTO_OPEN_PERSISTENT_SERVER_DIR='/worker')) is None
+    other = command()
+    other[other.index('manual')] = 'vlnverse'
+    with pytest.raises(ValueError, match='another scene'):
+        requested_handoff(other, env)
 
 
 def test_two_clients_reuse_worker_and_keep_job_outputs_separate(tmp_path):
@@ -61,3 +100,108 @@ while not (root/'STOP').exists():
             metadata = json.loads(path.read_text())
             if alive(metadata):
                 os.killpg(metadata['pid'], signal.SIGKILL)
+
+
+def test_short_replay_wave_reuses_scene_and_restores_snapshot_and_brightness(tmp_path, monkeypatch):
+    import torch
+    from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdPhysics
+    from gr00t.rl.auto_open import manual_session
+    from gr00t.rl.simulator.isaacsim.scene_brightness import randomize_scene_brightness
+
+    stage = Usd.Stage.CreateInMemory()
+    roots = []
+    targets = []
+    for row in range(2):
+        root = f'/World/env_{row}/ManualScene'
+        UsdGeom.Xform.Define(stage, root)
+        UsdLux.SphereLight.Define(stage, root+'/Light').CreateExposureAttr(0.)
+        target = root+'/Door232'
+        UsdGeom.Xform.Define(stage, target)
+        UsdPhysics.FixedJoint.Define(stage, target+'/source_frame/fixed_joint').CreateLocalPos0Attr(Gf.Vec3f(0.))
+        roots.append((root, '/source.usda'))
+        targets.append(target)
+    brightness = randomize_scene_brightness(stage, roots, [100, 101])
+    env = SimpleNamespace(num_envs=2, sim=SimpleNamespace(stage=stage),
+        cfg=SimpleNamespace(vlnverse_episode_seeds=[100, 101], scene_mechanism_targets=targets),
+        vlnverse_doorways=[{'center': [1., 2., 0.]} for _ in roots],
+        scene=SimpleNamespace(env_origins=torch.tensor([[0., 0., 0.], [250., 0., 0.]])),
+        scene_brightness=brightness, scene_assembly=SimpleNamespace(roots=roots), robot=object(), door=object())
+    layer = Sdf.Layer.CreateAnonymous()
+    stage.GetSessionLayer().subLayerPaths.insert(0, layer.identifier)
+    runner = SimpleNamespace(env=env, _episode_appearance_layer=layer, _reset_timing_stats=lambda: None)
+    monkeypatch.setattr(manual_session, '_runner', runner)
+    monkeypatch.setattr(manual_session, '_batch', 0)
+    snapshot = dict(stage_prim_path='/CanonicalDoor', prims=[
+        dict(path='/CanonicalDoor', type='Xform', attributes={}, relationships={}, custom_data={'seed_marker': 200}),
+        dict(path='/CanonicalDoor/source_frame', type='', attributes={}, relationships={}),
+        dict(path='/CanonicalDoor/source_frame/fixed_joint', type='PhysicsFixedJoint',
+             attributes={'physics:localPos0': [999., 999., 0.]}, relationships={})])
+    new_brightness = randomize_scene_brightness(stage, roots[:1], [200])
+    args = SimpleNamespace(_persistent_scene=True, door_scene='manual', task_kind='door',
+        episode_seeds=[200], seed=200, replay_source_dataset_dir=tmp_path/'canonical',
+        scene_brightness_records=new_brightness, doorman_source_asset_snapshots=[snapshot], output_dir=tmp_path/'logs')
+    def unexpected_factory(args):
+        pytest.fail('A short replay wave must retain the existing scene')
+    assert manual_session.acquire_runner(args, unexpected_factory) is runner
+    assert stage.GetPrimAtPath(targets[0]).GetCustomDataByKey('seed_marker') == 200
+    fixed = UsdPhysics.FixedJoint(stage.GetPrimAtPath(targets[0]+'/source_frame/fixed_joint'))
+    assert fixed.GetLocalPos0Attr().Get() == Gf.Vec3f(1., 2., 0.)
+    assert env.cfg.vlnverse_episode_seeds == [200, 101]
+    assert [r['episode_seed'] for r in env.scene_brightness] == [200, 101]
+    receipt = json.loads((tmp_path/'logs/persistent_scene.json').read_text())
+    assert receipt['scene_reused'] is True
+    assert (receipt['active_environments'], receipt['pool_environments']) == (1, 2)
+
+
+def test_cancelled_client_keeps_ownership_until_worker_publishes(tmp_path):
+    fake = tmp_path/'worker.py'
+    fake.write_text('''import os,time
+from pathlib import Path
+from gr00t.rl.auto_open.persistent import atomic_json
+from gr00t.rl.data_collection.cancellation import collection_stop_signals
+from gr00t.rl.data_collection.terminal_writer import TerminalEpisodeWriter
+from gr00t.rl.tests.test_collection_cancellation import captured_episode
+root=Path(os.environ['AUTO_OPEN_PERSISTENT_SERVER_DIR'])
+with collection_stop_signals() as stop:
+ request=next(root.glob('*.request.json'))
+ heartbeat=request.with_name(request.name.replace('.request.json','.lease'))
+ (root/'ready').touch()
+ while not stop.requested:time.sleep(.02)
+ time.sleep(.4)
+ assert heartbeat.exists() and time.time()-heartbeat.stat().st_mtime < .35
+ writer=TerminalEpisodeWriter(root/'logs')
+ writer.submit(1000,captured_episode(1000),dataset_dir=root/'shard',
+  writer_kwargs=dict(simulation_provenance=dict(camera_mode='none')),
+  interruption=stop.episode('GRASP',3))
+ writer.close()
+ atomic_json(request.with_name(request.name.replace('.request.','.done.')),dict(ok=False,cancelled=True))
+''')
+    env = dict(os.environ, AUTO_OPEN_PERSISTENT_WORKER_ROOT=str(tmp_path/'workers'),
+               AUTO_OPEN_SOURCE_FINGERPRINT='abort-test', COLLECTION_SHUTDOWN_GRACE_S='5')
+    for name in ('AUTO_OPEN_MANAGED_RANK_PARENT_PID', 'AUTO_OPEN_LAUNCH_LEASE'):
+        env.pop(name, None)
+    cmd = command(output=str(tmp_path/'output'))
+    cmd[1] = str(fake)
+    with (tmp_path/'console.log').open('w') as log:
+        process = subprocess.Popen([sys.executable, '-m', 'gr00t.rl.auto_open.persistent', 'client', '--', *cmd],
+                                 env=env, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.monotonic()+15
+            while not list((tmp_path/'workers').glob('*/ready')):
+                assert process.poll() is None, (tmp_path/'console.log').read_text()
+                assert time.monotonic() < deadline
+                time.sleep(.02)
+            process.send_signal(signal.SIGTERM)
+            assert process.wait(timeout=15) == 130, (tmp_path/'console.log').read_text()
+            root = next((tmp_path/'workers').glob('*/ready')).parent
+            assert EpisodeReader(root/'shard').manifest['outcome']['execution_status'] == 'aborted'
+            assert not list(root.glob('*.lease'))
+            assert (root/'STOP').exists()
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            for path in (tmp_path/'workers').glob('*/worker.json'):
+                metadata = json.loads(path.read_text())
+                if alive(metadata):
+                    os.killpg(metadata['pid'], signal.SIGKILL)

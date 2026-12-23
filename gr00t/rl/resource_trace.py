@@ -12,8 +12,9 @@ import resource
 import sys
 import threading
 import time
-import traceback
 import uuid
+
+from gr00t.rl.diagnostic_stacks import thread_stack_locations
 
 _TRACE = None
 
@@ -75,6 +76,22 @@ class ResourceTrace:
                 torch_peak_allocated_bytes=torch.cuda.max_memory_allocated(dev),
                 torch_peak_reserved_bytes=torch.cuda.max_memory_reserved(dev))
             result['torch_unused_reserved_bytes'] = result['torch_reserved_bytes']-result['torch_allocated_bytes']
+            # Allocator counters only: no tensor transfer, CUDA fence or
+            # allocation history capture. Separate idle segments from split
+            # blocks when a planning workspace expands the reserved pool.
+            memory_stats = getattr(torch.cuda, 'memory_stats', None)
+            if memory_stats is not None:
+                stats = memory_stats(dev)
+                for native, field in (
+                    ('active_bytes.all.current', 'torch_active_bytes'),
+                    ('inactive_split_bytes.all.current', 'torch_inactive_split_bytes'),
+                    ('requested_bytes.all.current', 'torch_requested_bytes'),
+                    ('segment.all.current', 'torch_allocator_segments'),
+                    ('num_alloc_retries', 'torch_allocator_retries'),
+                    ('num_ooms', 'torch_allocator_ooms'),
+                ):
+                    if native in stats:
+                        result[field] = stats[native]
             if self.handle is None:
                 import pynvml
                 pynvml.nvmlInit()
@@ -131,10 +148,10 @@ class ResourceTrace:
         def poll():
             while not self.stop.wait(self.interval):
                 fields = {}
-                frame = sys._current_frames().get(threading.main_thread().ident)
-                if frame is not None:
-                    fields['main_thread_stack'] = [dict(file=f.filename, line=f.lineno, function=f.name)
-                                                   for f in traceback.extract_stack(frame)]
+                ident = threading.main_thread().ident
+                stack = thread_stack_locations(thread_ids={ident}).get(ident)
+                if stack is not None:
+                    fields['main_thread_stack'] = stack
                 self.emit('sample', **fields)
         self.thread = threading.Thread(target=poll, name='collection-resource-trace', daemon=True)
         self.thread.start()

@@ -1053,7 +1053,7 @@ class GPUStagePlanningMixin:
         metrics = getattr(getattr(self,'retract_scene',None), '_ee_release_last_metrics', None)
         if metrics is not None:
             self.path_diagnostics.append(('joint_release_gates', rows.clone(), {
-                key:torch.as_tensor(value,device=rows.device,dtype=torch.bool)
+                key:torch.as_tensor(value,device=rows.device)
                 for key,value in metrics.items()}))
         from gr00t.rl.data_collection.planning import record_trajectory
         record_trajectory(rows=rows, label='joint_release_restore', channels={

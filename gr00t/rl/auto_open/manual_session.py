@@ -34,8 +34,17 @@ def acquire_runner(args, factory):
         _runner._episode_appearance_layer = layer
     runner = _runner
     env = runner.env
-    if len(args.episode_seeds) != env.num_envs:
+    active_count = len(args.episode_seeds)
+    replay = getattr(args, 'replay_source_dataset_dir', None) is not None
+    if active_count != env.num_envs and not replay:
         raise ValueError('Persistent scene pool size changed')
+    if active_count > env.num_envs:
+        # A service whose very first request was shorter than its camera pool
+        # can grow once when a full wave arrives. Never shrink for a tail wave.
+        runner.args.clear_stage_on_close = True
+        runner.close()
+        _runner = None
+        return acquire_runner(args, factory)
     runner._episode_appearance_layer.Clear()
     runner.args = args
     runner.timestamp = 0
@@ -43,23 +52,41 @@ def acquire_runner(args, factory):
     runner._reset_timing_stats()
     env.reset_policy_history_on_reset = True
     env.cfg.seed = int(args.seed)
-    env.cfg.doorman_episode_seeds = list(args.episode_seeds)
-    env.cfg.vlnverse_episode_seeds = list(args.episode_seeds)
-    args.vlnverse_doorways = env.vlnverse_doorways
+    previous_seeds = list(env.cfg.vlnverse_episode_seeds)
+    scene_seeds = list(args.episode_seeds) + previous_seeds[active_count:]
+    env.cfg.doorman_episode_seeds = scene_seeds
+    env.cfg.vlnverse_episode_seeds = scene_seeds
+    args.vlnverse_doorways = env.vlnverse_doorways[:active_count]
     # Rejection history belongs to an episode, not to a physical scene slot.
     for name in ('_doorman_rejected_reset_poses', '_doorman_rejected_reset_valid'):
         value = getattr(env, name, None)
         if value is not None:
             value.zero_()
     if reused:
+        if replay:
+            # Restore each new episode's captured door before validating the
+            # source scene. Pool slots are not permanently bound to a seed.
+            from pxr import Gf, UsdPhysics
+            from gr00t.rl.simulator.isaacsim.asset_snapshot_restore import restore_asset_snapshot
+            snapshots = args.doorman_source_asset_snapshots
+            targets = env.cfg.scene_mechanism_targets[:active_count]
+            origins = env.scene.env_origins.detach().cpu().tolist()
+            for row, (path, snapshot) in enumerate(zip(targets, snapshots, strict=True)):
+                restore_asset_snapshot(env.sim.stage, path, snapshot)
+                fixed = UsdPhysics.FixedJoint(env.sim.stage.GetPrimAtPath(path + '/source_frame/fixed_joint'))
+                fixed.GetLocalPos0Attr().Set(Gf.Vec3f(*[
+                    a + b for a, b in zip(env.vlnverse_doorways[row]['center'], origins[row])]))
         from gr00t.rl.simulator.isaacsim.scene_brightness import randomize_scene_brightness
-        env.scene_brightness = randomize_scene_brightness(
-            env.sim.stage, env.scene_assembly.roots, args.episode_seeds,
+        brightness = randomize_scene_brightness(
+            env.sim.stage, env.scene_assembly.roots[:active_count], args.episode_seeds,
             recorded=getattr(args, 'scene_brightness_records', None))
+        env.scene_brightness[:active_count] = brightness
         env.scene_assembly.brightness = env.scene_brightness
     _batch += 1
     receipt = dict(pid=os.getpid(), batch=_batch, scene_reused=reused,
+                   source_fingerprint_sha256=os.environ.get('AUTO_OPEN_SOURCE_FINGERPRINT'),
                    seeds=list(args.episode_seeds), scene_identity=id(env.sim.stage),
+                   active_environments=active_count, pool_environments=env.num_envs,
                    robot_identity=id(env.robot), door_identity=id(env.door),
                    origins=env.scene.env_origins.detach().cpu().tolist(),
                    brightness_seeds=[r.get('episode_seed') if r else None

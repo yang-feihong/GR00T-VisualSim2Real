@@ -1871,27 +1871,13 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
 
     @staticmethod
     def _apply_rgb_camera_valid_circle_mask(image, rig):
-        mask_cfg = rig.get("valid_circle_mask")
-        if not mask_cfg:
+        from gr00t.rl.data_collection.replay_pipeline import apply_valid_circle_mask
+        return apply_valid_circle_mask(image, rig)
+
+    def _postprocess_collected_rgb(self, image, rig):
+        if getattr(self, '_defer_rgb_cpu_postprocessing', False):
             return image
-
-        height, width = image.shape[:2]
-        cache_key = (height, width)
-        if rig.get("valid_circle_mask_cache_key") != cache_key:
-            center_x, center_y = mask_cfg["center"]
-            radius = float(mask_cfg["radius"])
-            feather = float(mask_cfg["feather"])
-            yy, xx = np.ogrid[:height, :width]
-            distance = np.sqrt((xx - center_x) ** 2 + (yy - center_y) ** 2)
-            if feather > 0.0:
-                alpha = np.clip((radius - distance) / feather, 0.0, 1.0).astype(np.float32)
-            else:
-                alpha = (distance <= radius).astype(np.float32)
-            rig["valid_circle_mask_alpha"] = alpha[..., None]
-            rig["valid_circle_mask_cache_key"] = cache_key
-
-        alpha = rig["valid_circle_mask_alpha"]
-        return np.rint(image.astype(np.float32) * alpha).astype(np.uint8)
+        return self._apply_rgb_camera_valid_circle_mask(image, rig)
 
     def _tiled_camera_rgb_to_numpy(self, camera, sensor_index):
         rgb = camera.data.output.get("rgb")
@@ -1935,23 +1921,23 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
                     for eye in rig.get("eyes", [])
                 }
                 if rig["mode"] == "mono":
-                    images_by_name[rig_name] = [self._apply_rgb_camera_valid_circle_mask(eye_images["mono"], rig)]
+                    images_by_name[rig_name] = [self._postprocess_collected_rgb(eye_images["mono"], rig)]
                 else:
                     images_by_name[rig_name] = [
-                        self._apply_rgb_camera_valid_circle_mask(eye_images["left"], rig),
-                        self._apply_rgb_camera_valid_circle_mask(eye_images["right"], rig),
+                        self._postprocess_collected_rgb(eye_images["left"], rig),
+                        self._postprocess_collected_rgb(eye_images["right"], rig),
                     ]
             elif rig["mode"] == "mono":
                 mono_rgb = self._camera_rgb_to_numpy(cameras["mono"], 0, update=update)
                 if mono_rgb is not None:
-                    images_by_name[rig_name] = [self._apply_rgb_camera_valid_circle_mask(mono_rgb, rig)]
+                    images_by_name[rig_name] = [self._postprocess_collected_rgb(mono_rgb, rig)]
             else:
                 left_rgb = self._camera_rgb_to_numpy(cameras["left"], 0, update=update)
                 right_rgb = self._camera_rgb_to_numpy(cameras["right"], 0, update=update)
                 if left_rgb is not None and right_rgb is not None:
                     images_by_name[rig_name] = [
-                        self._apply_rgb_camera_valid_circle_mask(left_rgb, rig),
-                        self._apply_rgb_camera_valid_circle_mask(right_rgb, rig),
+                        self._postprocess_collected_rgb(left_rgb, rig),
+                        self._postprocess_collected_rgb(right_rgb, rig),
                     ]
         if bool(getattr(self.cfg, "rgb_camera_instance_ids", False)):
             for rig_name in images_by_name:

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from gr00t.rl.data_collection.cancellation import CollectionCancelled, shutdown_grace_s
 
 
 class BatchRankError(RuntimeError):
@@ -42,11 +43,35 @@ def check_launch_lease():
         path = Path(lease)
         if not path.is_file():
             raise InterruptedError(f"Collection batch launcher lease removed: {path}")
-        age = time.time() - path.stat().st_mtime
+        try:
+            age = time.time() - path.stat().st_mtime
+        except FileNotFoundError as error:
+            raise InterruptedError(f"Collection batch launcher lease removed: {path}") from error
         # Large USD loads can delay the host heartbeat under memory/I/O pressure.
         # Explicit removal and parent-death binding still stop abandoned workers.
         if age > 120:
             raise InterruptedError(f"Collection batch launcher heartbeat expired: age={age:.1f}s lease={path}")
+
+
+def aggregate_interrupted_shards(root, seeds, arguments, elapsed):
+    """Reuse normal shard aggregation after workers finish their abort writes."""
+    available = [seed for seed in seeds if (root / 'shards' / f'episode-seed{seed}' /
+                                           'meta/acceptance_report.json').is_file()]
+    if not available:
+        return []
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument('--task_kind', default='door')
+    for name in ('camera_mount_position_noise_m', 'camera_mount_rotation_noise_deg',
+                 'camera_focal_scale_noise_fraction', 'camera_principal_point_noise_px',
+                 'camera_distortion_noise_fraction'):
+        parser.add_argument('--' + name, type=float, default=0.)
+    options, _ = parser.parse_known_args(arguments)
+    values = vars(options)
+    task = values.pop('task_kind')
+    from gr00t.rl.data_collection.dataset_review import aggregate_standard_shards
+    aggregate_standard_shards(root, available, **values, collection_wall_time_s=int(elapsed),
+                              task_name='auto_open' if task == 'door' else task)
+    return available
 
 
 def rank_command(entry, arguments, root, seeds):
@@ -369,6 +394,8 @@ def run_rank_batches(
                     f"see {root / 'logs' / f'rank{rank}.console.log'}"
                 )
                 if status:
+                    if status in (130, 143, -signal.SIGTERM, -signal.SIGINT, -signal.SIGHUP):
+                        raise CollectionCancelled(context)
                     failures.append((context, status))
                     continue
                 if (
@@ -417,6 +444,12 @@ def run_rank_batches(
             if unfinished:
                 time.sleep(0.5)
         return time.monotonic() - started
+    except InterruptedError as error:
+        interrupted = True
+        (root / 'interruption.json').write_text(json.dumps(dict(
+            execution_status='aborted', termination_reason='manual_abort', source=str(error),
+            requested_seeds=seeds, elapsed_s=time.monotonic()-started), indent=2)+'\n')
+        raise CollectionCancelled(str(error)) from error
     except BaseException as error:
         (root / "runtime_error.json").write_text(
             json.dumps(
@@ -438,12 +471,13 @@ def run_rank_batches(
                 os.killpg(process.pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + (shutdown_grace_s()+20 if interrupted else 10)
+        forced_rank_pids = []
         for process in processes:
             try:
                 process.wait(timeout=max(0.1, deadline - time.monotonic()))
             except subprocess.TimeoutExpired:
-                pass
+                forced_rank_pids.append(process.pid)
             finally:
                 # wait() only observes the leader; surviving descendants may ignore TERM.
                 try:
@@ -451,8 +485,17 @@ def run_rank_batches(
                 except ProcessLookupError:
                     pass
                 process.wait()
-        for sig, handler in saved.items():
-            signal.signal(sig, handler)
+        try:
+            if interrupted:
+                available = aggregate_interrupted_shards(root, seeds, arguments, time.monotonic()-started)
+                path = root / 'interruption.json'
+                metadata = json.loads(path.read_text())
+                metadata.update(finalized_seeds=available, unfinalized_seeds=[seed for seed in seeds if seed not in available],
+                                forced_rank_pids=forced_rank_pids)
+                path.write_text(json.dumps(metadata, indent=2)+'\n')
+        finally:
+            for sig, handler in saved.items():
+                signal.signal(sig, handler)
 
 
 def main():
@@ -491,6 +534,9 @@ def main():
             require_summary=not args.replay,
             max_envs_per_rank=args.max_envs_per_rank,
         )
+    except CollectionCancelled as error:
+        print(f'[collection] manually aborted; partial shards preserved: {args.root}', flush=True)
+        raise SystemExit(error.exit_code) from error
     except BatchRankError as error:
         print(error, file=sys.stderr, flush=True)
         raise SystemExit(error.exit_code) from error

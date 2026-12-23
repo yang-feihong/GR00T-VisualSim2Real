@@ -58,12 +58,21 @@ class GripperTransitGeometry:
             result[oi,si] = departure.screen(oi,world,margin,torch.zeros_like(oi))
         return result
 
-    def departure_clear(self, p, q, lengths, dt, allow_escape, *, margin=.003, sample_times_s=None):
+    def departure_clear(self, p, q, lengths, dt, allow_escape, *, margin=.003, sample_times_s=None, ignored_prefix=None):
         """Pair-specific real-start allowance; no new collision or recontact."""
         from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture
         departure = SceneContactDeparture(self.scene,self.rows,
             self.world_corners(p[:,0],q[:,0],self.apertures[:,0]),margin,p.shape[1],allow_escape=allow_escape)
         active = torch.arange(p.shape[1],device=p.device)[None] < lengths[:,None]
+        ignored = torch.zeros_like(active)
+        if ignored_prefix is not None:
+            ignored=active & (torch.arange(p.shape[1],device=p.device)[None]<=ignored_prefix[:,None])
+            # Ignored samples neither reject nor manufacture separation.
+            # Original start ownership and the absolute grace clock survive.
+            departure.observed[ignored]=True
+            departure.pairs[ignored]=False
+            departure.separations[ignored]=False
+            active &= ~ignored
         owner, sample = torch.where(active)
         for begin in range(0,len(owner),self.query_batch_size):
             oi, si = owner[begin:begin+self.query_batch_size],sample[begin:begin+self.query_batch_size]
@@ -71,7 +80,8 @@ class GripperTransitGeometry:
             world = self.world_corners(p[oi,si],q[oi,si],angles)
             departure.observe(oi,si,world,margin,dt,
                 sample_times_s=None if sample_times_s is None else sample_times_s[oi,si])
-        return departure.finish(lengths,dt,sample_times_s=sample_times_s)
+        accepted = departure.sample_acceptance(lengths,dt,sample_times_s=sample_times_s)
+        return (accepted | ignored).all(-1)
 
     @planning_precision
     def clear_at_margin(self, positions, orientations, margin, query_mask=None):

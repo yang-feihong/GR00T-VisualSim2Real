@@ -85,6 +85,14 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         # than discovering an incompatible atlas at the first grasp request.
         from gr00t.rl.auto_open.ee_red_box_cover import build_box_cover
         timed_call('precompute.red_box_cover',build_box_cover,self.joint_grasp_model)
+        from gr00t.rl.auto_open.gripper_soft_region import prepare_body_cuboids
+        timed_call('precompute.gripper_body_cover',prepare_body_cuboids,self.joint_grasp_model)
+        # Immutable CAD bounds belong to startup, before tensor-only searches.
+        import warp as wp
+        for mesh in (self.joint_grasp_model.fixed,self.joint_grasp_model.moving,
+                     self.joint_grasp_model.withdrawal_fixed):
+            mesh._query_bounds=(wp.vec3(*mesh.vertices.amin(0).tolist()),
+                                wp.vec3(*mesh.vertices.amax(0).tolist()))
         from gr00t.rl.auto_open.grasp_geometry import reduced_grasp_model
         self.grasp_search_model=reduced_grasp_model(self.joint_grasp_model)
         self.pull_geometry = PullEntryGPU.from_controllers(
@@ -705,6 +713,6 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
                     name: value[index] if torch.is_tensor(quantities[name]) and quantities[name].ndim else value
                     for name, value in values.items()
                 }
-        errors = self.stats["errors"]
-        if isinstance(errors, torch.Tensor):
-            self.stats["errors"] = int(errors.item())
+        # Records are immutable and exported once at terminal boundaries. Keep
+        # the running error counter on device until the batch itself ends.
+        self.path_diagnostics.clear()

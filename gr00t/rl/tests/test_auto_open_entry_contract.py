@@ -94,7 +94,7 @@ def test_extracted_static_geometry_helpers_keep_their_original_call_arity():
 
 
 def test_domain_modules_do_not_call_removed_controller_methods():
-    orchestrator_tree = ast.parse((SCRIPTS / "doorman_auto_open.py").read_text(encoding="utf-8"))
+    orchestrator_tree = ast.parse((AUTO_OPEN / "controller.py").read_text(encoding="utf-8"))
     controller = next(
         node
         for node in orchestrator_tree.body
@@ -187,25 +187,44 @@ def test_domain_package_never_imports_from_executable_scripts():
     assert violations == []
 
 
-def test_domain_package_dependency_graph_is_acyclic():
+def test_domain_package_initialization_dependency_graph_is_acyclic():
     module_paths = {path.stem: path for path in AUTO_OPEN.glob("*.py") if path.stem != "__init__"}
     dependencies = {name: set() for name in module_paths}
+
+    class InitializationImports(ast.NodeVisitor):
+        def __init__(self, name):
+            self.name = name
+
+        def visit_FunctionDef(self, node):
+            # Function-local imports run after module initialization. Treating
+            # them as eager edges incorrectly rejects deferred dependencies.
+            pass
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_ImportFrom(self, node):
+            module = node.module or ""
+            prefix = "gr00t.rl.auto_open."
+            if node.level == 1:
+                names = ([module.split(".")[0]] if module
+                         else [alias.name for alias in node.names])
+            elif module.startswith(prefix):
+                names = [module.removeprefix(prefix).split(".")[0]]
+            elif module == "gr00t.rl.auto_open":
+                names = [alias.name for alias in node.names]
+            else:
+                names = []
+            dependencies[self.name].update(name for name in names if name in module_paths)
+
     for name, path in module_paths.items():
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.ImportFrom) or not node.module:
-                continue
-            prefix = "gr00t.rl.auto_open."
-            if node.module.startswith(prefix):
-                dependency = node.module.removeprefix(prefix)
-                if dependency in module_paths:
-                    dependencies[name].add(dependency)
+        InitializationImports(name).visit(tree)
 
     visiting = set()
     visited = set()
 
     def visit(name):
-        assert name not in visiting, f"cyclic AutoOpen dependency through {name}"
+        assert name not in visiting, f"cyclic AutoOpen initialization dependency through {name}"
         if name in visited:
             return
         visiting.add(name)
@@ -242,7 +261,8 @@ def test_no_alternate_python_script_wraps_the_auto_open_entry():
 
 
 def test_tensor_fsm_is_the_only_auto_open_execution_path():
-    source = (SCRIPTS / "doorman_auto_open.py").read_text(encoding="utf-8")
+    source = (AUTO_OPEN / "controller.py").read_text(encoding="utf-8")
+    entry_source = (SCRIPTS / "doorman_auto_open.py").read_text(encoding="utf-8")
     runtime_source = (AUTO_OPEN / "runtime.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
     controller_classes = [
@@ -251,6 +271,7 @@ def test_tensor_fsm_is_the_only_auto_open_execution_path():
         if isinstance(node, ast.ClassDef) and node.name == "DoorController"
     ]
     assert len(controller_classes) == 1
+    assert not any(isinstance(node, ast.ClassDef) for node in ast.parse(entry_source).body)
     methods = {
         node.name
         for node in controller_classes[0].body
@@ -356,8 +377,11 @@ def test_runtime_keeps_reference_snapshots_out_of_the_online_loop():
         if isinstance(node.func, ast.Attribute) and node.func.attr == "finalize_diagnostics"
     ]
     assert len(finalizers) == 1
-    online_loop = next(node for node in loop.body if isinstance(node, ast.For))
-    assert finalizers[0].lineno > online_loop.end_lineno
+    publisher = next(node for node in loop.body if isinstance(node, ast.FunctionDef)
+                     and node.name == "publish_completed")
+    assert publisher.lineno <= finalizers[0].lineno <= publisher.end_lineno
+    assert any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+               and node.func.id == "publish_completed" for node in calls)
 
 
 def test_runtime_has_no_scalar_runner_adapters_or_executor_lifecycle():
@@ -392,9 +416,8 @@ def test_runtime_audit_fk_uses_pre_step_device_root_snapshot():
         for node in tree.body
         if isinstance(node, ast.FunctionDef) and node.name == "_run_tensor_fsm_loop"
     )
-    calls = [node for node in ast.walk(loop) if isinstance(node, ast.Call)]
     callbacks = {node.name: node for node in loop.body if isinstance(node, ast.FunctionDef)}
-    assert {"capture_before", "capture_after"} <= callbacks.keys()
+    assert {"capture_before", "capture_after", "publish_completed"} <= callbacks.keys()
     snapshot = next(
         node
         for node in ast.walk(loop)
@@ -407,12 +430,29 @@ def test_runtime_audit_fk_uses_pre_step_device_root_snapshot():
     )
     assert snapshot in list(ast.walk(callbacks["capture_before"]))
     assert ast.unparse(snapshot.value) == "device_state['root_states'].detach().clone()"
-    for name in ("_target_height_invariant_poses_gpu", "b2z1_gripper_pose_and_jacobian"):
-        call = next(
-            node for node in calls if isinstance(node.func, ast.Name) and node.func.id == name
-        )
-        assert call in list(ast.walk(callbacks["capture_after"]))
-        assert "capture_root_states" in ast.unparse(call.args[0])
+    # Check both immediate capture and terminal batch materialization. They
+    # must use the same pre-step roots, regardless of where FK is computed.
+    for callback, root_name in (("capture_after", "capture_root_states"),
+                                ("publish_completed", "roots")):
+        calls = [node for node in ast.walk(callbacks[callback]) if isinstance(node, ast.Call)]
+        for name in ("_target_height_invariant_poses_gpu", "b2z1_gripper_pose_and_jacobian"):
+            matches = [node for node in calls
+                       if isinstance(node.func, ast.Name) and node.func.id == name]
+            assert len(matches) == 1
+            assert any(isinstance(node, ast.Name) and node.id == root_name
+                       for node in ast.walk(matches[0].args[0]))
+    assignments = {
+        target.id: node.value
+        for node in ast.walk(callbacks["publish_completed"])
+        if isinstance(node, ast.Assign)
+        for target in node.targets if isinstance(target, ast.Name)
+    }
+    assert ast.unparse(assignments["before_frames"]) == "pre_buffer.materialize(row, count=count)"
+    roots = assignments["roots"]
+    assert any(isinstance(node, ast.Name) and node.id == "before_frames"
+               for node in ast.walk(roots))
+    assert any(isinstance(node, ast.Constant) and node.value == "pre/root_states"
+               for node in ast.walk(roots))
     shared = ast.parse((AUTO_OPEN.parent / "task_runtime.py").read_text())
     engine = next(
         node

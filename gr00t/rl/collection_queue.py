@@ -139,8 +139,10 @@ class SeedAllocator:
                 if job.get('exit_code') != exit_code:
                     raise ValueError('Conflicting completion acknowledgement')
                 return dict(state=job['state'])
-            job.update(state='complete' if exit_code == 0 else 'failed',
+            job.update(state='complete' if exit_code == 0 else 'aborted' if exit_code in (130, 143) else 'failed',
                        exit_code=exit_code, log=log, completed_at=time.time())
+            if exit_code in (130, 143):
+                job['termination_reason'] = 'manual_abort'
             atomic_json(self.path, self.state)
             return dict(state=job['state'])
 
@@ -201,11 +203,16 @@ def run_worker(url, gpu, worker, root, launcher, *, popen=subprocess.Popen):
     if initialization_retries < 0:
         raise ValueError('AUTO_OPEN_INITIALIZATION_RETRIES must be nonnegative')
     active = None
+    stopping = False
 
     def stop(signum, frame):
+        nonlocal stopping
+        stopping = True
         if active is not None and active.poll() is None:
-            os.killpg(active.pid, signal.SIGTERM)
-        raise InterruptedError('GPU workflow worker stopped')
+            try:
+                os.killpg(active.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
 
     saved = {s: signal.signal(s, stop) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
     try:
@@ -218,6 +225,8 @@ def run_worker(url, gpu, worker, root, launcher, *, popen=subprocess.Popen):
             if os.getppid() != int(manager_pid):
                 raise InterruptedError('Collection manager already exited')
         while True:
+            if stopping:
+                return 130
             allocation = request(url, 'claim', worker=worker)
             if allocation['state'] in ('drained', 'stopped'):
                 return 0
@@ -238,13 +247,18 @@ def run_worker(url, gpu, worker, root, launcher, *, popen=subprocess.Popen):
             with log.open('xb') as output:
                 attempts = []
                 for attempt in range(initialization_retries + 1):
+                    if stopping:
+                        code = 130
+                        break
                     offset = output.tell()
                     active = popen(['bash', str(launcher)], env=environment, stdout=output,
                                    stderr=subprocess.STDOUT, start_new_session=True)
                     code = active.wait()
                     active = None
+                    if stopping and code < 0:
+                        code = 130
                     output.flush()
-                    if code == 0:
+                    if code == 0 or stopping or code in (130, 143):
                         break
                     from gr00t.rl.collection_recovery import initialization_retry_plan
 
@@ -278,7 +292,8 @@ def run_worker(url, gpu, worker, root, launcher, *, popen=subprocess.Popen):
         if active is not None and active.poll() is None:
             os.killpg(active.pid, signal.SIGTERM)
             try:
-                active.wait(timeout=20)
+                from gr00t.rl.data_collection.cancellation import shutdown_grace_s
+                active.wait(timeout=shutdown_grace_s()+40)
             except subprocess.TimeoutExpired:
                 os.killpg(active.pid, signal.SIGKILL)
                 active.wait()
@@ -301,6 +316,7 @@ def run_manager(args):
     thread.start()
     atomic_json(Path(args.root) / 'manager.json', dict(pid=os.getpid(), url=url, task=args.task))
     workers = []
+    cancelled = False
 
     def stop(signum, frame):
         raise InterruptedError('Collection manager stopped')
@@ -322,23 +338,44 @@ def run_manager(args):
         while any(p.poll() is None for p in workers):
             from gr00t.rl.batch_workflow import check_launch_lease
             check_launch_lease()
+            if any(p.poll() in (130, 143) for p in workers):
+                raise InterruptedError('GPU workflow manually aborted')
             time.sleep(.2)
+        if any(p.returncode in (130, 143) for p in workers):
+            raise InterruptedError('GPU workflow manually aborted')
         return int(any(p.returncode != 0 for p in workers))
+    except InterruptedError as error:
+        cancelled = True
+        for sig in saved:
+            signal.signal(sig, signal.SIG_IGN)
+        (Path(args.root) / 'STOP').touch()
+        atomic_json(Path(args.root) / 'interruption.json', dict(
+            execution_status='aborted', termination_reason='manual_abort', source=str(error)))
+        return 130
     finally:
         for process in workers:
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGTERM)
         for process in workers:
             try:
-                process.wait(timeout=25)
+                from gr00t.rl.data_collection.cancellation import shutdown_grace_s
+                process.wait(timeout=shutdown_grace_s()+60 if cancelled else 25)
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
-        for sig, handler in saved.items():
-            signal.signal(sig, handler)
-        server.shutdown()
-        server.server_close()
-        allocator.close()
+        try:
+            server.shutdown()
+            server.server_close()
+            if cancelled:
+                for job in allocator.state['jobs']:
+                    if job['state'] == 'running':
+                        job.update(state='aborted', exit_code=130, completed_at=time.time(),
+                                   termination_reason='manual_abort')
+                atomic_json(allocator.path, allocator.state)
+        finally:
+            allocator.close()
+            for sig, handler in saved.items():
+                signal.signal(sig, handler)
 
 
 def main():

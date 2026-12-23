@@ -213,11 +213,12 @@ class SubstepContactAudit:
     def capture_substep(self):
         groups = []
         for view, _, _ in self._views:
-            values = (
-                *view.get_contact_data(dt=1.0),
-                view.get_contact_force_matrix(dt=self.physics_dt),
-            )
-            groups.append(tuple(tensor.detach().clone() for tensor in values))
+            # Reduce on the physics device, retaining every substep's pair
+            # extrema and strongest point. Only this compact result crosses
+            # the host boundary, once for all substeps of a view.
+            groups.append(compact_contact_substep(
+                (*view.get_contact_data(dt=1.0),
+                 view.get_contact_force_matrix(dt=self.physics_dt))))
         self._substeps.append(groups)
 
     def _accumulate_substep(self, tensors, group):
@@ -272,9 +273,25 @@ class SubstepContactAudit:
                 f"contact audit observed {len(self._substeps)} physics substeps; "
                 f"expected {self.expected_substeps}"
             )
-        for groups in self._substeps:
-            for tensors, group in zip(groups, self._views, strict=True):
-                self._accumulate_substep(tensors, group)
+        import torch
+        for group_index, (view, sensor_paths, filter_paths) in enumerate(self._views):
+            packed = torch.cat([groups[group_index] for groups in self._substeps]).cpu().numpy()
+            for record in packed:
+                if record[0] < 0:  # Capacity watermark, not a contact.
+                    used = int(record[1])
+                    self._peak_contact_data_count = max(self._peak_contact_data_count, used)
+                    if used >= int(view.max_contact_data_count):
+                        raise RuntimeError('contact audit exhausted its PhysX contact-data capacity: '
+                                           f'used={used} capacity={int(view.max_contact_data_count)}')
+                    continue
+                sensor_index, filter_index = map(int, record[:2])
+                values = self._maxima[(sensor_paths[sensor_index], filter_paths[sensor_index][filter_index])]
+                if record[2] >= values[0]:
+                    values[0] = float(record[2])
+                    values[3] = tuple(map(float, record[5:8]))
+                    values[4] = tuple(map(float, record[8:11]))
+                values[1] = max(values[1], float(record[3]))
+                values[2] = max(values[2], float(record[4]))
         directional_by_env = defaultdict(list)
         for (body_a, body_b), values in sorted(self._maxima.items()):
             env_ids = {
@@ -327,3 +344,50 @@ class SubstepContactAudit:
         instance = cls(env, **kwargs)
         instance._env_scene = env.scene
         return instance
+
+
+def compact_contact_substep(tensors):
+    """Exact per-directional-pair extrema without transferring raw PhysX arrays.
+
+    PhysX packs each pair's contacts in contiguous ranges. Build that ownership
+    on device, then reduce all contacts by pair. Empty/tail capacity is ignored.
+    The watermark keeps the existing overflow check (including exact capacity).
+    """
+    import torch
+    impulses, points, normals, separations, counts, starts, forces = tensors
+    counts = counts.reshape(-1).long()
+    starts = starts.reshape(-1).long()
+    capacity = impulses.numel()
+    device = impulses.device
+    pair_ids = torch.where(counts > 0)[0]
+    slots = torch.arange(capacity, device=device)
+    marker = torch.full((capacity,), -1, device=device, dtype=torch.long)
+    safe_starts = starts[pair_ids].clamp(max=max(capacity-1, 0))
+    marker[safe_starts] = safe_starts
+    owners_start = marker.cummax(0).values.clamp(min=0)
+    pair_at_start = torch.zeros(capacity, device=device, dtype=torch.long)
+    pair_at_start[safe_starts] = pair_ids
+    owner = pair_at_start[owners_start]
+    valid = (marker.cummax(0).values >= 0) & (slots < starts[owner]+counts[owner])
+    owner = owner[valid]
+    contact_slots = slots[valid]
+    magnitude = impulses.reshape(-1)[valid].abs()
+    peaks = torch.zeros(len(counts), device=device, dtype=impulses.dtype)
+    peaks.scatter_reduce_(0, owner, magnitude, reduce='amax', include_self=True)
+    strongest = torch.full((len(counts),), capacity, device=device, dtype=torch.long)
+    candidate = torch.where(magnitude == peaks[owner], contact_slots, capacity)
+    strongest.scatter_reduce_(0, owner, candidate, reduce='amin', include_self=True)
+    penetration = torch.zeros_like(peaks)
+    penetration.scatter_reduce_(0, owner, (-separations.reshape(-1)[valid]).clamp(min=0),
+                                reduce='amax', include_self=True)
+    sample = strongest[pair_ids].clamp(max=max(capacity-1, 0))
+    packed = torch.cat((
+        (pair_ids // tensors[4].shape[-1]).to(peaks.dtype)[:, None],
+        (pair_ids % tensors[4].shape[-1]).to(peaks.dtype)[:, None],
+        peaks[pair_ids, None],
+        torch.linalg.vector_norm(forces.reshape(-1, 3)[pair_ids], dim=1)[:, None],
+        penetration[pair_ids, None], points.reshape(-1, 3)[sample], normals.reshape(-1, 3)[sample]), dim=1)
+    watermark = torch.zeros((1, 11), device=device, dtype=peaks.dtype)
+    watermark[0, 0] = -1
+    watermark[0, 1] = torch.where(counts > 0, starts+counts, 0).amax()
+    return torch.cat((watermark, packed))

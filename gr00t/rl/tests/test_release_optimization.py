@@ -26,25 +26,31 @@ def test_duration_matches_concurrent_motion_rates(distance,turn,peak,dt):
     assert all(torch.isfinite(v.grad).all() for v in (p,q,a))
 
 
-def test_certificate_preserves_sparse_owners_and_skips_overflow(monkeypatch):
-    from gr00t.rl.auto_open import joint_route_guidance as module
+@pytest.mark.parametrize('transit',[False,True])
+def test_certificate_preserves_sparse_owners_and_skips_overflow(monkeypatch,transit):
+    from gr00t.rl.auto_open import joint_route_guidance as module, route_collision_acceptance, jaw_transit_acceptance
     roots=torch.zeros(3,13);roots[:,0]=torch.tensor([71.,22.,73.])
     guide=ReleaseGuide(None,None,None,None,torch.tensor([7,2,7]),-torch.ones(3),torch.zeros(3),
         .02,roots,torch.zeros(3,6),torch.tensor([[-3.,3.]]*6))
     calls=[]
-    def mesh(model,scene,nonhandle,rows,p,q,a,length,dt):
+    def mesh(model,scene,lever,rows,p,q,a,length,dt,**kwargs):
         calls.append(('mesh',rows.tolist()))
-        return rows==7
+        return (rows!=7).long()
     def inverse(p,q,length,roots,*args,**kwargs):
         calls.append(('inverse',roots[:,0].tolist()))
         return torch.ones(len(p),dtype=torch.bool),{}
-    monkeypatch.setattr(module,'release_path_clear',mesh)
-    monkeypatch.setattr(module,'certify_continuous_ik',lambda *a,**kw:(inverse(*a,**kw)[0],None,{}))
-    p=torch.zeros(3,4,3);q=torch.zeros(3,4,4);a=torch.zeros(3,4)
+    monkeypatch.setattr(route_collision_acceptance,'collision_counts',mesh)
+    def transits(model,lever,rows,p,q,a,length):
+        assert rows.tolist()==[7]
+        return torch.tensor([[int(transit),0]],device=p.device)
+    monkeypatch.setattr(jaw_transit_acceptance,'jaw_transit_counts',transits)
+    monkeypatch.setattr(module,'red_handle_rejection_counts',lambda guide,p,q,a,length,**kw:torch.zeros_like(length))
+    monkeypatch.setattr(module,'certify_continuous_ik',lambda p,q,*a,**kw:(inverse(p,q,*a,**kw)[0],NS(arm_joint_positions=p.new_zeros(len(p),p.shape[1],6)),{}))
+    p=torch.zeros(3,4,3);q=torch.zeros(3,4,4);q[...,0]=1;a=torch.zeros(3,4)
     valid=guide.certify(p,q,a,torch.tensor([4,4,5]),owners=torch.tensor([2,1,0]))
-    assert valid.tolist()==[True,False,False]
-    assert calls==[('mesh',[7,2]),('inverse',[73.])]
-    assert guide.inverse_checked.tolist()==[False,False,True]
+    assert valid.tolist()==[not transit,False,False]
+    assert calls==([('mesh',[7,2])] if transit else [('mesh',[7,2]),('inverse',[73.])])
+    assert guide.inverse_checked.tolist()==[False,False,not transit]
     assert guide.certificate_attempts.tolist()==[1,1,1]
 
 
@@ -52,56 +58,52 @@ def test_certificate_preserves_sparse_owners_and_skips_overflow(monkeypatch):
 
 @pytest.mark.parametrize('reject',[None,'mesh','inverse','overflow'])
 def test_release_initializers_do_not_override_full_certificates(monkeypatch,reject):
-    from gr00t.rl.auto_open import ee_release as module, ee_gradient_route, retract_guidance
-    from gr00t.rl.robot_control import ee_commands, ee_planning
+    from gr00t.rl.auto_open import ee_release, ee_endpoint_route as shared, ee_route_initialization
+    from gr00t.rl.robot_control import pose_planning
     rows=torch.tensor([7,2,5]);n=len(rows)
     q=torch.tensor([[1.,0.,0.,0.]],dtype=torch.float64).expand(8,-1)
-    state=dict(gripper_command=torch.zeros(8,1),dof_pos=torch.zeros(8,6),root_states=torch.zeros(8,13))
-    state.update(ee_pos=torch.zeros(8,3),ee_orn=q)
+    command=torch.tensor([[.3,.2,.8]],dtype=torch.float64).expand(8,-1)
+    state=dict(gripper_command=torch.zeros(8,1),dof_pos=torch.zeros(8,6),root_states=torch.zeros(8,13),
+               ee_pos=torch.zeros(8,3),ee_orn=q)
+    monkeypatch.setattr(shared,'previous_ee_target',lambda state,r:(command[r],q[r]))
     scene=NS(update=lambda state:None)
     planner=NS(planning_environment=NS(dt=.02),joint_grasp_model=None,joint_grasp_lever=scene,
-        retract_scene=scene,joint_grasp_scene=scene,arm_joint_ids=torch.arange(6),
-        joint_limits=torch.tensor([[-3.,3.]]*6),gpu_stage_constants={'geometry':{'panel_body_idx':1}})
-    fsm=NS(q_open=-torch.ones(8),q_closed=torch.zeros(8),release_restore_path=NS(capacity=512))
-    monkeypatch.setattr(ee_commands,'previous_ee_target',lambda *args:(torch.zeros(n,3),q[rows]))
-    monkeypatch.setattr(ee_commands,'ee_command_route_state',lambda *args:dict(root_states=state['root_states'][rows]))
-    monkeypatch.setattr(module,'GripperTransitGeometry',lambda *args:None)
-    monkeypatch.setattr(retract_guidance,'with_retract_guidance',lambda state,*args:state)
-    p=torch.zeros(n,2,3,dtype=torch.float64);p[:,1,0]=.1;qq=q[rows,None].expand(-1,2,-1)
-    monkeypatch.setattr(ee_planning,'plan_ee_path',lambda *args,**kwargs:
-        (p,qq,torch.full((n,),2),torch.tensor([True,False,True])))
-    monkeypatch.setattr(module,'aperture_comfort',lambda p,q,a,*args,**kwargs:(a,{}))
-    initializers={}
-    def aperture_seed(p,q,a,*args,**kwargs):
-        initializers['original']=args[-1].clone()
-        candidate=a.clone();candidate[:,1:-1]-=.1
-        return candidate,torch.tensor([True,True,False])
-    monkeypatch.setattr(module,'release_aperture_seed',aperture_seed)
+        retract_scene=scene,arm_joint_ids=torch.arange(6),joint_limits=torch.tensor([[-3.,3.]]*6),
+        gpu_stage_constants={'geometry':{'panel_body_idx':1}})
+    fsm=NS(q_open=-torch.ones(8),q_closed=torch.zeros(8),release_restore_path=NS(capacity=128))
+    end=command[rows].clone();end[:,0]+=.1
     calls=[]
-    def optimized(p,q,a,length,owners,*args,**kwargs):
-        guide=kwargs['guide'];calls.append(owners.tolist())
-        guide.main_objective_evaluations=20
-        guide.aperture_objective_evaluations=8
-        assert not hasattr(guide,'eligible')
-        # A disconnected DP has no certified backtracking solution to retain.
-        torch.testing.assert_close(a[2],initializers['original'][2])
-        guide.mesh_valid[:]=True;guide.inverse_checked[:]=True;guide.inverse_valid[:]=True
+    def initialize(model,scene,lever,r,start,start_q,target,target_q,*args,**kwargs):
+        assert torch.equal(r,rows) and torch.equal(start,command[rows])
+        u=torch.linspace(0,1,65,dtype=start.dtype)[None,:,None]
+        p=torch.lerp(start[:,None],target[:,None],u)
+        return p,start_q[:,None].expand(-1,65,-1),p.new_zeros(n,65),p.new_zeros(n,65,6),p.new_zeros(n,6),p.new_full((n,),.2),{}
+    monkeypatch.setattr(ee_route_initialization,'initialize_route',initialize)
+    monkeypatch.setattr(pose_planning,'solve_pose_grid',lambda p,*a,**kw:NS(arm_joint_positions=p.new_zeros(n,65,6)))
+    class Guide:
+        def __init__(self,*args):
+            self.mesh_valid=torch.ones(n,dtype=torch.bool);self.inverse_checked=self.mesh_valid.clone();self.inverse_valid=self.mesh_valid.clone()
+            self.release_phase_samples=torch.full((n,),16)
+        def certify(self,p,q,a,length):
+            calls.append('final_certificate')
+            result=torch.ones(n,dtype=torch.bool)
+            if reject=='mesh':self.mesh_valid[0]=False;result[0]=False
+            if reject=='inverse':self.inverse_valid[1]=False;result[1]=False
+            return result
+    monkeypatch.setattr(shared,'ReleaseGuide',Guide)
+    def optimize(p,q,a,length,r,*args,**kwargs):
+        calls.append(r.tolist());guide=kwargs['guide']
+        assert guide.in_place_release and not hasattr(guide,'eligible')
+        guide.main_objective_evaluations=20;guide.aperture_objective_evaluations=8
+        guide.selected_objective_evaluation=torch.zeros(n,dtype=torch.long)
+        scene._ee_gradient_last_metrics={}
         length=length.clone()
-        if reject=='mesh':guide.mesh_valid[0]=False
-        if reject=='inverse':guide.inverse_valid[1]=False
         if reject=='overflow':length[2]=p.shape[1]+1
         return p,q,a,length
-    monkeypatch.setattr(ee_gradient_route,'optimize_route',optimized)
-    def duplicate(*args,**kwargs):raise AssertionError('duplicate certification outside iterate selection')
-    monkeypatch.setattr(module,'release_path_clear',duplicate)
-    result=module.plan_release_route(planner,fsm,state,rows,p[:,1],q[rows])
+    monkeypatch.setattr(shared,'optimize_route',optimize)
+    result=ee_release.plan_release_route(planner,fsm,state,rows,end,q[rows])
     expected=[True,True,True]
     if reject is not None:expected[{'mesh':0,'inverse':1,'overflow':2}[reject]]=False
-    assert calls==[[7,2,5]] and result[4].tolist()==expected
-    assert scene._ee_release_last_metrics['route_found']==[True,False,True]
-    assert scene._ee_release_last_metrics['configured']==[True,True,False]
-    assert set(scene._ee_release_last_metrics)=={'route_found','configured','fits_capacity',
-        'mesh_clear','inverse_checked','inverse_valid','admitted',
-        'main_objective_evaluations','aperture_objective_evaluations'}
+    assert calls==[[7,2,5],'final_certificate'] and result[4].tolist()==expected
     assert scene._ee_release_last_metrics['main_objective_evaluations']==20
     assert scene._ee_release_last_metrics['aperture_objective_evaluations']==8

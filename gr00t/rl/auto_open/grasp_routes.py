@@ -64,11 +64,14 @@ def sample_grasp_route(start, start_q, end, end_q, initial, opened, closed,
     return retime_grasp_knots(p,q,initial,opened,closed,dt=dt,capacity=capacity)
 
 
-def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,aperture_knots=None,joint_knots=None,continuous_clock=False,differentiable_clock=False):
+def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,aperture_knots=None,joint_knots=None,continuous_clock=False,differentiable_clock=False,command_boundary=None):
     """Retime an existing EE route and couple opening to its remaining arc."""
     start=points[:,0];n,width=points.shape[:2]
     def interpolate_quaternion(first,second,fraction):
         exact=_slerp(first.detach(),second.detach(),fraction.detach()) if differentiable_clock else _slerp(first,second,fraction)
+        exact=torch.where((first==second).all(-1,keepdim=True),first,exact)
+        exact=torch.where((fraction==0)[...,None],first,exact)
+        exact=torch.where((fraction==1)[...,None],second,exact)
         if not differentiable_clock:return exact
         # Keep publication values unchanged. The equivalent small-angle branch
         # avoids acos'(1) at identical neighboring orientation commands.
@@ -99,7 +102,7 @@ def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,a
     fraction=u-coarse_seg
     def gather(value,index):
         return value.gather(1,index[...,None].expand(-1,-1,value.shape[-1]))
-    p=gather(points,coarse_seg)*(1-fraction[...,None])+gather(points,coarse_seg+1)*fraction[...,None]
+    p=torch.lerp(gather(points,coarse_seg),gather(points,coarse_seg+1),fraction[...,None])
     q=interpolate_quaternion(gather(orientations,coarse_seg),gather(orientations,coarse_seg+1),fraction)
     joint = None if joint_knots is None else torch.lerp(
         gather(joint_knots,coarse_seg),gather(joint_knots,coarse_seg+1),fraction[...,None])
@@ -144,6 +147,14 @@ def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,a
     # each geometric subdivision up to a full tick invents extra elapsed time;
     # integrate its rate-bounded durations first and round only the total.
     clock = torch.cat((ticks[:, :1]*0, ticks.cumsum(-1)), -1)
+    if command_boundary is not None:
+        # A channel handoff is an actual command, not a point interpolated
+        # away between control ticks. Align this geometric knot to a tick;
+        # no physical duration or release height is prescribed.
+        boundary=(u<=command_boundary[:,None]).sum(-1).sub(1).clamp_min(0)
+        at=clock.gather(1,boundary[:,None])
+        clock=clock+torch.where(u>=command_boundary[:,None],at.ceil()-at,0.)
+        ticks=clock[:,1:]-clock[:,:-1]
     lengths = clock[:, -1].ceil().long()+1
     if capacity is None:
         # Continuations may need more storage than a nominal expert route.
@@ -157,7 +168,7 @@ def retime_grasp_knots(points,orientations,initial,opened,closed,*,dt,capacity,a
     f = (t-left).to(start.dtype)/denominator
     def gather(value, indices):
         return value.gather(1, indices[..., None].expand(-1, -1, value.shape[-1]))
-    pp = gather(p, segment)*(1-f[..., None])+gather(p, segment+1)*f[..., None]
+    pp = torch.lerp(gather(p, segment),gather(p, segment+1),f[...,None])
     qq = interpolate_quaternion(gather(q, segment), gather(q, segment+1), f)
     aa = a.gather(1, segment)*(1-f)+a.gather(1, segment+1)*f
     # Interpolation normalizes quaternions. Keep the already admitted command

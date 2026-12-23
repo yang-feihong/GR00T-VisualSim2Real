@@ -40,6 +40,35 @@ def test_no_cuda_initialization(tmp_path, monkeypatch):
     trace.close()
 
 
+def test_allocator_fragmentation_counters_without_gpu_content_read(tmp_path, monkeypatch):
+    import sys
+    queried = []
+    cuda = NS(is_initialized=lambda: True, current_device=lambda: 0,
+        memory_allocated=lambda d: 100, memory_reserved=lambda d: 1000,
+        max_memory_allocated=lambda d: 200, max_memory_reserved=lambda d: 1000,
+        memory_stats=lambda d: queried.append(d) or {
+            'active_bytes.all.current': 110,
+            'inactive_split_bytes.all.current': 700,
+            'requested_bytes.all.current': 90,
+            'segment.all.current': 12, 'num_alloc_retries': 2, 'num_ooms': 0})
+    monkeypatch.setitem(sys.modules, 'torch', NS(cuda=cuda))
+    trace = rt.ResourceTrace(tmp_path, sample=lambda: {})
+    trace.handle = 'handle'
+    trace.nvml = NS(nvmlDeviceGetUUID=lambda h: 'GPU-test',
+        nvmlDeviceGetMemoryInfo=lambda h: NS(used=1500, total=2000),
+        nvmlDeviceGetComputeRunningProcesses=lambda h: [])
+    result = trace.resources()
+    assert queried == [0]
+    assert result['torch_unused_reserved_bytes'] == 900
+    assert result['torch_inactive_split_bytes'] == 700
+    assert result['torch_active_bytes'] == 110
+    assert result['torch_requested_bytes'] == 90
+    assert result['torch_allocator_segments'] == 12
+    assert result['torch_allocator_retries'] == 2
+    assert result['torch_allocator_ooms'] == 0
+    trace.close()
+
+
 def test_nvml_uuid_and_container_pid_ambiguity(tmp_path, monkeypatch):
     import sys
     memory = NS(used=1000, total=2000)

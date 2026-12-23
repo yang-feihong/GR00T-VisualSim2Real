@@ -26,17 +26,20 @@ from gr00t.rl.pick.official import validate_canonical_source
 
 def completed_render_frames(lengths, pool_size, output_dir):
     """Report a frame only after its render/readback/encode body has returned."""
-    from gr00t.rl.data_collection.progress import write_progress_text
+    from gr00t.rl.data_collection.progress import CompletedProgress
 
+    progress = CompletedProgress(output_dir)
+    completed_step = 0
     for frame, rows in render_frame_batches(lengths, pool_size):
+        from gr00t.rl.data_collection.cancellation import get_stop_request
+        get_stop_request().raise_if_requested()
         yield frame, rows
         cohort = rows[0] // pool_size
         length = max(lengths[cohort * pool_size : (cohort + 1) * pool_size])
-        if frame % 50 == 0 or frame == length - 1:
-            write_progress_text(output_dir,
-                f"stage=CAMERA_REPLAY cohort={cohort + 1}/{(len(lengths) + pool_size - 1) // pool_size} "
-                f"frame={frame}/{length}\n"
-            )
+        progress.completed(completed_step,
+            f"stage=CAMERA_REPLAY cohort={cohort + 1}/{(len(lengths) + pool_size - 1) // pool_size} "
+            f"frame={frame}/{length}\n", force=frame == length - 1)
+        completed_step += 1
 
 
 def replay_frame_batch(
@@ -227,6 +230,8 @@ def render_shared_rank(args, runner, episodes):
         for group in encoders:
             for encoder in group.values():
                 encoder.close()
+        from gr00t.rl.data_collection.cancellation import get_stop_request
+        get_stop_request().raise_if_requested()
         for row, (episode, source) in enumerate(zip(episodes, sources)):
             seed = episode["seed"]
             if validate_canonical_source(source) != fingerprints[row]:
@@ -321,6 +326,7 @@ def render_shared_rank(args, runner, episodes):
                 "state_restore_position_precision": "max(1e-5m, adjacent float32 spacing)",
             },
         )
+        get_stop_request().raise_if_requested()
     finally:
         for recorder in instance_recorders:
             recorder.finish()

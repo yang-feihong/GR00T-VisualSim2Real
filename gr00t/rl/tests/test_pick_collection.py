@@ -287,6 +287,16 @@ def test_successful_pick_acceptance_does_not_require_walking_distance(task_type,
         record,{'success':True},{'accepted':True},episode={'task_type':task_type})
 
 
+def test_manually_aborted_pick_is_not_reported_as_task_failure():
+    from gr00t.rl.pick.dataset import pick_acceptance_reasons
+
+    reasons = pick_acceptance_reasons(dataset_record(),
+        {'success': False, 'termination_reason': 'manual_abort'}, {'accepted': True},
+        episode={'task_type': 'pick_external'})
+    assert 'manual_abort' in reasons
+    assert not any(reason.startswith('task_failed:') for reason in reasons)
+
+
 @pytest.mark.parametrize("debug", [False, True])
 def test_collector_preserves_pre_control_states_and_dispatched_actions(debug, tmp_path):
     from types import SimpleNamespace
@@ -316,13 +326,8 @@ def test_collector_preserves_pre_control_states_and_dispatched_actions(debug, tm
         before["dof_pos"][:, 12:18] = i * 0.001
         after["base_command"][:, 0] = 0.15 + i * 0.01
         collector.append(before, after, "LIFT_OBJECT", joint_mode=torch.tensor([False]))
-    collector.checkpoint_diagnostics(force=True, metadata={'stage_after': 'SUCCESS'})
     packed = collector.finish()
-    from gr00t.rl.data_collection.live_journal import read_live_journal
-    index, live = read_live_journal(collector.live_journal.root)
-    assert index['closed']
-    np.testing.assert_array_equal(np.asarray(live['action'])[:, 0], packed['action'].numpy())
-    np.testing.assert_array_equal(np.asarray(live['pre/object_state'])[:, 0], packed['pre']['object_state'].numpy())
+    assert not hasattr(collector, "live_journal")
     assert packed["observation_state"][0, 6:12].abs().sum() == 0
     torch.testing.assert_close(packed["observation_state"][1, 6:12], torch.full((6,), 0.05))
     torch.testing.assert_close(packed["action"][:, 0], torch.tensor([0.15, 0.16]))
@@ -376,7 +381,7 @@ def test_initialization_rejection_is_an_aggregatable_zero_frame_shard(tmp_path):
     assert all(pq.read_metadata(path).num_rows == 0 for path in tmp_path.rglob("*.parquet"))
 
 
-def test_batch_finalization_packs_once_and_shards_do_not_share_storage(monkeypatch):
+def test_terminal_row_finalization_selects_before_transfer_and_owns_storage(monkeypatch):
     from types import SimpleNamespace
 
     from gr00t.rl.data_collection.schema import B2_JOINT_NAMES
@@ -410,15 +415,18 @@ def test_batch_finalization_packs_once_and_shards_do_not_share_storage(monkeypat
     calls = []
 
     def tracked(*args, **kwargs):
+        values = list(args[0])
+        assert all(value.shape[0] != 3 for value in values if value.ndim > 1)
         calls.append(1)
-        return original(*args, **kwargs)
+        return original(values, **kwargs)
 
     monkeypatch.setattr(torch, "stack", tracked)
     first = collector.finish(env_id=0, frame_count=1)
     first_calls = len(calls)
     second = collector.finish(env_id=1)
     third = collector.finish(env_id=2)
-    assert first_calls > 0 and len(calls) == first_calls
+    assert first_calls > 0 and len(calls) == 3 * first_calls
+    assert collector._packed is None
     for record, speed in ((first, 0.15), (second, 0.20), (third, 0.25)):
         torch.testing.assert_close(
             record["action"][:, 0], torch.full_like(record["action"][:, 0], speed)

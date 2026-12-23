@@ -5,13 +5,63 @@ import json
 import os
 from pathlib import Path
 import shlex
+import signal
 import subprocess
 import sys
 import threading
+import time
 
 import pytest
 
 from gr00t.rl.collection_queue import SeedAllocator, make_server, request
+
+
+@pytest.mark.parametrize('mode', ['manager_signal', 'worker_cancelled'])
+def test_manual_abort_drains_four_workers_without_retry(tmp_path, mode):
+    rank = tmp_path/'rank.py'
+    rank.write_text('''import os,signal,time
+from pathlib import Path
+root=Path(os.environ['STUB_ROOT']);gpu=os.environ['GPU_IDS'];stopped=False
+def stop(*args):
+ global stopped
+ stopped=True
+for sig in (signal.SIGTERM,signal.SIGINT,signal.SIGHUP):signal.signal(sig,stop)
+(root/('ready'+gpu)).touch()
+while not stopped:
+ if os.environ['STOP_MODE']=='worker_cancelled' and gpu=='0' and len(list(root.glob('ready*')))==4:break
+ time.sleep(.02)
+time.sleep(.3)
+(root/('finalized'+gpu)).touch()
+raise SystemExit(130)
+''')
+    launcher = tmp_path/'workflow.sh'
+    launcher.write_text(f'exec {shlex.quote(sys.executable)} {shlex.quote(str(rank))}\n')
+    env = dict(os.environ, STUB_ROOT=str(tmp_path), STOP_MODE=mode, COLLECTION_SHUTDOWN_GRACE_S='3')
+    for name in ('EPISODE_SEEDS', 'DEBUG_SEEDS', 'AUTO_OPEN_LAUNCH_LEASE', 'AUTO_OPEN_QUEUE_MANAGER_PID'):
+        env.pop(name, None)
+    with (tmp_path/'console.log').open('w') as log:
+        process = subprocess.Popen([sys.executable, '-m', 'gr00t.rl.collection_queue', 'manager',
+            '--root', str(tmp_path/'queue'), '--task', 'door', '--start', '1000', '--end', '1191',
+            '--gpus', '0,1,2,3', '--launcher', str(launcher)],
+            env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            deadline = time.monotonic()+15
+            while len(list(tmp_path.glob('ready*'))) < 4:
+                assert process.poll() is None, (tmp_path/'console.log').read_text()
+                assert time.monotonic() < deadline
+                time.sleep(.02)
+            if mode == 'manager_signal':
+                process.send_signal(signal.SIGTERM)
+            assert process.wait(timeout=15) == 130, (tmp_path/'console.log').read_text()
+            assert len(list(tmp_path.glob('finalized*'))) == 4
+            jobs = json.loads((tmp_path/'queue/queue.json').read_text())['jobs']
+            assert len(jobs) == 4 and all(job['state'] == 'aborted' for job in jobs)
+            assert all(job['termination_reason'] == 'manual_abort' for job in jobs)
+            assert not list((tmp_path/'queue').rglob('*.recovery.json'))
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
 
 
 @pytest.mark.parametrize('task', ['door', 'pick_basket', 'pick_external'])
@@ -180,3 +230,59 @@ def test_shared_shell_entry_routes_official_tasks_through_allocator(tmp_path, ta
     assert state['config']['task'] == task
     assert sorted(s for j in state['jobs'] for s in j['seeds']) == list(range(1000, 1144))
     assert all(len(j['seeds']) == 48 and j['state'] == 'complete' for j in state['jobs'])
+
+
+@pytest.mark.parametrize('task,scene', [
+    ('door', 'doorman'), ('door', 'vlnverse'), ('door', 'manual'),
+    ('pick_basket', 'doorman'), ('pick_external', 'doorman'), ('place_external', 'doorman'),
+])
+def test_zero_accepted_batch_skips_replay_and_worker_claims_next_batch(tmp_path, task, scene):
+    if not Path('/workspace/isaaclab').is_dir():
+        pytest.skip('Shared shell entry requires its runtime container')
+    entry = Path(__file__).resolve().parents[1] / 'scripts/run_auto_open.sh'
+    # Supply completed zero-acceptance physics reports. The real official
+    # shell and allocator run; this transport regression needs no simulation.
+    launcher = tmp_path / 'completed_canonical.sh'
+    launcher.write_text('''set -eu
+canonical="$STUB_ROOT/canonical-$SEED_START"
+python - "$canonical" <<'PY'
+import json,os,sys
+from pathlib import Path
+root=Path(sys.argv[1]);root.mkdir()
+seeds=list(map(int,os.environ['EPISODE_SEEDS'].split(',')))
+report=dict(requested_seeds=seeds,total_episodes=len(seeds),accepted_episodes=0,
+            episodes=[dict(seed=s,accepted=False) for s in seeds],ee_recording_mode='physical')
+(root/'acceptance_report.json').write_text(json.dumps(report))
+(root/'workflow_source.json').write_text('{}')
+PY
+export REUSE_CANONICAL_ROOT="$canonical"
+exec bash "$REAL_LAUNCHER"
+''')
+    environment = dict(os.environ, STUB_ROOT=str(tmp_path), REAL_LAUNCHER=str(entry),
+                       AUTO_OPEN_MODE='official', AUTO_OPEN_TASK=task, DOOR_SCENE=scene,
+                       DOOR_MOTION='push', EE_RECORDING_MODE='physical',
+                       PICK_OPERATION='place_only' if task == 'place_external' else 'pick_only',
+                       GR00T_DATASETS_ROOT=str(tmp_path/'datasets'),
+                       AUTO_OPEN_DERIVED_CACHE_ROOT=str(tmp_path/'cache'),
+                       AUTO_OPEN_PERSISTENT_SCENE='0', AUTO_OPEN_PERSISTENT_DERIVED_CACHE='0')
+    for key in ('EPISODE_SEEDS', 'DEBUG_SEEDS', 'REUSE_CANONICAL_ROOT', 'AUTO_OPEN_QUEUE_WORKER',
+                'AUTO_OPEN_LAUNCH_LEASE', 'AUTO_OPEN_QUEUE_MANAGER_PID', 'STOP_AFTER_STAGE'):
+        environment.pop(key, None)
+    result = subprocess.run([
+        sys.executable, '-m', 'gr00t.rl.collection_queue', 'manager',
+        '--root', str(tmp_path/'queue'), '--task', task, '--start', '0', '--end', '95',
+        '--gpus', '0', '--launcher', str(launcher),
+    ], env=environment, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout+result.stderr
+    jobs = json.loads((tmp_path/'queue/queue.json').read_text())['jobs']
+    assert [job['seeds'] for job in jobs] == [list(range(48)), list(range(48, 96))]
+    for job in jobs:
+        assert job['state'] == 'complete' and job['exit_code'] == 0
+        log = Path(job['log']).read_text()
+        assert 'camera replay skipped' in log
+        assert 'phase 2/2' not in log and 'official release completed' not in log
+        canonical = tmp_path/f"canonical-{job['seeds'][0]}"
+        assert json.loads((canonical/'acceptance_report.json').read_text())['accepted_episodes'] == 0
+    root = tmp_path/'datasets'/('auto_open' if task == 'door' else 'pick')
+    assert not list((root/'releases').iterdir())
+    assert not list((root/'work').iterdir())

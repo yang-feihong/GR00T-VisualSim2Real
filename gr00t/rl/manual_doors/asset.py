@@ -7,7 +7,9 @@ from pathlib import Path
 
 SOURCE_PRIM = '/World/CentralEntrance/Door232'
 SCENE_NAME = 'isaacsim-v1.2.4-dressed-soldiers-scene'
-VERSION = 'manual_door232_native_latch_v5'
+VERSION = 'manual_door232_native_latch_v7'
+HINGE_JOINT_FRICTION = 0.0002
+HINGE_DRIVE_MAX_TORQUE_NM = 0.06
 
 
 def default_scene():
@@ -39,7 +41,9 @@ def _prepare_scene(source):
         raise ValueError('manual requires the Door232 target: ' + SOURCE_PRIM)
     dependencies = sorted((l.realPath, Path(l.realPath).stat().st_mtime_ns, Path(l.realPath).stat().st_size)
                           for l in original.GetUsedLayers() if l.realPath)
-    key = hashlib.sha256(json.dumps((VERSION, str(source), dependencies)).encode()).hexdigest()
+    hinge_parameters = dict(joint_friction=HINGE_JOINT_FRICTION,
+                            drive_max_torque_nm=HINGE_DRIVE_MAX_TORQUE_NM)
+    key = hashlib.sha256(json.dumps((VERSION, hinge_parameters, str(source), dependencies)).encode()).hexdigest()
     directory = derived_cache_directory('manual_door232') / key
     receipt = directory / 'record.json'
     if receipt.is_file():
@@ -183,8 +187,22 @@ def _prepare_scene(source):
                 if value is not None: attr.Set(-value)
         if name == 'hinge_joint':
             j.GetLowerLimitAttr().Set(0.); j.GetUpperLimitAttr().Set(90.)
-        elif j.GetUpperLimitAttr().Get() < 30.:
-            raise ValueError('Native handle travel cannot reach the shared 30-degree unlock threshold')
+            # Apply collection settings only to new derived mechanisms. Replay
+            # restores each canonical episode's captured asset snapshot.
+            j.GetPrim().CreateAttribute('physxJoint:jointFriction', Sdf.ValueTypeNames.Float).Set(HINGE_JOINT_FRICTION)
+            UsdPhysics.DriveAPI(j, 'angular').CreateMaxForceAttr(HINGE_DRIVE_MAX_TORQUE_NM)
+        else:
+            # Match DoorMan's handle drive, using the minimum randomized
+            # torque. Reset targets the horizontal (zero-angle) handle pose.
+            j.GetLowerLimitAttr().Set(0.); j.GetUpperLimitAttr().Set(45.)
+            j.GetPrim().CreateAttribute('physxJoint:jointFriction', Sdf.ValueTypeNames.Float).Set(0.)
+            drive = UsdPhysics.DriveAPI.Apply(j.GetPrim(), 'angular')
+            drive.CreateTypeAttr('force')
+            drive.CreateStiffnessAttr(50.)
+            drive.CreateDampingAttr(.5)
+            drive.CreateMaxForceAttr(1.)
+            drive.CreateTargetPositionAttr(0.)
+            drive.CreateTargetVelocityAttr(0.)
     root.SetCustomDataByKey('native_cad_mode', 'complete_source_cad_v1')
     root.SetCustomDataByKey('manual_source_prim', SOURCE_PRIM)
     root.SetCustomDataByKey('manual_native_latch_joint', False)
@@ -218,6 +236,7 @@ def _prepare_scene(source):
         # Reset proposals lie within 3m; 5m also covers robot and camera offsets.
         # Only the raster is bounded: physics and triangle planning use the whole scene.
         reset_map_bounds_xy=[[center[0]-5., center[1]-5.], [center[0]+5., center[1]+5.]],
-        root_quat=q, native_latch_joint=False, lock_policy='shared_native_handle_latch', manual_binding_version=VERSION)
+        root_quat=q, native_latch_joint=False, lock_policy='shared_native_handle_latch', manual_binding_version=VERSION,
+        hinge_parameters=hinge_parameters)
     receipt.write_text(json.dumps(record, indent=2))
     return record

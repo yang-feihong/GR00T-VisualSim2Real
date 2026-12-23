@@ -105,10 +105,6 @@ class AutoOpenStandardEpisodeCollector:
         self.events = {}
         self.timing = defaultdict(float)
         self._pending = None
-        from .live_journal import LiveJournal
-        self.live_journal = LiveJournal(
-            None if video_staging_root is None else Path(video_staging_root).parent.parent / 'live_diagnostics',
-            metadata=dict(episode_index=self.episode_index, seed=self.seed, env_id=self.env_id))
         self.last_root_state = None
         self.last_root_state_frame_index = None
         self.last_root_state_source = None
@@ -135,17 +131,7 @@ class AutoOpenStandardEpisodeCollector:
     def contact_view_description(self):
         return self.contact_audit.description
 
-    def checkpoint_diagnostics(self, *, force=False, metadata=None):
-        if self.live_journal.enabled:
-            self.live_journal.checkpoint(self._diagnostic_buffers(), len(self.actions),
-                                         force=force, metadata=metadata)
-
-    def _diagnostic_buffers(self):
-        return dict(observation_state=self.states, action=self.actions,
-                    contacts=self.contacts, **{'audit/'+k: v for k, v in self.audit.items()})
-
     def close(self):
-        self.live_journal.close(self._diagnostic_buffers(), len(self.actions))
         if self._owns_contact_audit:
             self.contact_audit.detach()
         for encoder in self.video_encoders.values():
@@ -393,7 +379,6 @@ class AutoOpenStandardEpisodeCollector:
         self._record_events(post_state)
         self.timing["contact_finalize_s"] += time.perf_counter() - phase_start
         self._pending = None
-        self.checkpoint_diagnostics()
 
     def recorded_root_state(self, initial_full_root):
         """Return the last observed control boundary, including zero-step rows."""

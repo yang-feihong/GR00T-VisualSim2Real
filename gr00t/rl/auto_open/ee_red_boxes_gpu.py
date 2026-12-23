@@ -152,7 +152,7 @@ class PackedRedBoxScene(PackedSoftScene):
                     lo.append(bounds[0]);hi.append(bounds[1])
                 lows.append(torch.stack(lo)[group.scene_indices.long()])
                 highs.append(torch.stack(hi)[group.scene_indices.long()])
-        n=self.bank.origins.shape[0] if self.bank.slots else int(self.owners.max())+1
+        n=self.bank.origins.shape[0] if self.bank.slots else 0
         self._mesh_low=torch.stack(lows,1).float().contiguous() if lows else torch.empty((n,0,3),device=self.device)
         self._mesh_high=torch.stack(highs,1).float().contiguous() if highs else torch.empty((n,0,3),device=self.device)
         self.mesh_low=wp.from_torch(self._mesh_low,dtype=wp.vec3)

@@ -71,7 +71,10 @@ def test_continuous_ik_rejects_branch_jumps_without_rejecting_other_owners(monke
     monkeypatch.setattr(pose,'solve_pose_grid',grid)
     p=torch.zeros(3,4,3);q=torch.tensor([1.,0.,0.,0.]).expand(3,4,4).clone()
     roots=torch.zeros(3,13);roots[:,3]=1
-    valid,_,_=guidance.certify_continuous_ik(p,q,torch.full((3,),4),roots,torch.zeros(3,6),torch.tensor([[-1.,1.]]*6),.02)
+    seeds=torch.zeros(3,4,6);seeds[0,2,0]=.5
+    # A discontinuous numerical seed is harmless when IK solves a smooth
+    # branch. The actual solved branch jump in owner 1 must still be rejected.
+    valid,_,_=guidance.certify_continuous_ik(p,q,torch.full((3,),4),roots,torch.zeros(3,6),torch.tensor([[-1.,1.]]*6),.02,witness=seeds)
     assert valid.tolist()==[True,False,True]
 
 

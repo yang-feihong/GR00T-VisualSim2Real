@@ -179,6 +179,8 @@ class DatasetWriter:
         episode_report = {
             "episode_index": episode.episode_index, "seed": episode.seed,
             "frames": frames, "accepted": not reasons, "reasons": reasons,
+            "execution_status": episode.outcome.get('execution_status', 'finished'),
+            "termination_reason": episode.outcome.get('termination_reason'),
             "stage_duration_s": {str(stage): float(np.count_nonzero(stages == stage) / CONTROL_HZ)
                                  for stage in np.unique(stages)},
             "diagnostics": metrics,
@@ -256,6 +258,8 @@ class DatasetWriter:
                 **self.ee_metadata,
                 "total_episodes": len(self.accepted) + len(self.quarantined),
                 "accepted_episodes": len(self.accepted),
+                "manual_aborted_episodes": sum(row.get('termination_reason') == 'manual_abort' for row in self._episode_reports),
+                "completed_episodes": sum(row.get('termination_reason') != 'manual_abort' for row in self._episode_reports),
                 "quarantined_episodes": len(self.quarantined),
                 "quarantine": [reference_asset_snapshots(
                     row, path="meta/simulation_provenance.json",
@@ -318,6 +322,8 @@ class DatasetWriter:
     @property
     def report(self):
         return {"schema_version": SCHEMA_VERSION, **self.ee_metadata,
+                "manual_aborted_episodes": sum(row.get('termination_reason') == 'manual_abort' for row in self._episode_reports),
+                "completed_episodes": sum(row.get('termination_reason') != 'manual_abort' for row in self._episode_reports),
                 "total_episodes": len(self.accepted) + len(self.quarantined),
                 "accepted_episodes": len(self.accepted), "quarantined_episodes": len(self.quarantined),
                 "quarantine": self.quarantined, "episodes": self._episode_reports, "exceptions": []}

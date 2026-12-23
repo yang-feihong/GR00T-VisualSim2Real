@@ -158,6 +158,26 @@ def test_removed_launch_lease_still_stops_immediately(tmp_path, monkeypatch):
         check_launch_lease()
 
 
+def test_lease_removed_between_existence_check_and_stat_is_manual_stop(tmp_path, monkeypatch):
+    from gr00t.rl.batch_workflow import check_launch_lease
+
+    lease = tmp_path/'lease'
+    lease.touch()
+    monkeypatch.setenv('AUTO_OPEN_LAUNCH_LEASE', str(lease))
+    original = Path.stat
+    calls = 0
+    def stat(path, *args, **kwargs):
+        nonlocal calls
+        if path == lease:
+            calls += 1
+            if calls == 2:
+                lease.unlink()
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(Path, 'stat', stat)
+    with pytest.raises(InterruptedError, match='lease removed'):
+        check_launch_lease()
+
+
 @pytest.mark.parametrize('configured_limit', [2])
 def test_bounded_replay_waves_keep_both_gpus_busy_and_finalize_every_seed(tmp_path, monkeypatch, configured_limit):
     calls = []

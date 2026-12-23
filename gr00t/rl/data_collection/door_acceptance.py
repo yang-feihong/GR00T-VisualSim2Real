@@ -14,8 +14,8 @@ BASE_ROUND_TRIP_JUMP = 0.15
 BASE_ROUND_TRIP_RETURN_TOLERANCE = 0.03
 ARM_ROUND_TRIP_JUMP = 0.05
 ARM_ROUND_TRIP_RETURN_TOLERANCE = 0.015
-# Recognize an opening event at 50 degrees; exact full-open travel is not required.
-GRIPPER_OPEN_THRESHOLD_RAD = np.deg2rad(50.0)
+# Zero-command tolerance only; an opening has no prescribed peak aperture.
+GRIPPER_CLOSED_TOLERANCE_RAD = 1.0e-4
 HANDLE_STOW_CONTACT_GRACE_FRAMES = CONTROL_HZ  # First second of each stow visit.
 CONTACT_PENETRATION_LIMITS_M = {
     "foot_ground": None,  # Foot sphere penetration is recorded but exempt from rejection.
@@ -32,11 +32,6 @@ HANDLE_CONTACT_STAGES = frozenset(
         "RELEASE_HANDLE",  # Legacy recordings; no longer an execution state.
     }
 )
-def _first_index(mask, start=0):
-    indices = np.flatnonzero(np.asarray(mask, dtype=bool)[int(start) :])
-    return None if len(indices) == 0 else int(start) + int(indices[0])
-
-
 def _true_runs(mask):
     mask = np.asarray(mask, dtype=bool)
     padded = np.pad(mask.astype(np.int8), (1, 1))
@@ -44,6 +39,29 @@ def _true_runs(mask):
     starts = np.flatnonzero(edges == 1)
     stops = np.flatnonzero(edges == -1)
     return tuple((int(start), int(stop)) for start, stop in zip(starts, stops))
+
+
+def _gripper_open_runs(gripper):
+    """Negative commands increase aperture; each run ends on return to zero."""
+    return _true_runs(np.asarray(gripper, dtype=np.float64) < -GRIPPER_CLOSED_TOLERANCE_RAD)
+
+
+def _gripper_sequence_reasons(gripper):
+    """Require two complete zero -> open -> zero excursions, at any peak aperture."""
+    gripper = np.asarray(gripper, dtype=np.float64)
+    runs = _gripper_open_runs(gripper)
+    if (
+        not len(gripper)
+        or not np.all(np.isfinite(gripper))
+        or np.any(gripper > GRIPPER_CLOSED_TOLERANCE_RAD)
+        or abs(gripper[0]) > GRIPPER_CLOSED_TOLERANCE_RAD
+        or len(runs) < 2
+        or runs[1][1] == len(gripper)
+    ):
+        return ["invalid_gripper_closed_open_grasp_open_closed_sequence"]
+    if len(runs) > 2:
+        return ["gripper_reopened_after_final_close"]
+    return []
 
 
 def _grasp_hold_targets_valid(stages, targets):
@@ -78,16 +96,9 @@ def _grasp_reopens_after_closure(stages,targets):
 
 
 def _gripper_release_start(gripper):
-    """First command that starts opening the gripper after grasp closure."""
-    gripper = np.asarray(gripper, dtype=np.float64)
-    opened = gripper <= -GRIPPER_OPEN_THRESHOLD_RAD
-    first_open = _first_index(opened)
-    if first_open is None:
-        return None
-    grasp_close = _first_index(gripper > gripper[first_open] + 0.10, first_open + 1)
-    if grasp_close is None:
-        return None
-    return _first_index(gripper < gripper[grasp_close] - 0.01, grasp_close + 1)
+    """Second opening's first command, after the first opening returns to zero."""
+    runs = _gripper_open_runs(gripper)
+    return runs[1][0] if len(runs) >= 2 else None
 
 
 def _short_round_trips(
@@ -417,23 +428,9 @@ def _physical_acceptance_reasons(episode, boundary):
         if np.any(inactive & reset):
             reasons.append("illegal_arm_mode_1_1")
         gripper = action[:, 14]
-        closed = np.abs(gripper) <= 1.0e-4
-        opened = gripper <= -GRIPPER_OPEN_THRESHOLD_RAD
-        first_open = _first_index(opened)
-        grasp_close = (
-            None
-            if first_open is None
-            else _first_index(gripper > gripper[first_open] + 0.10, first_open + 1)
-        )
-        release_open = None if grasp_close is None else _first_index(opened, grasp_close + 1)
-        final_close = None if release_open is None else _first_index(closed, release_open + 1)
-        if not closed[0] or None in (first_open, grasp_close, release_open, final_close):
-            reasons.append("invalid_gripper_closed_open_grasp_open_closed_sequence")
-        elif not np.all(closed[final_close:]):
-            reasons.append("gripper_reopened_after_final_close")
+        reasons.extend(_gripper_sequence_reasons(gripper))
         release_start = _gripper_release_start(gripper)
     else:
-        release_open = None
         release_start = None
 
     handle = boundary.boundaries.get("handle_press")

@@ -146,6 +146,54 @@ class PlanningJournal:
     def diagnostics(self, rows, label, values):
         _append("diagnostics", {"label": label, "values": values}, rows)
 
+    def episode(self, env_id):
+        """Materialize one completed row, without transferring other rows' banks."""
+        cache = getattr(self, '_owner_host_cache', None)
+        if cache is None:
+            self._owner_host_cache = cache = {}
+
+        def owners(value):
+            key = id(value)
+            if key not in cache:
+                cache[key] = host(value)
+            return cache[key]
+
+        def selected(value, offset, count):
+            if hasattr(value, 'shape') and len(value.shape) and value.shape[0] == count:
+                return host(value[offset])
+            if isinstance(value, dict):
+                return {key: selected(item, offset, count) for key, item in value.items()}
+            if isinstance(value, (tuple, list)):
+                return [selected(item, offset, count) for item in value]
+            return host(value)
+
+        output = []
+        for entry in self.entries:
+            rows = owners(entry['rows'])
+            matches = np.flatnonzero(rows == env_id)
+            if not len(matches):
+                continue
+            offset, count = int(matches[0]), len(rows)
+            stage = int(host(entry['stage'][offset]))
+            target = int(host(entry['target_stage'][offset]))
+            sim_time = host(entry['sim_time_s'])
+            record = dict(id=f'plan_{len(output):05d}', frame_index=entry['frame_index'],
+                sim_time_ns=None if sim_time is None else round(float(sim_time)*1e9),
+                stage=entry['stage_names'][stage], request_stage=entry['stage_names'][stage],
+                target_stage=entry['stage_names'][target], label=entry['label'],
+                inputs=selected(entry['inputs'], offset, count),
+                searches=[], trajectories=[], diagnostics=[])
+            for kind, owner_tensor, values in entry['records']:
+                local_rows = owners(owner_tensor)
+                local = np.flatnonzero(local_rows == env_id)
+                if len(local):
+                    record[kind].append(selected(values, int(local[0]), len(local_rows)))
+            for trajectory in record['trajectories']:
+                length = max(int(trajectory['length']), 0)
+                trajectory['channels'] = {key: value[:length] for key, value in trajectory['channels'].items()}
+            output.append(record)
+        return output
+
     def episodes(self, num_envs):
         output = [[] for _ in range(num_envs)]
         for entry in self.entries:
