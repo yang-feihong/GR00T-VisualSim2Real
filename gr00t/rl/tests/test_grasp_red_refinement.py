@@ -20,9 +20,7 @@ def test_refinement_returns_failure_instead_of_admitting_old_path(monkeypatch,re
         def penalty(self,p,q,a):return p[...,2].square()
     def optimize(pp,qq,aa,ll,rows,*args,**kw):
         calls.append((len(pp),rows.tolist(),kw['iterations']))
-        kw['guide'].future_clearance_history.extend([pp.new_zeros(len(pp))]*28)
-        kw['guide'].main_objective_evaluations=20
-        kw['guide'].aperture_objective_evaluations=8
+        kw['guide'].main_objective_evaluations=kw['iterations']+1
         # The optimizer publishes the current guide's mesh certificate.
         # The former grasp_route_geometry hook is no longer this certificate.
         kw['guide'].mesh_valid[:]=reject!='mesh';kw['guide'].inverse_valid[:]=True
@@ -44,11 +42,10 @@ def test_refinement_returns_failure_instead_of_admitting_old_path(monkeypatch,re
     result=module.refine_grasp(p,q,a,length,witness,torch.tensor([7,2]),p.new_zeros(2,13),
         p.new_zeros(2,6),p.new_tensor([[-3.,3.]]*6),-p.new_ones(2),model=None,scene=NS(),lever=None,
         center=p.new_zeros(2,3),axis=p.new_zeros(2,3),half=p.new_ones(2),radius=p.new_ones(2),panel_index=1,dt=.02)
-    assert calls==[(2,[7,2],19)]
+    assert calls==[(2,[7,2],10)]
     assert result[-1]['used'].tolist()==[reject in (None,'worse')]*2
     assert result[-1]['valid'].tolist()==[reject in (None,'worse')]*2
-    assert result[-1]['evaluations'].tolist()==[20,20]
-    assert result[-1]['aperture_evaluations'].tolist()==[8,8]
+    assert result[-1]['evaluations'].tolist()==[11,11]
     if reject and reject!='worse':
         assert all(torch.equal(old,new) for old,new in zip(original,result[:5]))
     else:

@@ -9,12 +9,9 @@ from copy import copy
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate as rotate
 from gr00t.rl.robot_control.motion_math import _quat_conjugate
 from gr00t.rl.auto_open.grasp_routes import retime_grasp_knots
-from gr00t.rl.auto_open.ee_release import release_path_clear
 from gr00t.rl.robot_control.pose_planning import validate_pose_path
-from .red_handle_acceptance import red_handle_rejection_counts
 
 
-from .gripper_soft_objective import clearance_penalty
 
 
 @torch.no_grad()
@@ -55,21 +52,24 @@ class JointRouteGuide:
             count=torch.full((len(p),),p.shape[1],device=p.device,dtype=torch.long)
             kwargs['command_boundary']=release_departure_sample(p,q,count)
         result=retime_grasp_knots(p,q,initial,opened,closed,**kwargs)
+        if hasattr(self,'reference_positions'):
+            from .ik_path_retiming import retime_continuous_inverse
+            # The Cartesian curve and aperture history stay fixed. Only a
+            # confirmed continuous inverse branch is eligible for slowdown.
+            result=retime_continuous_inverse(self,*result,dt=kwargs['dt'])
         if getattr(self,'in_place_release',False):
             from .release_constraints import release_departure_sample
             rp,rq,_,length=result
             self.release_phase_samples=release_departure_sample(rp,rq,length)
         return result
 
-    def __init__(self,model,scene,nonhandle,lever,rows,opened,closed,dt,roots,joints,limits,*,future_levers=(),sweep_slack=None):
+    def __init__(self,model,scene,lever,rows,opened,closed,dt,roots,joints,limits):
         self.model=copy(model)
         if model is not None:
             self.model.fixed=getattr(model,'withdrawal_fixed',model.fixed)
-        self.scene,self.nonhandle,self.lever=scene,nonhandle,lever
+        self.scene,self.lever=scene,lever
         self.rows,self.opened,self.closed,self.dt=rows,opened,closed,dt
         self.roots,self.joints,self.limits=roots,joints,limits
-        self.future_levers=()  # The optimization task concerns the given geometry.
-        self.sweep_slack=roots.new_zeros(len(rows)) if sweep_slack is None else sweep_slack
         self.query_cap=.08
         self.future_clearance_history=[]
         self.certificate_attempts=torch.zeros_like(rows)
@@ -113,18 +113,6 @@ class JointRouteGuide:
                 actualp,actualq,actuala,maximum_distance=self.query_cap,return_points=True,distance_gradients=True)
             gaps=torch.stack((fg,mg),-1);normals=torch.stack((fn,mn),1)
             witness=actualp[:,None]+rotate(actualq[:,None],contacts)
-            if self.future_levers:
-                fields=[gaps];directions=[normals];touches=[contacts]
-                for target in self.future_levers:
-                    tf,tg,tn,tm,tc=target.gaps(self.rows[owner],self.model,actualp,actualq,actuala,
-                        maximum_distance=self.query_cap,return_points=True,distance_gradients=True)
-                    fields.append(torch.stack((tf,tg),-1));directions.append(torch.stack((tn,tm),1));touches.append(tc)
-                worst=torch.stack(fields,1)-self.sweep_slack[owner,None,None]
-                future_gaps,choice=worst.min(1)
-                take=choice[:,None,:,None].expand(-1,1,-1,3)
-                future_normals=torch.stack(directions,1).gather(1,take)[:,0]
-                future_contacts=torch.stack(touches,1).gather(1,take)[:,0]
-                future_witness=actualp[:,None]+rotate(actualq[:,None],future_contacts)
             # Hard start/end allowances belong to the stage certificate only.
             # Every actual published sample still owes the complete soft cost.
             certified=torch.ones(n,device=device,dtype=torch.bool)
@@ -145,20 +133,8 @@ class JointRouteGuide:
         body_gaps=p.new_full((*rp_live.shape[:2],2),torch.inf)
         body_gaps[owner,sample]=livegaps.to(body_gaps)
         self.published_body_gaps=body_gaps
-        comfort=torch.zeros_like(livegaps[:,0])
-        if self.future_levers:
-            future_local=rotate(_quat_conjugate(wq)[:,None],future_witness-wp[:,None])
-            future_live=future_gaps+((future_local-future_contacts)*future_normals).sum(-1)
-            future_velocity=torch.cross(axis,future_contacts[:,1]-self.model.pivot,dim=-1)
-            future_angular_gap=-(future_velocity*future_normals[:,1]).sum(-1)
-            future_live=future_live+torch.stack((angular_delta*0,angular_delta*future_angular_gap),-1)
-            # Current measured clearance remains owed; add the worst clearance
-            # over the return range without imposing a new hard admission gate.
-            comfort=clearance_penalty(future_live).mean(-1)
-        # Identical time-integrated target-handle cost in grasp and retract.
-        # Start/end incursions are included; no inherited-contact mask enters.
         barrier=p.new_zeros(n)
-        band=p.new_zeros(n).index_add_(0,owner,comfort)*self.dt
+        band=p.new_zeros(n)
         self.future_clearance_history.append(band.detach())
         return barrier.float(),band.float(),certified
 

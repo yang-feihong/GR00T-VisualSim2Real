@@ -22,6 +22,10 @@ from gr00t.rl.isaac_utils.playground.env_rand.latch_geometry import (
     build_latch_bolt,
     build_strike_pocket,
 )
+from gr00t.rl.scene.door_dynamics import (
+    POLICY, HINGE_RESISTANCE_MIXTURE, HANDLE_STIFFNESS_RANGE, FIXED_DYNAMICS,
+    author_joint_dynamics, sample_joint_dynamics,
+)
 
 def _get_material_randomization():
     """Lazy import to avoid loading omni.kit.scripting before SimulationApp is ready."""
@@ -126,14 +130,11 @@ class DoorSpawnerCfg(sim_utils.RigidObjectSpawnerCfg):
     dynamic_material_randomization: bool = False
     dynamic_material_randomization_interval: float = 1.0
 
-    # Passive hinge resistance.  A band is selected by weight, then each
-    # parameter is sampled uniformly inside that band.  This keeps easy doors
-    # common without collapsing the domain randomization to one narrow range.
+    # Only hinge friction varies by band; the hinge drive is disabled.
     # Entries are: (weight, joint friction, drive damping, max damping torque).
-    hinge_resistance_mixture: tuple = (
-        (0.75, (0.0002, 0.0012), (0.2, 0.8), (0.06, 0.2)),
-        (0.25, (0.0012, 0.0036), (0.8, 2.0), (0.2, 0.5)),
-    )
+    hinge_resistance_mixture: tuple = HINGE_RESISTANCE_MIXTURE
+    joint_dynamics_policy: str = POLICY
+    handle_drive_stiffness_range: tuple = HANDLE_STIFFNESS_RANGE
 
     # deterministic generation
     rand_door_width: Optional[float] = None
@@ -151,12 +152,12 @@ class DoorSpawnerCfg(sim_utils.RigidObjectSpawnerCfg):
     rand_handle_radius: Optional[float] = None
     rand_spawn_hook: Optional[bool] = None
     rand_hinge_joint_friction: Optional[float] = None
-    rand_hinge_drive_max_force: Optional[float] = None
-    rand_hinge_drive_damping: Optional[float] = None
+    rand_hinge_drive_max_force: Optional[float] = FIXED_DYNAMICS['hingeDriveMaxForce']
+    rand_hinge_drive_damping: Optional[float] = FIXED_DYNAMICS['hingeDriveDamping']
     # Retained for metadata compatibility.  Passive doors always use zero
     # stiffness so this value cannot create a position-restoring door closer.
     rand_hinge_drive_stiffness: Optional[float] = None
-    rand_handle_drive_max_force: Optional[float] = None
+    rand_handle_drive_max_force: Optional[float] = FIXED_DYNAMICS['handleDriveMaxForce']
     rand_front: Optional[bool] = None
     rand_rear: Optional[bool] = None
     rand_left: Optional[bool] = None
@@ -579,24 +580,10 @@ def spawn_door(
         hinge_joint.CreateLocalRot0Attr().Set(Gf.Quatf(real=0.0, imaginary=(Gf.Vec3f(1, 0, 0))))
     hinge_joint.GetLowerLimitAttr().Set(0.0)
     hinge_joint.GetUpperLimitAttr().Set(float(cfg.hinge_upper_limit_deg))
-    resistance_band, hinge_joint_friction, hinge_drive_damping, hinge_drive_max_force = (
-        sample_hinge_resistance(cfg)
-    )
-    if cfg.rand_hinge_joint_friction is not None:
-        hinge_joint_friction = cfg.rand_hinge_joint_friction
-    if cfg.rand_hinge_drive_damping is not None:
-        hinge_drive_damping = cfg.rand_hinge_drive_damping
-    if cfg.rand_hinge_drive_max_force is not None:
-        hinge_drive_max_force = cfg.rand_hinge_drive_max_force
-
+    dynamics = sample_joint_dynamics(cfg.random_seed, cfg)
+    resistance_band = dynamics['hingeResistanceBand']
     physx_hinge_joint = PhysxSchema.PhysxJointAPI.Apply(hinge_joint.GetPrim())
-    physx_hinge_joint.CreateJointFrictionAttr().Set(hinge_joint_friction)
     hinge_drive = UsdPhysics.DriveAPI.Apply(hinge_joint.GetPrim(), "angular")
-    hinge_drive.GetTargetPositionAttr().Set(0.0)
-    hinge_drive.GetTargetVelocityAttr().Set(0.0)
-    hinge_drive.GetMaxForceAttr().Set(hinge_drive_max_force)
-    hinge_drive.GetDampingAttr().Set(hinge_drive_damping)
-    hinge_drive.GetStiffnessAttr().Set(0.0)
     _update_joint_transform(stage, hinge_joint_prim_path, root_prim_path, panel_prim_path)
 
     handle_joint_prim_path = os.path.join(panel_prim_path, "handle_joint")
@@ -612,14 +599,7 @@ def spawn_door(
     handle_joint.GetLowerLimitAttr().Set(0.0)
     handle_joint.GetUpperLimitAttr().Set(45)
     handle_drive = UsdPhysics.DriveAPI.Apply(handle_joint.GetPrim(), "angular")
-    handle_drive.GetTargetPositionAttr().Set(-15.0)
-    handle_drive.GetMaxForceAttr().Set(
-        np.random.uniform(1.0, 2.0)
-        if cfg.rand_handle_drive_max_force is None
-        else cfg.rand_handle_drive_max_force
-    )
-    handle_drive.GetDampingAttr().Set(0.5)
-    handle_drive.GetStiffnessAttr().Set(50.0)
+    author_joint_dynamics(hinge_joint.GetPrim(), handle_joint.GetPrim(), dynamics)
     _update_joint_transform(stage, handle_joint_prim_path, panel_prim_path, handle_prim_path)
 
     # build latch
@@ -1182,6 +1162,11 @@ def spawn_door(
         "hingeDriveDamping": hinge_drive.GetDampingAttr().Get(),
         "hingeDriveStiffness": hinge_drive.GetStiffnessAttr().Get(),
         "handleDriveMaxForce": handle_drive.GetMaxForceAttr().Get(),
+        "handleJointFriction": dynamics['handleJointFriction'],
+        "handleDriveStiffness": handle_drive.GetStiffnessAttr().Get(),
+        "handleDriveDamping": handle_drive.GetDampingAttr().Get(),
+        "handleDriveTargetPosition": handle_drive.GetTargetPositionAttr().Get(),
+        "jointDynamicsPolicy": POLICY,
         "latchModel": LATCH_MODEL if cfg.build_latch else "none",
         "visual": visual_metadata,
     }

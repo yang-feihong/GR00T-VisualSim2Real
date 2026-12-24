@@ -133,6 +133,8 @@ def release_aperture_seed(p,q,a,rows,model,scene,nonhandle_scene,opened,closed,c
 def plan_release_route(planner,fsm,state,rows,end,end_q):
     """Shared fixed-endpoint optimization with the in-place release exception."""
     from .ee_endpoint_route import plan_endpoint_route
+    from .handle_constraints import horizontal_handle_reference
+    state=horizontal_handle_reference(fsm,state)
     lever=planner.joint_grasp_lever;lever.update(state)
     scene=planner.retract_scene;scene.update(state)
     p,q,a,length,valid,guide=plan_endpoint_route(planner.joint_grasp_model,scene,lever,
@@ -142,7 +144,6 @@ def plan_release_route(planner,fsm,state,rows,end,end_q):
         panel_index=planner.gpu_stage_constants['geometry']['panel_body_idx'])
     scene._ee_release_last_metrics=dict(
         main_objective_evaluations=guide.main_objective_evaluations,
-        aperture_objective_evaluations=guide.aperture_objective_evaluations,
         fits_capacity=length<=p.shape[1],mesh_clear=guide.mesh_valid,
         inverse_checked=guide.inverse_checked,inverse_valid=guide.inverse_valid,admitted=valid)
     return p,q,a,length,valid,guide.release_phase_samples

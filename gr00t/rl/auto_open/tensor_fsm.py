@@ -1166,6 +1166,10 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         )
         physical, physical_conditions = self._terminal_physical_conditions(state, rows)
         restored &= physical
+        handle_stow = self.stage[rows] == int(self.Stage.STOW_ARM_AND_CLOSE_GRIPPER)
+        door_unlocked = torch.ones(len(rows), dtype=torch.bool, device=self.device)
+        door_unlocked[handle_stow] = self.handle_unlocked(state, rows[handle_stow])
+        restored &= door_unlocked
         conditions = {
             **physical_conditions,
             "path_complete": (path_complete, path_complete.to(torch.float32), "==", 1.0),
@@ -1184,6 +1188,9 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                           t[selected] if torch.is_tensor(t) and t.ndim > 0 else t)
                     for key, (p, v, op, t) in conditions.items()
                 }
+                if stage == self.Stage.STOW_ARM_AND_CLOSE_GRIPPER:
+                    unlocked = door_unlocked[selected]
+                    stage_conditions['door_unlocked'] = (unlocked, unlocked.float(), '==', 1.)
                 self.record_acceptance(stage, stage_rows, stage_conditions, required_streak=10)
         settled = consecutive_steps(restored, self.release_stable_steps[rows])
         self.release_stable_steps[rows] = settled

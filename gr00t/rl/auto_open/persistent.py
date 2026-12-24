@@ -3,9 +3,11 @@
 Only a completed job may release its client while retaining the worker. A lost
 client, a task exception, a removed launch lease, or an explicit STOP invalidates
 the worker. Jobs are serialized under a lock; phase, pool size, settings and
-source fingerprint select independent workers.
+source fingerprint select compatible workers. A GPU slot retains only one
+worker: switching configuration retires the previous idle service first.
 """
 import argparse
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -104,6 +106,89 @@ def alive(metadata):
                 and process_identity(metadata['pid']) == metadata['identity'])
 
 
+def gpu_slot(command, environ):
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument('--device', default='cuda:0')
+    options, _ = parser.parse_known_args(command[2:])
+    device = options.device
+    visible = environ.get('CUDA_VISIBLE_DEVICES')
+    if visible is not None and device.startswith('cuda'):
+        index = int(device.split(':')[1]) if ':' in device else 0
+        devices = visible.split(',')
+        if index >= len(devices) or not devices[index].strip():
+            raise ValueError('Persistent worker device is outside CUDA_VISIBLE_DEVICES')
+        return 'cuda:' + devices[index].strip()
+    return device
+
+
+@contextmanager
+def client_lock(path, stop):
+    from gr00t.rl.batch_workflow import check_launch_lease
+    with path.open('a') as lock:
+        while True:
+            stop.raise_if_requested()
+            check_launch_lease()
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(.2)
+        yield
+
+
+def retire_incompatible_workers(worker_root, current, slot, stop):
+    """Called under the GPU lock, before publishing a new job or starting Kit."""
+    from gr00t.rl.batch_workflow import check_launch_lease
+    for path in sorted(worker_root.glob('*/worker.json')):
+        other = path.parent
+        if other == current:
+            continue
+        metadata = json.loads(path.read_text())
+        if not alive(metadata):
+            continue
+        other_slot = metadata.get('gpu_slot')
+        if other_slot is None:
+            # Workers created before the slot guard recorded only PID/starttime.
+            # Resolve their actual startup device; never infer it from a rank ID.
+            try:
+                proc = Path('/proc') / str(metadata['pid'])
+                env = dict(item.split('=', 1) for item in
+                           (proc/'environ').read_text().split('\0') if '=' in item)
+                argv = (proc/'cmdline').read_text().rstrip('\0').split('\0')
+                other_slot = gpu_slot(argv, env)
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+        if other_slot != slot or not alive(metadata):
+            continue
+        with (other/'client.lock').open('a') as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RuntimeError(f'GPU {slot} still has an active legacy client: {other}')
+            if list(other.glob('*.lease')):
+                raise RuntimeError(f'GPU {slot} still has a leased legacy worker: {other}')
+            (other/'STOP').touch()
+            print(f'[persistent-scene] retiring idle worker_pid={metadata["pid"]} gpu={slot}', flush=True)
+            try:
+                os.killpg(metadata['pid'], signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            deadline = time.monotonic() + shutdown_grace_s()
+            while alive(metadata) and time.monotonic() < deadline:
+                stop.raise_if_requested()
+                check_launch_lease()
+                time.sleep(.1)
+            if alive(metadata):
+                os.killpg(metadata['pid'], signal.SIGKILL)
+                deadline = time.monotonic() + 10
+                while alive(metadata) and time.monotonic() < deadline:
+                    stop.raise_if_requested()
+                    check_launch_lease()
+                    time.sleep(.1)
+            if alive(metadata):
+                raise RuntimeError(f'Previous GPU worker did not exit: {other}')
+
+
 def client(command):
     with collection_stop_signals() as stop:
         return _client(command, stop)
@@ -112,18 +197,13 @@ def client(command):
 def _client(command, stop):
     from gr00t.rl.batch_workflow import bind_rank_parent_lifetime, check_launch_lease
     bind_rank_parent_lifetime()
-    root = Path(os.environ['AUTO_OPEN_PERSISTENT_WORKER_ROOT'])/worker_key(command, os.environ)
+    worker_root = Path(os.environ['AUTO_OPEN_PERSISTENT_WORKER_ROOT'])
+    root = worker_root/worker_key(command, os.environ)
     root.mkdir(parents=True, exist_ok=True)
-    with (root/'client.lock').open('a') as lock:
-        # Nonblocking acquisition keeps cancellation/lease checks live while queued.
-        while True:
-            stop.raise_if_requested()
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                check_launch_lease()
-                time.sleep(.2)
+    slot = gpu_slot(command, os.environ)
+    slot_key = hashlib.sha256(slot.encode()).hexdigest()[:24]
+    with client_lock(worker_root/f'gpu-{slot_key}.lock', stop), client_lock(root/'client.lock', stop):
+        retire_incompatible_workers(worker_root, root, slot, stop)
         metadata_path = root/'worker.json'
         metadata = json.loads(metadata_path.read_text()) if metadata_path.exists() else None
         log = root/'worker.log'
@@ -148,7 +228,7 @@ def _client(command, stop):
             with log.open('a') as stream:
                 process = subprocess.Popen(command, env=env, stdout=stream,
                                            stderr=subprocess.STDOUT, start_new_session=True)
-            metadata = dict(pid=process.pid, identity=process_identity(process.pid))
+            metadata = dict(pid=process.pid, identity=process_identity(process.pid), gpu_slot=slot)
             atomic_json(metadata_path, metadata)
         completed = False
         deadline = None

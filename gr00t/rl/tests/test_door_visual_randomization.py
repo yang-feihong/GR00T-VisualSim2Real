@@ -96,7 +96,7 @@ def test_light_snapshot_replays_under_a_different_environment_index():
                  _resolved_door_prim_path=lambda env, env_id: destination)
     exec(compile(ast.Module(body=replay_helpers, type_ignores=[]), str(replay_source), "exec"), check)
     check["_assert_source_scene"](
-        SimpleNamespace(sim=SimpleNamespace(stage=replay)), 7,
+        SimpleNamespace(sim=SimpleNamespace(stage=replay), cfg=SimpleNamespace()), 7,
         {"provenance": {"door_randomization": usd_json_value(stage.GetPrimAtPath(parent).GetCustomData()),
                         "door_asset": snapshot}}, 17,
     )

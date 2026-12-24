@@ -6,7 +6,7 @@ from gr00t.rl.robot_control.planning_geometry import _normalize, _quat_rotate
 
 
 def horizontal_handle_reference(fsm, state):
-    """Copy only door reference tensors; robot feedback/commands remain live."""
+    """Use the zero-angle handle for grasp/release geometry, retaining live robot data."""
     reference = dict(state)
     bodies = state['door_body_state_w'].clone()
     joints = state['door_joint_position'].clone()

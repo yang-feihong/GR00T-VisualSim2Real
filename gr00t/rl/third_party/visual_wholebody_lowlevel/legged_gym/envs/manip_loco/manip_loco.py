@@ -891,6 +891,13 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
             )
             if state["door_body_state_w"] is not None:
                 state["door_body_state_w"] = state["door_body_state_w"].detach().clone()
+            if 'latch_joint' in state['door_joint_names'] and not hasattr(self, 'vlnverse_doorways'):
+                from gr00t.rl.scene.doorman_latch_state import DoorManLatchState
+                if not hasattr(self, '_doorman_latch_state'):
+                    self._doorman_latch_state = DoorManLatchState(
+                        sim_utils.get_current_stage(), self.door, self.num_envs, self.device)
+                state['door_latch_locked'] = self._doorman_latch_state.locked(state)
+                state['door_latch_state_source'] = 'doorman_bolt_strike_geometry'
         else:
             state.update(
                 {

@@ -122,11 +122,10 @@ def build_native_articulation(stage,record,binding,path='/World/NativeDoor'):
     handle_joint.CreateLocalRot0Attr().Set(rotation);handle_joint.CreateLocalRot1Attr().Set(rotation)
     handle_joint.CreateLowerLimitAttr(0.);handle_joint.CreateUpperLimitAttr(45.)
     handle_joint.CreateCollisionEnabledAttr(False)
-    # Same spring, damping, and press range as the Doorman lever. Geometry,
-    # mounting point, and the asset's own opening sign remain source-based.
-    drive=UsdPhysics.DriveAPI.Apply(handle_joint.GetPrim(),'angular')
-    drive.CreateStiffnessAttr(50.);drive.CreateDampingAttr(.5)
-    drive.CreateTargetPositionAttr(-15.);drive.CreateMaxForceAttr(1.5)
+    # Initial asset defaults use the common policy; scene activation replaces
+    # these with each episode's sample without changing geometry or limits.
+    from gr00t.rl.scene.door_dynamics import author_joint_dynamics, sample_joint_dynamics
+    author_joint_dynamics(hinge_joint.GetPrim(), handle_joint.GetPrim(), sample_joint_dynamics(0))
     copied=[];hinge_contact_exemptions=[]
     all_rows=list(record['meshes'])+[dict(r,source_prim=r['path']) for r in record.get('nonmesh_geometry',[])]
     expanded=[]

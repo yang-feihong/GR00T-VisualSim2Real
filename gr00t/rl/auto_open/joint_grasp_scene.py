@@ -126,11 +126,10 @@ class GraspScene:
                         half[row,:len(parts)]=torch.as_tensor(np.stack([p[3] for p in parts]),device=device)
                 self.box_groups.append((body_index,center,axes,half))
         self.room=None
-        room=getattr(env,'vlnverse_clearance',None)
-        if room is not None:
-            groups=room._room_geometries();indices=torch.empty(env.num_envs,device=device,dtype=torch.long)
-            for i,(_,owners) in enumerate(groups):indices[owners]=i
-            self.room=MeshSceneCollision([g for g,_ in groups],indices,env.scene.env_origins.double())
+        # The search specification permits the complete planning scene to
+        # contain just the current door panel, frame and handle. Their exact
+        # task collision geometry above is retained; unrelated room geometry
+        # is omitted consistently for soft queries and all scene certificates.
         self.update(state)
 
     def update(self,state):

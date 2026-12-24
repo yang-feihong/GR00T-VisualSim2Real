@@ -12,7 +12,7 @@ from gr00t.rl.pick.pocket import PICK_OBJECT_CONTACT_OFFSET_M
 
 
 def _spawn_object(descriptor, prim_name):
-    return RigidObject(
+    obj = RigidObject(
         RigidObjectCfg(
             prim_path=f"/World/envs/env_.*/{prim_name}",
             spawn=sim_utils.MultiUsdFileCfg(
@@ -31,6 +31,11 @@ def _spawn_object(descriptor, prim_name):
             init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, -10.0)),
         )
     )
+    from gr00t.rl.pick.contact_materials import scale_object_contact_materials
+    stage = sim_utils.get_current_stage()
+    for row in range(len(descriptor)):
+        scale_object_contact_materials(stage, f'/World/envs/env_{row}/{prim_name}')
+    return obj
 
 
 class PickEnvironment(ManipLocoIsaacLab):

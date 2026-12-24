@@ -76,6 +76,12 @@ def acquire_runner(args, factory):
                 fixed = UsdPhysics.FixedJoint(env.sim.stage.GetPrimAtPath(path + '/source_frame/fixed_joint'))
                 fixed.GetLocalPos0Attr().Set(Gf.Vec3f(*[
                     a + b for a, b in zip(env.vlnverse_doorways[row]['center'], origins[row])]))
+        else:
+            from gr00t.rl.manual_doors.physics import author_episode_dynamics
+            for target, seed in zip(env.cfg.scene_mechanism_targets, args.episode_seeds, strict=True):
+                author_episode_dynamics(env.sim.stage, target, seed)
+        from gr00t.rl.manual_doors.physics import sync_retained_dynamics
+        sync_retained_dynamics(env, active_count)
         from gr00t.rl.simulator.isaacsim.scene_brightness import randomize_scene_brightness
         brightness = randomize_scene_brightness(
             env.sim.stage, env.scene_assembly.roots[:active_count], args.episode_seeds,

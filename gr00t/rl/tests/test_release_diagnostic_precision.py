@@ -16,7 +16,7 @@ def test_restore_records_numeric_metrics_without_boolean_coercion(monkeypatch, d
     planner._sample_gpu_retract = lambda fsm, state, rows: rows
     planner.path_diagnostics = []
     planner.retract_scene = SimpleNamespace(_ee_release_last_metrics=dict(
-        main_objective_evaluations=20, aperture_objective_evaluations=8,
+        main_objective_evaluations=11,
         mesh_clear=torch.tensor([True, False], device=device),
         residual=torch.tensor([.125, .25], dtype=torch.float64, device=device)))
     rows = torch.tensor([1, 0], device=device)
@@ -39,7 +39,7 @@ def test_restore_records_numeric_metrics_without_boolean_coercion(monkeypatch, d
     label, owners, metrics = planner.path_diagnostics[-1]
     assert label == 'joint_release_gates'
     assert owners.tolist() == [1, 0]
-    for key, expected in [('main_objective_evaluations', 20), ('aperture_objective_evaluations', 8)]:
+    for key, expected in [('main_objective_evaluations', 11)]:
         assert metrics[key].dtype == torch.int64
         assert metrics[key].item() == expected
     assert metrics['mesh_clear'].dtype == torch.bool

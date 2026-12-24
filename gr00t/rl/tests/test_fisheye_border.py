@@ -244,6 +244,7 @@ def test_capture_before_rotation_and_finish_persists_actual_parameters(mode):
     image = np.random.default_rng(3).integers(0, 256, (480, 640, 3), dtype=np.uint8)
     collector = AutoOpenStandardEpisodeCollector.__new__(AutoOpenStandardEpisodeCollector)
     collector.seed, collector.env_id, collector.episode_index = 19, 7, 0
+    collector.controller = SimpleNamespace(latch_joint_idx=-1)
     collector._fisheye_borders = {}
     collector.runner = SimpleNamespace(
         rgb_camera_manager=SimpleNamespace(camera_spec_for_env=lambda name, env_id: spec)

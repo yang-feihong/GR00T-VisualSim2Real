@@ -557,7 +557,7 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
     out_p=published_tensor(start[:,None].expand(n,capacity,3).clone())
     out_q=published_tensor(start_q[:,None].expand(n,capacity,4).clone())
     out_a=published_tensor(q0[:,None].expand(n,capacity).clone())
-    lengths=torch.ones_like(zero);valid=zero.bool();evaluations=zero.clone();opening_evaluations=zero.clone()
+    lengths=torch.ones_like(zero);valid=zero.bool();evaluations=zero.clone()
     witness=start.new_full((n,capacity,6),torch.nan)
     mesh=valid.clone();inverse_ok=valid.clone()
     before=start.new_zeros(n);after=before.clone()
@@ -570,7 +570,6 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         out_p[requested],out_q[requested],out_a[requested],lengths[requested],valid[requested]=pp,qq,aa,ll,okay
         if guide.inverse_witness is not None:witness[requested]=guide.inverse_witness
         evaluations[requested]=guide.main_objective_evaluations
-        opening_evaluations[requested]=guide.aperture_objective_evaluations
         mesh[requested]=guide.mesh_valid;inverse_ok[requested]=guide.inverse_valid
         metrics=scene._ee_gradient_last_metrics
         before[requested]=metrics['initial_obstacle_cost'].to(before)
@@ -584,7 +583,7 @@ def plan_joint_grasp(state,rows,model,scene,center,axis,radius,half,q_open,q_clo
         branch_route_attempts=zero,connection_route_attempts=zero,connection_selected=zero-1,
         attempted_routes=eligible[:,0].long(),selected_route=zero,
         route_geometry_queries=zero,route_inverse_queries=zero,
-        optimization_evaluations=evaluations,aperture_refinement_evaluations=opening_evaluations,
+        optimization_evaluations=evaluations,
         red_refinement_before=before,red_refinement_after=after,
         red_refinement_used=valid.clone(),route_inverse_probe_queries=zero,route_inverse_probe_rejections=zero,
         selected_target_position_world_m=chosen[:,0],selected_target_orientation_world_wxyz=chosen_q[:,0],

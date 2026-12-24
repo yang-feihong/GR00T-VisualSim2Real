@@ -44,7 +44,7 @@ def main():
             for seed in args.validation_seeds:
                 config = copy.deepcopy(configs[index])
                 config.random_seed = stream_seed(seed, 'door_physics')
-                expected = sample_native_door_physics(config)
+                expected = sample_native_door_physics(config, current_joint_dynamics=True)
                 path = '/World/ScalarProbe'
                 config.func(path, config)
                 root = sim.stage.GetPrimAtPath(path)

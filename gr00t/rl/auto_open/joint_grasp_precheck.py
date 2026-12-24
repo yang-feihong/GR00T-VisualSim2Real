@@ -180,8 +180,7 @@ def qualify_grasp(planner,fsm,state,rows):
     """Admit one task-geometry target, optimize and validate its arrival path."""
     from gr00t.rl.auto_open.grasp_certification import certify_grasp
     from gr00t.rl.auto_open.joint_grasp import JointGraspPlan
-    from gr00t.rl.auto_open.ee_gradient_route import MAX_EVALUATIONS,APERTURE_REFINEMENT_EVALUATIONS
-    max_evaluations=MAX_EVALUATIONS
+    from gr00t.rl.auto_open.ee_gradient_route import MAIN_EVALUATIONS
     from gr00t.rl.auto_open.handle_constraints import horizontal_handle_reference
     state=horizontal_handle_reference(fsm,state)
     scene=planner.joint_grasp_scene
@@ -205,12 +204,9 @@ def qualify_grasp(planner,fsm,state,rows):
     zero=torch.zeros(len(rows),device=rows.device,dtype=torch.long)
     attempts=detail.get('attempted_routes',zero[:,None]).sum(-1)
     evaluations=detail.get('optimization_evaluations',zero[:,None]).sum(-1)
-    opening_evaluations=detail.get('aperture_refinement_evaluations',zero[:,None]).sum(-1)
     detail.update(route_attempts_total=attempts,
-        search_count_exhausted=(evaluations>=max_evaluations)&~result['plan'].valid,
-        optimization_evaluations=evaluations,optimization_evaluation_limit=torch.full_like(zero,max_evaluations),
-        aperture_refinement_evaluations=opening_evaluations,
-        aperture_refinement_evaluation_limit=torch.full_like(zero,APERTURE_REFINEMENT_EVALUATIONS),
+        search_count_exhausted=(evaluations>=MAIN_EVALUATIONS)&~result['plan'].valid,
+        optimization_evaluations=evaluations,optimization_evaluation_limit=torch.full_like(zero,MAIN_EVALUATIONS),
         route_candidate_limit=torch.ones_like(zero),
-        per_candidate_evaluation_limit=torch.full_like(zero,MAX_EVALUATIONS))
+        per_candidate_evaluation_limit=torch.full_like(zero,MAIN_EVALUATIONS))
     return result

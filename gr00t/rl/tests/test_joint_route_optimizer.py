@@ -7,7 +7,8 @@ import torch
 @pytest.mark.parametrize('device',['cpu','cuda:0'])
 @pytest.mark.parametrize('reverse',[False,True])
 @pytest.mark.parametrize('certificate_policy',['accept','second','reject'])
-def test_one_curve_fixed_boundaries_and_bounded_evaluations(monkeypatch,reverse,device,certificate_policy):
+@pytest.mark.parametrize('evaluation_limit',[3,11])
+def test_one_curve_fixed_boundaries_and_bounded_evaluations(monkeypatch,reverse,device,certificate_policy,evaluation_limit):
     if device.startswith('cuda') and not torch.cuda.is_available():pytest.skip('CUDA unavailable')
     count=3
     from gr00t.rl.auto_open import ee_gradient_route as opt
@@ -31,7 +32,7 @@ def test_one_curve_fixed_boundaries_and_bounded_evaluations(monkeypatch,reverse,
             from gr00t.rl.auto_open.grasp_routes import retime_grasp_knots
             self.published_values=retime_grasp_knots(p,q,a[:,0],p.new_full((count,),-1.),a[:,-1],dt=.02,
                 capacity=None,aperture_knots=a,continuous_clock=True,differentiable_clock=True)
-            rp,rq,ra,rl=self.published_values
+            rp=self.published_values[0]
             self.published_body_gaps=rp.new_full((*rp.shape[:2],2),.08)
             cost=p.new_zeros(len(p))
             self.future_clearance_history.append(cost.detach())
@@ -50,8 +51,9 @@ def test_one_curve_fixed_boundaries_and_bounded_evaluations(monkeypatch,reverse,
     a=-.3*torch.sin(torch.pi*u)[None];a=a.expand(count,-1).clone();a[:,0]=0;a[:,-1]=0
     if reverse:p=p.flip(1);q=q.flip(1);a=a.flip(1)
     guide=Guide();scene=NS()
+    budget={'iterations':evaluation_limit-1} if evaluation_limit==3 else {}
     pp,qq,aa,length=opt.optimize_route(p,q,a,torch.full((count,),65,device=device),torch.arange(count,device=device),None,scene,
-        p.new_full((count,),-1.),a[:,-1],dt=.02,capacity=1024,panel_index=1,guide=guide,iterations=2,aperture_evaluations=0)
+        p.new_full((count,),-1.),a[:,-1],dt=.02,capacity=1024,panel_index=1,guide=guide,**budget)
     assert torch.equal(pp[:,0].double(),p[:,0].float().double())
     assert torch.equal(pp[0,length[0]-1].double(),p[0,-1].float().double())
     assert torch.equal(qq[:,0].double(),q[:,0].float().double())
@@ -61,8 +63,10 @@ def test_one_curve_fixed_boundaries_and_bounded_evaluations(monkeypatch,reverse,
     assert raw_metrics['evaluated_costs'].device==p.device
     metrics={key:value.detach().cpu().tolist() if torch.is_tensor(value) else value
              for key,value in raw_metrics.items()}
-    evaluations=3
-    assert metrics['objective_evaluations']==evaluations
+    evaluations=metrics['objective_evaluations']
+    assert metrics['main_evaluation_limit']==evaluation_limit
+    assert metrics['objective_evaluations']==metrics['main_objective_evaluations']
+    assert evaluations==(evaluation_limit if certificate_policy=='reject' else 2)
     assert len(guide.future_clearance_history)==evaluations
     if certificate_policy in ('accept','second'):
         for row in range(count):

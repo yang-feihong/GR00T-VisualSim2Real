@@ -528,7 +528,7 @@ class AutoOpenStandardEpisodeCollector:
         if "door_latch_locked" in state:
             if state["door_latch_locked"] is None:
                 raise RuntimeError("Cannot record latch state before mechanism physics initialization")
-            self._latch_state_source = "native_physics_locked_state"
+            self._latch_state_source = state.get('door_latch_state_source', "native_physics_locked_state")
             return "locked" if bool(_numpy(state["door_latch_locked"]).reshape(-1)[0]) else "unlocked"
         # Procedural doors without the native latch driver retain their existing
         # position-based definition, explicitly distinguished in provenance.

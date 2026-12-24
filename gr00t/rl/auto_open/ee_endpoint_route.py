@@ -32,8 +32,8 @@ def plan_endpoint_route(model,scene,lever,state,rows,end,end_q,terminal_aperture
     joints=state['dof_pos'][state_rows][:,joint_ids].double()
     from .ee_route_initialization import initialize_route
     p,q,a,witness,command_joints,fraction,init_metrics=initialize_route(model,scene,lever,rows,
-        start,start_q,end,end_q,initial,opened,closed,roots,joints,joint_limits,release=True)
-    guide=ReleaseGuide(model,scene,scene,lever,rows,opened,closed,dt,roots,command_joints,joint_limits)
+        start,start_q,end,end_q,initial,opened,closed,roots,joints,joint_limits)
+    guide=ReleaseGuide(model,scene,lever,rows,opened,closed,dt,roots,command_joints,joint_limits)
     guide.in_place_release=True;guide.release_panel_index=panel_index
     guide.initial_release_progress=fraction
     # The grasp's inherited real start is the outward problem's terminal
@@ -44,11 +44,80 @@ def plan_endpoint_route(model,scene,lever,state,rows,end,end_q,terminal_aperture
     moved=((progress-fraction[:,None])/(1-fraction[:,None]).clamp_min(1e-6)).clamp(0,1)
     reference_p=torch.cat((sample_progress(p,moved)[...,:2],p[...,2:]),-1)
     reference_q=sample_progress(q,moved,quaternion=True)
-    from gr00t.rl.robot_control.pose_planning import solve_pose_grid
+    from .ik_reference_continuation import reference_continuation
     with torch.no_grad():
-        reference_ik=solve_pose_grid(reference_p,reference_q,roots,command_joints,joint_limits,sample_seeds=witness)
+        # Both seeds solve the same Cartesian path in actual command order.
+        # The alternate seed is a boundary inverse already found by the shared
+        # initializer. No joint path is interpolated or commanded.
+        n=len(rows)
+        boundary_seed=witness[:,0]if release else witness[:,-1]
+        bank=torch.stack((joints,boundary_seed),0).reshape(2*n,6)
+        values=reference_continuation(
+            reference_p[None].expand(2,-1,-1,-1).reshape(2*n,QUERIES,3),
+            reference_q[None].expand(2,-1,-1,-1).reshape(2*n,QUERIES,4),
+            roots[None].expand(2,-1,-1).reshape(2*n,13),bank,joint_limits,
+            reverse=not release)
+        values=tuple(value.reshape(2,n,*value.shape[1:])for value in values)
+        candidates,pe,qe=values[:3]
+        from gr00t.rl.robot_control.path_acceptance import prefix_weight,terminal_weight
+        from gr00t.rl.robot_control.pose_planning import PLANNING_POSITION_TOLERANCE_M
+        start_weight=prefix_weight(reference_p,reference_q,.05)[None]
+        end_weight=(terminal_weight(reference_p,reference_q,
+            torch.full((n,),QUERIES,device=rows.device,dtype=torch.long),.05)[None]
+            if not release else torch.zeros_like(start_weight))
+        ptol=torch.maximum(torch.full_like(pe,PLANNING_POSITION_TOLERANCE_M),pe[:,:,:1]*start_weight)
+        ptol=torch.maximum(ptol,pe[:,:,-1:]*end_weight)
+        qtol=1e-4+qe[:,:,:1]*start_weight+qe[:,:,-1:]*end_weight
+        violation=((pe-ptol).clamp_min(0)+.05*(qe-qtol).clamp_min(0)).amax(-1)
+        roughness=(candidates[:,:,1:]-candidates[:,:,:-1]).square().sum((-1,-2))
+        alternate=(violation[0]>0)&((violation[1]<violation[0])|
+            ((violation[1]==violation[0])&(roughness[1]<roughness[0])))
+        # Use the same nearby numerical-branch preference as endpoint_inverse.
+        # A lower path residual alone must not purchase a farther initial
+        # configuration. This changes initialization ranking only; all hard
+        # trajectory gates and the inherited Cartesian command stay unchanged.
+        actual_first=candidates[:,:,-1]if not release else candidates[:,:,0]
+        initial_distance=(actual_first-joints[None]).square().sum(-1)
+        alternate&=initial_distance[1]<=initial_distance[0]
+        selected=alternate.long();owner=torch.arange(n,device=rows.device)
+        reference_joints,reference_position_error,reference_orientation_error,achieved_p,achieved_q=(
+            value[selected,owner]for value in values)
+        init_metrics.update(reference_inverse_seed_bank_selected=selected,
+            reference_inverse_seed_bank_violation=violation.transpose(0,1),
+            reference_inverse_seed_bank_roughness=roughness.transpose(0,1),
+            reference_inverse_seed_bank_initial_distance_squared_rad=initial_distance.transpose(0,1))
+    # Restore the Cartesian initial guess toward the same continuous inverse
+    # branch. Fixed actual endpoints and the existing contact-phase XY/attitude
+    # are preserved. This is numerical feasibility restoration, not a joint-
+    # interpolated trajectory or an expansion of the endpoint allowance.
+    from .ee_gradient_route import nlerp
+    # Overrelax numerical pose restoration slightly into the feasible side.
+    # This only changes the Cartesian initial guess; all endpoint and final
+    # pose tolerances remain unchanged.
+    shift=achieved_p-reference_p
+    gain=1.25*(.03/(1.25*shift.norm(dim=-1)).clamp_min(.03)).clamp_max(1)
+    projected_p=reference_p+shift*gain[...,None]
+    chord=torch.minimum((reference_q-achieved_q).norm(dim=-1),(reference_q+achieved_q).norm(dim=-1))
+    angle=4*(chord/2).clamp_max(1).asin()
+    projected_q=nlerp(reference_q,achieved_q,1.25*(.20/(1.25*angle).clamp_min(.20)).clamp_max(1))
+    projected_p[...,:2]=torch.where((moved==0)[...,None],start[:,None,:2],projected_p[...,:2])
+    projected_q=torch.where((moved==0)[...,None],start_q[:,None],projected_q)
+    projected_p[:,0],projected_p[:,-1]=start,end
+    projected_q[:,0],projected_q[:,-1]=start_q,end_q
+    unphase=fraction[:,None]+(1-fraction[:,None])*progress
+    p=torch.cat((sample_progress(projected_p,unphase)[...,:2],projected_p[...,2:]),-1)
+    q=sample_progress(projected_q,unphase,quaternion=True)
+    p[:,0],p[:,-1]=start,end
+    q[:,0],q[:,-1]=start_q,end_q
+    init_metrics.update(reference_restoration_translation_m=(projected_p-reference_p).norm(dim=-1).amax(-1),
+                        reference_restoration_orientation_rad=angle.amax(-1))
+    reference_p=torch.cat((sample_progress(p,moved)[...,:2],p[...,2:]),-1)
+    reference_q=sample_progress(q,moved,quaternion=True)
     guide.reference_positions=reference_p.detach();guide.reference_orientations=reference_q.detach()
-    guide.reference_joints=reference_ik.arm_joint_positions.detach()
+    guide.reference_joints=reference_joints.detach()
+    guide.joints=reference_joints[:,0].detach()
+    init_metrics.update(reference_max_position_error_m=reference_position_error.amax(-1),
+                        reference_max_orientation_error=reference_orientation_error.amax(-1))
     result=optimize_route(p,q,a,length,rows,model,scene,opened,closed,dt=dt,
         capacity=capacity,panel_index=panel_index,guide=guide)
     pp,qq,aa,ll=result

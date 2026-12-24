@@ -36,6 +36,12 @@ class ManualDoorEnvironment(VlnverseDoorEnvironment):
 
     def _attach_existing_doors(self):
         from pxr import Gf, UsdPhysics
+        if self.cfg.scene_mechanism_snapshots is None:
+            from .physics import author_episode_dynamics
+            stage = sim_utils.get_current_stage()
+            for target, seed in zip(self.cfg.scene_mechanism_targets,
+                                     self.cfg.vlnverse_episode_seeds, strict=True):
+                author_episode_dynamics(stage, target, seed)
         super()._attach_existing_doors()
         stage = sim_utils.get_current_stage()
         origins = self.scene.env_origins.detach().cpu().tolist()

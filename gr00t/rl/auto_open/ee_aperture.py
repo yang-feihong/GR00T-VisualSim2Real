@@ -105,3 +105,28 @@ def aperture_comfort(p, q, original, rows, model, lever, opened, closed, *, gras
         value.copy_(torch.maximum(value.clamp_max(0), opened[:, None]))
         value[:, 0], value[:, -1] = original[:, 0], closed
     return seed, dict(low=torch.minimum(low, high).float(), high=torch.maximum(low, high).float(), slope=GAP_PER_RAD)
+
+
+def contract_opening(raw, terminal, fraction):
+    """Shrink the effective opening, including a clipped maximum plateau.
+
+    The ordinary aperture controls still choose the curve. This joint-search
+    coordinate contracts it toward its prescribed grasp aperture; it does
+    not assign a pose, a closing waypoint, or a phase of robot motion.
+    """
+    return raw + fraction.reshape(-1, 1) * (terminal[:, None]-raw).clamp_min(0)
+
+
+def opening_measures(a, lengths, dt):
+    """Peak radians, actual opening exposure (rad s), and open seconds.
+
+    Zero radians is physical closure; there is no invented angle threshold.
+    Integrate the published piecewise-linear command, excluding padded samples.
+    """
+    active = torch.arange(a.shape[1]-1, device=a.device)[None] < lengths[:, None]-1
+    opening = (-a).clamp_min(0)
+    exposure = ((opening[:, :-1]+opening[:, 1:])*.5).masked_fill(~active, 0).sum(-1)*dt
+    duration = active & ((opening[:, :-1] > 0) | (opening[:, 1:] > 0))
+    valid = torch.arange(a.shape[1], device=a.device)[None] < lengths[:, None]
+    peak = opening.masked_fill(~valid, 0).amax(-1)
+    return torch.stack((peak, exposure, duration.sum(-1)*dt), -1)

@@ -2,7 +2,8 @@
 from types import SimpleNamespace as NS
 import pytest
 import torch
-from gr00t.rl.auto_open.ee_aperture import aperture_comfort, single_open_close
+from gr00t.rl.auto_open.ee_aperture import (aperture_comfort, single_open_close,
+                                             contract_opening, opening_measures)
 from gr00t.rl.auto_open.ee_release import release_path_clear, release_aperture_seed
 
 
@@ -171,3 +172,25 @@ def test_moving_only_query_matches_full_cad_gap_exactly():
     both=lever.gaps(rows,model,p,q,angles,maximum_distance=.08)[1]
     only=lever.moving_gap(rows,model,p,q,angles,maximum_distance=.08)
     assert torch.equal(only,both)
+
+
+@pytest.mark.parametrize('device', ['cpu', 'cuda:0'])
+def test_contraction_has_a_gradient_on_a_maximum_plateau(device):
+    if device.startswith('cuda') and not torch.cuda.is_available():
+        pytest.skip('CUDA unavailable')
+    raw=torch.full((3, 65), -2., device=device, requires_grad=True)
+    fraction=torch.zeros(3, 1, 1, device=device, requires_grad=True)
+    clipped=raw.clamp_min(-1.)
+    result=contract_opening(clipped, raw.new_full((3,), -.1), fraction)
+    (-result).sum().backward()
+    assert (raw.grad == 0).all()
+    assert (fraction.grad < 0).all()
+    contracted=contract_opening(clipped, raw.new_full((3,), -.1), fraction.detach()+.25)
+    assert (contracted > result).all()
+    assert (contracted <= -.1).all()
+
+
+def test_opening_measures_exclude_padding_and_include_holding_time():
+    a=torch.tensor([[0., -1., -1., 0., -10.], [0., -.5, 0., -10., -10.]])
+    measures=opening_measures(a, torch.tensor([4, 3]), .1)
+    torch.testing.assert_close(measures, torch.tensor([[1., .2, .3], [.5, .05, .2]]))

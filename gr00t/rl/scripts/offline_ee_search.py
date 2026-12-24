@@ -100,6 +100,8 @@ def robot_model(device):
 
 
 def prepare_batch(items,record,device):
+    from gr00t.rl.auto_open.geometry import _joint_axis_in_parent
+    from gr00t.rl.auto_open.handle_constraints import horizontal_handle_reference
     state=stack_states([item.state for item in items],device)
     origins=torch.tensor([item.provenance['batch_scene_origin_m'] for item in items],
                          device=device,dtype=torch.float64)
@@ -109,6 +111,14 @@ def prepare_batch(items,record,device):
         parent=UsdGeom.Xform.Define(stage,f'/World/envs/env_{row}')
         parent.AddTranslateOp().Set(Gf.Vec3d(*map(float,item.provenance['batch_scene_origin_m'])))
         stage.DefinePrim(root,'Xform').GetReferences().AddReference(record['scene_usd_path'],record['source_prim'])
+    # The manual-door archive uses hinge/handle joint indices 0/1 and
+    # frame/panel/handle body indices 0/1/2. Match both production planners:
+    # retain the measured panel pose, but query the handle at joint angle zero.
+    axes=np.asarray([_joint_axis_in_parent(stage.GetPrimAtPath(root+'/door_panel/handle_joint'))
+                     for root in roots])
+    reference=NS(panel_body_idx=1,handle_body_idx=2,handle_joint_idx=1,
+        handle_joint_axis_panel_local=torch.as_tensor(axes,device=device,dtype=state['door_body_state_w'].dtype))
+    state=horizontal_handle_reference(reference,state)
     env=NS(device=device,num_envs=n,dt=.02,sim=NS(stage=stage),scene=NS(env_origins=origins),
            door=NS(prim_path_for_env=lambda row:roots[row],body_names=['source_frame','door_panel','door_handle']))
     groups=grouped_room_geometries([record]*n,device)
@@ -164,7 +174,6 @@ def main():
                 batch_seconds=elapsed,batch_size=len(items),peak_gpu_allocated_mb=peak,
                 endpoint_source=item.endpoint_source,episode=item.case.get('original_episode'),
                 main_evaluations=guide.main_objective_evaluations,
-                aperture_evaluations=guide.aperture_objective_evaluations,
                 optimizer={key:(value[index] if isinstance(value,list) and len(value)==len(items) else value)
                            for key,value in metrics.items()})
             if args.task=='release':row['handoff']=json_value(guide.release_phase_samples[index])

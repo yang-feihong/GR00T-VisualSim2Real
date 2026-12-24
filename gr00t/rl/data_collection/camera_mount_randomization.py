@@ -8,6 +8,11 @@ import math
 
 import numpy as np
 
+NOMINAL_MOUNT_PROBABILITY = 0.4
+MAX_FOCAL_SCALE_FRACTION = 0.02
+MAX_PRINCIPAL_POINT_RADIUS_PX = 1.0
+RANDOMIZATION_POLICY = "nominal40_small_camera_jitter_v2"
+
 
 def _rng_for_camera(seed: int, camera_name: str) -> np.random.Generator:
     key = f"auto-open-camera-mount:{camera_name}".encode("utf-8")
@@ -138,7 +143,10 @@ def randomize_camera_mounts(
     Position errors are expressed in the parent link frame. Orientation errors
     are post-multiplied in the nominal camera frame. Each enabled camera with
     ``randomize_for_collection=true`` owns an independent deterministic random
-    stream and remains fixed for the episode.
+    stream and remains fixed for the episode. Independently per camera, 40%
+    retain the nominal mount AND lens. The other 60% draw once inside a small
+    focal/principal-point neighbourhood. Fisheye coefficients stay nominal:
+    independently perturbing them can create repeated peripheral ray bands.
     """
     position_radius_m = float(position_radius_m)
     rotation_angle_deg = float(rotation_angle_deg)
@@ -160,6 +168,12 @@ def randomize_camera_mounts(
             raise ValueError(f"{name} must be finite and non-negative")
     if focal_scale_fraction >= 1.0:
         raise ValueError("camera focal-scale noise must be less than 1")
+    if focal_scale_fraction > MAX_FOCAL_SCALE_FRACTION:
+        raise ValueError("camera focal-scale noise exceeds the supported small-jitter bound 0.02")
+    if principal_point_radius_px > MAX_PRINCIPAL_POINT_RADIUS_PX:
+        raise ValueError("camera principal-point noise exceeds the supported small-jitter bound 1px")
+    if distortion_relative_fraction != 0.0:
+        raise ValueError("fisheye distortion coefficients must remain nominal; use distortion noise 0")
 
     actual_config = copy.deepcopy(camera_config)
     defaults = actual_config.setdefault("defaults", {})
@@ -200,6 +214,13 @@ def randomize_camera_mounts(
             axis /= np.linalg.norm(axis)
             rotation_vector = axis * float(rng.uniform(0.0, rotation_limit))
 
+        # One per-camera decision covers both the mount and the lens. Drawing
+        # here preserves the existing deterministic mount-selection stream.
+        nominal_mount = bool(rng.random() < NOMINAL_MOUNT_PROBABILITY)
+        if nominal_mount:
+            position_delta = np.zeros(3, dtype=np.float64)
+            rotation_vector = np.zeros(3, dtype=np.float64)
+
         nominal_quaternion = _euler_xyz_to_quaternion(nominal_euler)
         actual_quaternion = _quaternion_multiply(
             nominal_quaternion,
@@ -207,6 +228,8 @@ def randomize_camera_mounts(
         )
         actual_position = nominal_position + position_delta
         actual_euler = _quaternion_to_euler_xyz(actual_quaternion)
+        if nominal_mount:
+            actual_euler = nominal_euler.copy()
         camera[position_key] = actual_position.tolist()
         camera[rotation_key] = actual_euler.tolist()
 
@@ -231,20 +254,14 @@ def randomize_camera_mounts(
                 raise ValueError(
                     f"camera {name!r} must define four OpenCV fisheye coefficients"
                 )
-            focal_scale = float(
-                lens_rng.uniform(
-                    1.0 - focal_scale_fraction,
-                    1.0 + focal_scale_fraction,
-                )
-            )
-            principal_delta = _sample_ball(
-                lens_rng, principal_point_radius_px
-            )[:2]
-            distortion_scale = lens_rng.uniform(
-                1.0 - distortion_relative_fraction,
-                1.0 + distortion_relative_fraction,
-                size=4,
-            )
+            if nominal_mount:
+                focal_scale = 1.0
+                principal_delta = np.zeros(2, dtype=np.float64)
+            else:
+                focal_scale = float(lens_rng.uniform(
+                    1.0 - focal_scale_fraction, 1.0 + focal_scale_fraction))
+                principal_delta = _sample_ball(lens_rng, principal_point_radius_px)[:2]
+            distortion_scale = np.ones(4, dtype=np.float64)
             # USD fisheye attributes are float32.  Quantize before writing the
             # runtime JSON so the persisted calibration is byte-for-byte the
             # value the renderer can hold, rather than the float64 request.
@@ -281,6 +298,7 @@ def randomize_camera_mounts(
             lens_sample.update(
                 {
                     "view_randomization": "shared_fx_fy_scale",
+                    "distortion_randomization": "fixed_nominal",
                     "focal_scale": focal_scale,
                     "nominal_fx_fy_px": [nominal_fx, nominal_fy],
                     "actual_fx_fy_px": [actual_fx, actual_fy],
@@ -296,6 +314,10 @@ def randomize_camera_mounts(
                 }
             )
         samples[name] = {
+            "nominal_mount_selected": nominal_mount,
+            "nominal_camera_selected": nominal_mount,
+            "sampling_attempts": 1,
+            "resampling_attempts": 0,
             "parent_link": str(camera.get("body_name", "")),
             "position_delta_parent_m": position_delta.tolist(),
             "position_delta_norm_m": float(np.linalg.norm(position_delta)),
@@ -319,6 +341,10 @@ def randomize_camera_mounts(
             or distortion_relative_fraction > 0.0
         ),
         "seed": int(seed),
+        "policy": RANDOMIZATION_POLICY,
+        "nominal_camera_probability": NOMINAL_MOUNT_PROBABILITY,
+        "nominal_mount_probability": NOMINAL_MOUNT_PROBABILITY,
+        "nominal_selection_scope": "mount_and_lens",
         "position_distribution": "uniform_volume_ball_in_parent_link_frame",
         "position_radius_m": position_radius_m,
         "rotation_distribution": "uniform_angle_and_axis_in_nominal_camera_frame",

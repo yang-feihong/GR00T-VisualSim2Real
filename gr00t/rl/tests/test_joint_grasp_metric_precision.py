@@ -33,7 +33,6 @@ def test_route_metrics_promote_into_sparse_planning_diagnostics(monkeypatch, met
             final_obstacle_cost=torch.tensor([.125, .25], dtype=metric_dtype, device=device))
         guide = SimpleNamespace(inverse_witness=goal.new_zeros(2, capacity, 6),
             main_objective_evaluations=torch.tensor([3, 4], device=device),
-            aperture_objective_evaluations=torch.tensor([1, 2], device=device),
             mesh_valid=torch.ones(2, dtype=torch.bool, device=device),
             inverse_valid=torch.ones(2, dtype=torch.bool, device=device))
         return (goal[:, None].expand(-1, capacity, -1),

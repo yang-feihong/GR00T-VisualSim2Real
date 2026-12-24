@@ -184,19 +184,19 @@ def _parser() -> argparse.ArgumentParser:
         "--camera_focal_scale_noise_fraction",
         type=float,
         default=0.0,
-        help="Standard-data-only shared fx/fy scale variation per camera.",
+        help="Standard-data-only shared fx/fy scale variation per camera (at most 0.02).",
     )
     parser.add_argument(
         "--camera_principal_point_noise_px",
         type=float,
         default=0.0,
-        help="Standard-data-only principal-point variation radius in pixels.",
+        help="Standard-data-only principal-point variation radius in pixels (at most 1).",
     )
     parser.add_argument(
         "--camera_distortion_noise_fraction",
         type=float,
         default=0.0,
-        help="Standard-data-only relative variation of fisheye k1 through k4.",
+        help="Must be 0: retain nominal fisheye k1 through k4 to avoid peripheral bands.",
     )
     parser.add_argument("--max_steps", type=int, default=3000)
     parser.add_argument(

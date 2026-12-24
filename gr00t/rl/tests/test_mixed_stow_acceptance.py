@@ -6,8 +6,9 @@ from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
 from gr00t.rl.scripts.doorman_auto_open import Stage
 
 @pytest.mark.parametrize('device',['cpu','cuda'])
+@pytest.mark.parametrize('lock_source', ['native', 'doorman'])
 @pytest.mark.parametrize('initial_count,pull_count',[(5,1),(1,5),(2,2),(6,0),(0,6)])
-def test_mixed_stow_vector_thresholds_keep_owner_and_stage(device,initial_count,pull_count):
+def test_mixed_stow_vector_thresholds_keep_owner_and_stage(device,lock_source,initial_count,pull_count):
     if device=='cuda' and not torch.cuda.is_available():pytest.skip('CUDA unavailable')
     fsm=TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.device=torch.device(device);fsm.Stage=Stage;fsm.num_envs=9;fsm.pull_door=True
@@ -39,9 +40,17 @@ def test_mixed_stow_vector_thresholds_keep_owner_and_stage(device,initial_count,
     fsm.begin_follow_wall_to_panel=lambda state,rows:arrive('follow',Stage.FOLLOW_WALL_TO_PANEL,rows)
     fsm.begin_move_to_gap_station=lambda state,rows:arrive('gap',Stage.MOVE_TO_GAP_STATION,rows)
     state={'ee_pos':fsm.release_endpoint_world.clone(),'ee_orn':fsm.release_endpoint_quat.clone(),'gripper_position':torch.zeros(9,1,device=device)}
+    unlocked = torch.arange(9, device=device) % 2 == 0
+    if lock_source == 'native':
+        state['door_latch_locked'] = ~unlocked
+    else:
+        fsm.latch_joint_idx = 2
+        fsm.press_handle_latch_threshold_m = torch.full((9,), .02, device=device)
+        state['door_joint_position'] = torch.zeros(9, 3, device=device)
+        state['door_joint_position'][unlocked, 2] = .03
     completed=fsm.advance_stow_arm_and_close_gripper(state)
     expected=selected[1:]
-    expected_gap=expected[original_stage[expected]==int(Stage.STOW_ARM_AND_CLOSE_GRIPPER)].cpu().tolist()
+    expected_gap=expected[(original_stage[expected]==int(Stage.STOW_ARM_AND_CLOSE_GRIPPER)) & unlocked[expected]].cpu().tolist()
     expected_follow=expected[original_stage[expected]==int(Stage.STOW_ARM_AFTER_PULL)].cpu().tolist()
     assert arrivals=={'follow':expected_follow,'gap':expected_gap}
     assert completed.cpu().tolist()==expected_gap
@@ -51,6 +60,10 @@ def test_mixed_stow_vector_thresholds_keep_owner_and_stage(device,initial_count,
         assert report['minimum_stage_steps']['current']==bool(original_steps[row]>=thresholds[row])
         assert report['physical_vector']['threshold']==.5
         assert report['physical_vector']['current']
+        if stage == int(Stage.STOW_ARM_AND_CLOSE_GRIPPER):
+            assert report['door_unlocked']['current'] == bool(unlocked[row])
+            if not unlocked[row]:
+                assert fsm.release_stable_steps[row] == 0
     ignored=torch.tensor([i for i in range(9)if i not in selected.cpu().tolist()],device=device,dtype=torch.long)
     assert torch.equal(fsm.stage_steps[ignored],original_steps[ignored])
     for entry in fsm._acceptance.values():assert not entry['updated'][ignored].any()

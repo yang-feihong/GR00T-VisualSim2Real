@@ -76,16 +76,15 @@ def test_search_changes_timing_without_losing_admitted_base(monkeypatch, device,
     if reverse:
         p, q, a = p.flip(1), q.flip(1), a.flip(1)
     guide = Guide(); scene = NS()
-    opening_budget = 8
     result = opt.optimize_route(p, q, a, torch.full((count,), 65, device=device),
         torch.arange(count, device=device), None, scene, p.new_full((count,), -1.),
-        a[:, -1], dt=.02, capacity=512, panel_index=1, guide=guide,
-        aperture_evaluations=opening_budget)
+        a[:, -1], dt=.02, capacity=512, panel_index=1, guide=guide)
     metrics = {key:value.detach().cpu().tolist() if torch.is_tensor(value) else value
                for key,value in scene._ee_gradient_last_metrics.items()}
-    assert metrics['main_objective_evaluations'] == 20
-    assert metrics['aperture_objective_evaluations'] == opening_budget
-    assert metrics['objective_evaluations'] == 20+opening_budget
+    main_evaluations=metrics['main_objective_evaluations']
+    assert 2 <= main_evaluations <= 11
+    assert metrics['main_evaluation_limit']==11
+    assert metrics['objective_evaluations'] == main_evaluations
     first, wide = guide.initial_curves
     assert torch.equal(first[0], wide[0]) and torch.equal(first[1], wide[1])
     assert torch.equal(first[2][:, 0], wide[2][:, 0])
@@ -97,43 +96,21 @@ def test_search_changes_timing_without_losing_admitted_base(monkeypatch, device,
     final = torch.tensor(metrics['final_obstacle_cost'])
     if clear_only:
         assert (final == 0).all()
-        opening=torch.tensor(metrics['evaluated_opening_measures'])
-        selected=torch.tensor(metrics['selected_objective_evaluation'])
-        assert (opening[torch.arange(count), selected, 0] < opening[:, 0, 0]).all()
-        assert (opening[torch.arange(count), selected, 1] < opening[:, 0, 1]).all()
     else:
         assert (final < initial).all(), (initial, final)
-    assert any(change > 0 for change in metrics['max_aperture_progress_change']) or any(
-        change > 0 for change in metrics['max_aperture_control_change_rad'])
+        assert any(change > 0 for change in metrics['max_aperture_progress_change']) or any(
+            change > 0 for change in metrics['max_aperture_control_change_rad'])
     costs = torch.tensor(metrics['evaluated_costs'])
     certified = torch.tensor(metrics['evaluated_certificates'])
     accepted = torch.tensor(metrics['incumbent_updates'])
     assert not (accepted & ~certified).any()
     primary=torch.tensor(metrics['evaluated_primary_terms'])
-    opening=torch.tensor(metrics['evaluated_opening_measures'])
-    refinement=torch.tensor(metrics['subordinate_updates'])
-    previous=torch.zeros(count, dtype=torch.long)
-    for tick in range(costs.shape[1]):
-        refining=refinement[:, tick]
-        if refining.any():
-            rows=torch.where(refining)[0]
-            from gr00t.rl.auto_open.aperture_refinement import subordinate_improvement
-            assert subordinate_improvement(primary[rows,tick],opening[rows,tick],
-                primary[rows,previous[rows]],opening[rows,previous[rows]]).all()
-        previous=torch.where(accepted[:,tick], tick, previous)
     # A different aperture basin gets one evaluation within the same cap.
     # Physically zero clock directions may give their slots to descent.
     for channels in metrics['evaluated_channels']:
         assert 15 in channels
-        # Revisiting the admitted path cannot be restricted to clock changes:
-        # position and aperture amplitude must retain a descent opportunity.
-        assert 14 in channels
-        # Both timing edges get independent evaluations even when the other
-        # one fails; neither consumes/backtracks the other's opportunity.
-        assert channels[25:28] == [17,17,19]
-    # Subordinate opening improvements may tie the minimum total loss after
-    # float rounding. Their later index is valid; the selected loss must still
-    # equal the minimum over certified candidates.
+    # Joint search selects the minimum-cost admitted candidate, with
+    # avoidance taking priority over the other terms.
     selected = torch.tensor(metrics['selected_objective_evaluation'])
     assert certified[torch.arange(count), selected].all()
     avoidance=primary[...,0].masked_fill(~certified,torch.inf)

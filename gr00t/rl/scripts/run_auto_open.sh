@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "${AUTO_OPEN_QUEUE_WORKER:-0}" == 1 && -f "${AUTO_OPEN_QUEUE_ROOT:-/nonexistent}/next_workflow_launcher.json" ]]; then
+    next_launcher="$(python3 "$(dirname "${BASH_SOURCE[0]}")/../workflow_handoff.py" "${AUTO_OPEN_QUEUE_ROOT}/next_workflow_launcher.json" "${BASH_SOURCE[0]}")"
+    if [[ -n "${next_launcher}" ]]; then
+        echo "[workflow] next-canonical code handoff: ${next_launcher}"
+        exec bash "${next_launcher}" "$@"
+    fi
+fi
 export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
 export MKL_NUM_THREADS="${MKL_NUM_THREADS:-4}"
@@ -505,11 +512,11 @@ run_phase() {
         common_args+=(--debug_trace)
     fi
     collection_args=(
-        --camera_mount_position_noise_m 0.02
-        --camera_mount_rotation_noise_deg 15.0
-        --camera_focal_scale_noise_fraction 0.08
-        --camera_principal_point_noise_px 5.0
-        --camera_distortion_noise_fraction 0.10
+        --camera_mount_position_noise_m 0.005
+        --camera_mount_rotation_noise_deg 3.0
+        --camera_focal_scale_noise_fraction 0.02
+        --camera_principal_point_noise_px 1.0
+        --camera_distortion_noise_fraction 0.0
     )
     if [[ "${camera_mode}" == none ]]; then
         # DAgger canonical keeps inference cameras, but records no videos.
@@ -574,11 +581,11 @@ enabled = mode != "none"
 aggregate_standard_shards(
     Path(os.environ["PHASE_OUTPUT_ROOT"]),
     [int(value) for value in os.environ["PHASE_SEEDS_CSV"].split(",")],
-    camera_mount_position_noise_m=0.02 if enabled else 0.0,
-    camera_mount_rotation_noise_deg=15.0 if enabled else 0.0,
-    camera_focal_scale_noise_fraction=0.08 if enabled else 0.0,
-    camera_principal_point_noise_px=5.0 if enabled else 0.0,
-    camera_distortion_noise_fraction=0.10 if enabled else 0.0,
+    camera_mount_position_noise_m=0.005 if enabled else 0.0,
+    camera_mount_rotation_noise_deg=3.0 if enabled else 0.0,
+    camera_focal_scale_noise_fraction=0.02 if enabled else 0.0,
+    camera_principal_point_noise_px=1.0 if enabled else 0.0,
+    camera_distortion_noise_fraction=0.0 if enabled else 0.0,
     collection_wall_time_s=int(os.environ["COLLECTION_WALL_TIME_S"]),
     task_name="auto_open" if os.environ["PHASE_TASK"] == "door" else os.environ["PHASE_TASK"],
 )

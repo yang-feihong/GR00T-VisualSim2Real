@@ -208,6 +208,7 @@ def _build_door(
         build_latch_bolt,
         build_strike_pocket,
     )
+    from gr00t.rl.scene.door_dynamics import POLICY, author_joint_dynamics, sample_joint_dynamics
 
     # --- Sample randomized parameters (same distributions as spawn_door) ---
     door_width = np.random.uniform(cfg.door_width[0], cfg.door_width[1])
@@ -456,17 +457,10 @@ def _build_door(
         hinge_joint.CreateLocalRot0Attr().Set(Gf.Quatf(real=0.0, imaginary=(Gf.Vec3f(1, 0, 0))))
     hinge_joint.GetLowerLimitAttr().Set(0.0)
     hinge_joint.GetUpperLimitAttr().Set(150)
-    resistance_band, hinge_joint_friction, hinge_drive_damping, hinge_drive_max_force = (
-        _sample_hinge_resistance(cfg)
-    )
+    dynamics = sample_joint_dynamics(cfg.random_seed, cfg)
+    resistance_band = dynamics['hingeResistanceBand']
     physx_hinge_joint = PhysxSchema.PhysxJointAPI.Apply(hinge_joint.GetPrim())
-    physx_hinge_joint.CreateJointFrictionAttr().Set(hinge_joint_friction)
     hinge_drive = UsdPhysics.DriveAPI.Apply(hinge_joint.GetPrim(), "angular")
-    hinge_drive.GetTargetPositionAttr().Set(0.0)
-    hinge_drive.GetTargetVelocityAttr().Set(0.0)
-    hinge_drive.GetMaxForceAttr().Set(hinge_drive_max_force)
-    hinge_drive.GetDampingAttr().Set(hinge_drive_damping)
-    hinge_drive.GetStiffnessAttr().Set(0.0)
     _update_joint_transform(stage, hinge_joint_prim_path, root_prim_path, panel_prim_path)
 
     # Handle joint
@@ -483,11 +477,7 @@ def _build_door(
     handle_joint.GetLowerLimitAttr().Set(0.0)
     handle_joint.GetUpperLimitAttr().Set(45)
     handle_drive = UsdPhysics.DriveAPI.Apply(handle_joint.GetPrim(), "angular")
-    handle_drive.GetTargetPositionAttr().Set(-15.0)
-    handle_drive_max_force = np.random.uniform(1.0, 2.0)
-    handle_drive.GetMaxForceAttr().Set(handle_drive_max_force)
-    handle_drive.GetDampingAttr().Set(0.5)
-    handle_drive.GetStiffnessAttr().Set(50.0)
+    author_joint_dynamics(hinge_joint.GetPrim(), handle_joint.GetPrim(), dynamics)
     _update_joint_transform(stage, handle_joint_prim_path, panel_prim_path, handle_prim_path)
 
     # --- Optional latch ---
@@ -659,6 +649,11 @@ def _build_door(
         "hingeDriveDamping": float(hinge_drive.GetDampingAttr().Get()),
         "hingeDriveStiffness": float(hinge_drive.GetStiffnessAttr().Get()),
         "handleDriveMaxForce": float(handle_drive.GetMaxForceAttr().Get()),
+        "handleJointFriction": dynamics['handleJointFriction'],
+        "handleDriveStiffness": float(handle_drive.GetStiffnessAttr().Get()),
+        "handleDriveDamping": float(handle_drive.GetDampingAttr().Get()),
+        "handleDriveTargetPosition": float(handle_drive.GetTargetPositionAttr().Get()),
+        "jointDynamicsPolicy": POLICY,
         "latchModel": LATCH_MODEL if cfg.build_latch else "none",
     }
     if cfg.add_walls:

@@ -12,7 +12,7 @@ import pytest
 
 from gr00t.rl.data_collection.episode import EpisodeReader
 
-from gr00t.rl.auto_open.persistent import alive, requested_handoff, worker_key
+from gr00t.rl.auto_open.persistent import alive, gpu_slot, requested_handoff, worker_key
 
 
 def command(seed=0, output='/first', replay=None, count=2):
@@ -33,6 +33,132 @@ def test_worker_identity_retains_only_compatible_scenes():
     assert worker_key(command(), env) != worker_key(command(), dict(env, PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True'))
     assert worker_key(command(), env) != worker_key(command(), dict(env, PYTORCH_ALLOC_CONF='expandable_segments:True'))
     assert not alive(dict(pid=999999999, identity=None))
+
+
+def test_gpu_slot_follows_visible_device_mapping():
+    assert gpu_slot(command(), {'CUDA_VISIBLE_DEVICES': '3'}) == 'cuda:3'
+    assert gpu_slot(command()+['--device', 'cuda:1'], {'CUDA_VISIBLE_DEVICES': '3,5'}) == 'cuda:5'
+    assert gpu_slot(command(), {}) == 'cuda:0'
+    with pytest.raises(ValueError, match='outside'):
+        gpu_slot(command()+['--device', 'cuda:1'], {'CUDA_VISIBLE_DEVICES': '3'})
+
+
+def test_phase_switch_retires_only_same_gpu_and_keeps_replay_reuse(tmp_path):
+    fake = tmp_path/'worker.py'
+    fake.write_text('''import json,os,time
+from pathlib import Path
+root=Path(os.environ['AUTO_OPEN_PERSISTENT_SERVER_DIR'])
+while not (root/'STOP').exists():
+ for p in root.glob('*.request.json'):
+  done=p.with_name(p.name.replace('.request.','.done.'))
+  if not done.exists():
+   argv=json.loads(p.read_text())['argv'];out=Path(argv[argv.index('--output_dir')+1]);out.mkdir(parents=True)
+   (out/'receipt.json').write_text(json.dumps(dict(pid=os.getpid())))
+   done.write_text(json.dumps(dict(ok=True,pid=os.getpid())))
+ time.sleep(.02)
+''')
+    env = dict(os.environ, AUTO_OPEN_PERSISTENT_WORKER_ROOT=str(tmp_path/'workers'),
+               AUTO_OPEN_SOURCE_FINGERPRINT='phase-test')
+    for name in ('AUTO_OPEN_MANAGED_RANK_PARENT_PID', 'AUTO_OPEN_LAUNCH_LEASE'):
+        env.pop(name, None)
+
+    def run(label, gpu, replay=None):
+        cmd = command(output=str(tmp_path/label), replay=replay)
+        cmd[1] = str(fake)
+        result = subprocess.run([sys.executable, '-m', 'gr00t.rl.auto_open.persistent', 'client', '--', *cmd],
+            env=dict(env, CUDA_VISIBLE_DEVICES=gpu), capture_output=True, text=True, timeout=15)
+        assert result.returncode == 0, result.stdout+result.stderr
+        return json.loads((tmp_path/label/'receipt.json').read_text())['pid']
+
+    def metadata(pid):
+        return next(json.loads(p.read_text()) for p in (tmp_path/'workers').glob('*/worker.json')
+                    if json.loads(p.read_text())['pid'] == pid)
+
+    try:
+        physics = run('physics', '0')
+        other = run('other-gpu', '1')
+        # Exercise upgrade from the old PID-only metadata as well.
+        for path in (tmp_path/'workers').glob('*/worker.json'):
+            record = json.loads(path.read_text())
+            record.pop('gpu_slot', None)
+            path.write_text(json.dumps(record))
+        replay = run('replay', '0', '/source')
+        assert not alive(metadata(physics))
+        assert alive(metadata(other))
+        assert replay != physics
+        assert run('replay-tail', '0', '/source') == replay
+        assert run('physics-next', '0') != physics
+        assert not alive(metadata(replay))
+        assert alive(metadata(other))
+    finally:
+        for path in (tmp_path/'workers').glob('*/worker.json'):
+            record = json.loads(path.read_text())
+            if alive(record):
+                os.killpg(record['pid'], signal.SIGKILL)
+
+
+def test_waiting_phase_client_cancellation_preserves_active_worker(tmp_path):
+    fake = tmp_path/'worker.py'
+    fake.write_text('''import json,os,time
+from pathlib import Path
+root=Path(os.environ['AUTO_OPEN_PERSISTENT_SERVER_DIR'])
+p=next(root.glob('*.request.json'))
+(root/'ready').touch()
+while not (root/'release').exists():time.sleep(.02)
+p.with_name(p.name.replace('.request.','.done.')).write_text(json.dumps(dict(ok=True)))
+while not (root/'STOP').exists():time.sleep(.02)
+''')
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES='0',
+               AUTO_OPEN_PERSISTENT_WORKER_ROOT=str(tmp_path/'workers'),
+               AUTO_OPEN_SOURCE_FINGERPRINT='slot-test')
+    for name in ('AUTO_OPEN_MANAGED_RANK_PARENT_PID', 'AUTO_OPEN_LAUNCH_LEASE'):
+        env.pop(name, None)
+
+    def launch(replay=None):
+        cmd = command(output=str(tmp_path/'output'), replay=replay)
+        cmd[1] = str(fake)
+        return subprocess.Popen([sys.executable, '-m', 'gr00t.rl.auto_open.persistent', 'client', '--', *cmd],
+                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    active = launch()
+    waiting = None
+    try:
+        deadline = time.monotonic()+15
+        while not list((tmp_path/'workers').glob('*/ready')):
+            assert active.poll() is None
+            assert time.monotonic() < deadline
+            time.sleep(.02)
+        root = next((tmp_path/'workers').glob('*/ready')).parent
+        metadata = json.loads((root/'worker.json').read_text())
+        waiting = launch('/canonical')
+        replay_root = tmp_path/'workers'/worker_key(
+            [sys.executable, str(fake), *command(replay='/canonical')[2:]], env)
+        while not (replay_root/'client.lock').exists():
+            # The per-key directory exists before waiting on the GPU slot.
+            # The client lock itself is acquired only after that slot.
+            if replay_root.exists():
+                break
+            assert waiting.poll() is None
+            assert time.monotonic() < deadline
+            time.sleep(.02)
+        assert not (replay_root/'worker.json').exists()
+        waiting.send_signal(signal.SIGTERM)
+        assert waiting.wait(timeout=15) == 130
+        assert alive(metadata)
+        assert active.poll() is None
+        assert not (root/'STOP').exists()
+        assert list(root.glob('*.lease'))
+        (root/'release').touch()
+        assert active.wait(timeout=15) == 0
+    finally:
+        for process in (active, waiting):
+            if process is not None and process.poll() is None:
+                process.kill()
+                process.wait()
+        for path in (tmp_path/'workers').glob('*/worker.json'):
+            record = json.loads(path.read_text())
+            if alive(record):
+                os.killpg(record['pid'], signal.SIGKILL)
 
 
 def test_replay_tail_reuses_pool_but_recorded_physics_versions_do_not(tmp_path):
@@ -142,7 +268,11 @@ def test_short_replay_wave_reuses_scene_and_restores_snapshot_and_brightness(tmp
         scene_brightness_records=new_brightness, doorman_source_asset_snapshots=[snapshot], output_dir=tmp_path/'logs')
     def unexpected_factory(args):
         pytest.fail('A short replay wave must retain the existing scene')
+    from gr00t.rl.manual_doors import physics
+    synced = []
+    monkeypatch.setattr(physics, 'sync_retained_dynamics', lambda env, count: synced.append(count))
     assert manual_session.acquire_runner(args, unexpected_factory) is runner
+    assert synced == [1]
     assert stage.GetPrimAtPath(targets[0]).GetCustomDataByKey('seed_marker') == 200
     fixed = UsdPhysics.FixedJoint(stage.GetPrimAtPath(targets[0]+'/source_frame/fixed_joint'))
     assert fixed.GetLocalPos0Attr().Get() == Gf.Vec3f(1., 2., 0.)

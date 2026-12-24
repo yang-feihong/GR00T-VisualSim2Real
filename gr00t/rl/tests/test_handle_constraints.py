@@ -24,6 +24,45 @@ def test_horizontal_planning_reference_does_not_mutate_live_feedback_or_commands
     assert ref['gripper_position'] is s['gripper_position']
 
 
+def test_offline_scene_uses_zero_handle_with_authored_joint_axis(monkeypatch,tmp_path):
+    from pxr import Usd, UsdGeom, UsdPhysics, Gf
+    from gr00t.rl.scripts import offline_ee_search as offline
+    from gr00t.rl.robot_control.motion_math import _quat_multiply
+    asset=tmp_path/'door.usda'
+    stage=Usd.Stage.CreateNew(str(asset))
+    UsdGeom.Xform.Define(stage,'/Door')
+    joint=UsdPhysics.RevoluteJoint.Define(stage,'/Door/door_panel/handle_joint')
+    joint.CreateAxisAttr('Z')
+    joint.CreateLocalRot0Attr(Gf.Quatf(Gf.Rotation(Gf.Vec3d(0,1,0),90).GetQuat()))
+    stage.GetRootLayer().Save()
+    panel_q=_axis_angle_quat(torch.tensor([[0.,0.,1.]]),torch.tensor([.6]))[0]
+    bodies=torch.zeros(3,13);bodies[:,3]=1;bodies[1,3:7]=panel_q
+    turn=_axis_angle_quat(torch.tensor([[1.,0.,0.]]),torch.tensor([.3]))[0]
+    bodies[2,3:7]=_quat_multiply(panel_q,turn)
+    state=dict(door_body_state_w=bodies,door_joint_position=torch.tensor([.6,.3]),
+               ee_goal_cart_world=torch.tensor([.4,.2,.8]))
+    item=NS(state={key:value.numpy() for key,value in state.items()},
+            provenance={'batch_scene_origin_m':[0.,0.,0.]},side='push')
+    seen=[]
+    def scene(env,controllers,reference,**kwargs):
+        seen.append(reference)
+        return NS()
+    def lever(env,controllers,reference,geometry):
+        seen.append(reference)
+        return NS()
+    monkeypatch.setattr(offline,'GraspScene',scene)
+    monkeypatch.setattr(offline,'LeverSurfaces',NS(from_env=lever))
+    monkeypatch.setattr(offline,'grouped_room_geometries',lambda *args:[])
+    reference,*_=offline.prepare_batch([item],
+        dict(scene_usd_path=str(asset),source_prim='/Door',center=[0.,0.,0.]),'cpu')
+    assert seen[0] is reference and seen[1] is reference
+    torch.testing.assert_close(reference['door_body_state_w'][0,2,3:7],panel_q)
+    torch.testing.assert_close(reference['door_body_state_w'][0,1],bodies[1])
+    assert reference['door_joint_position'][0,1]==0
+    torch.testing.assert_close(reference['ee_goal_cart_world'][0],state['ee_goal_cart_world'])
+    assert state['door_joint_position'][1]>.29
+
+
 def test_only_fingertip_interval_not_pad_or_contact_points_decides_axle_coverage(monkeypatch):
     tips=torch.tensor([[.1,-.025,0.],[.1,.030,0.]],dtype=torch.float64)
     monkeypatch.setattr('gr00t.rl.auto_open.joint_grasp_endpoint._endpoint_tip_vertices',lambda model:(tips,tips))

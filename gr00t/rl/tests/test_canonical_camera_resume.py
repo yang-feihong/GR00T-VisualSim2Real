@@ -30,11 +30,11 @@ def test_inference_camera_pool_is_independent_of_replay_pool(mode, camera, expec
     assert actual[-len(expected):] == expected
     if mode == 'dagger' or camera != 'none':
         assert actual[:10] == [
-            '--camera_mount_position_noise_m', '0.02',
-            '--camera_mount_rotation_noise_deg', '15.0',
-            '--camera_focal_scale_noise_fraction', '0.08',
-            '--camera_principal_point_noise_px', '5.0',
-            '--camera_distortion_noise_fraction', '0.10',
+            '--camera_mount_position_noise_m', '0.005',
+            '--camera_mount_rotation_noise_deg', '3.0',
+            '--camera_focal_scale_noise_fraction', '0.02',
+            '--camera_principal_point_noise_px', '1.0',
+            '--camera_distortion_noise_fraction', '0.0',
         ]
 
 

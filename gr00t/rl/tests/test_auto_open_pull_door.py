@@ -132,6 +132,7 @@ def test_restore_completion_can_be_the_terminal_stage():
     fsm._terminal_physical_conditions = lambda state, rows: (torch.ones(len(rows), dtype=torch.bool), {})
     fsm.record_acceptance = lambda *args, **kwargs: None
     state = {
+        "door_latch_locked": torch.zeros(1, dtype=torch.bool),
         "gripper_position": torch.zeros((1, 1)),
         "ee_pos": torch.zeros((1, 3)),
         "ee_orn": torch.tensor([[1.0, 0.0, 0.0, 0.0]]),

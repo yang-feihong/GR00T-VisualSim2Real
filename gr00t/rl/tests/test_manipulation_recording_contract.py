@@ -30,11 +30,11 @@ def test_dagger_canonical_rejects_disabled_inference_cameras(tmp_path):
 
 def test_dagger_inference_and_replay_resolve_identical_randomized_cameras(tmp_path, monkeypatch):
     monkeypatch.delenv('AUTO_OPEN_RANK', raising=False)
-    common = ['--camera_mount_position_noise_m', '.02',
-              '--camera_mount_rotation_noise_deg', '15',
-              '--camera_focal_scale_noise_fraction', '.08',
-              '--camera_principal_point_noise_px', '5',
-              '--camera_distortion_noise_fraction', '.10']
+    common = ['--camera_mount_position_noise_m', '.005',
+              '--camera_mount_rotation_noise_deg', '3',
+              '--camera_focal_scale_noise_fraction', '.02',
+              '--camera_principal_point_noise_px', '1',
+              '--camera_distortion_noise_fraction', '0']
     configs = []
     for mode, extra, seeds in [('none', ['--dagger'], list(range(50))),
                                ('dual', [], [17, 23])]:

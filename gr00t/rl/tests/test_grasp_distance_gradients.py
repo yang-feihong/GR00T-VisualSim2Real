@@ -56,7 +56,7 @@ def test_withdrawal_uses_tcp_surfaces_without_changing_grasp_contact_model():
     lever=LeverSurfaces([np.array([[.005,0.,0.]])],0,'cpu')
     lever.pose=torch.tensor([[0.,0.,0.,1.,0.,0.,0.]],dtype=torch.float64)
     rows=torch.tensor([0]);zero=torch.zeros(1,dtype=torch.float64)
-    guide=ReleaseGuide(model,None,None,lever,rows,zero-1,zero,.02,
+    guide=ReleaseGuide(model,None,lever,rows,zero-1,zero,.02,
         torch.zeros(1,13,dtype=torch.float64),None,None)
     args=(rows,torch.zeros(1,3,dtype=torch.float64),lever.pose[:,3:7],zero)
     grasp=lever.gaps(args[0],model,*args[1:],maximum_distance=.5)[0]
