@@ -242,17 +242,16 @@ def _finish_standard_collection(
             control_source_file='meta/dagger_control.jsonl', scheduling=args.dagger_mode)
         episode.diagnostics['dagger'] = controller.dagger_diagnostics
         episode.outcome['task_success'] = success
+        episode.diagnostics['control_sources'] = controller.dagger_diagnostics['control_sources']
+    else:
+        episode.diagnostics['control_sources'] = ['expert'] * len(episode.action)
     collector.close()
     from gr00t.rl.data_collection.dataset import DatasetWriter
 
     camera_calibration = getattr(args, "episode_camera_configs", {}).get(
         int(episode_seed), {"audit_only": True}
     )
-    if getattr(args, 'dagger', False):
-        from gr00t.rl.auto_open.dagger_acceptance import evaluate_push_dagger_episode as evaluate_door_episode
-
-    else:
-        from gr00t.rl.data_collection.door_acceptance import evaluate_door_episode
+    from gr00t.rl.data_collection.door_acceptance import evaluate_door_episode
 
     writer_kwargs = dict(
         acceptance=evaluate_door_episode,
@@ -466,6 +465,8 @@ def _run_tensor_fsm_loop(
                 rendered_by_env = runner.rgb_camera_manager.render_images_batch(
                     capture_env_ids, rig_names=tuple(standard_collectors[0].camera_streams)
                 )
+                if step == 0 and 0 in rendered_by_env and getattr(args, 'rgb_camera_dump_dir', None):
+                    runner._dump_rgb_cameras_once(rendered_images=rendered_by_env[0])
         standard_collectors[0].contact_audit.begin_tick()
         if not deferred_capture:
             for env_id, door_gap in zip(capture_env_ids, door_gaps):
@@ -914,7 +915,7 @@ def _run_tensor_fsm_loop(
         if getattr(args, 'dagger', False):
             control_log = Path(args.output_dir)/'dagger_control.jsonl'
             control_records = ([json.loads(line) for line in control_log.read_text().splitlines()]
-                               if control_log.exists() or not stop_request.requested else [])
+                               if control_log.exists() else [])
             terminal_clearance = dagger_terminal.clearance.detach().cpu().tolist()
             terminal_open = dagger_terminal.opened.detach().cpu().tolist()
             terminal_frames = dagger_terminal.state_frame.detach().cpu().tolist()
@@ -975,6 +976,7 @@ def _run_tensor_fsm_loop(
             capture_after=capture_after,
             report=report_tick,
             dagger_args=args,
+            defer_cleanup_errors=True,
         ):
             terminal_writer.poll()
             done = torch.where((fsm.stage == int(Stage.SUCCESS)) | (fsm.stage == int(Stage.FAILURE)))[0].cpu().tolist()
@@ -1024,6 +1026,7 @@ def _run_tensor_fsm_loop(
         "requested_terminal_stage": args.terminal_stage,
         "door_open_io": args.doorman_door_open_io,
         "batch_timing": timing,
+        "cleanup_errors": [str(error) for error in batch_loop.cleanup_errors],
         "planning": planner.stats,
         "failure_codes": {
             str(code): int(np.sum(failure_codes == code))
@@ -1097,6 +1100,7 @@ def _run_tensor_fsm_loop(
     }
     (args.output_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     stop_request.raise_if_requested()
+    batch_loop.raise_cleanup_errors()
     print(
         "[doorman][batch-timing] "
         + " ".join(f"{name}={value:.3f}" for name, value in timing.items()),

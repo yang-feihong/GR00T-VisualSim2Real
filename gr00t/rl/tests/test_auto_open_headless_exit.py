@@ -17,8 +17,11 @@ def test_headless_exit_preserves_task_outcome_without_running_finalizers(tmp_pat
     )
     program = """
 import atexit, os, sys, time, traceback
+from contextlib import nullcontext
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from gr00t.rl.data_collection.cancellation import CollectionCancelled, collection_stop_signals, get_stop_request
+from gr00t.rl.startup_timing import get_startup_timing, timed_call
 
 def module(name, **values):
     value = ModuleType(name)
@@ -28,6 +31,8 @@ def module(name, **values):
 for package in ['gr00t', 'gr00t.rl', 'gr00t.rl.pick', 'gr00t.rl.auto_open']:
     module(package, __path__=[])
 module('gr00t.rl.batch_workflow', bind_rank_parent_lifetime=lambda: None, configure_output_paths=lambda args: None)
+module('gr00t.rl.auto_open.persistent', requested_handoff=lambda *args: None)
+module('gr00t.rl.resource_trace', get_trace=lambda: None, resource_phase=lambda *a, **k: nullcontext())
 module('gr00t.rl.apps.runtime_cache', configure_derived_cache=lambda args: None)
 module('gr00t.rl.data_collection.recording', prepare_recording_runtime=lambda **kwargs: (OUTPUT / 'io_ready').touch() or {})
 
@@ -47,6 +52,7 @@ args = SimpleNamespace(
 )
 _parser = lambda: SimpleNamespace(parse_args=lambda: args)
 _default_paths = lambda args: None
+prepare_arguments = lambda: args
 SemanticTargetNoiseConfig = SimpleNamespace(from_assignments=lambda values: {})
 def launch_app(args):
     assert (OUTPUT / 'io_ready').is_file(), 'Native I/O must load before Kit'

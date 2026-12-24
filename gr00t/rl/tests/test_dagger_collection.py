@@ -310,7 +310,7 @@ def test_takeover_completion_does_not_publish_an_extra_motion_frame(monkeypatch,
 
 
 @pytest.mark.parametrize('mode', ['SYNC', 'RTC'])
-def test_result_timeout_counts_idle_wait_after_chunk_consumption(monkeypatch, tmp_path, mode):
+def test_slow_result_after_chunk_consumption_keeps_model_control(monkeypatch, tmp_path, mode):
     session, _, state, buffers, fsm = setup(monkeypatch, tmp_path, mode)
     now = [100.]
     monkeypatch.setattr('gr00t.rl.data_collection.dagger.time.monotonic', lambda: now[0])
@@ -320,9 +320,14 @@ def test_result_timeout_counts_idle_wait_after_chunk_consumption(monkeypatch, tm
         now[0] += session.timeout + 1  # Slow rendering while a valid chunk executes.
         session.command(1, state, fsm, buffers)
         now[0] += 1
-        session.command(2, state, fsm, buffers)  # Wait for next chunk, fresh budget.
-        now[0] += session.timeout + 1
-        with pytest.raises(TimeoutError, match='stale'):
-            session.command(3, state, fsm, buffers)
+        session.command(2, state, fsm, buffers)
+        now[0] += 3600
+        session.command(3, state, fsm, buffers)
+        assert session.waiting == [True] and not session.expert
+        assert not session.clients[0].closed
+        session.clients[0].latest = chunk(sequence=2, source_step=4, length=2)
+        session.command(4, state, fsm, buffers)
+        assert session.sequence == [2] and session.index == [1]
+        assert session.waiting == [False]
     finally:
         session.close()

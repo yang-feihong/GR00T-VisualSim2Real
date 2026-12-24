@@ -30,6 +30,8 @@ DEFAULT_ARM_RETRACT_ROTATION_NOISE_DEG = 5.0
 
 def _parser() -> argparse.ArgumentParser:
     parser = build_common_arg_parser()
+    parser.add_argument('--rgb_camera_dump_dir', default=None,
+                        help='Save the first captured RGB images for visual inspection')
     from gr00t.rl.data_collection.dagger import add_dagger_arguments
 
     add_dagger_arguments(parser)

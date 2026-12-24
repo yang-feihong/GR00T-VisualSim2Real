@@ -7,7 +7,7 @@ from pathlib import Path
 
 SOURCE_PRIM = '/World/CentralEntrance/Door232'
 SCENE_NAME = 'isaacsim-v1.2.4-dressed-soldiers-scene'
-VERSION = 'manual_door232_episode_dynamics_v8'
+VERSION = 'manual_door232_episode_dynamics_v9_limit150'
 
 
 def default_scene():
@@ -184,7 +184,7 @@ def _prepare_scene(source):
                 value = attr.Get()
                 if value is not None: attr.Set(-value)
         if name == 'hinge_joint':
-            j.GetLowerLimitAttr().Set(0.); j.GetUpperLimitAttr().Set(90.)
+            j.GetLowerLimitAttr().Set(0.); j.GetUpperLimitAttr().Set(150.)
         else:
             j.GetLowerLimitAttr().Set(0.); j.GetUpperLimitAttr().Set(45.)
     root.SetCustomDataByKey('native_cad_mode', 'complete_source_cad_v1')

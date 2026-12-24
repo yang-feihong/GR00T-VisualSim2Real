@@ -11,7 +11,7 @@
 在仓库根目录执行已有入口；宿主机运行时仍由入口转入 `doorman_train`：
 
 ```bash
-AUTO_OPEN_MODE=online DAGGER_ENABLED=1 AUTO_OPEN_TASK=door DOOR_MOTION=push \
+AUTO_OPEN_MODE=dagger AUTO_OPEN_TASK=door DOOR_MOTION=push \
 GPU_IDS=0,1 SEED_START=0 SEED_END=15 MAX_ENVS_PER_RANK=8 \
 DAGGER_MODE=SYNC DAGGER_MODEL_SECONDS=10 \
 bash gr00t/rl/scripts/run_auto_open.sh
@@ -24,7 +24,7 @@ bash gr00t/rl/scripts/run_auto_open.sh
 阶段、计时、机会、轨迹游标和动作发布均按设备张量及行掩码处理。正式批量 FSM、规划器、物理步和记录器继续共用。
 
 新模型时段默认在每 0.5 仿真秒的离散时刻开始，集中准备观测，后台将就绪观测统一组成原生 batch 发布。
-模型时段始终归属于开始时的阶段；碰撞、超时、实际执行到 complete 或服务错误结束对应行的旧时段，再按当前状态重新分流。
+模型时段始终归属于开始时的阶段；碰撞、预定模型仿真时段结束、实际执行到 complete 或服务错误结束对应行的旧时段，再按当前状态重新分流。模型响应的墙钟耗时不触发专家接管。
 超过模型并发名额的行继续执行专家，后续离散时刻按轮转顺序尝试分配名额。
 
 模型并发名额与仿真 env 数独立。默认 `DAGGER_MAX_MODEL_ENVS=0`，允许全部本地 env 使用模型；
@@ -36,25 +36,29 @@ bash gr00t/rl/scripts/run_auto_open.sh
 
 | 环境变量 | 默认 | 含义 |
 | --- | --- | --- |
-| `AUTO_OPEN_MODE` | `official` | `online` 为在线双相机采集，`debug` 为六相机调试 |
-| `DAGGER_ENABLED` | `0` | online 默认专家执行；设为 1 启用推门 DAgger |
+| `AUTO_OPEN_MODE` | `official` | `online` 为在线专家采集，`dagger` 为在线 DAgger，`debug` 为六相机调试 |
 | `DAGGER_MODE` | `SYNC` | 参考库的 RTC 或 SYNC |
 | `DAGGER_ADMISSION_SECONDS` | `0.5` | 新模型时段开始的离散时刻间隔，向上取整为物理步 |
 | `DAGGER_MAX_MODEL_ENVS` | `0` | 每 rank 最大模型并发数；0 使用全部本地 env |
 | `DAGGER_MODEL_SECONDS` | `10` | 每个大阶段模型执行时长的采样上限，包含等待推理的物理步；0 表示全程专家 |
 | `DAGGER_MODEL_MIN_SECONDS` | 上限的一半 | 每阶段模型执行时长采样下限 |
 | `DAGGER_START_MODE` | `random` | 每阶段以模型、专家或等概率随机方式开场 |
-| `DAGGER_EXPERT_MIN_SECONDS` / `DAGGER_EXPERT_MAX_SECONDS` | `0` / `3` | 专家先行时长采样区间 |
+| `DAGGER_EXPERT_MIN_SECONDS` / `DAGGER_EXPERT_MAX_SECONDS` | `0` / `10` | 专家先行时长采样区间（仿真秒） |
 | `DAGGER_KEEP_PROGRESS_DEG` / `DAGGER_ADJUST_PROGRESS_DEG` | `5` / `15` | 推门点保留和调整目标的有效可推角度 |
 | `DAGGER_ENDPOINT` | `tcp://172.23.63.45:54322` | 已运行的 wholebody TCP v2 服务 |
 | `DAGGER_INSTRUCTION` | 空字符串 | 通用 session 的固定语言入口；正式推门任务按首次调用的实时状态生成语言，不使用此固定值 |
 | `DAGGER_IMAGE_HZ` | `4` | 模型相机时钟；沿用参考库校验规则 |
 | `DAGGER_TARGET_REALTIME_FACTOR` | `1` | 模型阶段物理时钟的目标实时倍率 |
-| `DAGGER_TIMEOUT_SECONDS` | `30` | 网络请求及无有效动作时等待新模型结果的超时 |
+| `DAGGER_TIMEOUT_SECONDS` | `30` | 连接尝试及退出清理的时间参数；模型响应没有墙钟超时接管 |
 | `MAX_STEPS` | 原任务默认值 | 模型和专家阶段共用的总物理步数上限 |
 
-入口沿用正式 canonical → 成功 seed 补图 → release 两阶段流程。canonical 保留模型输入所需的在线双相机，不录视频；补图读取已记录状态，不重新执行控制或物理。
-轨迹写入任务数据根下的 `canonical/`，成功样本补图后写入 `releases/`；未完成任务的原始记录保留在 canonical 的 quarantine 中。
+DAgger 入口为 `AUTO_OPEN_MODE=dagger`，默认每卡 8 env，执行时直接记录双相机图像，不执行事后补图。
+数据写入任务数据根下的 `work/` 在线数据集，验收通过和未通过的轨迹均按共用数据格式保存。
+manual 的 canonical、debug、补图、online 和 dagger 默认复用兼容的常驻场景。
+DAgger 每批重新创建模型会话、调度器、动作与历史缓存和记录器；只有上一批会话释放和后台线程退出后才复用场景。清理异常则退出该 worker。
+相机布局、环境池大小或其他初始化配置不兼容时，自动退出旧的空闲 worker 后重建；设置 `AUTO_OPEN_PERSISTENT_SCENE=0` 可显式关闭复用。
+共用相机入口在启动 Kit 前检查 NVIDIA Vulkan/RTX，缺少 GLVND 的 NVIDIA EGL 描述文件时在缓存目录补齐；保留显式配置的驱动选择。无相机 canonical 不要求该渲染预检。
+常驻服务、启动租约和代码交接通过文件修改标记的变化及本进程单调时钟判断心跳停滞，不将 NFS 服务器的文件时间与本机墙钟相减。心跳文件被移除仍立即触发停止。
 
 ## 时序来自参考库
 
@@ -268,23 +272,29 @@ RTC 仿真接口验证采用固定 200 ms 延迟：50 Hz 下前 10 行为强引�
 场景源数据只读使用 `/mnt/data-b2/vlnverse_scenes/`；远程原生存储不放大文件。
 具体目录约定保存在该根目录的 `README.md`。
 
-### DAgger 正式两阶段采集
+### DAgger 在线采集
 
-`AUTO_OPEN_MODE=dagger` 复用正式 canonical → 成功 seed 补图 → release 流程。canonical 的双相机只用于模型输入，不录视频；补图从记录状态渲染，继承 DAgger 来源及验收，不重新执行模型或专家。实验记录保存在上述持久实验工作目录的 `reports/` 下。
+DAgger 统一使用 `AUTO_OPEN_MODE=dagger`，执行过程中直接记录双相机图像。实验记录保存在上述持久实验工作目录的 `reports/` 下。
 
 
 ### 在线采集入口
 
-`AUTO_OPEN_MODE=online` 使用现有实时执行与双相机记录流程，默认专家决策；
-设置 `DAGGER_ENABLED=1` 启用推门 DAgger，SYNC 为默认调度，RTC 可配置。
-`debug` 继续使用原六相机流程。online 不执行事后补图。
+`AUTO_OPEN_MODE=online` 使用实时执行与双相机记录流程，由专家决策；
+`AUTO_OPEN_MODE=dagger` 使用相同的在线记录流程，启用推门 DAgger，SYNC 为默认调度，RTC 可配置。
+`debug` 继续使用原六相机流程。online 和 dagger 均不执行事后补图。
 
 共享 VLNVerse 场景选择按 `seed // 16` 分组，开门和抓取共用，任务随机流仍使用各自 seed。
-默认普通采集每卡 48 env，两卡共 96；online 默认每卡 8 env。
+默认普通采集每卡 48 env，两卡共 96；online 和 dagger 默认每卡 8 env。
 本次 seed 0–15 同属一个场景，两卡各 8 env 同时执行。
 旧数据及已分配队列保持原始 seed/场景记录，新配置不重解释历史数据。
 
 在线双相机记录复用补图的 `render_images_batch`：每个控制帧一次批量读取活跃环境，episode writer 只负责本行的像素变换、编码和元数据记录。该路径同时用于 online 专家和 DAgger 采集。
+
+等待模型结果期间保持模型所有权，不因首帧预热、网络等待或推理较慢而切回专家。TCP 连接超时在发送请求前重试；请求已发送后在原连接等待响应，不重发投递不确定的观察。人工停止通过关闭连接打断等待。预定模型时段仍使用原有仿真步计时。
+
+online、DAgger 与补图统一使用 `isaaclab_app.py` 的共享 RTX 配置：原有六项特性开启、直接光和反射各2 SPP，DLSS 使用 balanced 模式并启用 AI 去噪，关闭帧生成。相机标定、鱼眼模型和视野圆继续沿用 episode 配置。数据来源记录实际生效的画质设置，设置漂移则报错。启动预检还要求 NGX 驱动库可加载，避免只有基础 RTX 可用却静默失去去噪。
+
+批次退出时，相机／模型资源清理异常会延后到原有终态发布队列完成之后处理。人工中止仍保存实际已完成的帧并记录 `aborted`，清理错误保留在批次 `summary.json`；非中止批次在保存后报告清理失败，常驻服务不会接收下一批。
 
 ## 启动耗时诊断（2026-12-18）
 
@@ -339,3 +349,18 @@ Online初始化时，`_initial_camera_capture_pending`还会在reset和物理ste
 初始化期间runner的`step_once`不读取附带RGB，也不触发预览/截图；站稳流程只消费动作和物理状态。`_initial_camera_capture_pending`统一控制这些旁路，首次正式取图成功后恢复原行为，避免站稳阶段的配置切换触发额外同步采集。
 
 深度诊断启动时将CPU加入Kit原生profiler后端列表，保留已有NVTX或显式其他后端，同时启用GPU profiler。只在诊断总开关和render子开关均开启时添加这些Kit参数，避免仅加载CPU插件但原生任务仍只路由到NVTX、文件拿不到实际任务事件的情况。实际启用后端另写`render_profiler_launch`。
+
+
+### 普通与 DAgger 共用落盘验收（2026-12-24）
+
+物理采集及补图统一使用 `data_collection.door_acceptance.evaluate_door_episode`，不再选择独立 DAgger 验收。成功结果、接触穿透、底盘异常指令、把手至少20°及解锁、整机通过、最后至少50帧实际稳定和审计规则作用于整条轨迹；机械臂目标跳变只检查实际专家执行段。每帧必须带 `model`／`expert` 来源，普通采集标为全 expert，补图保留原来源。专家每一步按 FSM 映射到接近、操作把手、通行中的一类，允许模型接管后重入阶段，不要求固定的进入次数或完整三阶段顺序。
+
+专家停车、接近时夹爪关闭、操作把手时底盘停止且不 reset、抓取闭合后不重开、压把手和开门时闭合保持、通行期间不重复 reset，以及异常环境接触，仅检查专家控制帧。每次从 model 切回 expert 后的前1秒（50控制帧）只豁免异常环境接触；初始专家不豁免，穿透检查始终生效。最终稳定检查始终生效。
+
+不再以固定两次夹爪开合、20 mm缝隙后的松手时机、固定阶段进入次数及第5关节切换阈值、通行前第6关节角度、双指非零接触证据、终态门开度或独立 middle 快照复核拒绝轨迹。运行时的成功条件和专家执行流程不因此改变。
+
+历史普通数据可缺省控制来源；验收按纯expert解释且不改写原文件。新采集写入`control_source_annotation_version=1`，新非DAgger轨迹逐帧记录expert。新数据或任何DAgger数据缺失来源仍拒绝；补图只对历史纯专家来源补齐expert，不替新数据补造来源。
+
+专家控制权接管与实际专家指令执行分别识别：有`ee_handoff`事件的交接保持帧排除在专家专属规则之外，控制来源仍保留原始model/expert标记。接管后夹爪由继承目标严格按共享命令限速连续闭合到0时，接近阶段允许该闭合过程；不允许停在非0、重新打开或闭合后重开。该识别不豁免穿透、底盘指令异常或最终稳定检查，也不增加统一时间宽限。
+
+机械臂目标的短时跳变返回检查仅作用于连续的实际专家执行段：基准帧、跳变帧与返回见证都在同段，模型或交接保持帧不能拼接进窗口。普通纯专家数据仍检查全部专家段；底盘指令跳变继续检查全轨迹。

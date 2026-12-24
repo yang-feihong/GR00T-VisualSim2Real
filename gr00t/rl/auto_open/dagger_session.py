@@ -1,7 +1,6 @@
 """Tensor-parallel push DAgger over the formal batched FSM and network sidecar."""
 from gr00t.rl.startup_timing import startup_phase
 import math
-import time
 import torch
 
 from gr00t.rl.data_collection.dagger import DaggerSession
@@ -14,7 +13,7 @@ from gr00t.rl.auto_open.dagger_force_guard import TakeoverForceGuard
 
 class PushDaggerSession(DaggerSession):
     @startup_phase('dagger.initialize')
-    def __init__(self,runner,seeds,*,start_mode='random',expert_seconds=(0.,3.),model_min_seconds=None,
+    def __init__(self,runner,seeds,*,start_mode='random',expert_seconds=(0.,10.),model_min_seconds=None,
                  keep_progress=math.radians(5.),adjust_progress=math.radians(15.),
                  admission_seconds=.5,max_model_envs=0,**kwargs):
         maximum=kwargs.get('model_seconds',10.)
@@ -39,7 +38,6 @@ class PushDaggerSession(DaggerSession):
         self.last_dispatch=None
         self.fsm=None
         self.visit_instructions=[None]*len(seeds)
-        self.last_progress=torch.full((len(seeds),),time.monotonic(),device=runner.env.device,dtype=torch.float64)
         self.last_submitted=torch.zeros_like(self.rows)
         self.sync_wait=torch.full_like(self.rows,-1)
         self.write(dict(event='stage_schedule',stages=3,start_mode=start_mode,
@@ -121,7 +119,6 @@ class PushDaggerSession(DaggerSession):
             self.actions.reset(started,step);self.telemetry.reset(started)
             self.initial[started]=True;self.sync_wait[started]=-1
             self.last_submitted[started]=self.generation
-            self.last_progress[started]=time.monotonic()
             self.io.start(started,step)
         self.model_active=active
         changed=self.rows[reason!=self.schedule.NONE]
@@ -172,12 +169,8 @@ class PushDaggerSession(DaggerSession):
         rows,packet,chunks=self.io.poll(eligible)
         if len(rows):
             retained,skip=self.actions.install(rows,packet,step,self.mode.value)
-            self.last_progress[rows]=time.monotonic()
             self.io.log_chunks(step,rows,chunks,retained,skip)
-        applied=self.actions.apply(step,state,fsm,buffers,self.model_active)
-        self.last_progress[applied]=time.monotonic()
-        stale=self.model_active & (self.actions.index>=self.actions.length) & (time.monotonic()-self.last_progress>self.timeout)
-        self.io.mark_timeouts(stale,step)
+        self.actions.apply(step,state,fsm,buffers,self.model_active)
         if manage_cartesian:
             fsm.complete_cartesian_feedback(buffers)
 
@@ -237,5 +230,11 @@ class PushDaggerSession(DaggerSession):
 
     def close(self):
         if getattr(self,'closed',False):return
-        if hasattr(self,'io'):self.io.close()
-        super().close()
+        try:
+            if hasattr(self,'io'):
+                if getattr(getattr(self.runner,'args',None),'_persistent_scene',False):
+                    self.io.close(require_clean=True)
+                else:
+                    self.io.close()
+        finally:
+            super().close()

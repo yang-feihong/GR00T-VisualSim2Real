@@ -3,6 +3,7 @@ from gr00t.rl.startup_timing import startup_phase,timed_call
 
 import argparse
 import gc
+import os
 import sys
 import time
 from pathlib import Path
@@ -439,7 +440,7 @@ class ManipLoco_Policy:
         duration = time.perf_counter() - loop_start
         time.sleep(max(float(self.env.dt) - duration, 0.0))
 
-    def _dump_rgb_cameras_once(self):
+    def _dump_rgb_cameras_once(self, *, rendered_images=None):
         if getattr(self.env, "_initial_camera_capture_pending", False):
             return
         dump_dir = str(self.args.rgb_camera_dump_dir or "").strip()
@@ -448,8 +449,12 @@ class ManipLoco_Policy:
         import cv2
 
         output_dir = Path(dump_dir)
+        rank = os.environ.get('AUTO_OPEN_RANK')
+        if rank is not None:
+            output_dir = output_dir / ('rank' + rank)
         output_dir.mkdir(parents=True, exist_ok=True)
-        images_by_name = self.rgb_camera_manager.render_images(env_id=0, update=True)
+        images_by_name = (rendered_images if rendered_images is not None else
+                         self.rgb_camera_manager.render_images(env_id=0, update=True))
         for camera_name, images in images_by_name.items():
             for index, rgb in enumerate(images):
                 suffix = "" if len(images) == 1 else f"_{index}"

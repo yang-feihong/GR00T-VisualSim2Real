@@ -39,7 +39,7 @@ def add_dagger_arguments(parser):
     parser.add_argument("--dagger_target_realtime_factor", type=float, default=1.0)
     parser.add_argument('--dagger_start_mode', choices=('model', 'expert', 'random'), default='random')
     parser.add_argument('--dagger_expert_min_seconds', type=float, default=0.)
-    parser.add_argument('--dagger_expert_max_seconds', type=float, default=3.)
+    parser.add_argument('--dagger_expert_max_seconds', type=float, default=10.)
     parser.add_argument('--dagger_model_min_seconds', type=float, default=None)
     parser.add_argument('--dagger_keep_progress_deg', type=float, default=5.)
     parser.add_argument('--dagger_adjust_progress_deg', type=float, default=15.)
@@ -69,7 +69,7 @@ def create_dagger(args, runner, seeds):
         dataset_root=args.dataset_dir,
         start_mode=getattr(args, 'dagger_start_mode', 'random'),
         expert_seconds=(getattr(args, 'dagger_expert_min_seconds', 0.),
-                        getattr(args, 'dagger_expert_max_seconds', 3.)),
+                        getattr(args, 'dagger_expert_max_seconds', 10.)),
         model_min_seconds=getattr(args, 'dagger_model_min_seconds', None),
         keep_progress=math.radians(getattr(args, 'dagger_keep_progress_deg', 5.)),
         adjust_progress=math.radians(getattr(args, 'dagger_adjust_progress_deg', 15.)),
@@ -253,14 +253,12 @@ class DaggerSession:
             clock.publish(1, 0, self.image_clock.timestamp(0))
         self.model_steps = math.ceil(model_seconds / self.dt)
         self.timeout = timeout
-        self.started = time.monotonic()
         self.history = [deque(maxlen=512) for _ in seeds]
         self.images = [deque(maxlen=512) for _ in seeds]
         self.chunks = [None] * len(seeds)
         self.sequence = [-1] * len(seeds)
         self.index = [0] * len(seeds)
         self.controllers = [SE2TrajectoryController(1 / self.dt) for _ in seeds]
-        self.last_received = [self.started] * len(seeds)
         self.generation = 0
         self.last_submitted = [0] * len(seeds)
         self.sync_wait = [None] * len(seeds)
@@ -444,10 +442,6 @@ class DaggerSession:
 
         chunk = self.clients[row].pop_latest()
         if chunk is None:
-            current = self.chunks[row]
-            executing = current is not None and self.index[row] < len(current['targets'])
-            if not executing and time.monotonic() - self.last_received[row] > self.timeout:
-                raise TimeoutError("DAgger model result became stale")
             return
         if (
             chunk["epoch"] != 1
@@ -465,7 +459,6 @@ class DaggerSession:
             execution_started=self.chunks[row] is not None,
         )
         self.sequence[row] = chunk["sequence"]
-        self.last_received[row] = time.monotonic()
         self.write(
             dict(
                 event="chunk",
@@ -544,9 +537,6 @@ class DaggerSession:
                 self.env, fsm, state, buffers, row, target, chunk.get("reset_preset_catalog")
             )
             self.last_targets[row] = target
-            # Rendering may take longer than a network timeout to consume a
-            # healthy SYNC chunk. Start the idle-result budget after progress.
-            self.last_received[row] = time.monotonic()
             self.index[row] += 1
             self.completed[row] = self.index[row] >= len(chunk["targets"])
         if manage_cartesian and hasattr(fsm, 'complete_cartesian_feedback'):

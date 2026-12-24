@@ -142,6 +142,12 @@ class BatchedTaskLoop:
         self._cartesian_pending = None
         self.physics_steps = 0
         self._tick_open = False
+        self.cleanup_errors = []
+
+    def raise_cleanup_errors(self):
+        if self.cleanup_errors:
+            raise RuntimeError('Collection resource cleanup failed: ' + '; '.join(
+                str(error) for error in self.cleanup_errors)) from self.cleanup_errors[0]
 
     def ticks(self, stage):
         if stage.shape != (self.env.num_envs,) or stage.device != self.step_counts.device:
@@ -219,6 +225,7 @@ class BatchedTaskLoop:
         report=None,
         dagger_args=None,
         dagger=None,
+        defer_cleanup_errors=False,
     ):
         """Execute the existing command/advance/event API for every task graph.
 
@@ -343,7 +350,15 @@ class BatchedTaskLoop:
                 yield step, state, events
         finally:
             manager = getattr(self.runner, 'rgb_camera_manager', None)
+            closers = []
             if manager is not None and hasattr(manager, 'end_shared_capture'):
-                manager.end_shared_capture()
+                closers.append(manager.end_shared_capture)
             if dagger is not None:
-                dagger.close()
+                closers.append(dagger.close)
+            for close in closers:
+                try:
+                    close()
+                except Exception as error:
+                    self.cleanup_errors.append(error)
+            if not defer_cleanup_errors:
+                self.raise_cleanup_errors()

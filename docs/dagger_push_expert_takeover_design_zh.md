@@ -322,7 +322,7 @@ whole_robot_crossed = (crossing_clearance >= 0)
 
 阶段内部沿用既有控制、轨迹和验收。当前点评估失败时进入候选调整；候选调整、到位或最终执行规划失败时，记录失败原因并沿用既有失败处理。
 
-整机越过出口且机械臂 middle preset 到位、终态稳定后记录任务完成，控制循环结束。混合轨迹使用 `evaluate_push_dagger_episode` 独立检查最终穿门净空和 middle preset 最大关节误差，缺少关节误差证据也不能接受；终态快照在每个 episode 的最后活动步保存，其他环境继续运行不会改写。共用数据写入器继续检查状态/动作/审计对齐、有限值及视频帧数。原纯专家阶段顺序和稳定性验收保留为诊断。控制来源按帧记录，模型段和专家监督段由来源日志区分。未完成任务的短测仍进入 quarantine。
+整机越过出口且机械臂 middle preset 到位、终态稳定后记录运行任务完成，控制循环结束。普通链路、DAgger 和补图落盘统一调用 `data_collection/door_acceptance.py` 的 `evaluate_door_episode`，不再使用独立的混合轨迹验收模块。共享规则检查成功结果、自碰撞配置、穿透、底盘指令异常跳变、专家段机械臂目标跳变、把手至少20°及解锁事件、整机通过、最终至少50帧稳定以及时间戳和接触审计。每帧记录 model/expert 来源，专家帧必须归属接近、操作把手或通行阶段；停车、夹爪、复位和异常环境接触规则只检查专家帧。模型切回专家后的前50帧豁免异常环境接触，初始专家不豁免，穿透深度不豁免。删除独立终态门开度与 middle 快照复核、固定两次夹爪开合、固定阶段进入次数及第5关节切换阈值、20 mm门缝松手限制、通行前第6关节限制和双指非零接触证据要求。终态快照仍作为诊断保存，不参与新的独立否决。运行时 middle 到位和物理稳定条件保持原有执行逻辑。
 
 ## 8．验证清单
 
@@ -386,13 +386,13 @@ whole_robot_crossed = (crossing_clearance >= 0)
 
 ## 10．运行配置与当前验证范围
 
-沿用 `run_auto_open.sh`，设置 `AUTO_OPEN_MODE=dagger`、`AUTO_OPEN_TASK=door`、`DOOR_MOTION=push`，支持同轮多个 seed 的张量并行。配置及来源日志说明见 [共用采集文档](dagger_collection_zh.md)。
+沿用 `run_auto_open.sh`，设置 `AUTO_OPEN_MODE=dagger`、`AUTO_OPEN_TASK=door`、`DOOR_MOTION=push`，默认每卡 8 env，执行时直接记录双相机，支持同轮多个 seed 的张量并行。配置及来源日志说明见 [共用采集文档](dagger_collection_zh.md)。
 
 | 配置 | 默认 | 含义 |
 | --- | --- | --- |
 | `DAGGER_MODE` | `SYNC` | 使用参考库 SYNC；也支持显式选择 RTC |
 | `DAGGER_START_MODE` | `random` | 每阶段以 `model`、`expert` 或等概率随机方式开场 |
-| `DAGGER_EXPERT_MIN_SECONDS` / `DAGGER_EXPERT_MAX_SECONDS` | `0` / `3` | 专家先行时长的均匀采样区间 |
+| `DAGGER_EXPERT_MIN_SECONDS` / `DAGGER_EXPERT_MAX_SECONDS` | `0` / `10` | 专家先行时长的均匀采样区间（仿真秒） |
 | `DAGGER_MODEL_MIN_SECONDS` / `DAGGER_MODEL_SECONDS` | 上限的一半 / `10` | 每阶段模型执行时长的均匀采样区间；上限为 0 时全程专家 |
 | `DAGGER_KEEP_PROGRESS_DEG` / `DAGGER_ADJUST_PROGRESS_DEG` | `5` / `15` | 当前推门点保留阈值与重新选点的目标阈值 |
 
@@ -407,7 +407,7 @@ whole_robot_crossed = (crossing_clearance >= 0)
 - `auto_open/dagger_takeover.py`：当前状态判断、正式规划入口及撤臂后的路由。
 - `auto_open/dagger_panel.py`：单点保留、正式候选搜索和双阈值判断。
 - `auto_open/dagger_contacts.py`：复用正式接触分类与穿透阈值触发切回。
-- `auto_open/dagger_acceptance.py`：混合轨迹完成记录和正式专家验收诊断。
+- `data_collection/door_acceptance.py`：普通与混合控制共用的落盘任务验收。
 
 任务层复用正式阶段和规划器；共享低层控制实现由其原有接口提供。
 
@@ -416,7 +416,7 @@ whole_robot_crossed = (crossing_clearance >= 0)
 
 相关回归 220 项通过（USD 测试补齐运行依赖后通过）；已有包依赖环检测单列保留。远端模型的 SYNC 和 RTC 各完成一轮 100 步双相机物理仿真，均包含专家先行、60 步模型控制、切回并重新规划 `APPROACH_HANDLE`。
 
-切回首帧实际 EE 指令位置差分别为 0.000133 mm、0.000267 mm；后续续接采样并入原有狗臂时间轴。修正了慢渲染执行完整 SYNC 动作块时误触发结果超时的问题，超时预算用于无有效动作时等待新结果。
+切回首帧实际 EE 指令位置差分别为 0.000133 mm、0.000267 mm；后续续接采样并入原有狗臂时间轴。模型结果等待不设置墙钟超时接管；慢渲染、网络等待和慢推理均不单独触发切回专家。
 
 运行记录、逐帧变化及测试说明见 [验证报告](../artifacts/dagger_push_20261214/README.md)。本次短程仿真达到步数上限后进入 quarantine；完整推门成功率、后两个大阶段的物理恢复效果及双阈值参数效果仍需长程、多场景验证。
 
@@ -526,7 +526,7 @@ whole_robot_crossed = (crossing_clearance >= 0)
 
 ## 2026-12-18：提交前工作区审阅
 
-补齐数据落盘验收：DaggerTerminalSnapshot 与穿门净空一起保存每行最后活动步的 middle_joint_error_rad，evaluate_push_dagger_episode 使用与运行时相同的 0.05 rad 容差独立验收；缺失、非有限值或超限均拒绝。历史实验文件不会被改写。
+历史实现曾使用 DaggerTerminalSnapshot 的 middle_joint_error_rad 进行独立落盘复核；该独立复核已在2026-12-24共享验收修改中删除。终态快照保留为诊断，运行时 middle 到位条件不变，历史实验文件不改写。
 
 修正单个 episode 导出的接管几何、底盘准入和受力恢复诊断：按稀疏 rows 映射选择本行，不再把其他环境的整批数据写入该 episode。清理重复局部赋值和重复容量判定，补齐穿门测试夹具的新状态字段，并将正文中的站位重复检查及直接成功描述更新为现行规则。
 

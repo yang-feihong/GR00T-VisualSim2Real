@@ -288,13 +288,17 @@ def _write_replayed_episode(
     )
     shard = Path(args.dataset_dir) / f"episode-seed{seed}"
 
-    diagnostics = {}
+    from gr00t.rl.data_collection.door_acceptance import (
+        evaluate_door_episode, legacy_expert_sources_allowed)
+    diagnostics_path = source_root / 'episodes/episode_000000/diagnostics.json'
+    diagnostics = json.loads(diagnostics_path.read_text()) if diagnostics_path.exists() else {}
     if provenance.get('dagger'):
-        from gr00t.rl.auto_open.dagger_acceptance import evaluate_push_dagger_episode as evaluate_door_episode
         from gr00t.rl.auto_open.dagger_replay import load_dagger_diagnostics
         diagnostics = load_dagger_diagnostics(source_root)
-    else:
-        from gr00t.rl.data_collection.door_acceptance import evaluate_door_episode
+        diagnostics.setdefault('control_sources', diagnostics['dagger'].get('control_sources', []))
+    elif legacy_expert_sources_allowed(provenance, diagnostics):
+        # Older pure-expert canonical shards predate per-frame attribution.
+        diagnostics['control_sources'] = ['expert'] * len(data['action'])
 
     writer = DatasetWriter(
         shard,

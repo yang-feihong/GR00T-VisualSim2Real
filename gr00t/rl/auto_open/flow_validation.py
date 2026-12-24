@@ -82,6 +82,7 @@ def run_one_step(args, runner):
         episode.task = dict(kind='door_open', variant=args.door_motion, operation='open')
         episode.outcome = dict(execution_status='finished', task_success=None,
                                terminal_success=False, requested_terminal_stage='workflow_validation')
+        episode.diagnostics['control_sources'] = ['expert'] * len(episode.action)
         collector.close()
         writer = DatasetWriter(Path(args.dataset_dir)/f'episode-seed{seed}',
             acceptance=evaluate_door_episode, camera_calibration={'audit_only': True},

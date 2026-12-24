@@ -141,7 +141,8 @@ def test_physics_config_limits_only_gripper_to_one_rad_per_second():
 
 @pytest.mark.parametrize("source_mode", [None, "legacy", "physical"])
 @pytest.mark.parametrize('dagger', [False, True])
-def test_official_replay_inherits_source_frame_without_changing_tables(tmp_path, monkeypatch, source_mode, dagger):
+@pytest.mark.parametrize('annotation_version', [None, 1])
+def test_official_replay_inherits_source_frame_without_changing_tables(tmp_path, monkeypatch, source_mode, dagger, annotation_version):
     import ast
     import __future__
     from pathlib import Path
@@ -176,7 +177,7 @@ def test_official_replay_inherits_source_frame_without_changing_tables(tmp_path,
     monkeypatch.setattr(pq, "read_table", lambda path: tables[
         "audit" if "raw_audit" in str(path) else "contacts" if "raw_contacts" in str(path) else "data"
     ])
-    namespace = dict(Path=Path, np=np, DatasetWriter=Writer,
+    namespace = dict(Path=Path, np=np, json=json, DatasetWriter=Writer,
                      ALIGNMENT_VERSION='test-alignment', tables_equal_including_nan=lambda a,b:a is b,
                      EpisodeData=EpisodeData, _table_mapping=lambda x: x,
                      _contacts_from_table=lambda x: [], standard_simulation_provenance=lambda *a:
@@ -187,8 +188,10 @@ def test_official_replay_inherits_source_frame_without_changing_tables(tmp_path,
                            camera_mount_randomizations={1: {}}, episode_camera_configs={1: {}},
                            dataset_dir=tmp_path, replay_alignment_validations={1: {'verified':True}})
     provenance = {} if source_mode is None else ee_recording_metadata(source_mode)
+    if annotation_version is not None:
+        provenance['control_source_annotation_version'] = annotation_version
     if dagger:
-        from gr00t.rl.auto_open.dagger_acceptance import evaluate_push_dagger_episode
+        from gr00t.rl.data_collection.door_acceptance import evaluate_door_episode
         provenance['dagger']={'control_source_file':'meta/dagger_control.jsonl'}
         path=tmp_path/'episodes/episode_000000/diagnostics.json'
         path.parent.mkdir(parents=True)
@@ -203,8 +206,15 @@ def test_official_replay_inherits_source_frame_without_changing_tables(tmp_path,
     assert seen["episode"].provenance["ee_recording_mode"] == (source_mode or "legacy")
     np.testing.assert_array_equal(seen["episode"].observation_state, state)
     np.testing.assert_array_equal(seen["episode"].action, action)
+    if not dagger:
+        if annotation_version is None:
+            assert seen['episode'].diagnostics['control_sources'] == ['expert']
+        else:
+            # A new canonical shard with missing evidence must not be repaired
+            # by inventing attribution during image-only replay.
+            assert 'control_sources' not in seen['episode'].diagnostics
     if dagger:
-        assert seen['acceptance'] is evaluate_push_dagger_episode
+        assert seen['acceptance'] is evaluate_door_episode
         assert seen['episode'].diagnostics['dagger']['control_sources']==['model']
         assert (tmp_path/'episode-seed1/meta/dagger_control.jsonl').read_bytes()==path.read_bytes()
         assert seen['episode'].provenance['trajectory_replay']['policy_invocations']==0

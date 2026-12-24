@@ -12,6 +12,7 @@ from gr00t.rl.data_collection.schema import (
 
 
 import numpy as np
+from gr00t.rl.robot_control.motion_limits import GRIPPER_COMMAND_MAX_SPEED_RAD_S
 
 
 TERMINAL_STABILITY_FRAMES = CONTROL_HZ
@@ -65,6 +66,31 @@ def physical_phase_for_autoopen_stage(stage_name: str) -> str:
     return "pre_roll"
 
 
+def expert_approach_gripper_violations(gripper, expert, phases):
+    """Check expert closing, allowing only the execution limiter's inherited slew."""
+    gripper = np.asarray(gripper, dtype=np.float64)
+    approach = expert & (phases == "approach")
+    violations = approach & (~np.isfinite(gripper) | (np.abs(gripper) > 1.0e-6))
+    starts = np.flatnonzero(approach & ~np.r_[False, approach[:-1]])
+    step = GRIPPER_COMMAND_MAX_SPEED_RAD_S / CONTROL_HZ
+    for start in starts:
+        if start == 0 or expert[start - 1]:
+            continue
+        # The first real expert command asks for zero. Its published target
+        # can only approach zero at the same rate used by TensorCommandBuffers.
+        expected = gripper[start - 1]
+        for frame in range(start, len(gripper)):
+            if not approach[frame] or not np.isfinite(expected):
+                break
+            expected += np.clip(-expected, -step, step)
+            if not np.isclose(gripper[frame], expected, atol=1.0e-6, rtol=0.):
+                break
+            violations[frame] = False
+            if abs(expected) <= 1.0e-6:
+                break
+    return violations
+
+
 def derive_stage_boundaries(
     *,
     autoopen_stages,
@@ -74,6 +100,8 @@ def derive_stage_boundaries(
     gripper_targets,
     terminal_robot_clear,
     terminal_actual_stable=None,
+    control_sources=None,
+    expert_command_mask=None,
 ):
     """Derive physical phases from the authoritative per-frame AutoOpen FSM."""
     base_commands = np.asarray(base_commands, dtype=np.float64)
@@ -101,76 +129,54 @@ def derive_stage_boundaries(
         [physical_phase_for_autoopen_stage(str(stage)) for stage in stages],
         dtype=object,
     )
-    approach_start = next(
-        (index for index, phase in enumerate(phase_by_fsm) if phase == "approach"),
-        None,
-    )
+    sources = (np.full(frames, "expert", dtype=object) if control_sources is None
+               else np.asarray(control_sources, dtype=object))
+    if sources.shape != (frames,):
+        raise ValueError("control sources must have the same frame count")
+    expert = sources == "expert"
+    if expert_command_mask is not None:
+        mask = np.asarray(expert_command_mask, dtype=bool)
+        if mask.shape != (frames,):
+            raise ValueError("expert command mask must have the same frame count")
+        expert &= mask
     reasons = []
-    if approach_start is None:
-        return BoundaryResult(
-            {}, tuple("pre_roll" for _ in range(frames)), ("missing_approach_stage",)
-        )
-
-    stage2_start = next(
-        (
-            index
-            for index in range(approach_start + 1, frames)
-            if phase_by_fsm[index] == "handle_press"
-        ),
-        None,
-    )
-    if stage2_start is None:
-        reasons.append("missing_handle_press_start")
-        return BoundaryResult({}, tuple("pre_roll" for _ in range(frames)), tuple(reasons))
-    if stage2_start < 25 or np.any(moving[stage2_start - 25 : stage2_start]):
-        reasons.append("approach_missing_25_frame_stop")
-    if np.any(np.abs(gripper[approach_start:stage2_start]) > 1.0e-6):
+    unknown = expert & ~np.isin(phase_by_fsm, ("approach", "handle_press", "traversal"))
+    if np.any(unknown):
+        reasons.append("expert_frames_outside_three_phases")
+    if np.any(expert_approach_gripper_violations(gripper, expert, phase_by_fsm)):
         reasons.append("gripper_not_closed_during_approach")
-
-    stage3_start = next(
-        (
-            index
-            for index in range(stage2_start + 1, frames)
-            if phase_by_fsm[index] == "traversal"
-        ),
-        None,
-    )
-    if stage3_start is None:
-        reasons.append("missing_traversal_start")
-        return BoundaryResult({}, tuple("pre_roll" for _ in range(frames)), tuple(reasons))
-    if np.any(moving[stage2_start:stage3_start]):
+    handle = expert & (phase_by_fsm == "handle_press")
+    if np.any(moving[handle]):
         reasons.append("base_moved_during_handle_press")
-    if np.any(reset[stage2_start:stage3_start]):
+    if np.any(reset[handle]):
         reasons.append("arm_reset_during_handle_press")
-    if abs(float(gripper[stage3_start - 1])) > 1.0e-6:
-        reasons.append("gripper_not_commanded_closed_before_traversal")
-
+    # Each uninterrupted expert approach must stop before entering handle work.
+    # Model frames cannot supply the expert's required stopping witness.
+    for frame in range(1, frames):
+        if (expert[frame - 1] and expert[frame]
+                and phase_by_fsm[frame - 1] == "approach"
+                and phase_by_fsm[frame] == "handle_press"):
+            start = frame - 25
+            if (start < 0 or not np.all(expert[start:frame])
+                    or not np.all(phase_by_fsm[start:frame] == "approach")
+                    or np.any(moving[start:frame])):
+                reasons.append("approach_missing_25_frame_stop")
     terminal_hold = ~moving & inactive & ~reset & robot_clear & actual_stable
-    # The final hold must last at least 50 frames; retain every recorded frame.
-    # An earlier hold interrupted by motion does not count toward the final one.
-    stop = frames
     terminal_start = frames
-    while terminal_start > stage3_start and terminal_hold[terminal_start - 1]:
+    while terminal_start > 0 and terminal_hold[terminal_start - 1]:
         terminal_start -= 1
     if frames - terminal_start < TERMINAL_STABILITY_FRAMES:
         reasons.append("missing_50_frame_terminal_hold")
-        terminal_start = None
-
-    boundaries = {
-        "approach": StageBoundary(
-            approach_start, stage2_start, "fsm_approach_to_pregrasp"
-        ),
-        "handle_press": StageBoundary(
-            stage2_start, stage3_start, "fsm_pregrasp_through_restore_gripper"
-        ),
-        "traversal": StageBoundary(
-            stage3_start, stop, "fsm_align_panel_and_later"
-        ),
-    }
-    phase = ["pre_roll"] * frames
-    phase[approach_start:stage2_start] = ["approach"] * (stage2_start - approach_start)
-    phase[stage2_start:stage3_start] = ["handle_press"] * (stage3_start - stage2_start)
-    phase[stage3_start:stop] = ["traversal"] * (stop - stage3_start)
-    if terminal_start is not None:
-        phase[terminal_start:stop] = ["terminal_hold"] * (stop - terminal_start)
-    return BoundaryResult(boundaries, tuple(phase), tuple(reasons))
+        terminal_start = frames
+    # Mixed control may revisit phases. The per-frame labels are authoritative;
+    # interval envelopes remain available for existing report consumers.
+    boundaries = {}
+    for name in ("approach", "handle_press", "traversal"):
+        indices = np.flatnonzero(expert & (phase_by_fsm == name))
+        if len(indices):
+            boundaries[name] = StageBoundary(int(indices[0]), int(indices[-1]) + 1,
+                                             "expert_fsm_phase_envelope")
+    phase = np.where(expert, phase_by_fsm,
+                     np.where(sources == "expert", "handoff_hold", "model")).tolist()
+    phase[terminal_start:] = ["terminal_hold"] * (frames - terminal_start)
+    return BoundaryResult(boundaries, tuple(phase), tuple(dict.fromkeys(reasons)))

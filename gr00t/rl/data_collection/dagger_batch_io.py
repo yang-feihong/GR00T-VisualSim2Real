@@ -247,18 +247,27 @@ class BatchModelIO:
             self.owner.write(dict(event='chunk',row=row,step=step,sequence=chunk['sequence'],
                 source_step=chunk['source_step'],targets=len(chunk['targets']),skipped_steps=offset,retained=keep))
 
-    def mark_timeouts(self,mask,step):
-        ids=torch.where(mask)[0].cpu().numpy()
-        if len(ids):
-            with self.lock:self.errors[ids]=True
-            self.owner.write(dict(event='model_timeout',step=step,rows=ids.tolist()))
-
-    def close(self):
+    def close(self, *, require_clean=False):
         self.stopped.set();self.thread.join(timeout=2.)
-        self.batch.close()
-        self.thread.join(timeout=1.)
+        try:
+            self.batch.close(require_clean=require_clean)
+        finally:
+            self.thread.join(timeout=1.)
+            # Queued rendered frames belong to the old batch, never the scene.
+            while True:
+                try:self.uploads.get_nowait()
+                except queue.Empty:break
+        if require_clean and self.thread.is_alive():
+            raise RuntimeError('DAgger publication thread is still active; resident scene cannot be reused')
         self.owner.write(dict(event='native_batch_summary', scope='rank', client_session=self.batch.transport.session,
                               wire_row_histograms=self.batch.wire_statistics()))
+        if require_clean:
+            with self.lock:
+                for frames in self.frames:frames.clear()
+                self.clients.clear();self.previous.clear();self.clocks.clear()
+            # Break the session -> I/O -> session cycle before the next batch
+            # allocates action/telemetry tensors on the retained GPU scene.
+            self.owner = None
 
 
 def environment_records(records,row):

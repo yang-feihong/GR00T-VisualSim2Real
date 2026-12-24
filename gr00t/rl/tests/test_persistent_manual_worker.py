@@ -35,6 +35,79 @@ def test_worker_identity_retains_only_compatible_scenes():
     assert not alive(dict(pid=999999999, identity=None))
 
 
+@pytest.mark.parametrize('camera,dagger', [('none', False), ('six', False), ('dual', False), ('dual', True)])
+def test_all_manual_modes_reuse_compatible_seeds_but_not_other_camera_or_model_settings(camera, dagger):
+    env = dict(CUDA_VISIBLE_DEVICES='0', AUTO_OPEN_SOURCE_FINGERPRINT='one')
+    options = ['--collection_camera_mode', camera] + (['--dagger'] if dagger else [])
+    first = command() + options
+    second = command(12, '/next') + options
+    assert worker_key(first, env) == worker_key(second, env)
+    changed = command(12, '/next') + ['--collection_camera_mode', 'other']
+    assert worker_key(first, env) != worker_key(changed, env)
+
+
+@pytest.mark.parametrize('mode', ['canonical', 'debug', 'replay', 'online', 'dagger'])
+def test_two_manual_batches_keep_scene_robot_and_cameras_but_refresh_episode_state(tmp_path, monkeypatch, mode):
+    import torch
+    from pxr import Usd, UsdGeom, UsdLux, UsdPhysics
+    from gr00t.rl.auto_open import manual_session
+    from gr00t.rl.manual_doors import physics
+    from gr00t.rl.auto_open.io import door_asset_stage_snapshot
+    from gr00t.rl.simulator.isaacsim.scene_brightness import randomize_scene_brightness
+    from gr00t.rl.tests.test_shared_door_dynamics import fixture
+
+    stage = Usd.Stage.CreateInMemory()
+    roots, targets = [], []
+    for row in range(2):
+        root = f'/World/envs/env_{row}/ManualScene'
+        UsdGeom.Xform.Define(stage, root)
+        UsdLux.SphereLight.Define(stage, root+'/Light').CreateExposureAttr(0.)
+        target = root+'/CentralEntrance/Door232'
+        fixture(stage, target)
+        UsdPhysics.FixedJoint.Define(stage, target+'/source_frame/fixed_joint').CreateLocalPos0Attr((0., 0., 0.))
+        physics.author_episode_dynamics(stage, target, 100+row)
+        roots.append((root, '/source.usda')); targets.append(target)
+    env = SimpleNamespace(num_envs=2, sim=SimpleNamespace(stage=stage),
+        cfg=SimpleNamespace(seed=100, vlnverse_episode_seeds=[100,101], scene_mechanism_targets=targets),
+        scene=SimpleNamespace(env_origins=torch.zeros(2,3)),
+        vlnverse_doorways=[dict(center=[0.,0.,0.]) for _ in roots],
+        scene_brightness=randomize_scene_brightness(stage, roots, [100,101]),
+        scene_assembly=SimpleNamespace(roots=roots), robot=object(), door=object(),
+        _doorman_rejected_reset_valid=torch.ones(2,dtype=torch.bool))
+    runner = SimpleNamespace(env=env, rgb_camera_manager=object(), _reset_timing_stats=lambda: None)
+    calls = []
+    monkeypatch.setattr(manual_session, '_runner', None)
+    monkeypatch.setattr(manual_session, '_batch', 0)
+    monkeypatch.setattr(physics, 'sync_retained_dynamics', lambda env, count: calls.append(('sync',count)))
+    def factory(args):
+        calls.append(('factory',args.seed));return runner
+    def args(seed):
+        return SimpleNamespace(_persistent_scene=True, door_scene='manual', task_kind='door',
+            dagger=mode=='dagger', seed=seed, episode_seeds=[seed,seed+1],
+            replay_source_dataset_dir=tmp_path/'canonical' if mode=='replay' else None,
+            output_dir=tmp_path/str(seed), clear_stage_on_close=False)
+    first = args(100)
+    assert manual_session.acquire_runner(first, factory) is runner
+    cameras = runner.rgb_camera_manager
+    original = stage.GetPrimAtPath(targets[0]).GetCustomDataByKey('handleDriveStiffness')
+    second = args(200)
+    if mode == 'replay':
+        second.doorman_source_asset_snapshots=[]
+        for row,target in enumerate(targets):
+            physics.author_episode_dynamics(stage,target,200+row)
+            second.doorman_source_asset_snapshots.append(door_asset_stage_snapshot(stage,stage.GetPrimAtPath(target)))
+            physics.author_episode_dynamics(stage,target,100+row)
+    assert manual_session.acquire_runner(second, factory) is runner
+    assert runner.rgb_camera_manager is cameras
+    assert env.cfg.vlnverse_episode_seeds == [200,201]
+    assert not env._doorman_rejected_reset_valid.any()
+    assert stage.GetPrimAtPath(targets[0]).GetCustomDataByKey('handleDriveStiffness') != original
+    assert calls == [('factory',100),('sync',2)]
+    receipt=json.loads((second.output_dir/'persistent_scene.json').read_text())
+    assert receipt['scene_reused'] and receipt['scene_identity']==id(stage)
+    assert receipt['robot_identity']==id(env.robot) and receipt['seeds']==[200,201]
+
+
 def test_gpu_slot_follows_visible_device_mapping():
     assert gpu_slot(command(), {'CUDA_VISIBLE_DEVICES': '3'}) == 'cuda:3'
     assert gpu_slot(command()+['--device', 'cuda:1'], {'CUDA_VISIBLE_DEVICES': '3,5'}) == 'cuda:5'
@@ -297,8 +370,9 @@ with collection_stop_signals() as stop:
  heartbeat=request.with_name(request.name.replace('.request.json','.lease'))
  (root/'ready').touch()
  while not stop.requested:time.sleep(.02)
+ previous=heartbeat.stat().st_mtime_ns
  time.sleep(.4)
- assert heartbeat.exists() and time.time()-heartbeat.stat().st_mtime < .35
+ assert heartbeat.exists() and heartbeat.stat().st_mtime_ns != previous
  writer=TerminalEpisodeWriter(root/'logs')
  writer.submit(1000,captured_episode(1000),dataset_dir=root/'shard',
   writer_kwargs=dict(simulation_provenance=dict(camera_mode='none')),

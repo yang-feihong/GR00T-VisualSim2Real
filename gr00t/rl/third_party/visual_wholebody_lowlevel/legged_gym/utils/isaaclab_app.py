@@ -29,6 +29,17 @@ _RENDERER_MULTI_GPU_KIT_ARGS = (
 )
 _ISAACSIM_CAMERA_EXTENSION = "isaacsim.sensors.camera"
 _renderer_feature_settings = None
+# The balanced replay profile is shared by online, DAgger and camera replay.
+# Pin the image-quality settings too, so SDK fallback cannot silently add noise.
+_REPLAY_IMAGE_QUALITY_SETTINGS = {
+    "/rtx/post/aa/op": 3,  # DLSS, the SDK's default anti-aliasing mode.
+    "/rtx/post/dlss/execMode": 1,
+    "/rtx-transient/dldenoiser/enabled": True,
+    "/rtx-transient/dlssg/enabled": False,
+    "/rtx/reflections/denoiser/enabled": True,
+    "/rtx/indirectDiffuse/denoiser/enabled": True,
+    "/rtx/ambientOcclusion/denoiserMode": 1,
+}
 
 
 def _parse_bool(value):
@@ -185,6 +196,7 @@ def _capture_renderer_feature_settings(args):
     if direct_spp < 1 or reflections_spp < 1:
         raise ValueError("RTX samples per pixel must be at least 1")
     _renderer_feature_settings = {
+        **_REPLAY_IMAGE_QUALITY_SETTINGS,
         "/rtx/reflections/enabled": bool(args.rtx_reflections),
         "/rtx/translucency/enabled": bool(args.rtx_translucency),
         "/rtx/raytracing/subsurface/enabled": bool(args.rtx_subsurface_scattering),
@@ -219,10 +231,22 @@ def apply_renderer_feature_settings():
             "/rtx/directLighting/sampledLighting/samplesPerPixel": "direct_lighting_spp",
             "/rtx/reflections/sampledLighting/samplesPerPixel": "reflections_spp",
         }
-        summary = ", ".join(f"{labels[path]}={value}" for path, value in _renderer_feature_settings.items())
+        summary = ", ".join(f"{labels.get(path, path)}={value}" for path, value in _renderer_feature_settings.items())
         print(f"[renderer] applied RTX camera settings: {summary}")
     except Exception as exc:
         raise RuntimeError("Failed to apply required RTX camera settings") from exc
+
+
+def renderer_feature_settings_snapshot():
+    """Record the same effective quality settings for replay and online data."""
+    if _renderer_feature_settings is None:
+        return {}
+    import carb.settings
+    settings = carb.settings.get_settings()
+    actual = {path: settings.get(path) for path in _renderer_feature_settings}
+    if actual != _renderer_feature_settings:
+        raise RuntimeError('RTX camera settings changed after shared replay profile was applied')
+    return actual
 
 
 def _rgb_camera_config_has_enabled_cameras(config_path: str) -> bool:
@@ -262,6 +286,8 @@ def launch_app(args):
             or bool(args.record_video)
             or bool(args.xr_publish_rgb_camera)
         )
+        from gr00t.rl.apps.graphics_runtime import prepare_graphics_runtime
+        prepare_graphics_runtime(needs_cameras=needs_cameras or bool(getattr(args, 'enable_cameras', False)))
         if needs_cameras and hasattr(args, "enable_cameras"):
             args.enable_cameras = True
         _capture_renderer_feature_settings(args)

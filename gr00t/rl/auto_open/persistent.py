@@ -1,4 +1,4 @@
-"""Supervised clients for reusable manual-scene canonical and replay workers.
+"""Supervised clients for reusable manual-scene workers in all collection modes.
 
 Only a completed job may release its client while retaining the worker. A lost
 client, a task exception, a removed launch lease, or an explicit STOP invalidates
@@ -294,6 +294,7 @@ def serve():
 
 
 def _serve(stop):
+    from gr00t.rl.filesystem_lease import FileHeartbeat
     from gr00t.rl.apps.manipulation import prepare_arguments
     from gr00t.rl.data_collection.recording import prepare_recording_runtime
     from gr00t.rl.apps.runtime_cache import configure_derived_cache
@@ -302,17 +303,25 @@ def _serve(stop):
     active = [None]
 
     def watchdog():
+        progress = FileHeartbeat()
+        stop_started = None
         while True:
             heartbeat = active[0]
             if heartbeat is not None:
                 try:
-                    expired = time.time()-heartbeat.stat().st_mtime > 120
+                    expired = progress.age(heartbeat) > 120
                 except FileNotFoundError:
                     expired = True
                 if expired or (root/'STOP').exists():
+                    if not stop.requested:
+                        print('[persistent-scene] stop requested: '+
+                              ('client heartbeat stopped changing' if expired else 'STOP file'), flush=True)
                     stop.request('persistent_client_lost' if expired else 'persistent_stop_file')
-                if stop.requested and time.time()-stop.details['requested_unix_s'] > shutdown_grace_s():
-                    os._exit(143)
+                if stop.requested:
+                    if stop_started is None:
+                        stop_started = time.monotonic()
+                    if time.monotonic()-stop_started > shutdown_grace_s():
+                        os._exit(143)
             time.sleep(1)
 
     threading.Thread(target=watchdog, daemon=True).start()
@@ -345,8 +354,8 @@ def _serve(stop):
             reset_startup_timing()
             args = prepare_arguments(job['argv'])
             args._persistent_scene = True
-            if args.door_scene != 'manual' or args.task_kind != 'door' or getattr(args, 'dagger', False):
-                raise ValueError('Persistent workers require manual Door232 without DAgger')
+            if args.door_scene != 'manual' or args.task_kind != 'door':
+                raise ValueError('Persistent workers require manual Door232')
             if not launched:
                 prepare_recording_runtime(video=args.collection_camera_mode != 'none')
                 configure_derived_cache(args)

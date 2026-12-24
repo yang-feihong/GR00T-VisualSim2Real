@@ -6,6 +6,11 @@ import os
 import sys
 import time
 
+if __package__:
+    from .filesystem_lease import FileHeartbeat
+else:
+    from filesystem_lease import FileHeartbeat
+
 
 def select(policy_path, environ, *, current_launcher=None, wait=time.sleep):
     policy_path=Path(policy_path)
@@ -15,6 +20,7 @@ def select(policy_path, environ, *, current_launcher=None, wait=time.sleep):
     seeds=sorted(int(s) for s in environ.get('EPISODE_SEEDS','').split(',') if s)
     parent=os.getppid()
     warned=False
+    heartbeat=FileHeartbeat()
     while True:
         policy=json.loads(policy_path.read_text())
         if (gpu not in policy['gpus'] or not seeds
@@ -30,8 +36,13 @@ def select(policy_path, environ, *, current_launcher=None, wait=time.sleep):
         if os.getppid()!=parent or parent==1:
             raise RuntimeError('Workflow owner exited before code handoff')
         lease=environ.get('AUTO_OPEN_LAUNCH_LEASE')
-        if lease and (not Path(lease).is_file() or time.time()-Path(lease).stat().st_mtime>120):
-            raise RuntimeError('Workflow lease expired before code handoff')
+        if lease:
+            try:
+                expired=not Path(lease).is_file() or heartbeat.age(lease)>120
+            except FileNotFoundError:
+                expired=True
+            if expired:
+                raise RuntimeError('Workflow lease expired before code handoff')
         wait(1)
     launcher=Path(policy['launcher'])
     if not launcher.is_absolute() or not launcher.is_file():

@@ -32,6 +32,33 @@ HANDLE_CONTACT_STAGES = frozenset(
         "RELEASE_HANDLE",  # Legacy recordings; no longer an execution state.
     }
 )
+
+DOOR_AUDIT_WIDTHS = {
+    "sim_time_ns": None, "base_image_capture_time_ns": None,
+    "wrist_image_capture_time_ns": None, "handle_position": None,
+    "door_edge_gap_m": None, "arm_joint_position": 6, "arm_joint_velocity": 6,
+    "root_linear_velocity_world": 3, "root_angular_velocity_world": 3,
+    "door_hinge_velocity": None, "gripper_feedback": None,
+    "gripper_target_dispatched": None, "arm_joint_target_dispatched": 6,
+    "robot_clear_of_door": None,
+}
+
+
+def _audit_layout_reasons(episode):
+    frames = len(episode.observation_state)
+    audit = episode.raw_audit
+    required = dict(DOOR_AUDIT_WIDTHS)
+    required['task_stage' if 'task_stage' in audit else 'autoopen_stage'] = None
+    missing = [name for name in required if name not in audit]
+    reasons = ["missing_raw_audit_fields:" + ','.join(missing)] if missing else []
+    for name, width in required.items():
+        if name in audit:
+            expected = (frames,) if width is None else (frames, width)
+            if np.asarray(audit[name]).shape != expected:
+                reasons.append("raw_audit_shape_mismatch:" + name)
+    return reasons
+
+
 def _true_runs(mask):
     mask = np.asarray(mask, dtype=bool)
     padded = np.pad(mask.astype(np.int8), (1, 1))
@@ -44,24 +71,6 @@ def _true_runs(mask):
 def _gripper_open_runs(gripper):
     """Negative commands increase aperture; each run ends on return to zero."""
     return _true_runs(np.asarray(gripper, dtype=np.float64) < -GRIPPER_CLOSED_TOLERANCE_RAD)
-
-
-def _gripper_sequence_reasons(gripper):
-    """Require two complete zero -> open -> zero excursions, at any peak aperture."""
-    gripper = np.asarray(gripper, dtype=np.float64)
-    runs = _gripper_open_runs(gripper)
-    if (
-        not len(gripper)
-        or not np.all(np.isfinite(gripper))
-        or np.any(gripper > GRIPPER_CLOSED_TOLERANCE_RAD)
-        or abs(gripper[0]) > GRIPPER_CLOSED_TOLERANCE_RAD
-        or len(runs) < 2
-        or runs[1][1] == len(gripper)
-    ):
-        return ["invalid_gripper_closed_open_grasp_open_closed_sequence"]
-    if len(runs) > 2:
-        return ["gripper_reopened_after_final_close"]
-    return []
 
 
 def _grasp_hold_targets_valid(stages, targets):
@@ -99,6 +108,43 @@ def _gripper_release_start(gripper):
     """Second opening's first command, after the first opening returns to zero."""
     runs = _gripper_open_runs(gripper)
     return runs[1][0] if len(runs) >= 2 else None
+
+
+def legacy_expert_sources_allowed(provenance, diagnostics):
+    """Only unmarked historical pure-expert data may omit attribution entirely."""
+    return ("control_source_annotation_version" not in provenance
+            and not provenance.get("dagger") and "dagger" not in diagnostics
+            and "control_sources" not in diagnostics)
+
+
+def episode_control_sources(episode):
+    """Read the shared annotation, including existing mixed-control recordings."""
+    diagnostics = getattr(episode, "diagnostics", {}) or {}
+    if legacy_expert_sources_allowed(getattr(episode, "provenance", {}) or {}, diagnostics):
+        return np.full(len(episode.action), "expert", dtype=object)
+    return np.asarray(diagnostics.get("control_sources",
+        diagnostics.get("dagger", {}).get("control_sources", ())), dtype=object)
+
+
+def episode_expert_command_mask(episode, sources):
+    """Ownership can already be expert while a recorded handoff holds model targets."""
+    expert = sources == "expert"
+    diagnostics = getattr(episode, "diagnostics", {}) or {}
+    for event in diagnostics.get("dagger", {}).get("switches", ()):
+        frame = event.get("step")
+        if event.get("event") == "ee_handoff" and isinstance(frame, int) and 0 <= frame < len(expert):
+            expert[frame] = False
+    return expert
+
+
+def _expert_contact_frames(sources):
+    """Only model-to-expert handoffs get a one-second abnormal-contact grace."""
+    expert = sources == "expert"
+    checked = expert.copy()
+    starts = np.flatnonzero(expert[1:] & (sources[:-1] == "model")) + 1
+    for start in starts:
+        checked[start:start + CONTROL_HZ] = False
+    return checked
 
 
 def _short_round_trips(
@@ -143,6 +189,19 @@ def _short_round_trips(
                     "jump": float(jump[component]),
                 }
             )
+    return events
+
+
+def _expert_arm_round_trips(targets, expert):
+    """Inspect each uninterrupted expert segment without stitching across handoffs."""
+    events = []
+    for start, stop in _true_runs(expert):
+        for event in _short_round_trips(
+                targets[start:stop], jump_threshold=ARM_ROUND_TRIP_JUMP,
+                return_tolerance=ARM_ROUND_TRIP_RETURN_TOLERANCE,
+                require_isolated_jump=True):
+            events.append(dict(event, frame=event['frame'] + start,
+                               return_frame=event['return_frame'] + start))
     return events
 
 
@@ -222,7 +281,7 @@ def _native_door_ground_support(episode,row,path_a,path_b):
     return -.005<=float(point[2])<=support_top and abs(float(normal[2]))>=float(np.cos(np.deg2rad(20.)))
 
 
-def _contact_acceptance_summary(episode, stages):
+def _contact_acceptance_summary(episode, stages, *, abnormal_frames=None):
     abnormal = []
     release_frames = _panel_release_contact_frames(episode, stages)
     release_contacts = []
@@ -265,9 +324,9 @@ def _contact_acceptance_summary(episode, stages):
         elif _foot_frame_contact(path_a, path_b) or _native_door_ground_support(episode,row,path_a,path_b):
             contact_class = "foot_ground"
         elif "door_handle" in leaves and leaves & {"link06", "gripperMover"}:
+            contact_class = "gripper_handle"
             stow_grace = frame in handle_stow_frames
             if stage in HANDLE_CONTACT_STAGES or stow_grace:
-                contact_class = "gripper_handle"
                 if stow_grace:
                     handle_stow_contacts.append({"frame": frame, "pair": [leaf_a, leaf_b],
                                                     "force_n": force, "impulse_ns": impulse})
@@ -317,8 +376,15 @@ def _contact_acceptance_summary(episode, stages):
                     "limit_m": limit,
                 }
             )
+    ignored_abnormal = []
+    if abnormal_frames is not None:
+        ignored_abnormal = [row for row in abnormal
+            if 0 <= row["frame"] < len(abnormal_frames) and not abnormal_frames[row["frame"]]]
+        abnormal = [row for row in abnormal
+            if not 0 <= row["frame"] < len(abnormal_frames) or abnormal_frames[row["frame"]]]
     return {
         "abnormal": abnormal,
+        "ignored_abnormal": ignored_abnormal,
         "penetration_violations": penetration_violations,
         "class_maxima": class_maxima,
         "penetration_limits_m": dict(CONTACT_PENETRATION_LIMITS_M),
@@ -327,33 +393,17 @@ def _contact_acceptance_summary(episode, stages):
     }
 
 
-def _physical_acceptance_reasons(episode, boundary):
+def _physical_acceptance_reasons(episode, boundary, *, control_sources=None):
     """Validate physical requirements that are not boundary-only checks."""
     audit = episode.raw_audit
     reasons = []
     frames = len(episode.observation_state)
-    required = (
-        "sim_time_ns",
-        "base_image_capture_time_ns",
-        "wrist_image_capture_time_ns",
-        "handle_position",
-        "door_edge_gap_m",
-        "arm_joint_position",
-        "arm_joint_velocity",
-        "root_linear_velocity_world",
-        "root_angular_velocity_world",
-        "door_hinge_velocity",
-        "gripper_feedback",
-        "gripper_target_dispatched",
-        "gripper_actuator_target",
-        "arm_joint_target_dispatched",
-        "autoopen_stage",
-        "robot_clear_of_door",
-        "doorway_projection_gap_m",
-    )
-    missing = [name for name in required if name not in audit]
-    if missing:
-        return [f"missing_raw_audit_fields:{','.join(missing)}"]
+    sources = (np.full(frames, "expert", dtype=object) if control_sources is None
+               else np.asarray(control_sources, dtype=object))
+    expert = episode_expert_command_mask(episode, sources)
+    layout_reasons = _audit_layout_reasons(episode)
+    if layout_reasons:
+        return layout_reasons
 
     expected_ns = np.arange(frames, dtype=np.int64) * 20_000_000
     sim_time_ns = np.asarray(audit["sim_time_ns"], dtype=np.int64)
@@ -372,33 +422,18 @@ def _physical_acceptance_reasons(episode, boundary):
             reasons.append("camera_timestamps_outside_10ms_tolerance")
 
     action = np.asarray(episode.action, dtype=np.float32)
-    stages = np.asarray(audit["autoopen_stage"], dtype=str)
+    stages = np.asarray(audit.get("task_stage", audit.get("autoopen_stage", ())), dtype=str)
     # Passage admission belongs to the FSM. Do not impose a second fixed
     # projection margin on recorded transitions; actual contacts remain audited.
     arm_targets = np.asarray(audit["arm_joint_target_dispatched"], dtype=np.float64)
     gripper_dispatched = np.asarray(audit["gripper_target_dispatched"], dtype=np.float64)
-    stage2_entries = (
-        np.flatnonzero((stages[1:] == "GRASP_HANDLE") & (stages[:-1] == "APPROACH_HANDLE")) + 1
-    )
-    if len(stage2_entries) != 1:
-        reasons.append(f"stage2_entry_count:{len(stage2_entries)}")
-    else:
-        stage2_entry = int(stage2_entries[0])
-        q5_step = abs(float(arm_targets[stage2_entry, 4] - arm_targets[stage2_entry - 1, 4]))
-        if q5_step > 0.021:
-            reasons.append(f"stage2_q5_target_discontinuity:{q5_step:.6f}")
     base_round_trips = _short_round_trips(
         action[:, :3],
         jump_threshold=BASE_ROUND_TRIP_JUMP,
         return_tolerance=BASE_ROUND_TRIP_RETURN_TOLERANCE,
         require_sign_reversal=True,
     )
-    arm_round_trips = _short_round_trips(
-        arm_targets,
-        jump_threshold=ARM_ROUND_TRIP_JUMP,
-        return_tolerance=ARM_ROUND_TRIP_RETURN_TOLERANCE,
-        require_isolated_jump=True,
-    )
+    arm_round_trips = _expert_arm_round_trips(arm_targets, expert)
     if base_round_trips:
         first = base_round_trips[0]
         reasons.append(
@@ -413,52 +448,36 @@ def _physical_acceptance_reasons(episode, boundary):
             f"count={len(arm_round_trips)},frame={first['frame']},"
             f"joint={first['component'] + 1},jump={first['jump']:.6f}"
         )
-    grasp = stages == "GRASP_HANDLE"
-    if np.any(~np.isfinite(gripper_dispatched[grasp])) or np.any(
-        gripper_dispatched[grasp] > 1.0e-6
-    ):
-        reasons.append("invalid_grasp_closing_target")
-    if _grasp_reopens_after_closure(stages,gripper_dispatched):
-        reasons.append("grasp_high_level_target_reopening")
-    if not _grasp_hold_targets_valid(stages, gripper_dispatched):
-        reasons.append("grasp_hold_high_level_target_not_zero")
+    for start, stop in _true_runs(expert):
+        expert_stages = stages[start:stop]
+        targets = gripper_dispatched[start:stop]
+        if _grasp_reopens_after_closure(expert_stages, targets):
+            reasons.append("grasp_high_level_target_reopening")
+        if not _grasp_hold_targets_valid(expert_stages, targets):
+            reasons.append("grasp_hold_high_level_target_not_zero")
     if action.shape == (frames, 25):
         inactive = action[:, 3] > 0.5
         reset = action[:, 4] > 0.5
         if np.any(inactive & reset):
             reasons.append("illegal_arm_mode_1_1")
-        gripper = action[:, 14]
-        reasons.extend(_gripper_sequence_reasons(gripper))
-        release_start = _gripper_release_start(gripper)
-    else:
-        release_start = None
 
-    handle = boundary.boundaries.get("handle_press")
-    traversal = boundary.boundaries.get("traversal")
-    if handle is not None:
-        handle_angle = np.asarray(audit["handle_position"], dtype=np.float64)[
-            handle.start_frame : handle.stop_frame
-        ]
-        if len(handle_angle) == 0 or np.max(np.abs(handle_angle)) < np.deg2rad(20.0):
-            reasons.append("handle_never_reached_20deg")
-        gap_frame = episode.event_frames.get("door_gap_20mm")
-        if gap_frame is None:
-            reasons.append("door_gap_never_reached_20mm")
-        elif release_start is not None and int(gap_frame) >= int(release_start):
-            reasons.append("gripper_released_before_20mm_door_gap")
-        if episode.event_frames.get("handle_unlocked") is None:
-            reasons.append("handle_never_unlocked_latch")
-    if traversal is not None and traversal.start_frame > 0:
-        arm_q = np.asarray(audit["arm_joint_position"], dtype=np.float64)
-        if abs(float(arm_q[traversal.start_frame - 1, 5])) > 0.2:
-            reasons.append("q6_outside_0p2rad_before_traversal")
-        reset_runs = _true_runs(action[traversal.start_frame : traversal.stop_frame, 4] > 0.5)
+    handle_angle = np.asarray(audit["handle_position"], dtype=np.float64)
+    if len(handle_angle) == 0 or not np.all(np.isfinite(handle_angle)) or np.max(np.abs(handle_angle)) < np.deg2rad(20.0):
+        reasons.append("handle_never_reached_20deg")
+    if episode.event_frames.get("handle_unlocked") is None:
+        reasons.append("handle_never_unlocked_latch")
+    from .auto_open_standard import physical_phase_for_autoopen_stage
+    traversal_expert = expert & np.asarray([
+        physical_phase_for_autoopen_stage(stage) == "traversal" for stage in stages])
+    for start, stop in _true_runs(traversal_expert):
+        reset_runs = _true_runs(action[start:stop, 4] > 0.5)
         if len(reset_runs) > 1:
             reasons.append(f"stage3_reset_reentered:run_count={len(reset_runs)}")
     if episode.event_frames.get("robot_clear") is None:
         reasons.append("robot_never_cleared_door_plane")
 
-    contact_summary = _contact_acceptance_summary(episode, stages)
+    contact_summary = _contact_acceptance_summary(episode, stages,
+        abnormal_frames=_expert_contact_frames(sources) & expert)
     if contact_summary["abnormal"]:
         first = contact_summary["abnormal"][0]
         reasons.append(
@@ -513,32 +532,6 @@ def _physical_acceptance_reasons(episode, boundary):
         if velocity_error > 1.0e-4:
             reasons.append(f"arm_velocity_position_inconsistent:{velocity_error:.6f}")
 
-    handle_boundary = boundary.boundaries.get("handle_press")
-    if handle_boundary is not None:
-        physical_fingers = {"link06": False, "gripperMover": False}
-        for row in episode.raw_contacts:
-            frame = int(row.get("frame_index", -1))
-            if not (handle_boundary.start_frame <= frame < handle_boundary.stop_frame):
-                continue
-            pair = (
-                str(row.get("body_a_path", "")),
-                str(row.get("body_b_path", "")),
-            )
-            if not any("door_handle" in path for path in pair):
-                continue
-            nonzero = (
-                float(row.get("max_contact_force", 0.0)) > 1.0e-6
-                or float(row.get("max_normal_impulse", 0.0)) > 1.0e-9
-            )
-            if not nonzero:
-                continue
-            for finger in physical_fingers:
-                if any(finger in path for path in pair):
-                    physical_fingers[finger] = True
-        missing_fingers = [name for name, seen in physical_fingers.items() if not seen]
-        if missing_fingers:
-            reasons.append("missing_nonzero_handle_contact_evidence:" + ",".join(missing_fingers))
-
     if frames < TERMINAL_STABILITY_FRAMES:
         reasons.append("terminal_actual_stability_window_missing")
     else:
@@ -573,7 +566,8 @@ def _episode_acceptance_metrics(episode, boundary, reasons):
 
     def array(name, width=None):
         default = np.zeros((frames, width), dtype=np.float64) if width else np.zeros(frames)
-        return np.asarray(audit.get(name, default), dtype=np.float64)
+        value = np.asarray(audit.get(name, default), dtype=np.float64)
+        return value if value.shape == default.shape else default
 
     sim_ns = array("sim_time_ns")
     base_ns = array("base_image_capture_time_ns")
@@ -584,22 +578,25 @@ def _episode_acceptance_metrics(episode, boundary, reasons):
     base_command = array("base_command_dispatched", 3)
     root_linear = array("root_linear_velocity_world", 3)
     root_angular = array("root_angular_velocity_world", 3)
-    stages = np.asarray(audit.get("autoopen_stage", [""] * frames), dtype=str)
+    stages = np.asarray(audit.get("task_stage", audit.get("autoopen_stage", [""] * frames)), dtype=str)
+    if stages.shape != (frames,):
+        stages = np.full(frames, "UNKNOWN", dtype=object)
     door_gap = array("door_edge_gap_m")
     contacts = list(episode.raw_contacts)
+    sources = episode_control_sources(episode)
+    expert = (episode_expert_command_mask(episode, sources) if sources.shape == (frames,)
+              else np.ones(frames, dtype=bool))
     base_round_trips = _short_round_trips(
         base_command,
         jump_threshold=BASE_ROUND_TRIP_JUMP,
         return_tolerance=BASE_ROUND_TRIP_RETURN_TOLERANCE,
         require_sign_reversal=True,
     )
-    arm_round_trips = _short_round_trips(
-        arm_targets,
-        jump_threshold=ARM_ROUND_TRIP_JUMP,
-        return_tolerance=ARM_ROUND_TRIP_RETURN_TOLERANCE,
-        require_isolated_jump=True,
-    )
-    contact_summary = _contact_acceptance_summary(episode, stages)
+    arm_round_trips = _expert_arm_round_trips(arm_targets, expert)
+    checked = (_expert_contact_frames(sources) & expert
+               if sources.shape == (frames,)
+               else np.ones(frames, dtype=bool))
+    contact_summary = _contact_acceptance_summary(episode, stages, abnormal_frames=checked)
     handle_contacts = [
         row
         for row in contacts
@@ -612,10 +609,10 @@ def _episode_acceptance_metrics(episode, boundary, reasons):
         if float(row.get("max_contact_force", 0.0)) > 1.0e-6
         or float(row.get("max_normal_impulse", 0.0)) > 1.0e-9
     ]
-    stage_durations = {
-        name: (item.stop_frame - item.start_frame) / CONTROL_HZ
-        for name, item in (boundary.boundaries.items() if boundary is not None else ())
-    }
+    from .auto_open_standard import physical_phase_for_autoopen_stage
+    phases = np.asarray([physical_phase_for_autoopen_stage(stage) for stage in stages])
+    stage_durations = {name: int(np.count_nonzero(expert & (phases == name))) / CONTROL_HZ
+                       for name in ("approach", "handle_press", "traversal")}
     target_steps = np.abs(np.diff(arm_targets, axis=0)) if frames > 1 else np.zeros((0, 6))
     stage2_entries = (
         np.flatnonzero((stages[1:] == "GRASP_HANDLE") & (stages[:-1] == "APPROACH_HANDLE")) + 1
@@ -730,6 +727,7 @@ def _episode_acceptance_metrics(episode, boundary, reasons):
             "penetration_limits_m": contact_summary["penetration_limits_m"],
             "abnormal_contact_count": len(contact_summary["abnormal"]),
             "abnormal_contacts": contact_summary["abnormal"],
+            "ignored_abnormal_contacts": contact_summary["ignored_abnormal"],
             "push_to_through_release_contacts": contact_summary["push_to_through_release_contacts"],
             "handle_stow_grace_contacts": contact_summary["handle_stow_grace_contacts"],
             "penetration_violation_count": len(contact_summary["penetration_violations"]),
@@ -754,6 +752,10 @@ def _episode_acceptance_metrics(episode, boundary, reasons):
             if frames
             else 0.0,
         },
+        "control_source_frames": {name: int(np.count_nonzero(sources == name))
+                                  for name in ("model", "expert")},
+        "expert_handoff_hold_frames": (np.flatnonzero((sources == "expert") & ~expert).tolist()
+                                        if sources.shape == (frames,) else []),
         "events": dict(episode.event_frames),
         "reasons": list(reasons),
         "exceptions": [],
@@ -767,7 +769,16 @@ def evaluate_door_episode(episode, *, ee_recording_mode):
     frames = len(state)
     reasons = []
     boundary = None
-    if state.shape == (frames, 58) and action.shape == (frames, 25):
+    if not episode.outcome.get("terminal_success"):
+        reasons.append("task_incomplete")
+    sources = episode_control_sources(episode)
+    sources_valid = (sources.shape == (frames,) and np.all(np.isin(sources, ("model", "expert"))))
+    if not sources_valid:
+        reasons.append("control_sources_missing_or_misaligned")
+        sources = np.full(frames, "unknown", dtype=object)
+    audit_reasons = _audit_layout_reasons(episode)
+    reasons.extend(audit_reasons)
+    if state.shape == (frames, 58) and action.shape == (frames, 25) and not audit_reasons:
         root_linear = np.asarray(
             episode.raw_audit.get("root_linear_velocity_world", np.zeros((frames, 3)))
         )
@@ -786,10 +797,13 @@ def evaluate_door_episode(episode, *, ee_recording_mode):
             & (np.max(np.abs(arm_velocity), axis=1) < TERMINAL_ARM_JOINT_SPEED_RAD_S)
             & (np.abs(hinge_velocity) < TERMINAL_DOOR_SPEED_RAD_S)
         )
+        stages = np.asarray(episode.raw_audit.get("task_stage",
+                            episode.raw_audit.get("autoopen_stage", ())), dtype=object)
+        if stages.shape != (frames,):
+            reasons.append("missing_or_misaligned_task_stages")
+            stages = np.full(frames, "UNKNOWN", dtype=object)
         boundary = derive_stage_boundaries(
-            autoopen_stages=np.asarray(
-                episode.raw_audit.get("task_stage", episode.raw_audit.get("autoopen_stage", ())), dtype=object
-            ),
+            autoopen_stages=stages,
             base_commands=action[:, :3],
             arm_teleop_inactive=action[:, 3].astype(bool),
             arm_reset=action[:, 4].astype(bool),
@@ -798,12 +812,14 @@ def evaluate_door_episode(episode, *, ee_recording_mode):
                 episode.raw_audit.get("robot_clear_of_door", np.zeros(frames)), dtype=bool
             ),
             terminal_actual_stable=actual_stable,
+            control_sources=sources,
+            expert_command_mask=episode_expert_command_mask(episode, sources),
         )
         reasons.extend(boundary.quarantine_reasons)
-        if boundary.boundaries:
-            reasons.extend(_physical_acceptance_reasons(episode, boundary))
+        reasons.extend(_physical_acceptance_reasons(episode, boundary, control_sources=sources))
     if episode.provenance.get("self_collisions_enabled") is True:
         reasons.append("self_collision_dynamics_changed")
+    reasons = list(dict.fromkeys(reasons))
     metrics = _episode_acceptance_metrics(episode, boundary, reasons)
     for key in ("accepted", "reasons", "seed", "episode_index", "frames", "exceptions", "stage_duration_s"):
         metrics.pop(key, None)

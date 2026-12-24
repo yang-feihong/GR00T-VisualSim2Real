@@ -127,6 +127,61 @@ def test_stop_finishes_current_capture_pair_without_another_physics_step(point):
     assert not planned
 
 
+@pytest.mark.parametrize('resource', ['camera', 'model'])
+@pytest.mark.parametrize('manual_stop', [False, True])
+def test_cleanup_failure_allows_existing_writer_to_publish_before_error(
+        tmp_path, resource, manual_stop):
+    from gr00t.rl.task_runtime import BatchedTaskLoop
+    from gr00t.rl.tests.test_task_runtime import runner
+    policy, calls = runner(1)
+    policy.step_once = lambda: dict(low_level_action=torch.zeros(1,18),state=dict(value=1))
+    closed=[]
+    def close(name):
+        if name=='camera' and loop.physics_steps==0:return
+        closed.append(name)
+        if name==resource:raise RuntimeError(name+' release failed')
+    policy.rgb_camera_manager=SimpleNamespace(end_shared_capture=lambda:close('camera'))
+    dagger=SimpleNamespace(use_model=lambda *args:False,command_expert=lambda *args:False,
+        record=lambda *args:None,close=lambda:close('model'))
+    fsm=SimpleNamespace(stage=torch.ones(1,dtype=torch.long),
+        command=lambda *args:None,advance=lambda *args:{})
+    planner=SimpleNamespace(plan_events=lambda *args:None)
+    timing=dict.fromkeys(('command_s','teleop_prepare_s','policy_physics_s','advance_s','planning_s'),0.)
+    loop=BatchedTaskLoop(policy,[1000],max_steps=1,success_stage=9,failure_stage=10)
+    shard=tmp_path/'shards/episode-seed1000'
+    with collection_stop_signals() as stop:
+        def after(*args):
+            if manual_stop:stop.request('test')
+        result=list(loop.run_stages(fsm,planner,dict(value=0),
+            SimpleNamespace(flush=lambda env:None),timing=timing,dagger=dagger,
+            capture_after=after,defer_cleanup_errors=True))
+        assert len(result)==loop.physics_steps==1 and closed==['camera','model']
+        writer=TerminalEpisodeWriter(tmp_path/'logs')
+        data=captured_episode(1000,frames=loop.physics_steps)
+        writer.submit(1000,data,dataset_dir=shard,
+            writer_kwargs=dict(simulation_provenance=dict(camera_mode='none')),
+            interruption=stop.episode('APPROACH',1) if manual_stop else None)
+        writer.close()
+        reader=EpisodeReader(shard)
+        assert reader.manifest['frames']==1
+        assert reader.manifest['outcome']['execution_status']==('aborted' if manual_stop else 'finished')
+        np.testing.assert_array_equal(reader.execution()['action'],data.action)
+        with pytest.raises(RuntimeError,match=resource+' release failed'):
+            loop.raise_cleanup_errors()
+
+
+def test_cleanup_failure_is_not_silenced_without_a_publication_owner():
+    from gr00t.rl.task_runtime import BatchedTaskLoop
+    from gr00t.rl.tests.test_task_runtime import runner
+    policy,_=runner(1)
+    def fail():raise RuntimeError('model release failed')
+    dagger=SimpleNamespace(close=fail)
+    loop=BatchedTaskLoop(policy,[1000],max_steps=1,success_stage=9,failure_stage=10)
+    fsm=SimpleNamespace(stage=torch.full((1,),9,dtype=torch.long))
+    with pytest.raises(RuntimeError,match='model release failed'):
+        list(loop.run_stages(fsm,None,None,None,timing={},dagger=dagger))
+
+
 def test_supervisor_waits_for_real_abort_publication_and_aggregates_shards(tmp_path):
     script = tmp_path/'rank.py'
     script.write_text('''import argparse,sys,time

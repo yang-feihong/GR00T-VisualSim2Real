@@ -6,7 +6,7 @@ import numpy as np
 
 
 class StageSchedule:
-    def __init__(self, seed, dt, *, start_mode='random', expert_seconds=(0., 3.),
+    def __init__(self, seed, dt, *, start_mode='random', expert_seconds=(0., 10.),
                  model_seconds=(5., 10.)):
         if start_mode not in ('model', 'expert', 'random'):
             raise ValueError('Unknown DAgger stage start mode')
@@ -64,7 +64,7 @@ class TensorStageSchedule:
     # Value 3 belonged to the removed in-visit stage-transfer event.
     NONE, EXPERT_START, MODEL_START, TIMER, COLLISION, COMPLETE, MODEL_COMPLETE = (0,1,2,4,5,6,7)
 
-    def __init__(self, seeds, dt, *, device, start_mode='random', expert_seconds=(0.,3.),
+    def __init__(self, seeds, dt, *, device, start_mode='random', expert_seconds=(0.,10.),
                  model_seconds=(5.,10.), admission_seconds=.5, capacity=32):
         import torch
         # Share the public duration validation with the scalar reference policy.

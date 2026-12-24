@@ -58,12 +58,9 @@ class WholebodyJSONClient:
             if self._negotiated:
                 return
             if self.predecessor is not None:
-                deadline = time.monotonic()+self.timeout+2
                 while not self.predecessor.release_complete.wait(.02):
                     if self.closed:
                         raise RuntimeError('DAgger model session is closed')
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError('Previous model session release did not finish')
                 self.predecessor = None
             result = self._exchange(
                 self.discovery_address,
@@ -148,8 +145,19 @@ class WholebodyJSONClient:
                 with self.lock:self.streams.discard(stream)
                 stream.close();channel[1]=stream=None
             if stream is None:
-                stream=timed_call('model.tcp_connect',socket.create_connection,address,timeout=self.timeout)
-                stream.settimeout(self.timeout)
+                # Elapsed network time is not a model-to-expert transition.
+                # Retry only connections that have not sent any request bytes.
+                while True:
+                    if self.closed:
+                        raise RuntimeError('DAgger model session is closed')
+                    try:
+                        stream=timed_call('model.tcp_connect',socket.create_connection,address,timeout=min(self.timeout,1.))
+                        break
+                    except socket.timeout:
+                        continue
+                # A slow reply stays on this stream: never resend an uncertain
+                # observation. close() interrupts blocked I/O on cancellation.
+                stream.settimeout(None)
                 stream.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
                 with self.lock:
                     if self.closed:

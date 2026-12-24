@@ -144,6 +144,46 @@ def test_uncertain_observe_is_never_retried():
     finally: batch.close()
 
 
+def test_reusable_scene_waits_for_inflight_release_and_stops_poll_thread():
+    transport = Transport('SYNC')
+    entered, unblock = threading.Event(), threading.Event()
+    original = transport.call
+    def call(op, **values):
+        if values['batch_op'] == 'release':
+            entered.set()
+            assert unblock.wait(2)
+        return original(op, **values)
+    transport.call = call
+    batch = NativeBatch(transport, lambda x: x)
+    client = sessions(batch, 1)[0]
+    client.close()
+    assert entered.wait(1)
+    result = []
+    def close():
+        try:
+            batch.close(require_clean=True)
+            result.append('clean')
+        except Exception as error:
+            result.append(error)
+    closer = threading.Thread(target=close)
+    closer.start()
+    assert closer.is_alive()
+    unblock.set(); closer.join(2)
+    assert result == ['clean']
+    assert client.release_complete.is_set() and not batch.thread.is_alive()
+
+
+def test_failed_model_release_prevents_resident_scene_reuse():
+    transport = Transport('SYNC'); batch = NativeBatch(transport, lambda x: x)
+    client = sessions(batch, 1)[0]
+    transport.bad = client.session
+    client.close()
+    assert client.release_complete.wait(1)
+    with pytest.raises(RuntimeError, match='cannot be reused'):
+        batch.close(require_clean=True)
+    assert not batch.thread.is_alive()
+
+
 def test_initial_observation_command_timestamps_increase_from_step_zero():
     # The service resamples action history by command source time. Clamping the
     # initial t-1 timestamp to zero makes the first two commands duplicates.

@@ -4,7 +4,7 @@ import numpy as np
 
 POLICY = 'hinge_friction_handle_spring_v1'
 HINGE_RESISTANCE_MIXTURE = (
-    (0.75, (0.0002, 0.0012), (0., 0.), (0., 0.)),
+    (0.75, (0.001, 0.0012), (0., 0.), (0., 0.)),
     (0.25, (0.0012, 0.0036), (0., 0.), (0., 0.)),
 )
 HANDLE_STIFFNESS_RANGE = (20., 100.)

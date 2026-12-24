@@ -200,7 +200,8 @@ exit 2
 
 @pytest.mark.parametrize('task', ['door', 'pick_basket', 'pick_external'])
 @pytest.mark.parametrize('relative_entry', [False, True])
-def test_shared_shell_entry_routes_official_tasks_through_allocator(tmp_path, task, relative_entry):
+@pytest.mark.parametrize('mode', ['official', 'online', 'dagger'])
+def test_shared_shell_entry_routes_tasks_through_allocator(tmp_path, task, relative_entry, mode):
     if not Path('/workspace/isaaclab').is_dir():
         pytest.skip('Shared shell entry requires its runtime container')
     stub = tmp_path / 'workflow.sh'
@@ -216,7 +217,7 @@ def test_shared_shell_entry_routes_official_tasks_through_allocator(tmp_path, ta
                       'done\n' + f'exec {shlex.quote(sys.executable)} "${{args[@]}}"\n')
     python.chmod(0o755)
     environment = dict(os.environ, PATH=str(bin_dir) + ':' + os.environ['PATH'],
-                       AUTO_OPEN_MODE='official', AUTO_OPEN_TASK=task, GPU_IDS='0,1',
+                       AUTO_OPEN_MODE=mode, AUTO_OPEN_TASK=task, GPU_IDS='0,1',
                        SEED_START='1000', SEED_END='1143', AUTO_OPEN_QUEUE_ROOT=str(tmp_path / 'queue'))
     for key in ['EPISODE_SEEDS', 'DEBUG_SEEDS', 'REUSE_CANONICAL_ROOT', 'AUTO_OPEN_QUEUE_WORKER',
                 'AUTO_OPEN_LAUNCH_LEASE', 'STOP_AFTER_STAGE', 'AUTO_OPEN_CONTINUOUS', 'AUTO_OPEN_QUEUE_MANAGER_PID']:
@@ -229,7 +230,8 @@ def test_shared_shell_entry_routes_official_tasks_through_allocator(tmp_path, ta
     state = json.loads((tmp_path / 'queue/queue.json').read_text())
     assert state['config']['task'] == task
     assert sorted(s for j in state['jobs'] for s in j['seeds']) == list(range(1000, 1144))
-    assert all(len(j['seeds']) == 48 and j['state'] == 'complete' for j in state['jobs'])
+    assert all(len(j['seeds']) == (48 if mode == 'official' else 8)
+               and j['state'] == 'complete' for j in state['jobs'])
 
 
 @pytest.mark.parametrize('task,scene', [
@@ -286,3 +288,32 @@ exec bash "$REAL_LAUNCHER"
     root = tmp_path/'datasets'/('auto_open' if task == 'door' else 'pick')
     assert not list((root/'releases').iterdir())
     assert not list((root/'work').iterdir())
+
+
+@pytest.mark.parametrize('mode', ['online', 'dagger'])
+def test_online_queue_defaults_to_unbounded_eight_seed_claims(tmp_path, mode):
+    if not Path('/workspace/isaaclab').is_dir():
+        pytest.skip('Shared shell entry requires its runtime container')
+    capture = tmp_path / 'arguments.json'
+    python = tmp_path / 'python'
+    python.write_text('#!/bin/bash\n' +
+                      f'exec {shlex.quote(sys.executable)} -c ' +
+                      shlex.quote('import json,os,sys; open(os.environ["QUEUE_CAPTURE"],"w").write(json.dumps(sys.argv[1:]))') +
+                      ' "$@"\n')
+    python.chmod(0o755)
+    environment = dict(os.environ, PATH=str(tmp_path)+':'+os.environ['PATH'],
+                       AUTO_OPEN_MODE=mode, AUTO_OPEN_TASK='door', DOOR_SCENE='manual',
+                       SEED_START='5000', GPU_IDS='0,1', QUEUE_CAPTURE=str(capture))
+    for name in ('SEED_END', 'AUTO_OPEN_CONTINUOUS', 'AUTO_OPEN_QUEUE_WORKER',
+                 'AUTO_OPEN_QUEUE_BATCH_SIZE', 'AUTO_OPEN_LAUNCH_LEASE',
+                 'REUSE_CANONICAL_ROOT', 'MAX_ENVS_PER_RANK'):
+        environment.pop(name, None)
+    entry = Path(__file__).resolve().parents[1] / 'scripts/run_auto_open.sh'
+    result = subprocess.run(['bash', str(entry)], env=environment,
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stdout+result.stderr
+    arguments = json.loads(capture.read_text())
+    assert arguments[:3] == ['-m', 'gr00t.rl.collection_queue', 'manager']
+    assert arguments[arguments.index('--batch-size')+1] == '8'
+    assert arguments[arguments.index('--start')+1] == '5000'
+    assert '--end' not in arguments

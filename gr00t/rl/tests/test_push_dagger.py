@@ -658,36 +658,6 @@ def test_panel_double_threshold_retains_or_adjusts_to_original_best(monkeypatch,
                    ['current','best','installed'] if expected=='adjusted' else ['current','best'])
 
 
-def test_dagger_terminal_outcome_uses_full_crossing_and_keeps_formal_diagnostics(monkeypatch, tmp_path):
-    from gr00t.rl.auto_open.dagger_acceptance import evaluate_push_dagger_episode
-    physical = dict(final_door_angle_deg=90.)
-    contacts = dict(nonzero_handle_unique_frame_pair_rows=896, abnormal_contact_count=41)
-    monkeypatch.setattr('gr00t.rl.data_collection.door_acceptance.evaluate_door_episode',
-                        lambda *args,**kw:(['old_stage_sequence'],None,
-                            dict(physical_result=physical, contacts=contacts)))
-    episode=NS(action=[0,0],outcome=dict(terminal_success=True),
-        diagnostics=dict(dagger=dict(control_sources=['model','expert'],
-            terminal=dict(tail_clearance_m=.01,door_open=True,middle_joint_error_rad=.01))))
-    reasons,boundary,metrics=evaluate_push_dagger_episode(episode,ee_recording_mode='physical')
-    assert not reasons and boundary is None
-    assert metrics['formal_expert_reference_reasons']==['old_stage_sequence']
-    assert metrics['physical_result']==physical
-    assert metrics['contacts']==contacts
-    import json
-    from gr00t.rl.data_collection.dataset_review import aggregate_standard_shards
-    from gr00t.rl.data_collection.schema import SCHEMA_VERSION
-    path=tmp_path/'shards/episode-seed1701/meta/acceptance_report.json'
-    path.parent.mkdir(parents=True)
-    path.write_text(json.dumps(dict(schema_version=SCHEMA_VERSION,ee_recording_mode='physical',
-        episodes=[dict(metrics,seed=1701,frames=2,accepted=True,reasons=[])])))
-    aggregate_standard_shards(tmp_path,[1701],camera_mount_position_noise_m=0,
-        camera_mount_rotation_noise_deg=0,collection_wall_time_s=1)
-    summary=(tmp_path/'DATASET_ACCEPTANCE_SUMMARY_ZH.md').read_text()
-    assert '90.000 deg' in summary and '896' in summary
-    assert 'old_stage_sequence' in summary and 'DAgger' in summary
-    episode.diagnostics['dagger']['terminal']['tail_clearance_m']=-.01
-    assert 'dagger_whole_robot_not_through' in evaluate_push_dagger_episode(episode,ee_recording_mode='physical')[0]
-
 
 def test_current_panel_point_is_not_restricted_to_new_candidate_sampling_grid():
     from gr00t.rl.auto_open.dagger_panel import current_candidate
@@ -911,20 +881,6 @@ def test_crossed_middle_settling_does_not_restart_on_each_expert_boundary(monkey
     task.objective=lambda *args:2
     task.expert_boundary(70,fsm,planner,state)
     assert events==['PASS_THROUGH_DOORWAY','plan_doorway_traversal']
-
-
-@pytest.mark.parametrize('error,valid',[(.049,True),(.05,False),(.3,False),
-                                      (float('nan'),False),(float('inf'),False),(-.1,False),(None,False)])
-def test_dagger_dataset_acceptance_independently_checks_measured_middle(monkeypatch,error,valid):
-    from gr00t.rl.auto_open.dagger_acceptance import evaluate_push_dagger_episode
-    monkeypatch.setattr('gr00t.rl.data_collection.door_acceptance.evaluate_door_episode',
-                        lambda *a,**kw:([],None,{}))
-    terminal=dict(tail_clearance_m=.1,door_open=True)
-    if error is not None:terminal['middle_joint_error_rad']=error
-    episode=NS(action=[0],outcome=dict(terminal_success=True),
-        diagnostics=dict(dagger=dict(control_sources=['expert'],terminal=terminal)))
-    reasons,_,_=evaluate_push_dagger_episode(episode,ee_recording_mode='physical')
-    assert ('dagger_middle_preset_not_reached' not in reasons)==valid
 
 
 @pytest.mark.parametrize('clearance,expected',[

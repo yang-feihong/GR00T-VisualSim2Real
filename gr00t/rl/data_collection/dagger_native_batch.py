@@ -23,6 +23,7 @@ class NativeSession:
         self.mode = owner.transport.mode
         self.closed = False
         self.release_complete = threading.Event()
+        self.release_error = None
         self.runtime = RuntimeProtocol(self, clock)
         self.client = self
         self.pending = deque()
@@ -65,6 +66,8 @@ class NativeBatch:
         self.transport, self.decode = transport, decode
         self.sessions = set()
         self.releases = set()
+        self.releasing = set()
+        self.release_errors = []
         self.lock = threading.RLock()
         self.wire_row_histograms = {}
         self.stop = threading.Event()
@@ -238,12 +241,23 @@ class NativeBatch:
             with self.lock:
                 sessions, releases = list(self.sessions), self.releases
                 self.releases = set()
+                self.releasing.update(releases)
             if releases:
                 try:
-                    self.call('release', {s: {} for s in releases})
+                    answers = self.call('release', {s: {} for s in releases})
+                    for s in releases:
+                        answer = answers.get(s)
+                        if isinstance(answer, Exception) or not isinstance(answer, dict) or not answer.get('ok'):
+                            s.release_error = str(answer)
+                except Exception as error:
+                    for s in releases:
+                        s.release_error = str(error)
                 finally:
                     for s in releases:
                         s.release_complete.set()
+                    with self.lock:
+                        self.release_errors.extend(s.release_error for s in releases if s.release_error is not None)
+                        self.releasing.difference_update(releases)
             rows = {}
             now = time.monotonic()
             for session in sessions:
@@ -274,9 +288,9 @@ class NativeBatch:
                 except Exception as exc:
                     self._failed(session, exc)
 
-    def close(self):
+    def close(self, *, require_clean=False):
         with self.lock:
-            sessions = list(self.sessions)
+            sessions = list(self.sessions | self.releases | self.releasing)
         for session in sessions:
             session.close()
         deadline = time.monotonic()+min(self.transport.timeout+1, 3.)
@@ -285,3 +299,6 @@ class NativeBatch:
         self.stop.set()
         self.transport.close()
         self.thread.join(timeout=1.)
+        if require_clean and (self.thread.is_alive() or self.release_errors or any(
+                not session.release_complete.is_set() or session.release_error is not None for session in sessions)):
+            raise RuntimeError('DAgger model sessions did not finish releasing; resident scene cannot be reused')

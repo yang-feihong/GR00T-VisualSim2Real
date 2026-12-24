@@ -21,6 +21,7 @@ def standard_simulation_provenance(args, runner, base_seed):
     """Build reproducibility metadata without changing simulator state."""
     from gr00t.rl.data_collection.recording import file_sha256
     from gr00t.rl.data_collection.schema import DEFAULT_EE_RECORDING_MODE, ee_recording_metadata
+    from legged_gym.utils.isaaclab_app import renderer_feature_settings_snapshot
 
     repo = SCRIPT_ROOT.parent.parent
 
@@ -72,6 +73,7 @@ def standard_simulation_provenance(args, runner, base_seed):
     )
     return {
         "collector": "auto_open_standard_sidecar",
+        "control_source_annotation_version": 1,
         **ee_recording_metadata(getattr(args, "ee_recording_mode", DEFAULT_EE_RECORDING_MODE)),
         "repository_commit": git("rev-parse", "HEAD"),
         "repository_dirty": bool(git("status", "--porcelain")),
@@ -106,6 +108,8 @@ def standard_simulation_provenance(args, runner, base_seed):
             "dataset_pose_quaternion_order": "xyzw",
         },
         "camera_rendering": {
+            "profile": "shared_replay_balanced",
+            "effective_settings": renderer_feature_settings_snapshot() if camera_path is not None else {},
             "renderer": "RTX",
             "color_output": "RGB_uint8_sRGB",
             "exposure": "Isaac Sim renderer default; no per-camera override",

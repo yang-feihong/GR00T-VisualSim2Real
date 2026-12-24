@@ -9,6 +9,9 @@ import sys
 import time
 from pathlib import Path
 from gr00t.rl.data_collection.cancellation import CollectionCancelled, shutdown_grace_s
+from gr00t.rl.filesystem_lease import FileHeartbeat
+
+_launch_heartbeat = FileHeartbeat()
 
 
 class BatchRankError(RuntimeError):
@@ -44,7 +47,7 @@ def check_launch_lease():
         if not path.is_file():
             raise InterruptedError(f"Collection batch launcher lease removed: {path}")
         try:
-            age = time.time() - path.stat().st_mtime
+            age = _launch_heartbeat.age(path)
         except FileNotFoundError as error:
             raise InterruptedError(f"Collection batch launcher lease removed: {path}") from error
         # Large USD loads can delay the host heartbeat under memory/I/O pressure.

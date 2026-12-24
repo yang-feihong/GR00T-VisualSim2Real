@@ -5,6 +5,7 @@ import socket
 import socketserver
 import struct
 import threading
+import time
 from contextlib import contextmanager
 
 import pytest
@@ -145,6 +146,73 @@ def tcp_peer(respond):
         finally:
             server.shutdown()
             thread.join(timeout=2)
+
+
+@pytest.mark.parametrize('mode', ['SYNC', 'RTC'])
+def test_slow_reply_stays_on_original_connection(mode):
+    def respond(message):
+        if message['op'] == 'observe':
+            time.sleep(.1)
+            return dict(accepted_step=0)
+        return dict(chunk=None)
+    with tcp_peer(respond) as (address, requests):
+        client=WholebodyJSONClient(f'tcp://{address[0]}:{address[1]}', timeout=.02, mode=mode)
+        try:
+            assert client.call('observe')['accepted_step']==0
+            assert sum(r['op']=='observe' for r in requests)==1
+        finally:
+            client.close()
+            assert client.release_complete.wait(1)
+
+
+def test_connection_timeout_retries_before_sending_request(monkeypatch):
+    connect=socket.create_connection
+    attempts=[]
+    def delayed_connection(*args,**kwargs):
+        attempts.append(args[0])
+        if len(attempts)==1:raise socket.timeout('slow initial connection')
+        return connect(*args,**kwargs)
+    with tcp_peer(lambda message:dict(chunk=None)) as (address,requests):
+        monkeypatch.setattr(socket,'create_connection',delayed_connection)
+        client=WholebodyJSONClient(f'tcp://{address[0]}:{address[1]}', timeout=.02)
+        try:
+            assert client.call('poll')['chunk'] is None
+            assert len(attempts)==3
+            assert [r['op'] for r in requests]==['capabilities','poll']
+        finally:
+            client.close()
+            assert client.release_complete.wait(1)
+
+
+def test_cancellation_interrupts_a_reply_without_a_time_limit():
+    polling,release_reply=threading.Event(),threading.Event()
+    def respond(message):
+        if message['op']=='poll':
+            polling.set()
+            release_reply.wait(2)
+            return None
+        return {}
+    with tcp_peer(respond) as (address,requests):
+        client=WholebodyJSONClient(f'tcp://{address[0]}:{address[1]}', timeout=.02)
+        errors=[]
+        def poll():
+            try:client.call('poll')
+            except Exception as error:errors.append(error)
+        thread=threading.Thread(target=poll)
+        try:
+            thread.start()
+            assert polling.wait(1)
+            thread.join(.1)
+            assert thread.is_alive() and not errors
+            client.close()
+            thread.join(1)
+            assert not thread.is_alive() and errors
+            assert sum(r['op']=='poll' for r in requests)==1
+        finally:
+            client.close()
+            release_reply.set()
+            thread.join(1)
+            assert client.release_complete.wait(1)
 
 
 @pytest.mark.parametrize("mode", ["SYNC", "RTC"])

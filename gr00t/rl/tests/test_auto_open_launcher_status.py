@@ -111,6 +111,8 @@ EE_RECORDING_MODE=physical
 DOOR_OPEN_IO=in
 STOP_AFTER_STAGE=PASS_THROUGH_DOORWAY
 AUTO_OPEN_MODE=canonical
+AUTO_OPEN_STARTUP_TIMING=0
+export COLLECTION_SHUTDOWN_GRACE_S=1
 AUTO_OPEN_TASK=door
 DOOR_MOTION=push
 GPU_IDS_CSV=0,1,2,3
@@ -167,7 +169,9 @@ touch "$STUB_ROOT/continued"
                 raise RuntimeError("Cancellation fixture did not launch all workers")
             time.sleep(0.05)
         process.send_signal(signal.SIGTERM)
-        stdout, stderr = process.communicate(timeout=30)
+        # The real launcher allows the shutdown grace plus 40 seconds for
+        # process-group cleanup; the fixture must cover that bounded window.
+        stdout, stderr = process.communicate(timeout=60)
         survivors = []
         for file in tmp_path.glob("worker_*.pid"):
             pid = int(file.read_text())

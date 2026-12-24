@@ -57,7 +57,8 @@ class FakeIO(BatchModelIO):
         self.instructions.append(instructions)
     def executed(self,*args):pass
     def advance_clock(self,*args):pass
-    def close(self):self.closed=True
+    def close(self, *, require_clean=False):
+        self.closed=True;self.require_clean=require_clean
 
 
 class FakeFSM(TensorDoorFSM):
@@ -113,6 +114,73 @@ def setup_tensor_session(monkeypatch,tmp_path,mode='SYNC',n=50,**options):
     env.get_goal_reference_origin=lambda:torch.zeros(n,3)
     env.get_goal_center_offset_local=lambda:torch.zeros(n,3)
     return session,runner,state,buffers,fsm,phase,resumes
+
+
+@pytest.mark.parametrize('mode',['SYNC','RTC'])
+def test_camera_warmup_and_slow_response_do_not_return_to_expert(monkeypatch,tmp_path,mode):
+    now=[100.]
+    monkeypatch.setattr('time.monotonic',lambda:now[0])
+    session,runner,state,buffers,fsm,phase,resumes=setup_tensor_session(
+        monkeypatch,tmp_path,mode,n=2,timeout=30.)
+    render=runner.rgb_camera_manager.render_images_batch
+    def slow_first_image(rows,**kwargs):
+        now[0]+=153.
+        return render(rows,**kwargs)
+    runner.rgb_camera_manager.render_images_batch=slow_first_image
+    try:
+        session.use_model(0,state,fsm,None,buffers)
+        for worker in session.io.clients:worker.latest=None
+        session.command(0,state,fsm,buffers)
+        assert session.io.publications and not session.io.failure_mask().any()
+        now[0]+=3600.
+        session.command(1,state,fsm,buffers)
+        assert not session.io.failure_mask().any()
+        now[0]+=.2
+        session.command(2,state,fsm,buffers)
+        assert not session.io.failure_mask().any()
+        assert session.use_model(3,state,fsm,None,buffers).all()
+        assert not resumes
+        for row,worker in enumerate(session.io.clients):worker.latest=chunk(sequence=row+1,source_step=3)
+        session.command(3,state,fsm,buffers)
+        assert session.actions.executed.all()
+    finally:session.close()
+
+
+def test_later_observations_keep_waiting_model_ownership(monkeypatch,tmp_path):
+    now=[100.]
+    monkeypatch.setattr('time.monotonic',lambda:now[0])
+    session,runner,state,buffers,fsm,phase,resumes=setup_tensor_session(
+        monkeypatch,tmp_path,n=2,timeout=30.)
+    try:
+        session.use_model(0,state,fsm,None,buffers)
+        for worker in session.io.clients:worker.latest=None
+        session.command(0,state,fsm,buffers)
+        now[0]+=31.
+        session._publish(1,session.rows,torch.zeros(2,dtype=torch.bool),state)
+        session.command(1,state,fsm,buffers)
+        assert not session.io.failure_mask().any()
+        assert session.use_model(2,state,fsm,None,buffers).all()
+        assert not resumes
+    finally:session.close()
+
+
+def test_retained_runner_creates_fresh_dagger_state_and_requires_clean_session_close(monkeypatch,tmp_path):
+    first,runner,state,buffers,fsm,phase,resumes=setup_tensor_session(monkeypatch,tmp_path/'first',n=2)
+    runner.args=NS(_persistent_scene=True)
+    assert first.use_model(0,state,fsm,None,buffers).all()
+    assert first.schedule.used[:,0].all()
+    first.close()
+    assert first.io.closed and first.io.require_clean and first.log.closed
+    second=PushDaggerSession(runner,[100,101],output=tmp_path/'second',endpoint='tcp://localhost:1')
+    try:
+        assert second.env is first.env and second.runner is first.runner
+        assert second.io is not first.io and second.actions is not first.actions
+        assert second.seeds == (100,101)
+        assert not second.schedule.used.any() and not second.model_active.any()
+        assert (second.actions.sequence == -1).all() and not second.actions.length.any()
+    finally:
+        second.close()
+    assert second.io.require_clean and second.log.closed
 
 
 def test_push_language_is_fixed_per_continuous_visit_and_refreshed_on_reentry(monkeypatch,tmp_path):

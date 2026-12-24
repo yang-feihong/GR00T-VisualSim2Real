@@ -20,8 +20,8 @@ def acquire_runner(args, factory):
     global _runner, _batch
     if not getattr(args, '_persistent_scene', False):
         return factory(args)
-    if args.door_scene != 'manual' or args.task_kind != 'door' or getattr(args, 'dagger', False):
-        raise ValueError('Persistent scene collection currently requires manual Door232 without DAgger')
+    if args.door_scene != 'manual' or args.task_kind != 'door':
+        raise ValueError('Persistent scene collection requires manual Door232')
     reused = _runner is not None
     if not reused:
         _runner = factory(args)

@@ -142,7 +142,10 @@ def test_launch_lease_allows_load_delays_but_expires(tmp_path, monkeypatch, age,
     lease.touch()
     os.utime(lease, (1000, 1000))
     monkeypatch.setenv('AUTO_OPEN_LAUNCH_LEASE', str(lease))
-    monkeypatch.setattr('gr00t.rl.batch_workflow.time.time', lambda: 1000 + age)
+    now = [0.]
+    monkeypatch.setattr('gr00t.rl.filesystem_lease.time.monotonic', lambda: now[0])
+    check_launch_lease()
+    now[0] = age
     if expires:
         with pytest.raises(InterruptedError, match='heartbeat expired: age=121.0s'):
             check_launch_lease()

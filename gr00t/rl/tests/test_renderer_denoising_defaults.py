@@ -42,17 +42,38 @@ class RendererDenoisingDefaultsTest(unittest.TestCase):
         self.assertEqual(self.values["/rtx/directLighting/sampledLighting/samplesPerPixel"], 2)
         self.assertEqual(self.values["/rtx/reflections/sampledLighting/samplesPerPixel"], 2)
 
-    def test_denoising_and_exposure_remain_simulator_defaults(self):
+    def test_online_and_replay_restore_the_same_image_quality(self):
         defaults = {
             "/rtx/directLighting/sampledLighting/denoisingTechnique": 5,
             "/rtx/directLighting/sampledLighting/enforceDenoiser": False,
             "/rtx/raytracing/autoToggleDenoiserSettings": True,
         }
         self.values.update(defaults)
+        self.values['/rtx-transient/dldenoiser/enabled'] = False
+        self.values['/rtx/post/aa/op'] = 0
         self.apply()
         for key, value in defaults.items():
             self.assertEqual(self.values[key], value)
-        self.assertEqual(len(self.values), len(defaults) + 8)
+        self.assertIs(self.values['/rtx-transient/dldenoiser/enabled'], True)
+        self.assertIs(self.values['/rtx-transient/dlssg/enabled'], False)
+        self.assertEqual(self.values['/rtx/post/aa/op'], 3)
+        self.assertEqual(self.values['/rtx/post/dlss/execMode'], 1)
+        with patch.dict('sys.modules', self.modules):
+            expected = self.renderer.renderer_feature_settings_snapshot()
+        for replay, dagger in ((False, False), (False, True), (True, False)):
+            self.args.replay_source_dataset_dir = '/source' if replay else None
+            self.args.dagger = dagger
+            self.renderer._capture_renderer_feature_settings(self.args)
+            self.apply()
+            with patch.dict('sys.modules', self.modules):
+                self.assertEqual(self.renderer.renderer_feature_settings_snapshot(), expected)
+
+    def test_runtime_quality_drift_is_detected(self):
+        self.apply()
+        self.values['/rtx-transient/dldenoiser/enabled'] = False
+        with patch.dict('sys.modules', self.modules):
+            with self.assertRaisesRegex(RuntimeError, 'changed after'):
+                self.renderer.renderer_feature_settings_snapshot()
 
     def test_explicit_renderer_overrides_remain_supported(self):
         args = self.parser.parse_args([

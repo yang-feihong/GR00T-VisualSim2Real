@@ -136,7 +136,8 @@
 |official，默认|无相机canonical采集 → 严格筛选 → 成功轨迹补双鱼眼 → 复验后发布|
 |canonical|无相机采集及严格验收，保留实际状态用于分析或补图|
 |debug|六相机采集及严格验收，输出六视角拼接视频|
-| online | 在线执行并同步记录双鱼眼；默认专家决策，推门可用 `DAGGER_ENABLED=1` 启用 DAgger |
+| online | 专家在线执行并同步记录双鱼眼 |
+| dagger | 仅支持推门 DAgger 在线采集；不支持抓取任务 |
 
 外部200 seed示例：
 

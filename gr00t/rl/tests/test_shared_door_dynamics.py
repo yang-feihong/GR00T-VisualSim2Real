@@ -61,7 +61,7 @@ def test_shared_table_ranges_seed_independence_and_no_global_rng_changes():
     for seed, row in enumerate(values):
         assert row == dynamics.sample_joint_dynamics(stream_seed(seed, 'door_physics'))
         assert row == dynamics.sample_joint_dynamics(stream_seed(seed, 'door_physics'), cfg)
-        low, high = ((.0002, .0012), (.0012, .0036))[row['hingeResistanceBand']]
+        low, high = ((.001, .0012), (.0012, .0036))[row['hingeResistanceBand']]
         assert low <= row['hingeJointFriction'] <= high
         assert 20. <= row['handleDriveStiffness'] <= 100.
         for key, expected in dynamics.FIXED_DYNAMICS.items():
