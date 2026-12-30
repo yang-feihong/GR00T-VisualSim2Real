@@ -529,13 +529,13 @@ def test_takeover_routes_fifty_different_states_in_batches(monkeypatch):
     task=PushTakeover(list(range(n)),.1,.2,lambda event:None)
     task.panel_base=lambda f,s,r:dict(ready=torch.ones(len(r),dtype=torch.bool),fits=torch.ones(len(r),dtype=torch.bool))
     task.objective=lambda *args:phase
-    task.handle_station=lambda fsm,state,selected:kind[selected]!=0
+    task.handle_station=lambda fsm,state,selected,**kwargs:kind[selected]!=0
     task._approach=lambda fsm,planner,state,selected:calls.append(('approach',selected.tolist()))
     task._stowed=lambda fsm,state,selected:(selected//10)%2==0
     monkeypatch.setattr('gr00t.rl.auto_open.joint_grasp_execution.handle_grasp_state',
         lambda fsm,state,selected:(held[selected],None,None))
     monkeypatch.setattr('gr00t.rl.auto_open.joint_grasp_execution.handle_cleanup_state',
-        lambda fsm,state,selected:(torch.zeros(len(selected),dtype=torch.bool),
+        lambda fsm,state,selected:(held[selected],
                                   torch.zeros(len(selected),dtype=torch.bool)))
     monkeypatch.setattr('gr00t.rl.auto_open.dagger_panel.plan_takeover_panel',lambda planner,fsm,state,selected,**kw:
         (torch.zeros(len(selected),dtype=torch.bool),torch.zeros(len(selected),dtype=torch.long),torch.zeros(len(selected))))
@@ -613,8 +613,8 @@ def test_subset_approach_replan_preserves_other_base_and_ee_clocks(monkeypatch):
     timeline.poses[:]=7.;timeline.index[:]=3;timeline.length[:]=6
     ee=PaddedPathBank(n,8,'cpu');ee.positions[:]=9.;ee.orientations[:,:,0]=1.;ee.length[:]=6;ee.index[:]=3
     replacement=BasePoseTrajectory(n,'cpu',capacity=8);replacement.poses[:]=2.;replacement.length[:]=4
-    env=NS(coupled_approach_ee_positions=torch.ones(n,8,3),
-           coupled_approach_ee_orientations=torch.tensor([1.,0.,0.,0.]).expand(n,8,4))
+    env=NS(coupled_approach_hi_positions=torch.ones(n,8,3),
+           coupled_approach_hi_orientations=torch.tensor([1.,0.,0.,0.]).expand(n,8,4))
     fsm=NS(num_envs=n,device='cpu',Stage=Stage,stage=torch.ones(n,dtype=torch.long),env=env,
         handle_body_idx=0,handle_center_local=torch.zeros(n,3),station_xy=torch.zeros(n,2),
         hinge_axis_sign=torch.ones(n),hinge_idx=0,door_normal=torch.tensor([[1.,0.,0.]]).repeat(n,1),

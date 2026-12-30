@@ -134,7 +134,7 @@ def test_stage_handoff_preserves_reference_and_command_independently():
     torch.testing.assert_close(start, physical)
     assert not torch.allclose(start, state['ee_goal_cart_world'])
     # The same stationary physical reference at a new phase is a normal
-    # tracking tick: it cannot drop or double the accumulated inverse bias.
+    # tracking tick: it cannot drop or double the accumulated feedback correction.
     prior = f.feedback.offset.clone()
     f.restart(rows)
     f.prepare(state, torch.ones(2, dtype=torch.int64))

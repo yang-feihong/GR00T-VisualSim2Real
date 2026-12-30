@@ -12,6 +12,7 @@ class PushTakeover:
         self.keep_progress, self.adjust_progress = keep_progress, adjust_progress
         self.log = log
         self.cleanup = None
+        self.reapproach = None
         self.distribution = None
         self.last_objective = None
 
@@ -31,6 +32,8 @@ class PushTakeover:
     def _initialize(self, fsm):
         if self.cleanup is None:
             self.cleanup = torch.zeros(fsm.num_envs, device=fsm.device, dtype=torch.bool)
+            self.reapproach = torch.zeros_like(self.cleanup)
+            fsm.dagger_reapproach_pending = self.reapproach
             self.last_objective = torch.full((fsm.num_envs,), -1, device=fsm.device, dtype=torch.int64)
             # The existing release/stow stage yields to redispatch instead of
             # automatically entering panel motion when cleanup was requested.
@@ -40,9 +43,10 @@ class PushTakeover:
         from gr00t.rl.auto_open.panel_base_readiness import panel_base_measurement
         return panel_base_measurement(fsm,state,rows)
 
-    def handle_station(self, fsm, state, rows):
+    def handle_station(self, fsm, state, rows, *, locked=False):
         from gr00t.rl.auto_open.station_approval import retained, approve
-        ready = retained(fsm, state, rows)
+        ready = (torch.zeros(len(rows), device=rows.device, dtype=torch.bool)
+                 if locked else retained(fsm, state, rows))
         pending = rows[~ready]
         if not len(pending):
             return ready
@@ -65,11 +69,15 @@ class PushTakeover:
                 state['door_body_state_w'][:, fsm.handle_body_idx, 2]
                 +_quat_rotate(state['door_body_state_w'][:, fsm.handle_body_idx, 3:7],
                               fsm.handle_center_local)[:,2]-fsm.env.scene.env_origins[:,2], 'push')
-        admitted = self.distribution.contains_with_margin(coordinates, rows=rows)
-        approve(fsm, state, rows[admitted])
+        admitted = (self.distribution.contains(coordinates, rows=rows, minimum_rate=.8)
+                    if locked else self.distribution.contains_with_margin(coordinates, rows=rows))
+        if not locked:
+            approve(fsm, state, rows[admitted])
         ready[torch.isin(requested, rows[admitted])] = True
         self.log(dict(event='handle_station_admission', rows=requested.tolist(),
-                      ready=ready.tolist(), newly_approved_rows=rows[admitted].tolist()))
+                      ready=ready.tolist(), current_point_only=locked,
+                      minimum_rate=.8 if locked else .95,
+                      newly_approved_rows=[] if locked else rows[admitted].tolist()))
         return ready
 
     def instructions(self, fsm, state, rows):
@@ -118,8 +126,8 @@ class PushTakeover:
             fsm.fail(rows[~report['body_route_available'][rows]], 56)
             fsm.fail(rows[report['body_route_available'][rows] & ~admitted[rows]], 57)
         planned = rows[admitted[rows]]
-        fsm.coupled_approach_ee.install_tensor(planned, fsm.env.coupled_approach_ee_positions[planned],
-            fsm.env.coupled_approach_ee_orientations[planned], timeline.length[planned])
+        fsm.coupled_approach_ee.install_tensor(planned, fsm.env.coupled_approach_hi_positions[planned],
+            fsm.env.coupled_approach_hi_orientations[planned], timeline.length[planned])
         fsm.install_approach_station(goals[rows, :2], goals[rows, 2], rows=rows)
         fsm.reset_base_arrival(rows, APPROACH_ARRIVAL)
 
@@ -163,6 +171,10 @@ class PushTakeover:
         from gr00t.rl.auto_open.dagger_panel import plan_takeover_panel
         phase = torch.as_tensor(self.objective(fsm,state),device=fsm.device).expand(fsm.num_envs)
         self.cleanup[rows] = False
+        self.reapproach[rows] = False
+        press_recovery = getattr(fsm, 'dagger_locked_press_recovery', None)
+        if press_recovery is not None:
+            press_recovery[rows] = False
         base_ready=torch.ones(fsm.num_envs,device=fsm.device,dtype=torch.bool)
         panel_phase=rows[phase[rows]==1]
         if len(panel_phase):
@@ -184,6 +196,10 @@ class PushTakeover:
         if hasattr(fsm, 'ee_command_world'):
             fsm.ee_command_world[rows], fsm.ee_orientation_command[rows] = ee_command_start(state, rows, fsm.env)
             fsm.ee_command_valid[rows] = True
+        locked = rows[phase[rows] == 0]
+        locked_ready = torch.zeros(fsm.num_envs, device=fsm.device, dtype=torch.bool)
+        if len(locked):
+            locked_ready[locked] = self.handle_station(fsm, state, locked, locked=True)
         held = torch.zeros(fsm.num_envs,device=fsm.device,dtype=torch.bool)
         held[rows] = handle_grasp_state(fsm,state,rows)[0]
         from gr00t.rl.auto_open.handle_constraints import fingertip_axis_coverage
@@ -201,6 +217,33 @@ class PushTakeover:
         # single-jaw contact still requires return/release before panel/through
         # motion; only a valid grasp may continue deliberate handle opening.
         engaged = held | bearing | occupied
+        # Locked-door re-entry first chooses arm work versus base relocation.
+        # A single bearing jaw or occupied pocket suffices unless a tip spans
+        # the handle axle. Do not require the ordinary bilateral/closed grasp.
+        held[locked] = (bearing[locked] | occupied[locked]) & ~invalid_grasp[locked]
+        arm = locked[locked_ready[locked]]
+        pressing = arm[held[arm]]
+        if len(pressing):
+            if press_recovery is None:
+                press_recovery = torch.zeros(fsm.num_envs, device=fsm.device, dtype=torch.bool)
+                fsm.dagger_locked_press_recovery = press_recovery
+            press_recovery[pressing] = True
+            fsm.begin_handle_operation(state, pressing)
+        self._plan(planner, 'plan_grasp', fsm, state, arm[~held[arm]])
+        relocate = locked[~locked_ready[locked]]
+        withdraw_locked = relocate[bearing[relocate]]
+        self.cleanup[withdraw_locked] = True
+        self.reapproach[withdraw_locked] = True
+        reset_locked = withdraw_locked[
+            state['door_joint_position'][withdraw_locked, fsm.handle_joint_idx].abs() >= .05]
+        if len(reset_locked):
+            fsm.begin_reset_handle(state, reset_locked, recover=True)
+            self._plan(planner, 'plan_pose_path', fsm, state, reset_locked)
+        release_locked = withdraw_locked[~torch.isin(withdraw_locked, reset_locked)]
+        self._plan(planner, 'plan_restore', fsm, state, release_locked)
+        free_locked = relocate[~bearing[relocate]]
+        if len(free_locked):
+            self._approach(fsm, planner, state, free_locked)
         crossed = rows[(phase[rows] == 3) & ~engaged[rows]]
         if len(crossed):
             fsm.begin_middle_after_crossing(crossed)
@@ -210,8 +253,8 @@ class PushTakeover:
         continue_open = held & (phase == 1) & base_ready & (
             state['door_joint_position'][:, fsm.hinge_idx].abs()
             < fsm.turn_gap_acceptance_angle)
-        regrasp = invalid_grasp & (phase <= 1)
-        handle = rows[(phase[rows] == 0) | continue_open[rows] | regrasp[rows]]
+        regrasp = invalid_grasp & (phase == 1)
+        handle = rows[continue_open[rows] | regrasp[rows]]
         ready = torch.zeros_like(held)
         station_check = handle[~held[handle] & ~regrasp[handle]]
         if len(station_check):
@@ -286,6 +329,15 @@ class PushTakeover:
         phase = torch.as_tensor(self.objective(fsm,state),device=fsm.device).expand(fsm.num_envs)
         stage = fsm.stage
         settled = getattr(fsm, 'release_stable_steps', torch.zeros_like(stage)) >= 10
+        # B owns its continuation: after withdrawal, approach directly rather
+        # than re-entering station/grasp/phase selection at the same boundary.
+        approaching = rows[(self.reapproach &
+            (stage == int(fsm.Stage.STOW_ARM_AND_CLOSE_GRIPPER)) & settled)[rows]]
+        if len(approaching):
+            self.cleanup[approaching] = False
+            self.reapproach[approaching] = False
+            self._approach(fsm, planner, state, approaching)
+            rows = rows[~torch.isin(rows, approaching)]
         cleanup_done = self.cleanup & (stage == int(fsm.Stage.STOW_ARM_AND_CLOSE_GRIPPER)) & settled
         resume = cleanup_done | ((phase == 2) & ((stage != int(fsm.Stage.PASS_THROUGH_DOORWAY))
             | fsm.through_arm_only) & ~self.cleanup)
@@ -299,5 +351,7 @@ class PushTakeover:
         # Completion cannot bypass an outstanding handle cleanup either.
         resume |= (phase == 3) & ~self.cleanup & (stage != int(fsm.Stage.SUCCESS)) \
             & (stage != int(fsm.Stage.PASS_THROUGH_DOORWAY))
-        self.resume(step,fsm,planner,state,rows[resume[rows]])
+        dispatch = rows[resume[rows]]
+        if len(dispatch):
+            self.resume(step,fsm,planner,state,dispatch)
         self.last_objective[rows] = phase[rows]

@@ -42,10 +42,10 @@ def test_identical_live_states_have_identical_paths_for_first_and_second_attempt
     planner.plan_approach(fsm,state,fsm.rows)
     assert len(requests)==1 and not fsm.failure_code.any()
     torch.testing.assert_close(fsm.base_path.poses[0],fsm.base_path.poses[1])
-    torch.testing.assert_close(fsm.arm_path.positions[0],fsm.arm_path.positions[1])
-    torch.testing.assert_close(fsm.arm_path.orientations[0],fsm.arm_path.orientations[1])
+    torch.testing.assert_close(fsm.coupled_approach_ee.positions[0],fsm.coupled_approach_ee.positions[1])
+    torch.testing.assert_close(fsm.coupled_approach_ee.orientations[0],fsm.coupled_approach_ee.orientations[1])
     assert fsm.base_path.length[0]==fsm.base_path.length[1]
-    assert fsm.arm_path.length[0]==fsm.arm_path.length[1]
+    assert fsm.coupled_approach_ee.length[0]==fsm.coupled_approach_ee.length[1]
     assert planner.planning_events['approach_object_plan']=='plan_approach'
 
 
@@ -53,14 +53,14 @@ def test_identical_live_states_have_identical_paths_for_first_and_second_attempt
 def test_route_rejection_does_not_publish_arm_plan_or_revive_failed_row(monkeypatch,attempt):
     _,_,state,fsm,planner=setup(monkeypatch)
     fsm.workflow_retries.fill_(attempt)
-    before=fsm.arm_path.positions.clone()
+    before=fsm.coupled_approach_ee.positions.clone()
     monkeypatch.setattr(tensor_planning,'plan_pick_approach',lambda env,live,g,ground,rows,start,*args:(start,start[:,None],torch.zeros(1,dtype=torch.bool),{}))
     def forbidden(*args,**kwargs):pytest.fail('Rejected approach must not request gaze')
     monkeypatch.setattr(tensor_planning,'plan_approach_gaze_batch',forbidden)
     planner.plan_approach(fsm,state,fsm.rows)
     assert fsm.failure_code.tolist()==[23]
     assert fsm.stage.tolist()==[int(fsm.Stage.FAILURE)]
-    torch.testing.assert_close(fsm.arm_path.positions,before)
+    torch.testing.assert_close(fsm.coupled_approach_ee.positions,before)
 
 
 def test_empty_approach_does_not_read_geometry(monkeypatch):

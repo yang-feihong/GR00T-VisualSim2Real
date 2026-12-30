@@ -29,13 +29,15 @@ def planning_inputs(state, rows, env=None):
                          "door_body_state_w", "door_root_pose_w",
                          "ee_goal_cart_world", "ee_goal_orn_quat_world", "arm_joint_control_mask",
                          "ee_reference_cart_world", "ee_reference_orn_quat_world", "ee_reference_valid",
+                         "ee_reference_cart_hi", "ee_reference_orn_quat_hi", "ee_reference_height_invariant",
                          "gripper_command", "gripper_position")}
     # Exact query poses and limiter origins are decision inputs too. Joint
     # angles alone cannot reconstruct measured door-body drift or the
     # stateful two-limiter handoff after the episode has ended.
     actuator = {}
     for name in ("arm_joint_safety_targets", "teleop_arm_joint_limited_targets",
-                 "teleop_arm_joint_control_mask", "_arm_pos_targets_for_step"):
+                 "teleop_arm_joint_control_mask", "_arm_pos_targets_for_step",
+                 "teleop_ee_height_invariant_mask", "ee_goal_center_offset"):
         value = getattr(env, name, None)
         if value is not None:
             actuator[name] = value[rows]

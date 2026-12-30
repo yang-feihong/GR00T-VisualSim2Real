@@ -355,3 +355,28 @@ def test_takeover_does_not_log_phantom_plans_for_pending_recovery_rows():
     assert calls==[('plan_pose_path',[1])]
     task._plan(planner,'plan_grasp',f,s,rows)
     assert calls[-1]==('plan_grasp',[0,1,2])
+
+
+def test_locked_takeover_grasp_uses_shared_recovery_without_relaxing_other_entries(monkeypatch):
+    f,s,rows,_=system(n=3,unlocked=False)
+    p,q=orbit(f,s,rows,.2,0.)
+    s['ee_goal_cart_world']=p.clone();s['ee_goal_orn_quat_world']=q.clone()
+    s['ee_reference_cart_world']=p.clone();s['ee_reference_orn_quat_world']=q.clone()
+    s['ee_reference_valid'][:]=True
+    f.dagger_locked_press_recovery=torch.tensor([True,False,True])
+    f.begin_handle_operation(s,rows)
+    recovery=f.handle_command_recovery
+    monkeypatch.setattr('gr00t.rl.auto_open.joint_grasp_execution.handle_grasp_state',
+        lambda f,s,r:(torch.zeros(len(r),dtype=torch.bool),None,None))
+    monkeypatch.setattr('gr00t.rl.auto_open.joint_grasp_execution.handle_cleanup_state',
+        lambda f,s,r:(torch.ones(len(r),dtype=torch.bool),torch.zeros(len(r),dtype=torch.bool)))
+    monkeypatch.setattr('gr00t.rl.auto_open.handle_constraints.fingertip_axis_coverage',
+        lambda f,s,r:(r==2,None))
+    # Even a valid A grasp cannot skip the first command or ten-frame recovery.
+    for _ in range(10):assert not len(f.advance_handle_recovery(s))
+    dispatch(recovery,f,s,rows)
+    for _ in range(9):assert not len(f.advance_handle_recovery(s))
+    assert f.advance_handle_recovery(s).tolist()==[0]
+    assert recovery.active.tolist()==[False,True,True]
+    assert f.dagger_locked_press_recovery.tolist()==[False,False,True]
+    assert (f.turn_path.length>0).tolist()==[True,False,False]

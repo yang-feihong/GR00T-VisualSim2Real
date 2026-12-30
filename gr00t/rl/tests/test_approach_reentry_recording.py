@@ -23,6 +23,7 @@ def test_reentry_approach_journal_roundtrip(monkeypatch, tmp_path):
                  ee_reference_valid=torch.ones(n, dtype=torch.bool),
                  arm_joint_control_mask=torch.zeros(n, dtype=torch.bool))
     env = NS(scene=NS(env_origins=torch.zeros(n, 3)), arm_joint_ids=torch.arange(6),
+             ee_goal_center_offset=torch.zeros(n,3),
              dof_pos_limits=torch.zeros(19, 2), dt=.02,
              arm_joint_safety_targets=torch.arange(n*6).reshape(n, 6))
     journal = PlanningJournal()
@@ -71,7 +72,7 @@ def test_reentry_approach_journal_roundtrip(monkeypatch, tmp_path):
         assert len(record['trajectories']) == 1
         path = record['trajectories'][0]
         assert bool(path['accepted']) == bool(valid[row])
-        assert set(path['channels']) == {'base_pose_world_xy_yaw_rad', 'arm_joints_rad', 'ee_position_world_m', 'ee_orientation_world_wxyz'}
+        assert set(path['channels']) == {'base_pose_world_xy_yaw_rad', 'arm_joints_rad', 'ee_position_world_m', 'ee_orientation_world_wxyz', 'ee_position_hi_command_m', 'ee_orientation_hi_wxyz'}
         assert path['channels']['base_pose_world_xy_yaw_rad'].shape == (int(lengths[row]), 3)
         assert path['channels']['base_pose_world_xy_yaw_rad'][0, 0] == row*width*3
         from gr00t.rl.data_collection.episode import EpisodeData, EpisodeWriter, EpisodeReader

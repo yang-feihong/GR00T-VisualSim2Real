@@ -68,11 +68,13 @@ def acquire_runner(args, factory):
             # source scene. Pool slots are not permanently bound to a seed.
             from pxr import Gf, UsdPhysics
             from gr00t.rl.simulator.isaacsim.asset_snapshot_restore import restore_asset_snapshot
+            from gr00t.rl.manual_doors.articulation import configure_fixed_base
             snapshots = args.doorman_source_asset_snapshots
             targets = env.cfg.scene_mechanism_targets[:active_count]
             origins = env.scene.env_origins.detach().cpu().tolist()
             for row, (path, snapshot) in enumerate(zip(targets, snapshots, strict=True)):
                 restore_asset_snapshot(env.sim.stage, path, snapshot)
+                configure_fixed_base(env.sim.stage, path)
                 fixed = UsdPhysics.FixedJoint(env.sim.stage.GetPrimAtPath(path + '/source_frame/fixed_joint'))
                 fixed.GetLocalPos0Attr().Set(Gf.Vec3f(*[
                     a + b for a, b in zip(env.vlnverse_doorways[row]['center'], origins[row])]))

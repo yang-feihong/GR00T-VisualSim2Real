@@ -121,6 +121,5 @@ def test_shared_factory_preserves_explicit_algorithm_configuration(monkeypatch):
     from gr00t.rl.robot_control.vwb_execution import make_vwb_cartesian_execution
     config = CartesianFeedbackConfig(derivative_gain_s=0., integral_gain=.8)
     monkeypatch.setattr(vwb_input_model, 'VWBInputModelFactory', lambda *a, **kw: lambda env: None)
-    e = make_vwb_cartesian_execution(SimpleNamespace(device='cpu'), 2, config=config, inverse_filter_s=0.)
+    e = make_vwb_cartesian_execution(SimpleNamespace(device='cpu'), 2, config=config)
     assert e.feedback.config is config
-    assert e.input_conditioner.command_mapper is None

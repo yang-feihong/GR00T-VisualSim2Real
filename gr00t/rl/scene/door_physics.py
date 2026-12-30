@@ -31,7 +31,7 @@ class NativeLatch:
         self.cfg=cfg or NativeLatchCfg()
         self.locked=None
 
-    def step(self,hinge_rad,hinge_velocity_rad_s,handle_rad):
+    def step(self,hinge_rad,hinge_velocity_rad_s,handle_rad, *, allow_relock=None):
         cfg=self.cfg
         if self.locked is None:
             self.locked=hinge_rad.abs()<=cfg.relock_door_angle_rad
@@ -41,6 +41,8 @@ class NativeLatch:
         released=retraction>=cfg.release_retraction_m
         near_closed=hinge_rad.abs()<=cfg.relock_door_angle_rad
         relock=near_closed&(retraction<=cfg.relock_retraction_m)
+        if allow_relock is not None:
+            relock &= allow_relock
         self.locked=torch.where(relock,torch.ones_like(self.locked),self.locked&~released)
         free_effort=-cfg.unlocked_damping_nm_s_per_rad*hinge_velocity_rad_s
         return dict(locked=self.locked.clone(),bolt_retraction_m=retraction,
@@ -72,7 +74,7 @@ class DoorPhysics:
             output[rows] = latch.locked
         return output
 
-    def step(self):
+    def _initialize_groups(self):
         if self.groups is None:
             self.groups = []
             for asset in self.assets:
@@ -90,9 +92,15 @@ class DoorPhysics:
                                                 for name in parameters[0]})
                 latch = NativeLatch(cfg)
                 self.groups.append((asset, latch, hinge, handle, torch.zeros_like(asset.data.joint_pos)))
+
+    def _step_latch(self, asset, latch, hinge, handle):
+        return latch.step(asset.data.joint_pos[:, hinge], asset.data.joint_vel[:, hinge],
+                          asset.data.joint_pos[:, handle])
+
+    def step(self):
+        self._initialize_groups()
         for asset, latch, hinge, handle, effort in self.groups:
-            state = latch.step(asset.data.joint_pos[:, hinge], asset.data.joint_vel[:, hinge],
-                               asset.data.joint_pos[:, handle])
+            state = self._step_latch(asset, latch, hinge, handle)
             effort.zero_()
             effort[:, hinge] = state['hinge_effort_nm']
             asset.set_joint_effort_target(effort)

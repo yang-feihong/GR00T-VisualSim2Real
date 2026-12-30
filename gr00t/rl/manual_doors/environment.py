@@ -4,6 +4,18 @@ from gr00t.rl.vlnverse_doors.environment import VlnverseDoorEnvironment
 
 
 class ManualDoorEnvironment(VlnverseDoorEnvironment):
+    def _prepare_existing_door_articulations(self, stage):
+        from .articulation import configure_fixed_base
+        for target in self.cfg.scene_mechanism_targets:
+            configure_fixed_base(stage, target)
+
+    def _reset_idx(self, env_ids):
+        if not getattr(self, '_manual_fixed_base_verified', False):
+            if any(not asset.is_fixed_base for asset in self.door.assets):
+                raise RuntimeError('Manual Door232 was not initialized as a fixed-base articulation')
+            self._manual_fixed_base_verified = True
+        super()._reset_idx(env_ids)
+
     def _configure_canonical_doorman_env_origins(self):
         # The native scene needs 250 m spacing. The seed lattice used by the
         # small door fixtures would put it kilometres from zero and lose the

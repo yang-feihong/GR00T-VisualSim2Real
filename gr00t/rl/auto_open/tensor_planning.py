@@ -317,12 +317,13 @@ class TensorPlanningCoordinator(StagePlanningEvents, GPUStagePlanningMixin, Pose
         accepted=rows[valid];local=torch.where(valid)[0]
         for name in ('poses','velocities','length','index','first_segment_end'):
             getattr(fsm.through_trajectory,name)[accepted]=getattr(result.timeline,name)[local]
-        if not hasattr(fsm,'through_ee_positions'):
-            fsm.through_ee_positions=state['root_states'].new_zeros(fsm.num_envs,fsm.through_trajectory.capacity,3)
-            fsm.through_ee_orientations=state['root_states'].new_zeros(fsm.num_envs,fsm.through_trajectory.capacity,4)
+        if not hasattr(fsm,'through_ee'):
+            from gr00t.rl.robot_control.coupled_reference import CoupledPosePathBank
+            fsm.through_ee=CoupledPosePathBank(fsm.num_envs,fsm.through_trajectory.capacity,fsm.device)
             fsm.through_preset_start=torch.full((fsm.num_envs,),-1,device=fsm.device,dtype=torch.long)
-        fsm.through_ee_positions[accepted]=report['ee_positions'][local]
-        fsm.through_ee_orientations[accepted]=report['ee_orientations'][local]
+        fsm.through_ee.install_plan(accepted,result.timeline.poses[local],
+            scene_ground_heights(fsm.env)[accepted],fsm.env.ee_goal_center_offset[accepted],
+            report['ee_positions'][local],report['ee_orientations'][local],result.timeline.length[local])
         fsm.through_preset_start[accepted]=report['preset_start_tick'][local]
         fsm.through_reset_started[accepted]=False
         fsm.through_reset_scene=self.retract_scene

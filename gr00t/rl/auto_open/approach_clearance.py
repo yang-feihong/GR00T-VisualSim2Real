@@ -1,10 +1,12 @@
 """Bounded extra body-clearance preference; hard acceptance stays unchanged."""
 import torch
-from gr00t.rl.robot_control.pose_collision import rotate_z
+from gr00t.rl.robot_control.pose_collision import (
+    rotate_z, LOCOMOTION_HORIZONTAL_CLEARANCE_M, LOCOMOTION_VERTICAL_CLEARANCE_M,
+)
 from gr00t.rl.robot_control.scene_collision import DistanceScene
 
 CLEARANCE_TARGET_M = .10
-CLEARANCE_FLOOR_M = .05
+CLEARANCE_FLOOR_M = LOCOMOTION_HORIZONTAL_CLEARANCE_M
 CLEARANCE_SCORE_WEIGHT = .05
 _RADII_M = (.0625, .075, .0875, .10)
 
@@ -33,7 +35,7 @@ def score_goal_clearance(request, admitted):
             if not len(active):
                 break
             query = boxes[active]
-            clear = scene.clear(owners[active], query, poses.new_tensor([radius, radius, .025])).all(-1)
+            clear = scene.clear(owners[active], query, poses.new_tensor([radius, radius, LOCOMOTION_VERTICAL_CLEARANCE_M])).all(-1)
             batches += 1; poses_queried += len(active); corner_points += query.numel() // 3
             active = active[clear]
             lower[owners[active], indices[active]] = radius

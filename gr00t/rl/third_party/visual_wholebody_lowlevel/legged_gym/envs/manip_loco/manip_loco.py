@@ -544,6 +544,9 @@ class ManipLocoIsaacLab(LeggedRobotIsaacLab):
         ):
             yaw_from_mount = wrap_to_pi(self.curr_ee_goal_sphere[:, 2] - self.arm_mount_yaw_offset)
             follow_mask = torch.abs(yaw_from_mount) > (0.5 * np.pi)
+            native = getattr(self, 'teleop_ee_height_invariant_mask', None)
+            if native is not None:
+                follow_mask = follow_mask & ~native
             changed = follow_mask != self.goal_height_follow_mask
             if torch.any(changed):
                 self.goal_height_follow_override = None

@@ -221,13 +221,12 @@ def test_repeated_model_to_expert_handoffs_each_get_their_own_contact_grace():
 
 
 @pytest.mark.parametrize('mixed', [False, True])
-@pytest.mark.parametrize('field', ['base', 'arm', 'gripper', 'door', 'inactive', 'reset'])
+@pytest.mark.parametrize('field', ['base', 'arm', 'gripper', 'inactive', 'reset'])
 def test_final_fifty_frame_stability_is_required_in_both_modes(mixed, field):
     e = episode(mixed=mixed)
     if field == 'base': e.raw_audit['root_linear_velocity_world'][-25, 0] = .1
     elif field == 'arm': e.raw_audit['arm_joint_position'][-25:, 0] = .1
     elif field == 'gripper': e.raw_audit['gripper_feedback'][-25:] = .1
-    elif field == 'door': e.raw_audit['door_hinge_velocity'][-25] = .1
     elif field == 'inactive': e.action[-25, 3] = 0
     elif field == 'reset': e.action[-25, 4] = 1
     assert reasons(e)
@@ -296,3 +295,10 @@ def test_runtime_and_replay_import_the_same_acceptance_function():
                    and any(alias.name == 'evaluate_door_episode' for alias in node.names)]
         assert len(imports) == 1
         assert imports[0].module == 'gr00t.rl.data_collection.door_acceptance'
+
+
+@pytest.mark.parametrize('mixed', [False, True])
+def test_moving_door_does_not_block_terminal_hold_or_acceptance(mixed):
+    e = episode(mixed=mixed)
+    e.raw_audit['door_hinge_velocity'][:] = np.deg2rad(90.)
+    assert reasons(e) == []

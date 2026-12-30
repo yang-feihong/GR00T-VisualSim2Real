@@ -14,6 +14,10 @@ from gr00t.rl.robot_control.motion_math import _quat_rotate, _yaw_from_wxyz
 from gr00t.rl.robot_control.robot_collision_model import RobotCollisionModel
 
 ROUTE_SAMPLING_RESOLUTION_M = 0.01
+LOCOMOTION_HORIZONTAL_CLEARANCE_M = 0.05
+LOCOMOTION_VERTICAL_CLEARANCE_M = 0.025
+# Common soft proposal reserve, above the hard physical-distance certificate.
+LOCOMOTION_PROXY_CLEARANCE_M = LOCOMOTION_HORIZONTAL_CLEARANCE_M + 0.03
 
 
 def pose_collision_margin(reference, *, sampling_margin=0.0):
@@ -21,10 +25,18 @@ def pose_collision_margin(reference, *, sampling_margin=0.0):
     return reference.new_tensor([0.005 + sampling_margin, 0.005 + sampling_margin, 0.005])
 
 
+def locomotion_collision_margin(reference):
+    """One physical-distance rule for dog, standing legs, arm and gripper."""
+    return reference.new_tensor([LOCOMOTION_HORIZONTAL_CLEARANCE_M,
+                                 LOCOMOTION_HORIZONTAL_CLEARANCE_M,
+                                 LOCOMOTION_VERTICAL_CLEARANCE_M])
+
+
 def approach_pose_collision_margin(reference):
-    """Approach/gap-station padding; route sampling completes horizontal 5 cm."""
-    horizontal = .05 - ROUTE_SAMPLING_RESOLUTION_M / 2
-    return reference.new_tensor([horizontal, horizontal, .025])
+    """Route sampling supplies the remaining half-resolution in XY."""
+    margin = locomotion_collision_margin(reference)
+    margin[:2] -= ROUTE_SAMPLING_RESOLUTION_M / 2
+    return margin
 
 
 class RobotPoseCollision:

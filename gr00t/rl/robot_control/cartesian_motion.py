@@ -100,7 +100,7 @@ class CartesianMotionFeedback:
         A transverse_speed below 20 mm/s additionally limits transverse
         correction norm, preserving the caller's constrained approach policy.
         preserve_correction restarts only motion observation at an EE phase
-        boundary; inverse bias and its filters remain continuous.
+        boundary; feedback correction and its filters remain continuous.
         """
         actual = actual.to(dtype=self.offset.dtype)
         if orientation is not None:

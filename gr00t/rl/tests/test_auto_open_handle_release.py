@@ -11,6 +11,7 @@ def release_fixture():
     fsm = TensorDoorFSM.__new__(TensorDoorFSM)
     fsm.Stage = Stage
     fsm.device = torch.device('cpu')
+    fsm.handle_unlocked = lambda state, rows: torch.ones(len(rows), dtype=torch.bool)
     fsm.stage = torch.tensor([int(Stage.STOW_ARM_AND_CLOSE_GRIPPER), int(Stage.PRESS_HANDLE),
                               int(Stage.STOW_ARM_AND_CLOSE_GRIPPER)])
     fsm.release_restore_path = PaddedPathBank(3, 6, 'cpu')
@@ -22,7 +23,7 @@ def release_fixture():
     fsm.release_handoff = torch.full((3,), 2, dtype=torch.long)
     fsm._base_hold_command = lambda *args: None
     commands = []
-    fsm.arm_pose_target = lambda rows, p, q, buffers: commands.append(('arm', rows.clone(), p.clone(), q.clone()))
+    fsm.arm_pose_target = lambda rows, p, q, buffers, **kwargs: commands.append(('arm', rows.clone(), p.clone(), q.clone()))
     fsm.gripper_target = lambda rows, a, buffers: commands.append(('jaw', rows.clone(), a.clone()))
     return fsm, commands
 
@@ -102,3 +103,29 @@ def test_takeover_release_completion_waits_for_redispatch_instead_of_moving_base
     assert moved==[2]
     assert fsm.stage[0].item()==int(Stage.STOW_ARM_AND_CLOSE_GRIPPER)
     assert fsm.release_stable_steps[0].item()==10
+
+
+def test_only_locked_dagger_reapproach_can_finish_stow_without_unlock():
+    fsm,_=release_fixture()
+    fsm.stage_steps=torch.full((3,),500)
+    fsm.release_restore_path.index[:]=6
+    fsm.arm_stability=SimpleNamespace(update=lambda s,r:(torch.ones(len(r),dtype=torch.bool),None,None))
+    fsm.q_closed=torch.zeros(3)
+    fsm.release_endpoint_world=torch.zeros(3,3)
+    fsm.release_endpoint_quat=torch.tensor([[1.,0.,0.,0.]]).expand(3,-1)
+    fsm.release_stable_steps=torch.full((3,),9)
+    fsm.dagger_cleanup_pending=torch.tensor([True,False,True])
+    fsm.dagger_reapproach_pending=torch.tensor([True,False,False])
+    fsm._terminal_physical_conditions=lambda s,r:(torch.ones(len(r),dtype=torch.bool),{})
+    fsm.handle_unlocked=lambda s,r:torch.zeros(len(r),dtype=torch.bool)
+    fsm.record_acceptance=lambda *a,**k:None
+    fsm.begin_move_to_panel_station=lambda *a:pytest.fail('withdrawal must not start panel motion')
+    state=dict(gripper_position=torch.zeros(3,1),ee_pos=fsm.release_endpoint_world,
+               ee_orn=fsm.release_endpoint_quat)
+    fsm.advance_stow_arm_and_close_gripper(state)
+    assert fsm.release_stable_steps.tolist()==[10,9,0]
+    # The exception still requires the actual arm/gripper to finish.
+    fsm.release_stable_steps[0]=9
+    state['gripper_position'][0]=-.1
+    fsm.advance_stow_arm_and_close_gripper(state)
+    assert fsm.release_stable_steps[0]==0

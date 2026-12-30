@@ -23,7 +23,7 @@ from gr00t.rl.isaac_utils.playground.env_rand.latch_geometry import (
     build_strike_pocket,
 )
 from gr00t.rl.scene.door_dynamics import (
-    POLICY, HINGE_RESISTANCE_MIXTURE, HANDLE_STIFFNESS_RANGE, FIXED_DYNAMICS,
+    POLICY, HINGE_FRICTION_RANGE, HANDLE_STIFFNESS_RANGE, FIXED_DYNAMICS,
     author_joint_dynamics, sample_joint_dynamics,
 )
 
@@ -130,9 +130,8 @@ class DoorSpawnerCfg(sim_utils.RigidObjectSpawnerCfg):
     dynamic_material_randomization: bool = False
     dynamic_material_randomization_interval: float = 1.0
 
-    # Only hinge friction varies by band; the hinge drive is disabled.
-    # Entries are: (weight, joint friction, drive damping, max damping torque).
-    hinge_resistance_mixture: tuple = HINGE_RESISTANCE_MIXTURE
+    # Hinge friction is uniform over one interval; the hinge drive is disabled.
+    hinge_friction_range: tuple = HINGE_FRICTION_RANGE
     joint_dynamics_policy: str = POLICY
     handle_drive_stiffness_range: tuple = HANDLE_STIFFNESS_RANGE
 

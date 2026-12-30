@@ -7,6 +7,9 @@ from functools import lru_cache
 from pathlib import Path
 
 import torch
+from gr00t.rl.robot_control.pose_collision import (
+    LOCOMOTION_HORIZONTAL_CLEARANCE_M, LOCOMOTION_VERTICAL_CLEARANCE_M,
+)
 from gr00t.rl.robot_control.precision import planning_precision
 from gr00t.rl.robot_control.path_acceptance import INITIAL_CONTACT_GRACE_S, contact_departure
 from legged_gym.utils.ee_steady_inverse_gpu import _matrix_to_quaternion_wxyz
@@ -81,31 +84,6 @@ def aimed_rotation(original_rotation, direction):
     delta = torch.where((cosine < -0.99999)[..., None], opposite, delta)
     delta = delta / delta.norm(dim=-1, keepdim=True).clamp_min(1e-6)
     return _quat_multiply(delta, _matrix_to_quaternion_wxyz(original_rotation))
-
-
-def gaze_from_actual_camera(
-    position, orientation, actual_position, actual_orientation, target, offsets, blend
-):
-    """Retain the planned optical-center path; point using the measured optical center."""
-    mount_offset, mount_rotation = camera_mount_in_ee(position)
-    planned_rotation = quaternion_xyzw_to_matrix(orientation[..., [1, 2, 3, 0]])
-    planned_camera, _ = camera_pose(position, planned_rotation)
-    actual_camera, _ = camera_pose(
-        actual_position, quaternion_xyzw_to_matrix(actual_orientation[..., [1, 2, 3, 0]])
-    )
-    original = planned_rotation @ mount_rotation
-    q = aimed_rotation(original, target - actual_camera)
-    rotation = quaternion_xyzw_to_matrix(q[..., [1, 2, 3, 0]])
-    # Roll is already in the planned reference. Reapply only the fixed yaw/pitch offset.
-    angles = torch.stack((offsets[:, 0] * 0, offsets[:, 1], offsets[:, 0]), -1)
-    noise = quaternion_xyzw_to_matrix(_euler_xyz_quat(angles)[..., [1, 2, 3, 0]])
-    q = _slerp(
-        _matrix_to_quaternion_wxyz(original), _matrix_to_quaternion_wxyz(rotation @ noise), blend
-    )
-    rotation = quaternion_xyzw_to_matrix(q[..., [1, 2, 3, 0]]) @ mount_rotation.T
-    return planned_camera - (rotation @ mount_offset[:, None]).squeeze(
-        -1
-    ), _matrix_to_quaternion_wxyz(rotation)
 
 
 def perturb_camera_aim(position, orientation, offsets, dt, blend_s=1.5, sample_times=None):
@@ -274,17 +252,17 @@ def natural_gaze_candidates(
 
 def _gaze_departure_checks(position, clearance, target, active, times, *, inherited,
                            height_clearance=0.):
-    """One real-start clock for sparse and dense continuation checks."""
+    """One real-start clock over signed shared-margin collision certificates."""
     height = position[..., 2] - target[:, None, None, 2] - height_clearance
     if not inherited:
-        return (((clearance > .02) | ~active).all(-1)
+        return (((clearance > 0) | ~active).all(-1)
                 & ((height >= 0) | ~active).all(-1))
     shape = active.shape
     clock = times[:, None].expand_as(active).flatten(0, 1)
     mask = active.flatten(0, 1)
     # Clearance deficits may only depart from the inherited start. Once clear,
     # the shared predicate rejects reentry; a short route still has a strict end.
-    clear = contact_departure((clearance - .02).flatten(0, 1), mask, 0.,
+    clear = contact_departure(clearance.flatten(0, 1), mask, 0.,
                               sample_times_s=clock, endpoint_clearance_m=0.)
     high = contact_departure((height + 1e-9).flatten(0, 1), mask, 0.,
                              sample_times_s=clock, endpoint_clearance_m=0.)
@@ -387,11 +365,11 @@ def _plan_approach_gaze_dense(
         best_roots[start:end] = r[indices, best]
         error[start:end] = seed_error[indices, best]
         angle[start:end] = seed_angle[indices, best]
-    clearance = collision.clearance(
-        geometry,
-        best_roots.reshape(batch, candidates, count, 13),
-        joints.reshape(batch, candidates, count, 6),
-    )
+    clear = collision.locomotion_clear(
+        geometry,best_roots.reshape(batch,candidates,count,13),joints.reshape(batch,candidates,count,6))
+    # Signed, dimensionless certificate: +1 clear, -1 blocked. This is not
+    # a Euclidean distance; it already includes the shared anisotropic margin.
+    clearance = torch.where(clear,roots.new_tensor(1.),roots.new_tensor(-1.))
     error = error.reshape(batch, candidates, count)
     angle = angle.reshape(batch, candidates, count)
     settled_start = min(count - 1, int(1.5 / dt))
@@ -437,14 +415,17 @@ def _plan_approach_gaze_dense(
             "candidate_valid": valid,
             "samples": lengths,
             "inverse_settled_validation_start_step": settled_start,
-            "minimum_clearance_m": clearance.masked_fill(~active[:, None], torch.inf).amin(-1),
+            "required_horizontal_clearance_m": LOCOMOTION_HORIZONTAL_CLEARANCE_M,
+            "required_vertical_clearance_m": LOCOMOTION_VERTICAL_CLEARANCE_M,
+            "collision_certificate_definition": "+1 clear, -1 blocked, NaN not evaluated",
+            "minimum_collision_certificate": clearance.masked_fill(~active[:, None], torch.inf).amin(-1),
             "maximum_inverse_position_error_m": error.masked_fill(~active[:, None], 0).amax(-1),
             "maximum_inverse_orientation_error_rad": angle.masked_fill(~active[:, None], 0).amax(
                 -1
             ),
             "maximum_settled_position_error_m": error.masked_fill(~settled[:, None], 0).amax(-1),
             "per_step_best_position_error_m": error.amin(1),
-            "per_step_feasible_count": ((clearance > 0.02) & (error < 0.02) & (angle < 0.15))
+            "per_step_feasible_count": ((clearance > 0) & (error < 0.02) & (angle < 0.15))
             .logical_and(active[:, None])
             .sum(1),
             "worst_position_error_step": error.masked_fill(~active[:, None], -torch.inf).argmax(-1),
@@ -500,15 +481,10 @@ def _gaze_inverse_samples(
         template[:, :, None].expand(-1, -1, 3, -1, -1).flatten(1, 2),
     )
     clearance = (
-        collision.clearance(
-            geometry,
-            checked_roots,
-            checked_joints,
-            maximum_distance_m=0.0201,
-            query_mask=query_mask,
-        )
-        .reshape(batch, candidates, 3, count)
-        .amin(2)
+        torch.where(collision.locomotion_clear(
+            geometry,checked_roots,checked_joints,query_mask=query_mask),
+            p.new_tensor(1.),p.new_tensor(-1.))
+        .reshape(batch,candidates,3,count).amin(2)
     )
     clearance = torch.where(active & admissible[..., None], clearance, torch.nan)
     joints = torch.where(active[..., None], all_joints[1].reshape(*shape, 6), template)
@@ -670,7 +646,7 @@ def plan_approach_gaze_batch(
                   selected_index=torch.where(valid.any(-1), original, -1),
                   policy="coarse_anchors_then_four_lowest_cost_paths")
     record_search(parameters={}, candidate_ids=choice, checks={"dense_feasible": valid},
-                  scores={"selection_cost": score, "minimum_clearance_m": clearance.masked_fill(~active, torch.inf).amin(-1),
+                  scores={"selection_cost": score, "minimum_collision_certificate": clearance.masked_fill(~active, torch.inf).amin(-1),
                           "maximum_position_error_m": physical_error.masked_fill(~active, 0).amax(-1)},
                   selected_index=torch.where(valid.any(-1), selected, -1),
                   policy="minimum_valid_dense_path_cost")
@@ -691,7 +667,10 @@ def plan_approach_gaze_batch(
             "coarse_anchor_indices": anchors,
             "fully_validated_candidate_indices": choice,
             "inverse_settled_validation_start_step": min(count - 1, int(1.5 / dt)),
-            "minimum_clearance_m": clearance.masked_fill(~active, torch.inf).amin(-1),
+            "required_horizontal_clearance_m": LOCOMOTION_HORIZONTAL_CLEARANCE_M,
+            "required_vertical_clearance_m": LOCOMOTION_VERTICAL_CLEARANCE_M,
+            "collision_certificate_definition": "+1 clear, -1 blocked, NaN not evaluated",
+            "minimum_collision_certificate": clearance.masked_fill(~active, torch.inf).amin(-1),
             "collision_evaluated": torch.isfinite(clearance).any(-1),
             "collision_skipped_because_inverse_rejected": ~torch.isfinite(clearance).any(-1),
             "per_step_feasible_count_excludes_inverse_rejected_candidates": True,
@@ -703,7 +682,7 @@ def plan_approach_gaze_batch(
             "walking_height_offsets_m": [-0.03, 0.04, 0.10],
             "per_step_best_position_error_m": physical_error.amin(1),
             "per_step_feasible_count": (
-                (clearance > 0.02) & (error < 0.02) & (angle < 0.15) & active
+                (clearance > 0) & (error < 0.02) & (angle < 0.15) & active
             ).sum(1),
             "worst_position_error_step": physical_error.masked_fill(~active, -torch.inf).argmax(-1),
             "selected_path_start_m": path[:, 0],

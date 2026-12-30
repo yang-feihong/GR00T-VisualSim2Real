@@ -62,7 +62,6 @@ TERMINAL_BASE_LINEAR_SPEED_M_S = 0.05
 TERMINAL_BASE_ANGULAR_SPEED_RAD_S = 0.05
 TERMINAL_ARM_JOINT_SPEED_RAD_S = 0.05
 TERMINAL_GRIPPER_SPEED_RAD_S = 0.05
-TERMINAL_DOOR_SPEED_RAD_S = math.radians(2.0)
 TERMINAL_STABILITY_FRAMES = 50
 ROBOT_TRUNK_REAR_X = -0.284
 
@@ -872,6 +871,15 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             return rows
         from gr00t.rl.auto_open.joint_grasp_execution import handle_grasp_state, handle_cleanup_state
         engaged = handle_grasp_state(self, state, rows)[0]
+        press_recovery = getattr(self, 'dagger_locked_press_recovery', None)
+        if press_recovery is not None:
+            selected = press_recovery[rows] & (self.stage[rows] == int(self.Stage.PRESS_HANDLE))
+            if selected.any():
+                from gr00t.rl.auto_open.handle_constraints import fingertip_axis_coverage
+                bearing, occupied = handle_cleanup_state(self, state, rows[selected])
+                covers_axis, _ = fingertip_axis_coverage(self, state, rows[selected])
+                # Use the admitted A grasp throughout the unchanged DOF recovery.
+                engaged[selected] = (bearing | occupied) & ~covers_axis
         cleanup = self.stage[rows] == int(self.Stage.RESET_HANDLE)
         if cleanup.any():
             bearing, occupied = handle_cleanup_state(self, state, rows[cleanup])
@@ -886,6 +894,8 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             }, required_streak=recovery.required_frames)
         self.stage_steps[rows] += 1
         if len(done):
+            if press_recovery is not None:
+                press_recovery[done] = False
             p, q = recovery.reference(done, self.env)
             # Transport the reference carrier with the current goal frame at
             # this boundary as well; measurement never replaces the command.
@@ -1167,6 +1177,8 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         physical, physical_conditions = self._terminal_physical_conditions(state, rows)
         restored &= physical
         handle_stow = self.stage[rows] == int(self.Stage.STOW_ARM_AND_CLOSE_GRIPPER)
+        reapproach = getattr(self, 'dagger_reapproach_pending', torch.zeros_like(self.stage, dtype=torch.bool))
+        handle_stow &= ~reapproach[rows]
         door_unlocked = torch.ones(len(rows), dtype=torch.bool, device=self.device)
         door_unlocked[handle_stow] = self.handle_unlocked(state, rows[handle_stow])
         restored &= door_unlocked
@@ -2706,8 +2718,8 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         ee=through & planned & ~self.through_reset_started[rows]
         if ee.any():
             rr=rows[ee];tt=torch.where(waiting[ee],(switches[ee]-1).clamp_min(0),clock[ee])
-            self.arm_pose_target(rr,self.through_ee_positions[rr,tt],
-                                 self.through_ee_orientations[rr,tt],buffers)
+            position,orientation=self.through_ee.at(rr,tt)
+            self.arm_pose_target(rr,position,orientation,buffers,frame=self.through_ee.reference_frame)
         preset=(planned & ~ee) | arm_only
         if preset.any():
             self.arm_joint_target(rows[preset],self.middle_arm_joint_target[rows[preset]],buffers)
@@ -2783,7 +2795,6 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
         arm_speed = arm_velocity.abs().amax(dim=-1)
         gripper_id = int(self.env.gripper_joint_ids[0].item())
         gripper_speed = self.control_joint_speed(state, rows, gripper_id)
-        door_speed = state["door_joint_velocity"][rows].abs().amax(dim=-1)
         # The recorder confirms reset completion before counting inactive hold frames.
         middle_reached = (
             (middle_error < MIDDLE_PRESET_POSITION_TOLERANCE_RAD)
@@ -2818,7 +2829,7 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
             max_angular_speed_rad_s=TERMINAL_BASE_ANGULAR_SPEED_RAD_S,
             min_base_height_m=self.through_min_base_height[rows],
             min_upright_cos=THROUGH_ENTRY_UPRIGHT_COS,
-            additional_condition=(terminal_extra & (door_speed.abs() < TERMINAL_DOOR_SPEED_RAD_S)),
+            additional_condition=terminal_extra,
         )
         self.through_settle_steps[rows] = settled
         base_linear_speed = fixed_norm(base[:, 7:10])
@@ -2880,12 +2891,6 @@ class TensorDoorFSM(TensorStageLifecycle, StageExecutionMixin, StageAcceptanceMi
                     up,
                     ">=",
                     THROUGH_ENTRY_UPRIGHT_COS,
-                ),
-                "door_speed_rad_s": (
-                    door_speed < TERMINAL_DOOR_SPEED_RAD_S,
-                    door_speed,
-                    "<",
-                    TERMINAL_DOOR_SPEED_RAD_S,
                 ),
                 "terminal_stable": (terminal_stable, terminal_stable.to(torch.float32), "==", 1.0),
             },

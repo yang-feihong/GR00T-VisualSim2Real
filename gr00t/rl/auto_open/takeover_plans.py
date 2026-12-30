@@ -9,7 +9,7 @@ Ordinary expert stage transitions deliberately do not call this function.
 MOTION_BANKS = (
     'approach_trajectory', 'coupled_approach_ee', 'grasp_path', 'turn_path',
     'release_restore_path', 'panel_arrival_path', 'panel_station_trajectory',
-    'through_trajectory', 'pull_base_trajectory', 'pull_insert_path', 'pull_open_path',
+    'through_trajectory', 'through_ee', 'pull_base_trajectory', 'pull_insert_path', 'pull_open_path',
 )
 PLAN_FLAGS = (
     'panel_contact_plan_valid',

@@ -117,9 +117,10 @@ def ee_command_start(state, rows, env=None):
     elif (execution := getattr(env, 'cartesian_execution', None)) is not None:
         # Compatibility for callers outside the common task loop. Explicit
         # state always takes priority, including an explicitly invalid row.
-        physical = (execution.origin[rows] + execution.reference[rows]).to(p)
+        physical = execution.reference_world(rows).to(p)
         valid = execution.available[rows].to(p.device)
         p = torch.where(valid[:, None], physical, p)
+        q = torch.where(valid[:, None], execution.reference_orientation_world(rows).to(q), q)
     return (torch.where(joint[:, None], measured_p, p),
             torch.where(joint[:, None], measured_q, q))
 

@@ -5,7 +5,9 @@ import time
 import torch
 import torch.nn.functional as F
 from gr00t.rl.robot_control.collision_proxy import LayeredProxy, ProxyBatch, synchronize
-from gr00t.rl.robot_control.pose_collision import RobotPoseCollision, wrapped_angle, rotate_z
+from gr00t.rl.robot_control.pose_collision import (
+    RobotPoseCollision, wrapped_angle, rotate_z, LOCOMOTION_PROXY_CLEARANCE_M,
+)
 from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
 from gr00t.rl.robot_control.kinematics import _axis_rotation
@@ -345,7 +347,7 @@ def optimize_joint(f, active, *, iterations, recovery=False):
     from gr00t.rl.robot_control.volume_proxy_sampling import box_volume_samples
     model=rigid_link_proxy(f.model);ids=f.env.arm_joint_ids;arm=arm_mask(model,f.env)
     offsets,point_owner,cover_radius=box_volume_samples(model.half.float(),.04)
-    collider_margin=torch.where(arm,root.new_full(arm.shape,.025 if f.phase=='approach' else .08),root.new_full(arm.shape,.08))
+    collider_margin=root.new_full(arm.shape,LOCOMOTION_PROXY_CLEARANCE_M)
     pointmargin=collider_margin[point_owner]+cover_radius[point_owner];limits=f.env.dof_pos_limits[ids].float()
     yaw0=_yaw_from_wxyz(root[:,3:7]);normq=root[:,None,3:7]
     def paths():

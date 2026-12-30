@@ -10,13 +10,8 @@ from gr00t.rl.robot_control.cartesian_conditioning import CartesianInputConditio
 core=vars(cartesian_conditioning)
 
 
-def test_inverse_and_antiwindup_use_physical_frame_with_rotation():
+def test_antiwindup_uses_physical_frame_with_rotation():
     q=torch.tensor([[math.cos(.2),0,0,math.sin(.2)]],dtype=torch.float64)
-    root=torch.tensor([[2000.,-1000.,.5]],dtype=torch.float64);filtered=root+torch.tensor([[.01,-.02,.004]])
-    desired=root+torch.tensor([[.4,.2,-.1]])
-    u=core['inverse_position'](desired,root,filtered,q,torch.tensor([False]))
-    torch.testing.assert_close(root+_quat_rotate(q,u-filtered),desired,atol=1e-12,rtol=0)
-    torch.testing.assert_close(core['inverse_position'](desired,root,filtered,q,torch.tensor([True])),desired,atol=0,rtol=0)
     lost=torch.tensor([[.01,0.,0.]],dtype=torch.float64)
     result=core['backcalculate'](torch.zeros(1,3),_quat_rotate(q,lost),dt=.02,tau=.2,limit=.12)
     torch.testing.assert_close(result,.1*_quat_rotate(q,lost).float())
@@ -27,8 +22,9 @@ class Model:
     def __init__(self,env):
         self.env=env;self.root=env.origin.clone();self.filtered_position=self.root.clone();self.filtered_position[:,2]-=.004
         self.correction=env.correction.clone();self.J=torch.eye(6).expand(2,-1,-1)
-    def goals(self,rows,local,quaternion):
-        n,k=local.shape[:2];local=local.clamp(-self.env.clip,self.env.clip)
+    def goals(self,rows,local,quaternion,*,clip_input=True):
+        n,k=local.shape[:2]
+        if clip_input:local=local.clamp(-self.env.clip,self.env.clip)
         world=self.env.origin[rows,None]+local.double()
         cq=self.correction[rows,None].expand(n,k,4)
         p=self.root[rows,None]+_quat_rotate(cq.reshape(-1,4),(world-self.filtered_position[rows,None]).reshape(-1,3)).reshape(n,k,3)
@@ -74,8 +70,9 @@ def test_phase_labels_cannot_change_dual_frame_command_and_reference(shift):
         prev=a.input_conditioner.raw_correction.clone()
         if tick>3:
             p=a.input_conditioner.model.goals(rows,ua[:,None],q[:,None])[0][:,0]
-            torch.testing.assert_close(p,ea.origin+r.double()+a.feedback.offset.double(),rtol=0,atol=1e-7)
-    assert (a.input_conditioner.raw_correction-a.feedback.offset.double()).abs().max()>.001
+            torch.testing.assert_close(ea.origin+ua.double(),ea.origin+r.double()+a.feedback.offset.double(),rtol=0,atol=1e-7)
+            assert (p-ea.origin-ua.double()).abs().max()>.001
+    torch.testing.assert_close(a.input_conditioner.raw_correction,a.feedback.offset.double(),rtol=0,atol=1e-7)
 
 
 def test_actual_clip_backcalculation_rotates_into_conditioned_frame():
@@ -97,6 +94,13 @@ def test_input_clip_already_predicted_is_not_counted_twice():
     f,e,rows,q=setup();e.clip=.1;ref=torch.tensor([[.2,.01,-.1],[.15,.02,-.05]])
     state={'ee_pos':e.origin+ref.double(),'ee_orn':q};f.prepare(state,torch.zeros(2,dtype=torch.int64))
     u=f.publish(rows,ref,q,e);before=f.feedback.integral.clone()
+    model=f.input_conditioner.model
+    clipped=model.goals(rows,ref[:,None],q[:,None])[0][:,0]
+    unclipped=model.goals(rows,ref[:,None],q[:,None],clip_input=False)[0][:,0]
+    expected=core['backcalculate'](torch.zeros_like(before),clipped-unclipped,
+        dt=e.dt,tau=f.feedback.config.anti_windup_s,limit=f.feedback.config.correction_limit_m)
+    torch.testing.assert_close(before,expected,rtol=0,atol=1e-8)
+    assert before[:,0].lt(0).all()
     f.accept_dispatched_local(rows,u.clamp(-e.clip,e.clip),e.dt)
     torch.testing.assert_close(f.feedback.integral,before,rtol=0,atol=0)
 
@@ -104,44 +108,13 @@ def test_input_clip_already_predicted_is_not_counted_twice():
 def test_joint_mode_invalidates_raw_history_without_resetting_other_rows():
     f,e,rows,q=setup();ref=torch.tensor([[.2,.01,-.1],[.15,.02,-.05]])
     e.correction[:]=torch.tensor([math.cos(.1),0.,math.sin(.1),0.],dtype=torch.float64)
-    state={'ee_pos':e.origin+ref.double(),'ee_orn':q}
-    for tick in range(3):
+    state={'ee_pos':e.origin+ref.double()-.04,'ee_orn':q}
+    for tick in range(30):
         e.global_steps=tick;f.prepare(state,torch.zeros(2,dtype=torch.int64));f.publish(rows,ref,q,e)
     old=f.input_conditioner.raw_correction.clone();assert old[0].abs().max()>.005
     f.disable(rows[:1]);e.global_steps+=1;f.prepare(state,torch.ones(2,dtype=torch.int64));f.publish(rows,ref,q,e)
     assert f.input_conditioner.raw_correction[0].abs().max()<=.005+1e-12
     assert (f.input_conditioner.raw_correction[1]-old[1]).abs().max()<=.005+1e-12
-
-
-def test_mapper_history_survives_ee_handoff_and_resets_only_fresh_rows():
-    class RecordingMap:
-        def __init__(self):
-            self.resets = []
-
-        def reset(self, rows):
-            self.resets.append(rows.tolist())
-
-        def map_reference(self, model, rows, reference, desired, follow, full_inverse):
-            return full_inverse, desired
-
-    execution, env, rows, q = setup()
-    mapping = RecordingMap()
-    execution.input_conditioner.command_mapper = mapping
-    reference = torch.tensor([[.1, .01, -.1], [.08, .02, -.05]])
-    state = dict(ee_pos=env.origin+reference.double(), ee_orn=q)
-    execution.prepare(state, torch.zeros(2, dtype=torch.int64))
-    execution.publish(rows, reference, q, env)
-    assert mapping.resets == [[0, 1]]
-    env.global_steps += 1
-    execution.prepare(state, torch.ones(2, dtype=torch.int64))
-    execution.restart(rows)
-    execution.publish(rows, reference, q, env)
-    assert mapping.resets == [[0, 1]]
-    execution.disable(rows[:1])
-    env.global_steps += 1
-    execution.prepare(state, torch.full((2,), 2, dtype=torch.int64))
-    execution.publish(rows, reference, q, env)
-    assert mapping.resets == [[0, 1], [0]]
 
 
 def test_no_numerically_safe_candidate_reports_failure_without_retiming(monkeypatch):
@@ -238,31 +211,52 @@ def test_effective_observation_goal_includes_actual_clip_and_expires_next_tick()
         conditioner.diagnostics['model_conditioned_position'],rtol=0,atol=0)
 
 
-def test_mask_only_query_preserves_full_conditioner_commands_and_feedback_history():
-    class CountedModel(Model):
-        def __init__(self, env):
-            super().__init__(env)
-            self.goal_queries = 0
-        def goals(self, *args):
-            self.goal_queries += 1
-            return super().goals(*args)
-    class MaskOnlyModel(CountedModel):
-        def follow_mask(self, rows, local):
-            return torch.zeros(local.shape[:2], dtype=torch.bool, device=local.device)
-    a, ea, rows, q = setup()
-    b, eb, _, _ = setup()
-    a.input_conditioner.model_factory = CountedModel
-    b.input_conditioner.model_factory = MaskOnlyModel
-    for tick in range(50):
-        r = torch.tensor([[.2 + .0001*tick, .01, -.1], [.15 + .0001*tick, .02, -.05]])
-        state = {'ee_pos': ea.origin+r.double()-torch.tensor([[.003, 0., 0.]]), 'ee_orn': q}
-        ea.global_steps = eb.global_steps = tick
-        for f in [a, b]:
-            f.prepare(state, torch.full((2,), tick//7, dtype=torch.int64))
-        expected = a.publish(rows, r, q, ea)
-        actual = b.publish(rows, r, q, eb)
-        torch.testing.assert_close(actual, expected, atol=0, rtol=0)
-        for field in ['offset', 'integral', 'filtered_error']:
-            torch.testing.assert_close(getattr(a.feedback, field), getattr(b.feedback, field), atol=0, rtol=0)
-        torch.testing.assert_close(a.input_conditioner.raw_correction, b.input_conditioner.raw_correction, atol=0, rtol=0)
-        assert a.input_conditioner.model.goal_queries == b.input_conditioner.model.goal_queries + 1
+@pytest.mark.parametrize('shift', [0., 2000.])
+def test_changing_trunk_transform_does_not_create_input_bias(shift):
+    execution, env, rows, q = setup(shift)
+    reference = torch.tensor([[.2, .01, -.1], [.15, .02, -.05]])
+    for tick in range(40):
+        env.global_steps = tick
+        angle = .15 * math.sin(tick)
+        env.correction[:] = torch.tensor(
+            [math.cos(angle/2), 0., math.sin(angle/2), 0.], dtype=torch.float64)
+        state = dict(ee_pos=env.origin+reference.double(), ee_orn=q)
+        execution.prepare(state, torch.full((2,), tick//4, dtype=torch.int64))
+        actual = execution.publish(rows, reference, q, env)
+        torch.testing.assert_close(actual, reference, atol=0, rtol=0)
+        assert execution.input_conditioner.raw_correction.eq(0).all()
+        assert execution.feedback.integral.eq(0).all()
+        effective = execution.input_conditioner.effective_position_world(execution, rows)
+        expected = execution.input_conditioner.model.goals(rows, actual[:, None], q[:, None])[0][:, 0]
+        torch.testing.assert_close(effective, expected, atol=0, rtol=0)
+        assert (effective-env.origin-reference.double()).abs().max() > .001
+
+
+@pytest.mark.parametrize('height_invariant', [False, True])
+def test_actual_clip_accepts_float32_world_forecast_in_float64_domain(monkeypatch, height_invariant):
+    original = Model.goals
+    def float32_goals(self, *args, **kwargs):
+        position, quaternion, world, clipped = original(self, *args, **kwargs)
+        return position.float(), quaternion, world, clipped
+    monkeypatch.setattr(Model, 'goals', float32_goals)
+    f, env, rows, q = setup(shift=2000.)
+    reference = torch.tensor([[.2, .01, -.1], [.15, .02, -.05]])
+    state = dict(ee_pos=env.origin+reference.double(), ee_orn=q)
+    f.prepare(state, torch.zeros(2, dtype=torch.int64))
+    f.height_invariant[:] = height_invariant
+    requested = f.publish(rows, reference, q, env)
+    conditioner = f.input_conditioner
+    forecast = conditioner.effective_position_world(f, rows).clone()
+    assert conditioner.diagnostics['model_conditioned_position'].dtype == torch.float32
+    assert conditioner.diagnostics['model_conditioned_position_domain'].dtype == torch.float64
+    actual = requested[:1].clone(); actual[:, 0] -= .01
+    expected_world = conditioner.model.goals(rows[:1], actual[:, None], q[:1, None])[0][:, 0]
+    expected_domain = f.domain_from_world(rows[:1], expected_world)
+    integral = f.feedback.integral.clone()
+    f.accept_dispatched_local(rows[:1], actual, env.dt)
+    assert conditioner._effective_clip_position.dtype == torch.float64
+    torch.testing.assert_close(conditioner._effective_clip_position[:1], expected_domain, rtol=0, atol=0)
+    observed = conditioner.effective_position_world(f, rows)
+    torch.testing.assert_close(observed[:1], f.domain_to_world(rows[:1], expected_domain), rtol=0, atol=0)
+    torch.testing.assert_close(observed[1:], forecast[1:], rtol=0, atol=0)
+    torch.testing.assert_close(f.feedback.integral[1:], integral[1:], rtol=0, atol=0)

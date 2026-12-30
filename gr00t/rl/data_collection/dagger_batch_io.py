@@ -15,6 +15,7 @@ import torch
 
 from .dagger_actions import decode_chunk
 from .dagger_native_batch import NativeBatch
+from .scene_retirement import SceneRetirementRequired
 from .vla_reference.execution_clock import PublishedClock
 
 
@@ -258,7 +259,7 @@ class BatchModelIO:
                 try:self.uploads.get_nowait()
                 except queue.Empty:break
         if require_clean and self.thread.is_alive():
-            raise RuntimeError('DAgger publication thread is still active; resident scene cannot be reused')
+            raise SceneRetirementRequired('DAgger publication thread is still active; resident scene cannot be reused')
         self.owner.write(dict(event='native_batch_summary', scope='rank', client_session=self.batch.transport.session,
                               wire_row_histograms=self.batch.wire_statistics()))
         if require_clean:

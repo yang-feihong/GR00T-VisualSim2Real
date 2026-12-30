@@ -12,6 +12,7 @@ def test_two_joint_manual_door_requires_actual_handle_depression_and_relocks():
     applied = []
     view = SimpleNamespace(
         get_dof_limits=lambda: limits.clone(),
+        get_generalized_mass_matrices=lambda: torch.diag(torch.tensor([1.6,.001])).unsqueeze(0),
         set_dof_limits=lambda value, indices: applied.append(value.clone()),
     )
     asset = SimpleNamespace(
@@ -20,7 +21,7 @@ def test_two_joint_manual_door_requires_actual_handle_depression_and_relocks():
         data=SimpleNamespace(joint_pos=torch.zeros(1, 2), joint_vel=torch.zeros(1, 2)),
         set_joint_effort_target=lambda value: None,
     )
-    physics = VlnverseDoorPhysics([asset])
+    physics = VlnverseDoorPhysics([asset], closing_angles=[[.05]*1])
     physics.step()
     torch.testing.assert_close(applied[-1][0, 0], torch.zeros(2))
     asset.data.joint_pos[0, 1] = math.radians(29.)
@@ -34,6 +35,10 @@ def test_two_joint_manual_door_requires_actual_handle_depression_and_relocks():
     asset.data.joint_pos[:] = torch.tensor([[math.radians(20.), 0.]])
     physics.step()
     assert not physics.groups[0][1].locked.item()
+    # Full compression passes the strike, regardless of arrival velocity.
+    asset.data.joint_pos[0, 0] = .03
+    physics.step()
+    asset.data.joint_vel.zero_()
     asset.data.joint_pos.zero_()
     physics.step()
     assert physics.groups[0][1].locked.item()

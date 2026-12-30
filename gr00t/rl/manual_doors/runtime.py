@@ -24,18 +24,20 @@ def configure_scene(cfg, args):
     from isaaclab.assets import ArticulationCfg
     from isaaclab.actuators import ImplicitActuatorCfg
     from .asset import default_scene, prepare_scene
+    from .articulation import ARTICULATION_ROOT
     if getattr(args, 'doorway_id', None) not in (None, 'Door232', 'manual:Door232'):
         raise ValueError('manual collection only supports Door232')
     if getattr(args, 'door_scene_id', None) not in (None, 'manual_dressed_soldiers'):
         raise ValueError('manual collection only supports the dressed-soldiers scene')
     n = int(args.num_envs)
     cfg.manual_door232 = True
-    record = prepare_scene(getattr(args, 'manual_scene_usd', None) or default_scene())
+    record = dict(prepare_scene(getattr(args, 'manual_scene_usd', None) or default_scene()),
+                  scene_articulation_root=ARTICULATION_ROOT.lstrip('/'))
     snapshots = getattr(args, 'doorman_source_asset_snapshots', None)
     cfg.scene_mechanism_snapshots = snapshots
     cfg.scene_mechanism_targets = [f'/World/envs/env_{i}/ManualScene/CentralEntrance/Door232' for i in range(n)]
     door = ArticulationCfg(prim_path='/World/envs/env_.*/ManualScene/CentralEntrance/Door232',
-        articulation_root_prim_path='/source_frame', spawn=None,
+        articulation_root_prim_path=ARTICULATION_ROOT, spawn=None,
         init_state=ArticulationCfg.InitialStateCfg(pos=tuple(record['center']),rot=tuple(record['root_quat'])),
         actuators={'native': ImplicitActuatorCfg(joint_names_expr=['.*'],stiffness=None,damping=None)})
     cfg.doorman_door_groups = [(door, list(range(n)))]

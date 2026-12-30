@@ -76,6 +76,7 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
             from gr00t.rl.simulator.isaacsim.asset_snapshot_restore import restore_asset_snapshot
             for path, snapshot in zip(self.cfg.scene_mechanism_targets, snapshots, strict=True):
                 restore_asset_snapshot(stage, path, snapshot)
+        self._prepare_existing_door_articulations(stage)
         assets, groups = [], []
         for config, rows in self.cfg.doorman_door_groups:
             if config.spawn is not None:
@@ -96,6 +97,9 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
             obstacles.append(cache[key])
         self._door_reset_obstacles, self._door_reset_widths = pack_door_reset_obstacles(obstacles, self.device)
 
+    def _prepare_existing_door_articulations(self, stage):
+        """Provider-specific live physics normalization, after snapshot restore."""
+
     def _setup_scene(self):
         # Rooms never participate in robot/task-asset cloning in either task.
         super()._setup_scene()
@@ -109,6 +113,13 @@ class VlnverseDoorEnvironment(ManipLocoIsaacLab):
         if assembly is not None:
             assembly.close()
         super().close()
+
+    def _reset_idx(self, env_ids):
+        super()._reset_idx(env_ids)
+        assembly = getattr(self, 'scene_assembly', None)
+        physics = getattr(assembly, '_door_physics', None)
+        if physics is not None:
+            physics.reset(self.door.group_env_ids, env_ids)
 
     # Native CAD uses its intrinsic joint limits and ordinary scene contacts.
 

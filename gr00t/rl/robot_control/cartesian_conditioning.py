@@ -1,4 +1,4 @@
-"""Task-independent conditioning of position requests for a biased EE actuator.
+"""Task-independent conditioning of position requests for an EE actuator.
 
 The input model is an injected robot adapter. This module owns raw command
 continuity and conditioned-frame antiwindup; it never samples a trajectory,
@@ -13,11 +13,6 @@ from gr00t.rl.robot_control.planning_geometry import _quat_rotate
 from gr00t.rl.robot_control.motion_math import _quat_rotate_inverse
 
 NUMERICAL_FALLBACKS = ("retain", "withdraw")
-
-
-def inverse_position(desired, root, filtered, correction, follow):
-    inverse = filtered.double() + _quat_rotate_inverse(correction.double(), desired.double()-root.double())
-    return torch.where(follow[:, None], desired.double(), inverse)
 
 
 def bounded_proposal(reference, desired_raw, previous_raw_correction, *, speed, limit, axis, transverse_speed, dt):
@@ -95,10 +90,10 @@ def bounded_candidates(previous,proposed,*,speed_m_s,limit_m,axis,transverse_spe
 
 
 class CartesianInputConditioner:
-    """Map physical position intent into an unchanged robot's command interface.
+    """Guard position inputs without reversing the robot's trunk filter.
 
     ``model_factory(env)`` returns an immutable per-tick robot snapshot with
-    ``goals(rows, local_positions, quaternions)`` and ``solve(...)``. Candidates
+    ``goals(rows, local_positions, quaternions, clip_input=True)`` and ``solve(...)``. Candidates
     have shape [rows, candidates, dimensions]. The model must reproduce the
     actual input clipping, frame transformation, and IK without advancing the
     real actuator or its filters. Only its position input is searched.
@@ -108,16 +103,9 @@ class CartesianInputConditioner:
     """
 
     def __init__(self, count, device, model_factory, *, raw_speed_m_s=0.25,
-                 command_mapper=None,
                  numerical_fallback="retain"):
-        """Optionally calibrate raw input and its intended internal IK goal.
+        """Protect raw inputs with bounded numerical fallback.
 
-        command_mapper(model, rows, desired, follow, full_inverse) returns
-        (raw_nominal_world, intended_internal_goal_world). Its intentional
-        mapping offset is not actuator saturation. The upper desired sample
-        remains authoritative and is never rewritten by the callback.
-        A mapper exposing map_reference additionally receives the independent
-        physical reference, before residual compensation.
         numerical_fallback is an explicit startup policy: "retain" keeps the
         previous input when every tested IK result is irregular; "withdraw"
         reduces raw compensation toward zero within the existing input bounds.
@@ -128,7 +116,6 @@ class CartesianInputConditioner:
         if numerical_fallback not in NUMERICAL_FALLBACKS:
             raise ValueError(f"Unknown numerical fallback: {numerical_fallback!r}")
         self.model_factory = model_factory
-        self.command_mapper = command_mapper
         self.raw_speed_m_s = float(raw_speed_m_s)
         self.numerical_fallback = numerical_fallback
         self.raw_correction = torch.zeros(count, 3, device=device, dtype=torch.float64)
@@ -144,10 +131,6 @@ class CartesianInputConditioner:
         """Condition an already-published reference; keep its timing and pose."""
         fresh_rows = rows[fresh]
         self.raw_correction[fresh_rows] = 0
-        if len(fresh_rows):
-            reset = getattr(self.command_mapper, 'reset', None)
-            if reset is not None:
-                reset(fresh_rows)
         if self.model_environment is not env or self.model_step != env.global_steps:
             self.model = self.model_factory(env)
             self.model_environment = env
@@ -159,28 +142,10 @@ class CartesianInputConditioner:
         desired = reference + residual
         raw_dtype = getattr(env, "teleop_raw_ee_goal_cart", requested).dtype
         quaternion = execution.command_orientation[rows].to(env.teleop_world_ee_goal_orn_quat.dtype)
-        selector = getattr(model, "follow_mask", None)
-        if selector is None:
-            _, _, _, follow = model.goals(rows, requested[:, None], quaternion[:, None])
-        else:
-            follow = selector(rows, requested[:, None])
-        inverse = inverse_position(
-            desired, model.root[rows], model.filtered_position[rows],
-            model.correction[rows], follow[:, 0],
-        )
-        intended_goal = desired
-        if self.command_mapper is not None:
-            reference_mapper = getattr(self.command_mapper, 'map_reference', None)
-            if reference_mapper is None:
-                inverse, intended_goal = self.command_mapper(
-                    model, rows, desired, follow[:, 0], inverse)
-            else:
-                inverse, intended_goal = reference_mapper(
-                    model, rows, reference, desired, follow[:, 0], inverse)
         previous = execution.handoff_previous(rows, reference, self.raw_correction[rows]).clone()
         cfg = execution.feedback.config
         proposal = bounded_proposal(
-            reference, inverse, previous, speed=self.raw_speed_m_s,
+            reference, desired, previous, speed=self.raw_speed_m_s,
             limit=cfg.correction_limit_m, axis=execution.feedback.axis[rows].double(),
             transverse_speed=execution.transverse_speed[rows], dt=float(env.dt),
         )
@@ -199,15 +164,29 @@ class CartesianInputConditioner:
         center = env.get_goal_center_offset_local()[rows].double()
         frame = execution.input_quaternion[rows]
 
-        def evaluate(selected_rows, refs, candidates, origin, offset, rotation, q):
-            count, length = candidates.shape[:2]
-            world = refs[:, None] + candidates
-            local = (
+        def local_input(selected_rows, values, origin, offset, rotation):
+            if bool(execution.height_invariant[selected_rows].all()):
+                return values.to(raw_dtype)
+            count, length = values.shape[:2]
+            converted = (
                 _quat_rotate_inverse(
                     rotation[:, None].expand(count, length, 4).reshape(-1, 4),
-                    (world - origin[:, None]).reshape(-1, 3),
+                    (values - origin[:, None]).reshape(-1, 3),
                 ).reshape(count, length, 3) - offset[:, None]
             ).to(raw_dtype)
+            return torch.where(execution.height_invariant[selected_rows,None,None], values.to(raw_dtype), converted)
+
+        # The trunk filter's forward transform is intentional, not saturation
+        # to cancel through input bias or integral backcalculation. Keep input
+        # clipping out of this baseline so actual saturation still backcalculates.
+        desired_local = local_input(rows, desired[:, None], input_origin, center, frame)
+        intended_goal = execution.domain_from_world(rows, model.goals(
+            rows, desired_local, quaternion[:, None], clip_input=False,
+        )[0][:, 0])
+
+        def evaluate(selected_rows, refs, candidates, origin, offset, rotation, q):
+            count, length = candidates.shape[:2]
+            local = local_input(selected_rows, refs[:, None] + candidates, origin, offset, rotation)
             targets, scores, goals = model.solve(
                 selected_rows, local, q[:, None].expand(count, length, 4),
             )
@@ -220,7 +199,7 @@ class CartesianInputConditioner:
             admissible = allowed(execution, rows, env, offsets, previous)
             scores = scores.masked_fill(~admissible, torch.inf)
         chosen, no_safe = select_conditioned(
-            scores, goals[0], intended_goal,
+            scores, execution.domain_from_world(rows, goals[0]), intended_goal,
             fallback_index=scores.shape[1]-1 if self.numerical_fallback == "withdraw" else 5,
         )
         batch = torch.arange(len(rows), device=rows.device)
@@ -252,7 +231,7 @@ class CartesianInputConditioner:
                 dense_admissible = allowed(execution, selected_rows, env, dense, previous[retry])
                 ds = ds.masked_fill(~dense_admissible, torch.inf)
             dc, unhandled = select_conditioned(
-                ds, dg[0], intended_goal[retry],
+                ds, execution.domain_from_world(selected_rows, dg[0]), intended_goal[retry],
                 fallback_index=ds.shape[1]-1 if self.numerical_fallback == "withdraw" else 5,
             )
             db = torch.arange(len(retry), device=rows.device)
@@ -267,10 +246,10 @@ class CartesianInputConditioner:
             selected_labels[retry] = dense_labels[dc]
             selected_kinds[retry] = dense_kinds[dc]
             no_safe[retry] = unhandled
-        execution.finish_handoff(rows, inverse, reference+correction)
+        execution.finish_handoff(rows, desired, reference+correction)
         self.raw_correction[rows] = correction
         if cfg.integral_gain > 0:
-            difference = selected_goals[0].double() - intended_goal
+            difference = execution.domain_from_world(rows, selected_goals[0]) - intended_goal
             execution.feedback.integral[rows] = backcalculate(
                 execution.feedback.integral[rows], difference, dt=float(env.dt),
                 tau=cfg.anti_windup_s, limit=cfg.correction_limit_m,
@@ -281,10 +260,11 @@ class CartesianInputConditioner:
         execution.command[rows] = reference + correction - execution.origin[rows]
         execution.requested_local[rows] = output.double()
         values = {
-            "conditioned_residual_bias_world": residual,
-            "raw_command_correction_world": correction,
-            "conditioned_requested_position": desired,
+            "conditioned_residual_bias_world": execution.vector_to_world(rows, residual),
+            "raw_command_correction_world": execution.vector_to_world(rows, correction),
+            "conditioned_requested_position": execution.domain_to_world(rows, desired),
             "model_conditioned_position": selected_goals[0],
+            "model_conditioned_position_domain": execution.domain_from_world(rows, selected_goals[0]),
             "model_conditioned_quaternion": selected_goals[1],
             "model_public_position": selected_goals[2],
             "model_joint_target": selected_targets,
@@ -296,11 +276,9 @@ class CartesianInputConditioner:
             "ik_guard_no_safe_candidate": no_safe,
             "ik_guard_applied": (correction != proposal).any(-1),
         }
-        if self.command_mapper is not None:
-            values['input_mapping_intended_goal_world'] = intended_goal
         if cfg.derivative_gain_s > 0:
-            values['tracking_error_derivative_world'] = execution.feedback.error_derivative[rows]
-            values['requested_derivative_correction_world'] = execution.feedback.derivative_requested[rows]
+            values['tracking_error_derivative_world'] = execution.vector_to_world(rows, execution.feedback.error_derivative[rows])
+            values['requested_derivative_correction_world'] = execution.vector_to_world(rows, execution.feedback.derivative_requested[rows])
         for name, value in values.items():
             if name not in self.diagnostics:
                 self.diagnostics[name] = torch.zeros(
@@ -333,17 +311,17 @@ class CartesianInputConditioner:
         if self._effective_clip_step != self.model_step:
             if self._effective_clip_position is None:
                 self._effective_clip_position = torch.zeros_like(
-                    self.diagnostics['model_conditioned_position'])
+                    self.diagnostics['model_conditioned_position_domain'])
                 self._effective_clip_rows = torch.zeros_like(execution.ready)
             self._effective_clip_rows.zero_()
             self._effective_clip_step = self.model_step
-        self._effective_clip_position[selected_rows] = position[:, 1]
+        self._effective_clip_position[selected_rows] = execution.domain_from_world(selected_rows, position[:, 1])
         self._effective_clip_rows[selected_rows] = True
         cfg = execution.feedback.config
         if cfg.integral_gain > 0:
             execution.feedback.integral[selected_rows] = backcalculate(
                 execution.feedback.integral[selected_rows],
-                position[:, 1].double() - position[:, 0].double(),
+                execution.domain_from_world(selected_rows, position[:, 1]) - execution.domain_from_world(selected_rows, position[:, 0]),
                 dt=dt, tau=cfg.anti_windup_s, limit=cfg.correction_limit_m,
             )
         self.raw_correction[selected_rows] += _quat_rotate(
@@ -365,8 +343,11 @@ class CartesianInputConditioner:
             return execution.command[rows] + execution.origin[rows]
         if 'model_conditioned_position' not in self.diagnostics:
             raise RuntimeError('Effective position observation requires a published EE command')
-        position = self.diagnostics['model_conditioned_position'][rows]
+        # The stored world forecast belongs to publication time. HI commands
+        # move with the input frame, including when observation follows a real
+        # physics tick. Reexpress only the observation, never the reference.
+        position = self.diagnostics['model_conditioned_position_domain'][rows]
         if self._effective_clip_position is not None and self._effective_clip_step == self.model_step:
             position = torch.where(self._effective_clip_rows[rows, None],
                                    self._effective_clip_position[rows], position)
-        return position
+        return execution.domain_to_world(rows, position)

@@ -27,12 +27,12 @@ def test_walking_gaze_cannot_hide_an_unsafe_body_height(monkeypatch, device, fai
             joints[:, 3] = torch.where(bad, limits[3, 1] - 0.001, joints[:, 3])
         return Result(joints, error, torch.zeros_like(p))
 
-    def clearance(geometry, body, joints, **kwargs):
+    def locomotion_clear(geometry, body, joints, **kwargs):
         unsafe = (body[..., 2] > 0.60) & (failure == "clearance")
-        return torch.where(unsafe, 0.0, 0.03)
+        return ~unsafe
 
     monkeypatch.setattr(gaze, "solve_pose_targets", inverse)
-    collision.clearance = clearance
+    collision.locomotion_clear = locomotion_clear
     _, _, diagnostics = gaze.plan_approach_gaze_batch(
         roots,
         initial,
@@ -61,11 +61,11 @@ def test_sparse_screen_still_checks_every_published_path_point(monkeypatch, devi
     collision, requests = install_reference_tools(monkeypatch)
     queries = []
 
-    def clearance(geometry, body, joints, *, maximum_distance_m, query_mask=None):
+    def locomotion_clear(geometry, body, joints, *, query_mask=None):
         queries.append(body.shape[2])
-        return torch.where(body[..., 1] == 6, 0.0, maximum_distance_m)
+        return body[..., 1] != 6
 
-    collision.clearance = clearance
+    collision.locomotion_clear = locomotion_clear
     p, q, diagnostics = gaze.plan_approach_gaze_batch(
         roots,
         initial,
@@ -91,7 +91,7 @@ def test_sparse_gaze_mixed_lengths_are_split_independent(monkeypatch, device):
     roots, initial, target, limits = inputs(device)
     roots = roots[:, :1].expand(-1, 33, -1).clone()
     collision, _ = install_reference_tools(monkeypatch)
-    collision.clearance = lambda g, r, j, **kw: r.new_full(r.shape[:-1], 0.03)
+    collision.locomotion_clear = lambda g, r, j, **kw: torch.ones(r.shape[:-1], device=r.device, dtype=torch.bool)
     lengths = torch.tensor([33, 22, 15], device=device)
 
     def solve(rows):
@@ -128,7 +128,7 @@ def test_sparse_gaze_with_real_gpu_inverse_preserves_chunking_and_split():
     limits = roots.new_tensor([[-3.14, 3.14], [0, 2.96], [-2.87, 0], [-2, 2], [-2, 2], [-3, 3]])
     target = roots[:, 0, :3] + roots.new_tensor([1, 0.2, -0.2])
     lengths = torch.tensor([33, 22], device="cuda")
-    collision = SimpleNamespace(clearance=lambda g, r, j, **kw: r.new_full(r.shape[:-1], 0.3))
+    collision = SimpleNamespace(locomotion_clear=lambda g, r, j, **kw: torch.ones(r.shape[:-1], device=r.device, dtype=torch.bool))
 
     def solve(rows, chunk):
         return gaze.plan_approach_gaze_batch(

@@ -84,32 +84,6 @@ def test_natural_gaze_optical_centers_follow_q2_q3_fk_not_vertical_translation()
     )
 
 
-def test_live_gaze_uses_measured_camera_center_without_moving_planned_center():
-    from gr00t.rl.robot_control.kinematics import quaternion_xyzw_to_matrix
-    from gr00t.rl.pick.gaze import camera_pose, gaze_from_actual_camera
-
-    roots = torch.zeros(1, 2, 13)
-    roots[..., 3] = 1
-    target = torch.tensor([[1.0, 0.1, 0.8]])
-    p = torch.tensor([[[0.5, 0.0, 0.9], [0.5, 0.0, 0.9]]])
-    q = torch.tensor([[[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]]])
-    planned_p, planned_q = p[:, -1], q[:, -1]
-    actual_p = planned_p + torch.tensor([[0.0, 0.0, 0.1]])
-    actual_q = planned_q.clone()
-    planned_eye, _ = camera_pose(planned_p, quaternion_xyzw_to_matrix(planned_q[:, [1, 2, 3, 0]]))
-    actual_eye, _ = camera_pose(actual_p, quaternion_xyzw_to_matrix(actual_q[:, [1, 2, 3, 0]]))
-    command_p, command_q = gaze_from_actual_camera(
-        planned_p, planned_q, actual_p, actual_q, target, torch.zeros(1, 3), torch.ones(1)
-    )
-    eye, axis = camera_pose(command_p, quaternion_xyzw_to_matrix(command_q[:, [1, 2, 3, 0]]))
-    desired = target - actual_eye
-    torch.testing.assert_close(
-        axis, desired / desired.norm(dim=-1, keepdim=True), atol=1e-5, rtol=0
-    )
-    torch.testing.assert_close(eye, planned_eye)
-    assert (command_p[:, 2] >= target[:, 2]).all()
-
-
 def test_approach_offsets_are_seeded_bounded_and_do_not_consume_global_rng():
     from gr00t.rl.pick.gaze import sample_approach_offsets
 
@@ -362,6 +336,7 @@ def fake_controller(monkeypatch, **options):
         base_outline_points=torch.tensor([[0.48, -0.06, 0], [0.48, 0.06, 0]]),
         arm_joint_ids=torch.arange(6),
         clearance=lambda geometry, roots, joints, **kwargs: torch.ones(roots.shape[:-1]),
+        locomotion_clear=lambda geometry, roots, joints, **kwargs: torch.ones(roots.shape[:-1],device=roots.device,dtype=torch.bool),
     )
     monkeypatch.setattr(controller, "ArmCollisionSamples", lambda env: collision)
     root = torch.zeros(1, 13)

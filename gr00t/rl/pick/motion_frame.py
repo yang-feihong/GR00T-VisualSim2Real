@@ -31,16 +31,6 @@ class PickMotionFrame:
         rotation = torch.stack(((yaw/2).cos(), zero, zero, (yaw/2).sin()), -1)
         return origin, rotation
 
-    def command_position(self, rows, position):
-        origin, rotation = self.pose(rows)
-        goal_origin = self.env.get_goal_reference_origin()[rows]
-        goal_rotation = self.env.get_goal_reference_quat()[rows]
-        inverse = _quat_conjugate(goal_rotation)
-        relative = _quat_multiply(inverse, rotation)
-        return (_quat_rotate(inverse, origin - goal_origin)
-                + _quat_rotate(relative, position)
-                - self.env.get_goal_center_offset_local()[rows])
-
     def point(self, rows, values, *, to_world=False, following=None):
         origin, rotation = self.pose(rows, dtype=values.dtype)
         mask = self.following(rows) if following is None else following

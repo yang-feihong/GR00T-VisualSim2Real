@@ -6,6 +6,7 @@ from gr00t.rl.robot_control.path_acceptance import SceneContactDeparture, INITIA
 from gr00t.rl.robot_control.robot_collision_model import arm_mask
 from gr00t.rl.robot_control.scene_collision import SelectedScene, DistanceScene
 from gr00t.rl.robot_control.motion_math import _yaw_from_wxyz
+from gr00t.rl.robot_control.pose_collision import locomotion_collision_margin
 
 
 @startup_phase('planning.certify_original_geometry')
@@ -65,6 +66,8 @@ def certify(f,poses,commands,length,owners,*,realized_commands=False,preset_star
     precheck=valid.clone()
     published_poses,published_commands=poses,raw_commands if f.phase=='approach' else commands
     poses=poses.double();commands=commands.double();roots=roots.double();allq=allq.double()
+    margin=locomotion_collision_margin(poses)
+    collision_scene=DistanceScene(f.fullscene)
     # Reject an arm endpoint that the original final sweep must reject,
     # before paying for a full body sweep. This is the SAME exact endpoint,
     # CAD geometry and margin; it never admits a trajectory.
@@ -75,8 +78,8 @@ def certify(f,poses,commands,length,owners,*,realized_commands=False,preset_star
         endpoint_probe.model=model;endpoint_probe.roots=roots;endpoint_probe.joints=allq
         endpoint_probe.ids=ids;endpoint_probe.mask=arm;endpoint_probe.yaw=_yaw_from_wxyz(roots[:,3:7])
         endpoint=endpoint_probe.world(eligible,commands[eligible,length[eligible]-1],poses[eligible,length[eligible]-1])
-        arm_endpoint_valid[eligible]=SelectedScene(f.fullscene,owners).clear(
-            eligible,endpoint,poses.new_full((3,),.006)).all(-1)
+        arm_endpoint_valid[eligible]=SelectedScene(collision_scene,owners).clear(
+            eligible,endpoint,margin).all(-1)
         valid &= arm_endpoint_valid
     waypoint_screen_valid=torch.ones(n,device=device,dtype=torch.bool)
     if f.phase=='approach' and valid.any():
@@ -93,11 +96,11 @@ def certify(f,poses,commands,length,owners,*,realized_commands=False,preset_star
                 from gr00t.rl.robot_control.pose_collision import rotate_z
                 cloud=rotate_z(f.checker.corners[owners[rr]].to(poses),poses[rr,tt,2,None,None])
                 cloud+=torch.cat((poses[rr,tt,:2],roots[rr,2:3]),-1)[:,None,None]
-                clear=SelectedScene(DistanceScene(f.fullscene),owners).clear(
-                    rr,cloud,poses.new_tensor([.05,.05,.025])).all(-1)
+                clear=SelectedScene(collision_scene,owners).clear(
+                    rr,cloud,margin).all(-1)
             else:
                 cloud=endpoint_probe.world(rr,commands[rr,tt],poses[rr,tt])
-                clear=SelectedScene(f.fullscene,owners).clear(rr,cloud,poses.new_full((3,),.006)).all(-1)
+                clear=SelectedScene(collision_scene,owners).clear(rr,cloud,margin).all(-1)
             failures=torch.zeros(n,device=device,dtype=torch.long)
             failures.scatter_add_(0,rr,(~clear).long())
             okay=failures==0
@@ -107,13 +110,7 @@ def certify(f,poses,commands,length,owners,*,realized_commands=False,preset_star
     for which in ('body','arm'):
         if not bool(valid.any()):break
         mask=~arm if which=='body' else arm
-        if which=='body':
-            scene=DistanceScene(f.fullscene)
-            margin=poses.new_tensor([.05,.05,.025])
-        else:
-            scene=f.fullscene if f.phase=='approach' else DistanceScene(f.fullscene)
-            margin=poses.new_full((3,),.006) if f.phase=='approach' else poses.new_tensor([.05,.05,.025])
-        repeated=SelectedScene(scene,owners)
+        repeated=SelectedScene(collision_scene,owners)
         # Initialize history from actual initial commanded/measured joint state.
         probe=CoupledArmSweep.__new__(CoupledArmSweep);probe.model=model;probe.roots=roots;probe.joints=allq;probe.ids=ids;probe.mask=mask
         probe.yaw=_yaw_from_wxyz(roots[:,3:7])

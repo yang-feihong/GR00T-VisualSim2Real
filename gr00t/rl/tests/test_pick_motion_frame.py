@@ -43,12 +43,12 @@ def test_body_command_provenance_uses_total_correction_not_integrator(monkeypatc
     execution = fsm.cartesian_execution
     original_publish = execution.publish
 
-    def conditioned_publish(rows, position, orientation, env, *, physical=None):
-        requested = original_publish(rows, position, orientation, env, physical=physical)
+    def conditioned_publish(rows, position, orientation, env, *, physical=None, height_invariant=False):
+        requested = original_publish(rows, position, orientation, env, physical=physical, height_invariant=height_invariant)
         # A conditioner contributes to the command without entering residual PI.
-        local = _quat_rotate_inverse(execution.input_quaternion[rows], extra[rows].double())
+        local = execution.vector_from_world(rows, extra[rows])
         output = requested + local.to(requested)
-        execution.command[rows] += extra[rows].double()
+        execution.command[rows] += local
         execution.requested_local[rows] = output.double()
         return output
 
@@ -142,8 +142,8 @@ def test_external_grasp_keeps_fixed_world_reference(monkeypatch):
 
 
 def test_invariant_reference_does_not_follow_trunk_height_or_tilt():
-    # The low-level input is trunk-follow here; the stored path must still be
-    # height invariant. Adapt directly between the two input frames.
+    # Storage and its world geometry view ignore trunk height and tilt.
+    # Native commands use the shared HI boundary, never a trunk-follow adapter.
     root = torch.tensor([[.4, -.3, .6]])
     pitch = torch.tensor(.2)
     q = torch.tensor([[torch.cos(pitch/2), 0, torch.sin(pitch/2), 0]])
@@ -161,8 +161,9 @@ def test_invariant_reference_does_not_follow_trunk_height_or_tilt():
     q[:,0],q[:,2] = torch.cos(torch.tensor(.3)),torch.sin(torch.tensor(.3))
     actual, _ = bank.current(rows, advance=False)
     torch.testing.assert_close(actual, world[:,0])
-    local_command = frame.command_position(rows, bank.positions[:,0])
-    reconstructed = root + _quat_rotate(q, local_command + env.get_goal_center_offset_local())
+    local_command = bank.positions[:,0]-env.get_goal_center_offset_local()[rows]
+    origin, rotation = frame.pose(rows)
+    reconstructed = origin + _quat_rotate(rotation, local_command + env.get_goal_center_offset_local())
     torch.testing.assert_close(reconstructed, world[:,0])
     torch.testing.assert_close(bank.positions, native)
 
@@ -254,12 +255,11 @@ def test_pregrasp_to_insertion_keeps_frozen_reference_in_moving_frame(monkeypatc
         _quat_rotate(rotation,frozen_object[:,:3])+origin)
     torch.testing.assert_close(seen['ee_pos'],_quat_rotate(rotation,frozen_start)+origin)
     torch.testing.assert_close(fsm.arm_path.positions[:,0],frozen_start,atol=1e-7,rtol=0)
-    # Planning schedules observation restart; publication initializes the shared
-    # world frame. Verify the physical reference at that public boundary.
+    # Publication keeps feedback HI-native. World is a geometry/audit view.
     assert fsm.cartesian_execution.observation_pending.all()
     fsm.command(state, TensorCommandBuffers.from_env(env))
     torch.testing.assert_close(
-        fsm.cartesian_execution.origin + fsm.cartesian_execution.reference,
+        fsm.cartesian_execution.reference_world(fsm.rows),
         _quat_rotate(rotation, frozen_start).double() + origin.double(),
         atol=2e-7, rtol=0)
 

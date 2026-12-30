@@ -4,18 +4,21 @@ import torch
 
 from gr00t.rl.pick.approach_station import approach_station
 from gr00t.rl.robot_control.motion_planning import RobotPoseCollision, sample_pose_routes
-from gr00t.rl.robot_control.scene_collision import CompositeSceneCollision, MeshSceneCollision
+from gr00t.rl.robot_control.scene_collision import CompositeSceneCollision, MeshSceneCollision, DistanceScene
+from gr00t.rl.robot_control.locomotion_geometry import locomotion_state, GroundClipScene
+from gr00t.rl.robot_control.pose_collision import approach_pose_collision_margin
 from gr00t.rl.robot_control.triangle_collision import TriangleCollision
 
 
-def scene_collision(geometry, ground_z):
+def scene_collision(geometry, ground_z, *, include_robot=False):
     # A base-mounted basket moves with the robot, rather than staying at its
     # current world pose as an environmental obstacle. Gaze checks own self-clearance.
-    geometry = getattr(geometry, "route_environment",
-                       getattr(geometry, "nonrobot_geometry", geometry))
+    if not include_robot:
+        geometry = getattr(geometry, "route_environment",
+                           getattr(geometry, "nonrobot_geometry", geometry))
     if hasattr(geometry, "components"):
         return CompositeSceneCollision(
-            [scene_collision(part, ground_z) for part in geometry.components]
+            [scene_collision(part, ground_z, include_robot=include_robot) for part in geometry.components]
         )
     meshes = []
     for mesh in geometry.geometries:
@@ -46,17 +49,23 @@ def scene_collision(geometry, ground_z):
                 cached.group_count=int(cached.face_groups.max().item())+1
             mesh._pose_collision = cached
         meshes.append(cached)
-    return MeshSceneCollision(
-        meshes, geometry.scene_indices, geometry.origins, geometry.orientations, ground_z
-    )
+    indices=geometry.scene_indices
+    present=getattr(geometry,'present',None)
+    if present is not None:
+        # An absent per-row object must not become a ghost obstacle at the
+        # padding frame when adapting a batched geometry for distance queries.
+        indices=torch.where(present.bool(),indices,-1)
+    return MeshSceneCollision(meshes,indices,geometry.origins,geometry.orientations,ground_z)
 
 
 def plan_pick_approach(
     env, state, geometry, ground_z, rows, start, initial_xy, target_xy, height, seeds, base_points, *, carried_corners=None
 ):
-    checker = RobotPoseCollision.from_env(
-        env, state, scene_collision(geometry, ground_z), ground_z=ground_z
-    )
+    all_rows = torch.arange(len(state['root_states']),device=rows.device)
+    predicted = locomotion_state(env,state,all_rows)
+    obstacles = DistanceScene(GroundClipScene(scene_collision(geometry, ground_z),ground_z))
+    checker = RobotPoseCollision.from_env(env,predicted,obstacles,ground_z=ground_z)
+    checker.margin = approach_pose_collision_margin(state['root_states'])
     carried = carried_corners if carried_corners is not None else getattr(geometry, "carried_corners", None)
     if carried is not None:
         from gr00t.rl.robot_control.pose_collision import rotate_z

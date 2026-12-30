@@ -50,6 +50,12 @@ class TensorCommandBuffers:
         )
 
     def flush(self, env) -> None:
+        native = getattr(env, 'teleop_ee_height_invariant_mask', None)
+        if native is not None:
+            native.zero_()
+            if self.cartesian_execution is not None:
+                execution = self.cartesian_execution
+                native.copy_(execution.height_invariant & ~execution.bypassed & ~self.arm_joint_mode)
         current_joint_mode = env.teleop_arm_joint_control_mask
         to_joint = torch.where(self.arm_joint_mode & ~current_joint_mode)[0]
         to_cartesian = torch.where(~self.arm_joint_mode & current_joint_mode)[0]
@@ -113,13 +119,34 @@ class StageExecutionMixin:
         if not len(rows):
             return
         raw, physical = feedback.held_targets(rows, buffers.ee_cart[rows])
-        self.arm_pose_target(rows, raw.to(buffers.ee_cart.dtype),
-            buffers.ee_quat[rows], buffers, frame="goal_reference_local", physical_target=physical)
+        for native in (False, True):
+            take = feedback.height_invariant[rows] == native
+            selected = rows[take]
+            if len(selected):
+                orientation = buffers.ee_quat[selected]
+                if native:
+                    from gr00t.rl.robot_control.motion_math import _quat_multiply
+                    orientation = _quat_multiply(self.env.get_goal_reference_quat()[selected].double(),
+                        feedback.orientation_reference_hi[selected]).to(orientation)
+                self._publish_local_arm_target(selected, raw[take].to(buffers.ee_cart.dtype),
+                    orientation, buffers, physical=physical[take], height_invariant=native)
 
-    def _publish_local_arm_target(self, rows, position, orientation, buffers, *, physical=None):
+    def _set_hi_reference_mode(self, rows, enabled):
+        mask = getattr(self.env, 'teleop_ee_height_invariant_mask', None)
+        if mask is None:
+            origin = self.env.get_goal_reference_origin()
+            mask = torch.zeros(len(origin),device=origin.device,dtype=torch.bool)
+            self.env.teleop_ee_height_invariant_mask = mask
+        mask[rows] = enabled
+        follow = getattr(self.env, 'goal_height_follow_mask', None)
+        if enabled and follow is not None:
+            follow[rows] = False
+
+    def _publish_local_arm_target(self, rows, position, orientation, buffers, *, physical=None, height_invariant=False):
+        self._set_hi_reference_mode(rows, height_invariant)
         feedback = getattr(self, "cartesian_execution", None)
         if feedback is not None:
-            position = feedback.publish(rows, position, orientation, self.env, physical=physical)
+            position = feedback.publish(rows, position, orientation, self.env, physical=physical, height_invariant=height_invariant)
             buffers.cartesian_execution = feedback
             orientation = feedback.command_orientation[rows].to(orientation)
         self._write_local_arm_target(rows, position, orientation, buffers)
@@ -152,7 +179,8 @@ class StageExecutionMixin:
         position, orientation = path.current(rows, advance=advance)
         if command_offset_world is not None:
             position = position + command_offset_world
-        self.arm_pose_target(rows, position, orientation, buffers)
+        self.arm_pose_target(rows, position, orientation, buffers,
+                             frame=getattr(path, "reference_frame", "world"))
 
     def base_target(
         self,
@@ -326,6 +354,16 @@ class StageExecutionMixin:
         frame="world",
         physical_target=None,
     ) -> None:
+        if frame == "height_invariant":
+            self._set_hi_reference_mode(rows, True)
+            from gr00t.rl.robot_control.motion_math import _quat_multiply
+            # Only the low-level quaternion boundary is world-expressed. The
+            # timed pose reference and residual feedback remain HI-native.
+            rotation = self.env.get_goal_reference_quat()[rows].to(orientation_world)
+            orientation = _quat_multiply(rotation, orientation_world)
+            self._publish_local_arm_target(rows, target_world, orientation, buffers,
+                physical=physical_target, height_invariant=True)
+            return
         if frame == "goal_reference_local":
             self._publish_local_arm_target(rows, target_world, orientation_world, buffers, physical=physical_target)
             return

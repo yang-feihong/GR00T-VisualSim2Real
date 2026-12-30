@@ -6,7 +6,7 @@ from gr00t.rl.robot_control.execution import GRIPPER_COMMAND_MAX_SPEED_RAD_S
 from .schema import CONTROL_HZ
 from .auto_open_standard import (TERMINAL_ARM_JOINT_SPEED_RAD_S,
     TERMINAL_BASE_ANGULAR_SPEED_RAD_S, TERMINAL_BASE_LINEAR_SPEED_M_S,
-    TERMINAL_DOOR_SPEED_RAD_S, TERMINAL_GRIPPER_SPEED_RAD_S,
+    TERMINAL_GRIPPER_SPEED_RAD_S,
     TERMINAL_STABILITY_FRAMES, derive_stage_boundaries)
 
 ROUND_TRIP_WINDOW_FRAMES = 5
@@ -540,7 +540,6 @@ def _physical_acceptance_reasons(episode, boundary, *, control_sources=None):
         root_linear = np.asarray(audit["root_linear_velocity_world"], dtype=np.float64)[terminal]
         root_angular = np.asarray(audit["root_angular_velocity_world"], dtype=np.float64)[terminal]
         arm_velocity = np.asarray(audit["arm_joint_velocity"], dtype=np.float64)[terminal]
-        hinge_velocity = np.asarray(audit["door_hinge_velocity"], dtype=np.float64)[terminal]
         gripper_feedback = np.asarray(audit["gripper_feedback"], dtype=np.float64)[terminal]
         gripper_velocity = (
             np.abs(np.diff(gripper_feedback, prepend=gripper_feedback[0])) * CONTROL_HZ
@@ -553,8 +552,6 @@ def _physical_acceptance_reasons(episode, boundary, *, control_sources=None):
             reasons.append("terminal_base_angular_velocity_not_stable")
         if np.max(np.abs(arm_velocity)) >= TERMINAL_ARM_JOINT_SPEED_RAD_S:
             reasons.append("terminal_arm_velocity_not_stable")
-        if np.max(np.abs(hinge_velocity)) >= TERMINAL_DOOR_SPEED_RAD_S:
-            reasons.append("terminal_door_velocity_not_stable")
         if np.max(gripper_velocity) >= TERMINAL_GRIPPER_SPEED_RAD_S:
             reasons.append("terminal_gripper_velocity_not_stable")
     return reasons
@@ -788,14 +785,10 @@ def evaluate_door_episode(episode, *, ee_recording_mode):
         arm_velocity = np.asarray(
             episode.raw_audit.get("arm_joint_velocity", np.zeros((frames, 6)))
         )
-        hinge_velocity = np.asarray(
-            episode.raw_audit.get("door_hinge_velocity", np.zeros(frames))
-        )
         actual_stable = (
             (np.linalg.norm(root_linear, axis=1) < TERMINAL_BASE_LINEAR_SPEED_M_S)
             & (np.linalg.norm(root_angular, axis=1) < TERMINAL_BASE_ANGULAR_SPEED_RAD_S)
             & (np.max(np.abs(arm_velocity), axis=1) < TERMINAL_ARM_JOINT_SPEED_RAD_S)
-            & (np.abs(hinge_velocity) < TERMINAL_DOOR_SPEED_RAD_S)
         )
         stages = np.asarray(episode.raw_audit.get("task_stage",
                             episode.raw_audit.get("autoopen_stage", ())), dtype=object)

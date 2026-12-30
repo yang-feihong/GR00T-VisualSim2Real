@@ -101,12 +101,17 @@ def plan_approach(env, state, nominal_xy, normal_xy, hinge_xy, seeds, *,
     else:
         from gr00t.rl.auto_open.approach_reference import reference_path
         positions,orientations,_=reference_path(request,rows,solution.timeline.poses,solution.commands,solution.timeline.length)
-    env.coupled_approach_ee_positions=positions;env.coupled_approach_ee_orientations=orientations
+    from gr00t.rl.robot_control.coupled_reference import compile_hi_reference
+    hi_positions,hi_orientations=compile_hi_reference(solution.timeline.poses,
+        scene_ground_heights(env),env.ee_goal_center_offset,positions,orientations)
+    env.coupled_approach_hi_positions=hi_positions
+    env.coupled_approach_hi_orientations=hi_orientations
     record_trajectory(rows=rows, channels={
         "base_pose_world_xy_yaw_rad": solution.timeline.poses,
         "arm_joints_rad": solution.commands,
         "ee_position_world_m": positions,
-        "ee_orientation_world_wxyz": orientations},
+        "ee_orientation_world_wxyz": orientations,
+        "ee_position_hi_command_m": hi_positions, "ee_orientation_hi_wxyz": hi_orientations},
         lengths=solution.timeline.length, accepted=valid)
     difference=goals.float().double()-goal[:,None].double();difference[...,2]=torch.atan2(difference[...,2].sin(),difference[...,2].cos())
     selected=difference.square().sum(-1).masked_fill(~metadata['candidate_generated'],float('inf')).argmin(-1)

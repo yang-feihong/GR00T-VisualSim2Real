@@ -24,10 +24,10 @@ def test_fifty_routes_allow_payload_self_contact_but_check_its_swept_room_collis
             torch.zeros(count, 1, 3), torch.eye(3).expand(count, 1, 3, 3),
         ),
     )
-    env = SimpleNamespace(_shared_robot_collision_model=model)
+    env = SimpleNamespace(_shared_robot_collision_model=model,arm_joint_ids=torch.tensor([0]))
     state = {'root_states': roots, 'dof_pos': torch.zeros(count, 1)}
     obstacle = BoxSceneCollision(
-        torch.tensor([[[1.24, 0, 1.]]]).expand(count, -1, -1),
+        torch.tensor([[[1.29, 0, 1.]]]).expand(count, -1, -1),
         torch.eye(3).expand(count, 1, 3, 3),
         torch.full((count, 1, 3), .03),
     )
@@ -48,7 +48,8 @@ def test_fifty_routes_allow_payload_self_contact_but_check_its_swept_room_collis
         assert checker.clear(rows, start).all()
         moved = start.clone()
         moved[:, 0] = 1.
-        # Robot box ends at 1.20; the payload reaches 1.25 and hits the obstacle.
+        # Robot ends at 1.20 with 6cm room clearance; the payload reaches
+        # 1.25 and violates the same 5cm clearance.
         assert not checker.clear(rows, moved).any()
         checker.corners = checker.corners[:, :1]
         checker.nonfoot = checker.nonfoot[:1]

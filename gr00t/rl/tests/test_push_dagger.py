@@ -169,7 +169,8 @@ def task_fixture(monkeypatch, phase, held, at_handle=True, latch=False):
         press_handle_latch_threshold_m=torch.tensor([.005]),
         turn_target_hinge_angle=torch.zeros(1),turn_gap_angle=torch.tensor([.1]),
         turn_gap_acceptance_angle=torch.tensor([.08]))
-    state=dict(door_latch_locked=torch.tensor([not latch]),
+    state=dict(handle_finger_contact_forces_w=torch.tensor([[[0.,0.,5. if held else 0.],[0.,0.,0.]]]),
+               door_latch_locked=torch.tensor([not latch]),
                root_states=torch.tensor([[0.,0.,.5,1.,0.,0.,0.]]),
                door_joint_position=torch.tensor([[.1 if phase else .02,.3,.01 if latch else 0.]]))
     def transition(rows,stage):
@@ -198,7 +199,7 @@ def task_fixture(monkeypatch, phase, held, at_handle=True, latch=False):
     planner=NS(execute_plan=lambda method,fsm,state,rows:events.append(method))
     task=PushTakeover([7],math.radians(5),math.radians(15),lambda row:None)
     task.objective=lambda fsm,state:phase
-    task.handle_station=lambda fsm,state,rows:torch.tensor([at_handle])
+    task.handle_station=lambda fsm,state,rows,**kwargs:torch.tensor([at_handle])
     task.panel_base=lambda fsm,state,rows:dict(ready=torch.ones(len(rows),dtype=torch.bool),
                                              fits=torch.ones(len(rows),dtype=torch.bool))
     task._approach=lambda *args:events.append('approach')
@@ -281,11 +282,11 @@ def test_reentry_registry_covers_every_fsm_motion_bank():
     from gr00t.rl.auto_open.takeover_plans import MOTION_BANKS
     source=Path(__file__).parents[1]/'auto_open'
     owned=set()
-    for name in ('tensor_fsm.py','joint_grasp_execution.py','runtime.py'):
+    for name in ('tensor_fsm.py','joint_grasp_execution.py','runtime.py','tensor_planning.py'):
         for node in ast.walk(ast.parse((source/name).read_text())):
             if not isinstance(node,ast.Assign) or not isinstance(node.value,ast.Call):continue
             constructor=node.value.func
-            if not isinstance(constructor,ast.Name) or constructor.id not in ('PaddedPathBank','BasePoseTrajectory'):continue
+            if not isinstance(constructor,ast.Name) or constructor.id not in ('PaddedPathBank','BasePoseTrajectory','CoupledPosePathBank'):continue
             for target in node.targets:
                 if isinstance(target,ast.Attribute):owned.add(target.attr)
     assert owned==set(MOTION_BANKS)
@@ -295,7 +296,7 @@ def test_reentry_registry_covers_every_fsm_motion_bank():
     (0,False,True,False,.3,'plan_grasp'),
     (0,False,False,False,.3,'approach'),
     (0,True,True,False,.3,'recover_handle'),
-    (0,True,True,True,.3,'plan_pose_path'),
+    (1,True,True,True,.3,'plan_pose_path'),
     (1,True,True,True,.3,'plan_pose_path'),
     (1,True,True,True,0.,'plan_restore'),
     (2,False,False,True,0.,'plan_doorway_traversal'),
@@ -314,22 +315,21 @@ def test_repeated_takeover_reenters_each_planner_even_when_stage_unchanged(
 @pytest.mark.parametrize('held,latch,expected',[(False,False,'plan_grasp'),
     (True,False,'recover_handle'),(True,True,'OPEN_DOOR_WITH_HANDLE')])
 def test_handle_entry_uses_current_grasp_and_latch(monkeypatch,held,latch,expected):
-    task,fsm,planner,state,events=task_fixture(monkeypatch,0,held,latch=latch)
+    task,fsm,planner,state,events=task_fixture(monkeypatch,int(latch),held,latch=latch)
+    if latch:
+        fsm.turn_gap_acceptance_angle[:]=.2
     task.resume(5,fsm,planner,state)
     assert expected in events
     assert 'plan_restore' not in events
-    if held:
-        assert ('plan_pose_path' in events)==latch
+    if latch:
+        assert 'plan_pose_path' in events
 
 
-@pytest.mark.parametrize('latch', [False, True])
-def test_non_nominal_station_with_grasp_continues_handle_operation(monkeypatch, latch):
-    task,fsm,planner,state,events=task_fixture(monkeypatch,0,True,at_handle=False,latch=latch)
+def test_locked_bad_station_relocates_even_with_a_grasp(monkeypatch):
+    task,fsm,planner,state,events=task_fixture(monkeypatch,0,True,at_handle=False)
     task.resume(5,fsm,planner,state)
-    assert ('recover_handle' in events)==(not latch)
-    assert ('plan_pose_path' in events)==latch
-    assert 'plan_restore' not in events and 'plan_grasp' not in events
-    assert 'approach' not in events and not task.cleanup.any()
+    assert events==['RESET_HANDLE','plan_pose_path']
+    assert task.reapproach.item() and task.cleanup.item()
 
 
 @pytest.mark.parametrize('latch', [False, True])
@@ -476,8 +476,8 @@ def test_reentry_approach_rejections_are_attributed_to_planning(monkeypatch):
                   first_segment_end=torch.zeros(2, dtype=torch.long))
     fsm.approach_trajectory = timeline()
     fsm.coupled_approach_ee = NS(install_tensor=lambda *args: None)
-    fsm.env = NS(coupled_approach_ee_positions=torch.zeros(2, 1, 3),
-                 coupled_approach_ee_orientations=torch.zeros(2, 1, 4))
+    fsm.env = NS(coupled_approach_hi_positions=torch.zeros(2, 1, 3),
+                 coupled_approach_hi_orientations=torch.zeros(2, 1, 4))
     fsm.install_approach_station = lambda *args, **kwargs: None
     fsm.reset_base_arrival = lambda *args: None
     report = dict(body_route_available=torch.tensor([False, True]))
@@ -911,7 +911,7 @@ def test_expert_boundary_does_not_cut_short_active_traversal_after_crossing(monk
 
 
 @pytest.mark.parametrize('contact', ['bearing', 'pocket'])
-@pytest.mark.parametrize('angle', [0., .3])
+@pytest.mark.parametrize('angle', [0., .049, .05, -.05, .3])
 def test_locked_reapproach_waits_for_release_and_stow(monkeypatch, contact, angle):
     task,fsm,planner,state,events=task_fixture(monkeypatch,0,False,at_handle=False)
     state['door_joint_position'][:,1]=angle
@@ -920,8 +920,10 @@ def test_locked_reapproach_waits_for_release_and_stow(monkeypatch, contact, angl
     else:
         state['test_pocket_occupied']=torch.tensor([True])
     task.resume(1068,fsm,planner,state)
-    reset=contact=='bearing' and angle>=.05
-    assert events==(['RESET_HANDLE','plan_pose_path'] if reset else ['plan_restore'])
+    if contact=='pocket':
+        assert events==['approach'] and not task.cleanup.item()
+        return
+    assert events==(['RESET_HANDLE','plan_pose_path'] if abs(angle)>=.05 else ['plan_restore'])
     assert task.cleanup.item() and fsm.dagger_cleanup_pending.item()
     assert 'approach' not in events and 'plan_grasp' not in events
     # The shared release stage has not completed; no redispatch is allowed.
@@ -929,8 +931,8 @@ def test_locked_reapproach_waits_for_release_and_stow(monkeypatch, contact, angl
     fsm.release_stable_steps=torch.tensor([9])
     task.expert_boundary(1100,fsm,planner,state)
     assert 'approach' not in events
-    # Release and stow have both been accepted. Re-evaluate the current phase
-    # before choosing the next planner, without an intermediate panel move.
+    # Once B withdrawal finishes, approach directly even if phase/station
+    # checks would now select another action.
     state.pop('handle_finger_contact_forces_w',None)
     state.pop('test_pocket_occupied',None)
     fsm.release_stable_steps[:]=10
@@ -943,3 +945,74 @@ def test_reapproach_after_handle_release_does_not_require_stowing(monkeypatch):
     task._stowed=lambda *args:pytest.fail('released handle reapproach must not check stow readiness')
     task.resume(7,fsm,planner,state)
     assert events==['approach'] and not task.cleanup.item()
+
+
+@pytest.mark.parametrize('bearing,pocket,covers,expected',[
+    (True,False,False,'recover_handle'),  # seed8211: one loaded jaw, no closed capture.
+    (False,True,False,'recover_handle'),
+    (True,False,True,'plan_grasp'),
+    (False,True,True,'plan_grasp'),
+    (False,False,False,'plan_grasp'),
+])
+def test_locked_ready_arm_branch_uses_contact_and_tip_coverage_only(
+        monkeypatch,bearing,pocket,covers,expected):
+    task,fsm,planner,state,events=task_fixture(monkeypatch,0,False)
+    state['handle_finger_contact_forces_w']=torch.tensor([[[0.,0.,23.498 if bearing else 0.],[0.,0.,0.]]])
+    state['test_pocket_occupied']=torch.tensor([pocket])
+    state['test_axis_coverage']=torch.tensor([covers])
+    task.resume(476,fsm,planner,state)
+    assert events==[expected]
+    assert not task.cleanup.any() and not task.reapproach.any()
+
+
+def test_locked_station_queries_only_current_point_at_eighty_percent():
+    calls=[]
+    task=PushTakeover([0],.1,.2,calls.append)
+    # A retained formal approval must not bypass this current-point check.
+    fsm=NS(num_envs=1,device='cpu',handle_body_idx=0,
+        handle_station_approved=torch.tensor([True]),handle_station_anchor=torch.zeros(1,3),
+        handle_center_local=torch.zeros(1,3),hinge_axis_sign=torch.ones(1),hinge_idx=0,
+        door_normal=torch.tensor([[1.,0.,0.]]),hinge_world=torch.tensor([[0.,1.,0.]]))
+    body=torch.tensor([[[0.,0.,1.,1.,0.,0.,0.]]])
+    state=dict(door_body_state_w=body,door_joint_position=torch.zeros(1,1),
+        root_states=torch.tensor([[.85,.07,.5,0.,0.,0.,1.]]))
+    def contains(coordinates,*,rows,minimum_rate):
+        assert coordinates.shape==(1,3) and rows.tolist()==[0]
+        assert minimum_rate==.8
+        calls.append('current_point')
+        return torch.tensor([False])
+    task.distribution=NS(contains=contains,
+        contains_with_margin=lambda *a,**k:pytest.fail('locked takeover must not probe neighbours'))
+    assert task.handle_station(fsm,state,torch.tensor([0]),locked=True).tolist()==[False]
+    assert calls[0]=='current_point'
+
+
+def test_locked_withdrawal_continues_directly_to_approach_without_redispatch(monkeypatch):
+    task,fsm,planner,state,events=task_fixture(monkeypatch,0,False,at_handle=False)
+    state['door_joint_position'][:,1]=0.
+    state['handle_finger_contact_forces_w']=torch.tensor([[[0.,0.,23.5],[0.,0.,0.]]])
+    task.resume(476,fsm,planner,state)
+    assert events==['plan_restore']
+    fsm.stage[:]=int(Stage.STOW_ARM_AND_CLOSE_GRIPPER)
+    fsm.release_stable_steps=torch.tensor([10])
+    task.objective=lambda *args:1
+    task.handle_station=lambda *a,**k:pytest.fail('B continuation must not recheck station')
+    task.resume=lambda *a,**k:pytest.fail('B continuation must not redispatch')
+    task.expert_boundary(700,fsm,planner,state)
+    assert events==['plan_restore','approach']
+    assert not task.cleanup.any() and not task.reapproach.any()
+
+
+def test_press_commands_keep_gripper_closed_throughout_the_stage():
+    from gr00t.rl.auto_open.tensor_fsm import TensorDoorFSM
+    fsm=TensorDoorFSM.__new__(TensorDoorFSM)
+    fsm.Stage=Stage;fsm.stage=torch.tensor([int(Stage.PRESS_HANDLE)])
+    fsm.q_closed=torch.tensor([0.]);fsm.turn_path=object()
+    fsm._base_hold_command=lambda *a:None
+    fsm._command_handle_recovery=lambda s,r,b:r
+    fsm.arm_trajectory=lambda *a:None
+    targets=[]
+    fsm.gripper_target=lambda r,t,b:targets.append(t.clone())
+    for _ in range(5):
+        fsm.command_press_handle({},None)
+    assert len(targets)==5 and all(torch.equal(t,torch.zeros(1))for t in targets)

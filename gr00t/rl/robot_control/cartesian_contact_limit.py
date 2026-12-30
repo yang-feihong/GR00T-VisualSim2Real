@@ -19,6 +19,7 @@ class ContactCompensationLimit:
     def normals(self, execution, rows, env):
         forces = self.force_provider(env, execution.state, rows, torch.float64)
         forces = torch.where(torch.isfinite(forces).all(-1, keepdim=True), forces, 0.)
+        forces = execution.vector_from_world(rows, forces)
         magnitude = forces.norm(dim=-1, keepdim=True)
         normals = torch.where(magnitude >= self.minimum_force_N,
                               forces / magnitude.clamp_min(1e-12), 0.)
@@ -51,7 +52,7 @@ class ContactCompensationLimit:
         if 'ee_pos' in execution.state and hasattr(execution, 'origin'):
             if self.target_direction is None:
                 self.target_direction = torch.zeros_like(execution.origin)
-            error = reference.double() - (execution.state['ee_pos'][rows].double()-execution.origin[rows])
+            error = reference.double() - (execution.domain_from_world(rows, execution.state['ee_pos'][rows])-execution.origin[rows])
             self.target_direction[rows] = error / error.norm(dim=-1, keepdim=True).clamp_min(1e-9)
         loaded = self.normals(execution, rows, env).norm(dim=-1).amax(-1) > .5
         if not bool(loaded.any()):

@@ -102,7 +102,7 @@ def test_factory_binds_environment_and_damping_without_mutating_filter(monkeypat
 
 
 @pytest.mark.parametrize('masked,automatic', [(False, False), (True, False), (True, True)])
-def test_mask_query_matches_original_goals_without_calling_transform(monkeypatch, masked, automatic):
+def test_forward_goals_preserve_height_reference_selection(monkeypatch, masked, automatic):
     env = environment(monkeypatch)
     sdk = sys.modules['legged_gym.envs.manip_loco.manip_loco']
     sdk.cart2sphere = lambda x: torch.stack((x.norm(dim=-1), torch.atan2(x[:, 2], x[:, :2].norm(dim=-1)), torch.atan2(x[:, 1], x[:, 0])), -1)
@@ -123,11 +123,8 @@ def test_mask_query_matches_original_goals_without_calling_transform(monkeypatch
     local = torch.tensor([[[-2., 2., .8], [2., .01, -.9]], [[-.3, 0., 0.], [.1, 0., 0.]]])
     original = local.clone()
     quaternion = torch.tensor([1., 0., 0., 0.]).expand(2, 2, 4).clone()
-    expected = model.goals(rows, local, quaternion)[3]
+    actual = model.goals(rows, local, quaternion)[3]
     assert len(calls) == 1
-    actual = model.follow_mask(rows, local)
-    assert len(calls) == 1
-    torch.testing.assert_close(actual, expected, atol=0, rtol=0)
     torch.testing.assert_close(local, original, atol=0, rtol=0)
     semantic = (torch.tensor([[True, False], [True, False]]) if masked and automatic
                 else env.goal_height_follow_mask[rows, None].expand(2, 2) if masked

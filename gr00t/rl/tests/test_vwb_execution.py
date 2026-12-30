@@ -24,9 +24,6 @@ def test_assembly_initializes_robot_prediction_before_any_reference(monkeypatch)
     assert calls == [(env, False)]
     assert execution.input_conditioner.model_factory is factory
     assert execution.input_conditioner.model is None
-    from gr00t.rl.robot_control.vwb_command_mapping import VWBFilteredInverseInputMap
-    assert isinstance(execution.input_conditioner.command_mapper, VWBFilteredInverseInputMap)
-    assert execution.input_conditioner.command_mapper.filter_s == .06
     assert execution.feedback.config.derivative_gain_s == .04
     assert execution.feedback.config.derivative_filter_s == .06
     assert execution.input_conditioner.numerical_fallback == 'retain'
@@ -42,27 +39,6 @@ def test_pick_uses_injected_execution_for_commands_and_observation(monkeypatch):
     assert fsm.cartesian_execution is execution
     assert fsm.motion_feedback is execution.feedback
     assert execution.feedback.offset.eq(.007).all()
-
-
-def test_inverse_offset_filter_can_be_configured_explicitly(monkeypatch):
-    from gr00t.rl.robot_control.vwb_command_mapping import VWBFilteredInverseInputMap
-    env = SimpleNamespace(device='cpu')
-    monkeypatch.setattr(vwb_input_model, 'VWBInputModelFactory',
-                        lambda environment, accelerated: lambda current: None)
-    execution = make_vwb_cartesian_execution(
-        env, 2, inverse_filter_s=.27, accelerated=False)
-    mapping = execution.input_conditioner.command_mapper
-    assert isinstance(mapping, VWBFilteredInverseInputMap)
-    assert mapping.filter_s == .27 and not mapping.ready.any()
-
-
-@pytest.mark.parametrize('value', [-.01, float('nan'), float('inf')])
-def test_invalid_inverse_filter_does_not_warm_robot_model(monkeypatch, value):
-    def unexpected(*args, **kwargs):
-        raise AssertionError('Invalid filtering must be rejected before model warmup')
-    monkeypatch.setattr(vwb_input_model, 'VWBInputModelFactory', unexpected)
-    with pytest.raises(ValueError, match='Inverse filter time'):
-        make_vwb_cartesian_execution(SimpleNamespace(device='cpu'), 2, inverse_filter_s=value)
 
 
 def test_assembly_can_select_numerical_withdrawal_explicitly(monkeypatch):

@@ -91,6 +91,10 @@ def test_empty_geometry_is_ignored_by_both_pair_and_boolean_query_protocols():
 def test_shared_request_uses_default_legs_and_clips_both_goal_and_full_scenes(monkeypatch,phase):
     from gr00t.rl.auto_open import joint_trajectory as planning
     env,state=model_env();env.teleop_arm_joint_limited_targets=torch.ones(3,1)
+    # Traversal also records its Cartesian handoff boundary. This fixture
+    # starts in joint hold, so provide the measured pose and explicit mode.
+    state.update(ee_pos=state['root_states'][:,:3].clone(),
+        ee_orn=state['root_states'][:,3:7].clone(),arm_joint_control_mask=torch.ones(3,dtype=torch.bool))
     env.arm_joint_safety_targets=torch.ones(3,1);rows=torch.tensor([2,0]);seen=[]
     def checker(env,local,scene):
         seen.append(local['dof_pos'].clone())

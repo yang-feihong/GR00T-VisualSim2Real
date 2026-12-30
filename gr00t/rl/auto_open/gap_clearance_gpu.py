@@ -239,3 +239,15 @@ class GapClearanceGPU:
             upper = torch.where(reached, mid, upper)
             lower = torch.where(reached, lower, mid)
         return torch.where(finite & found, upper, torch.nan)
+
+    def closing_stop_angles(self, rows, directions, *, max_angle_deg=30.):
+        """Closed-side zero-gap boundary, within float32 distance precision.
+
+        Zero clearance occupies an interval, so inverting a zero target would
+        incorrectly return angle zero. Invert the first representable working
+        distance instead, using the same section/cap backend as live gaps.
+        """
+        targets = torch.full(rows.shape, torch.finfo(torch.float32).eps,
+                             device=self.device, dtype=torch.float32)
+        return self.angles_for_clearance(targets, rows, directions,
+                                        max_angle_deg=max_angle_deg)

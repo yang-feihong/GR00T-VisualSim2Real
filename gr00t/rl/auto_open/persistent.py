@@ -269,6 +269,23 @@ def _client(command, stop):
                 raise CollectionCancelled('Persistent worker finalized manual abort')
             if not result['ok']:
                 raise RuntimeError(result['error'])
+            if result.get('retired'):
+                # A completed recording can outlive failed model cleanup. The
+                # GPU lock stays held until the entire unsafe process is gone.
+                deadline = time.monotonic()+shutdown_grace_s()
+                while alive(metadata) and time.monotonic() < deadline:
+                    stop.raise_if_requested()
+                    check_launch_lease()
+                    time.sleep(.1)
+                if alive(metadata):
+                    os.killpg(metadata['pid'], signal.SIGKILL)
+                    deadline = time.monotonic()+10.
+                    while alive(metadata) and time.monotonic() < deadline:
+                        time.sleep(.1)
+                if alive(metadata):
+                    raise RuntimeError('Retired persistent worker did not exit')
+                print('[persistent-scene] retired after completed batch: '+
+                      '; '.join(result.get('retirement_reasons', [])), flush=True)
             stop.raise_if_requested()
             print(f'[persistent-scene] completed worker_pid={metadata["pid"]} job={job}', flush=True)
         finally:
@@ -382,7 +399,15 @@ def _serve(stop):
                 get_trace().close('persistent_job_finished')
             # Disarm the ownership watchdog BEFORE acknowledging completion.
             active[0] = None
-            atomic_json(done, dict(ok=True, pid=os.getpid()))
+            retirement = getattr(args, '_persistent_retire_reasons', [])
+            atomic_json(done, dict(ok=True, pid=os.getpid(), retired=bool(retirement),
+                                   retirement_reasons=retirement))
+            if retirement:
+                print('[persistent-scene] completed data retained; retiring unsafe scene: '+
+                      '; '.join(retirement), flush=True)
+                sys.stdout.flush()
+                sys.stderr.flush()
+                os._exit(0)
             idle_since = time.monotonic()
         except CollectionCancelled:
             from gr00t.rl.resource_trace import finish

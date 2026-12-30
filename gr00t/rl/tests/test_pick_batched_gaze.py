@@ -87,7 +87,7 @@ def install_reference_tools(monkeypatch):
         ),
     )
     monkeypatch.setattr(gaze, "solve_pose_targets", inverse)
-    return SimpleNamespace(clearance=clearance), requests
+    return SimpleNamespace(locomotion_clear=lambda *a, **kw: clearance(*a, **kw)>0), requests
 
 
 def test_gaze_batch_matches_split_and_permutation_with_padded_lengths(monkeypatch, device):
@@ -124,7 +124,7 @@ def test_gaze_batch_matches_split_and_permutation_with_padded_lengths(monkeypatc
             "maximum_inverse_position_error_m",
             "samples",
             "selected_path_end_m",
-            "minimum_clearance_m",
+            "minimum_collision_certificate",
         ):
             torch.testing.assert_close(diagnostics[key][row : row + 1], sd[key])
     permutation = rows.flip(0)
@@ -168,7 +168,7 @@ def test_gaze_with_native_inverse_preserves_mixed_lengths_and_chunking():
     limits = roots.new_tensor([[-3.14, 3.14], [0, 2.96], [-2.87, 0], [-2, 2], [-2, 2], [-3, 3]])
     target = roots[:, 0, :3] + roots.new_tensor([1, 0.2, -0.2])
     lengths = torch.tensor([3, 2], device="cuda")
-    collision = SimpleNamespace(clearance=lambda g, r, j: r.new_full(r.shape[:-1], 0.3))
+    collision = SimpleNamespace(locomotion_clear=lambda g, r, j, **kw: torch.ones(r.shape[:-1],device=r.device,dtype=torch.bool))
 
     def solve(rows, count, max_requests):
         return gaze.plan_approach_gaze_batch(

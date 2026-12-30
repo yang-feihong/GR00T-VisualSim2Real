@@ -709,7 +709,7 @@ def test_push_retract_executes_installed_obstacle_avoiding_path():
     turn = torch.tensor([[math.cos(.1), 0., 0., math.sin(.1)]])
     fsm.release_restore_path = SimpleNamespace(current=lambda rows, advance=True: (target, turn), index=torch.zeros(1,dtype=torch.long), length=torch.ones(1,dtype=torch.long))
     fsm.release_restore_aperture_path = torch.zeros(1,1)
-    def publish(rows, position, orientation, output):
+    def publish(rows, position, orientation, output, **kwargs):
         output.ee_cart[rows] = position
         output.ee_quat[rows] = orientation
     fsm.arm_pose_target = publish
@@ -730,8 +730,10 @@ def _through_command_fixture():
     fsm.through_trajectory = BasePoseTrajectory(1, "cpu")
     fsm.through_trajectory.length[:] = 3
     fsm.through_trajectory.poses[0, :3, 0] = torch.tensor([.2, .4, .6])
-    fsm.through_ee_positions = torch.zeros(1, fsm.through_trajectory.capacity, 3)
-    fsm.through_ee_orientations = torch.tensor([1.,0.,0.,0.]).expand(1,fsm.through_trajectory.capacity,4)
+    from gr00t.rl.robot_control.coupled_reference import CoupledPosePathBank
+    fsm.through_ee = CoupledPosePathBank(1,fsm.through_trajectory.capacity,'cpu')
+    fsm.through_ee.length[:]=fsm.through_trajectory.length.to(torch.int32)
+    fsm.through_ee.orientations[...,0]=1
     fsm.through_preset_start = torch.tensor([1])
     fsm.through_reset_started = torch.tensor([False])
     fsm.through_arm_only = torch.tensor([False])
@@ -757,7 +759,7 @@ def _through_command_fixture():
     fsm.reset_base_arrival(torch.tensor([0]),THROUGH_ARRIVAL)
     fsm.env = SimpleNamespace(arm_joint_ids=torch.arange(6))
     fsm.q_closed = torch.zeros(1)
-    fsm.arm_pose_target = lambda *args: None
+    fsm.arm_pose_target = lambda *args, **kwargs: None
     # Commands must never consult door-plane clearance to stop navigation.
     fsm._tail_clearance = lambda *args: pytest.fail("clearance must not stop the planned route")
     state = {"root_states":torch.tensor([[0.,0.,.5,1.] + [0.]*9]),

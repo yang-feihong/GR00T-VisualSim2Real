@@ -213,6 +213,8 @@ def _assert_source_scene(env, env_id: int, source_episode: dict, seed: int):
     expected_asset = _normalize_scene_paths(source_episode["provenance"]["door_asset"], 0)
     if getattr(env.cfg, 'manual_door232', False):
         from gr00t.rl.data_collection.replay import align_world_fixed_anchor_snapshots
+        from gr00t.rl.manual_doors.articulation import normalized_snapshot_root
+        expected_asset = normalized_snapshot_root(expected_asset)
         align_world_fixed_anchor_snapshots(
             actual_asset, expected_asset,
             np.asarray(source_episode['provenance']['batch_scene_origin_m']),

@@ -108,11 +108,16 @@ def test_runtime_installs_the_certified_joint_and_base_clock_without_resampling(
     planner.retract_scene=NS(update=lambda state:None);planner.arm_joint_ids=env.arm_joint_ids
     planner.path_diagnostics=[]
     state=dict(door_joint_position=torch.zeros(3,1),root_states=torch.zeros(3,13))
+    fsm.env.ee_goal_center_offset=torch.zeros(3,3)
     planner.plan_doorway_traversal(fsm,state,rows)
     assert len(calls)==1
     torch.testing.assert_close(fsm.through_trajectory.poses[2],planned.poses[0])
     torch.testing.assert_close(fsm.through_trajectory.velocities[2],planned.velocities[0])
-    torch.testing.assert_close(fsm.through_ee_positions[2],result.report['ee_positions'][0])
+    from gr00t.rl.robot_control.coupled_reference import compile_hi_reference
+    hp,hq=compile_hi_reference(planned.poses[:1],torch.zeros(1),torch.zeros(1,3),
+        result.report['ee_positions'][:1],result.report['ee_orientations'][:1])
+    torch.testing.assert_close(fsm.through_ee.positions[2],hp[0])
+    torch.testing.assert_close(fsm.through_ee.orientations[2],hq[0])
     assert fsm.through_preset_start[2]==5
     assert fsm.through_trajectory.length[2]==capacity
     assert fsm.through_trajectory.length[0]==0 and failures==[(0,58)]

@@ -14,6 +14,7 @@ import uuid
 
 from .dagger_protocol import RuntimeProtocol
 from .dagger_transport import MAX_FRAME_BYTES
+from .scene_retirement import SceneRetirementRequired
 
 
 class NativeSession:
@@ -301,4 +302,6 @@ class NativeBatch:
         self.thread.join(timeout=1.)
         if require_clean and (self.thread.is_alive() or self.release_errors or any(
                 not session.release_complete.is_set() or session.release_error is not None for session in sessions)):
-            raise RuntimeError('DAgger model sessions did not finish releasing; resident scene cannot be reused')
+            details = '; '.join(self.release_errors)
+            raise SceneRetirementRequired('DAgger model sessions did not finish releasing; resident scene cannot be reused'
+                                         + (': ' + details if details else ''))

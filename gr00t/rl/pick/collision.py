@@ -168,6 +168,53 @@ class ArmCollisionSamples:
             minima = torch.minimum(minima, distance.reshape(shape))
         return minima
 
+    def locomotion_clear(self, geometry, roots, joints, *, query_mask=None):
+        """Shared 5cm horizontal/2.5cm vertical physical-distance certificate.
+
+        Use conservative collider boxes rather than treating a sampled point
+        cloud's Euclidean distance as an anisotropic clearance. Mounted basket
+        geometry follows each predicted root and remains an obstacle to the arm.
+        Unqueried rows are false; the caller retains its separate evaluated mask.
+        """
+        from gr00t.rl.pick.approach_collision import scene_collision
+        from gr00t.rl.robot_control.pose_collision import locomotion_collision_margin
+        from gr00t.rl.robot_control.scene_collision import DistanceScene
+        shape=roots.shape[:-1]
+        if query_mask is None:
+            query_mask=torch.ones(shape,device=roots.device,dtype=torch.bool)
+        if query_mask.shape != shape or query_mask.device != roots.device:
+            raise ValueError('Arm query masks must match the device-side pose grid')
+        active=torch.where(query_mask.reshape(-1))[0]
+        result=torch.zeros(shape,device=roots.device,dtype=torch.bool)
+        if not len(active):
+            return result
+        if not hasattr(self,'_locomotion_corners'):
+            signs=roots.new_tensor([[x,y,z] for x in (-1,1) for y in (-1,1) for z in (-1,1)])
+            self._locomotion_corners=[]
+            for link,points in self.parts:
+                points=points.to(roots)
+                low,high=points.amin(0),points.amax(0)
+                self._locomotion_corners.append((link,(low+high)/2+signs*(high-low)/2))
+        stride=math.prod(shape[1:])
+        for begin in range(0,len(active),2048):
+            indices=active[begin:begin+2048]
+            selected=geometry.select(indices//stride)
+            r=roots.reshape(-1,13)[indices]
+            q=joints.reshape(-1,6)[indices]
+            bind=getattr(selected,'at_robot_roots',None)
+            if bind is not None:
+                selected=bind(r[:,None])
+            scene=DistanceScene(scene_collision(selected,None,include_robot=True))
+            transforms=self.link_transforms(r,q)
+            boxes=[]
+            for link,corners in self._locomotion_corners:
+                position,rotation=transforms[link]
+                boxes.append(position[:,None]+torch.einsum('bij,kj->bki',rotation,corners.to(rotation)))
+            boxes=torch.stack(boxes,1)
+            rows=torch.arange(len(indices),device=roots.device)
+            result.reshape(-1)[indices]=scene.clear(rows,boxes,locomotion_collision_margin(roots)).all(-1)
+        return result
+
     def _gripper_local_surfaces(self, positions):
         if hasattr(self, "_local_gripper_surfaces"):
             return self._local_gripper_surfaces

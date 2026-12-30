@@ -222,9 +222,17 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
             "ee_position_world_m": positions[live], "ee_orientation_world_wxyz": orientations[live]},
             lengths=lengths[live], accepted=valid)
         fsm.fail(selected[~valid], 17)
-        fsm.arm_path.install_tensor(
-            selected[valid], positions[live][valid], orientations[live][valid], lengths[live][valid]
-        )
+        if label == 'approach_gaze':
+            accepted_rows=selected[valid]
+            width=positions.shape[1]
+            fsm.coupled_approach_ee.install_plan(accepted_rows,
+                fsm.base_path.poses[accepted_rows,:width],fsm.command_compensation.ground_z[accepted_rows],
+                fsm.env.get_goal_center_offset_local()[accepted_rows],
+                positions[live][valid],orientations[live][valid],lengths[live][valid])
+        else:
+            fsm.arm_path.install_tensor(
+                selected[valid], positions[live][valid], orientations[live][valid], lengths[live][valid]
+            )
         fsm.hold_physical_ready[selected[valid]] = False
         accepted[live] = valid
         if label in ('pregrasp', 'place', 'place_withdrawal', 'approach_gaze'):
@@ -733,6 +741,8 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         diagnostics["approach_support_height_above_ground_m"] = support.clone()
         self.carry_diagnostics.append((rows.clone(), "approach_station", route_valid, diagnostics))
         fsm.fail(rows[~route_valid], 23)
+        fsm.base_path.clear(rows[~route_valid])
+        fsm.coupled_approach_ee.clear(rows[~route_valid])
         # Remove failures before later entry handlers, which may transition stages.
         roots, yaw, destination, routes = (value[route_valid] for value in (roots, yaw, destination, routes))
         rows = rows[route_valid]
@@ -748,12 +758,15 @@ class TensorPickPlanningCoordinator(StagePlanningEvents):
         fsm.begin_approach_arrival(state, rows)
         held = rows[fsm.approach_keep_arm[rows]]
         hold_position, hold_orientation = fsm.ee_path_start(state, held)
-        fsm.arm_path.install_tensor(
-            held,
-            hold_position[:, None],
-            hold_orientation[:, None],
-            torch.ones(len(held), device=rows.device, dtype=torch.long),
-        )
+        if len(held):
+            from gr00t.rl.robot_control.coupled_reference import compile_hi_reference
+            ground=fsm.command_compensation.ground_z[held]
+            center=fsm.env.get_goal_center_offset_local()[held]
+            hp,hq=compile_hi_reference(fsm.base_path.poses[held,:1],ground,center,
+                hold_position[:,None],hold_orientation[:,None])
+            width=fsm.base_path.capacity
+            fsm.coupled_approach_ee.install_tensor(held,hp.expand(-1,width,-1),hq.expand(-1,width,-1),
+                fsm.base_path.length[held].clamp_min(1))
         count = int(fsm.base_path.length[rows].max())
         poses = fsm.base_path.poses[rows, :count]
         from gr00t.rl.data_collection.planning import record_trajectory

@@ -305,12 +305,12 @@ def _run_tensor_fsm_loop(
     initial_control_roots = root.detach().clone()
     timeline, _, arm_valid, arm_report = coupled_approach_plan
     fsm.approach_trajectory = timeline
-    from gr00t.rl.robot_control.motion_targets import PaddedPathBank
-    fsm.coupled_approach_ee = PaddedPathBank(num_envs,timeline.capacity,env.device)
+    from gr00t.rl.robot_control.coupled_reference import CoupledPosePathBank
+    fsm.coupled_approach_ee = CoupledPosePathBank(num_envs,timeline.capacity,env.device)
     planned_rows = torch.where(arm_valid)[0]
     fsm.coupled_approach_ee.install_tensor(planned_rows,
-        env.coupled_approach_ee_positions[planned_rows],
-        env.coupled_approach_ee_orientations[planned_rows],timeline.length[planned_rows])
+        env.coupled_approach_hi_positions[planned_rows],
+        env.coupled_approach_hi_orientations[planned_rows],timeline.length[planned_rows])
     body_available = arm_report['body_route_available']
     from gr00t.rl.robot_control.stages import planning_failure_scope
     if getattr(args, 'dagger', False):
@@ -356,6 +356,7 @@ def _run_tensor_fsm_loop(
     loop_started = time.monotonic()
     decision_timing = []
     last_progress_stages = _write_stage_progress(args.output_dir, Stage, fsm, 0, 0.0)
+    last_progress_wall = time.monotonic()
     debug_acceptance_rows = [[] for _ in range(num_envs)]
     debug_event_rows = [[] for _ in range(num_envs)]
 
@@ -559,7 +560,7 @@ def _run_tensor_fsm_loop(
                 standard_door_asset_snapshots,getattr(env,'vlnverse_doorways',None))
 
     def report_tick(step, debug_stage_before, events):
-        nonlocal last_progress_stages
+        nonlocal last_progress_stages, last_progress_wall
         from gr00t.rl.startup_timing import get_startup_timing
         startup=get_startup_timing()
         if startup.active and step in (0, 20, 40):
@@ -604,7 +605,11 @@ def _run_tensor_fsm_loop(
                             "stage": Stage(int(debug_stage_after[env_id])).name,
                         }
                     )
-        if step % 50 == 0 or bool(torch.any(fsm.stage != last_progress_stages).item()):
+        # A real DAgger step can be slow. Publish completed control work at a
+        # wall-time cadence too, so fifty steps cannot hide actual progress.
+        now = time.monotonic()
+        if (step % 50 == 0 or now-last_progress_wall >= 5.
+                or bool(torch.any(fsm.stage != last_progress_stages).item())):
             last_progress_stages = _write_stage_progress(
                 args.output_dir,
                 Stage,
@@ -612,6 +617,7 @@ def _run_tensor_fsm_loop(
                 step + 1,
                 time.monotonic() - loop_started,
             )
+            last_progress_wall = now
 
 
     if getattr(args, 'dagger', False) and args.collection_camera_mode == 'dual':
@@ -1100,7 +1106,9 @@ def _run_tensor_fsm_loop(
     }
     (args.output_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     stop_request.raise_if_requested()
-    batch_loop.raise_cleanup_errors()
+    from gr00t.rl.data_collection.scene_retirement import retire_after_completed_batch
+    if not retire_after_completed_batch(args, batch_loop.cleanup_errors):
+        batch_loop.raise_cleanup_errors()
     print(
         "[doorman][batch-timing] "
         + " ".join(f"{name}={value:.3f}" for name, value in timing.items()),

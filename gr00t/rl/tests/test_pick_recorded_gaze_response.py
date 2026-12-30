@@ -63,7 +63,8 @@ def walking_band_inverse(
         template[:, :, None].expand(-1, -1, 3, -1, -1).flatten(1, 2),
     )
     clearance = (
-        collision.clearance(geometry, checked_roots, checked_joints, maximum_distance_m=0.0201)
+        torch.where(collision.locomotion_clear(geometry,checked_roots,checked_joints),
+            p.new_tensor(1.),p.new_tensor(-1.))
         .reshape(batch, candidates, 3, count)
         .amin(2)
     )

@@ -108,35 +108,18 @@ class VWBInputModel:
         self.damping=float(env.cfg.goal_ee.ik_damping)
         self.orientation_gain=float(getattr(env.cfg.goal_ee,'teleop_ik_orientation_gain',1.))
 
-    def follow_mask(self, rows, local):
-        """Query the unchanged height-reference selector without computing poses.
+    def goals(self,rows,local,quaternion,*,clip_input=True):
+        """Forward goals; disable clipping only for the antiwindup baseline.
 
-        Fixed-reference modes do not depend on position. Automatic selection
-        retains the lower's input clipping and spherical yaw convention.
-        This read-only query never advances model, filter or IK state.
+        local/quaternion have shape (rows,candidates,3/4), float32 boundary.
+        This never inverts the trunk filter or advances live robot state.
         """
-        env = self.env
-        shape = local.shape[:2]
-        if not env.uses_goal_height_reference_mask:
-            return torch.zeros(shape, device=local.device, dtype=torch.bool)
-        if not bool(env.cfg.env.teleop_auto_height_reference):
-            return env.goal_height_follow_mask[rows, None].expand(shape)
-        from legged_gym.envs.manip_loco.manip_loco import cart2sphere
-        clipped = local.clone()
-        for dim, limits in enumerate((env.cfg.env.teleop_ee_goal_x_limit,
-                                     env.cfg.env.teleop_ee_goal_y_limit,
-                                     env.cfg.env.teleop_ee_goal_z_limit)):
-            clipped[:, :, dim].clamp_(float(limits[0]), float(limits[1]))
-        sphere = cart2sphere(clipped.reshape(-1, 3)).reshape(*shape, 3)
-        return wrap_to_pi(sphere[:, :, 2] - env.arm_mount_yaw_offset).abs() > (.5 * torch.pi)
-
-    def goals(self,rows,local,quaternion):
-        """local/quaternion have shape (rows,candidates,3/4), float32 boundary."""
         env=self.env
         from legged_gym.envs.manip_loco.manip_loco import cart2sphere, _compute_ee_goal_pose_from_ref
         local=local.clone()
-        for dim,limits in enumerate((env.cfg.env.teleop_ee_goal_x_limit,env.cfg.env.teleop_ee_goal_y_limit,env.cfg.env.teleop_ee_goal_z_limit)):
-            local[:,:,dim].clamp_(float(limits[0]),float(limits[1]))
+        if clip_input:
+            for dim,limits in enumerate((env.cfg.env.teleop_ee_goal_x_limit,env.cfg.env.teleop_ee_goal_y_limit,env.cfg.env.teleop_ee_goal_z_limit)):
+                local[:,:,dim].clamp_(float(limits[0]),float(limits[1]))
         shape=local.shape[:2]
         sphere=cart2sphere(local.reshape(-1,3)).reshape(*shape,3)
         follow=torch.zeros(shape,device=local.device,dtype=torch.bool)
@@ -144,6 +127,8 @@ class VWBInputModel:
             if bool(env.cfg.env.teleop_auto_height_reference):
                 follow=wrap_to_pi(sphere[:,:,2]-env.arm_mount_yaw_offset).abs()>(.5*torch.pi)
             else:follow=env.goal_height_follow_mask[rows,None].expand(shape)
+        native=getattr(env,'teleop_ee_height_invariant_mask',None)
+        if native is not None:follow=follow & ~native[rows,None]
         qref=torch.where(follow[:,:,None],self.root_q[rows,None],self.base_yaw[rows,None])
         origin=torch.where(follow[:,:,None],self.root[rows,None],self.ground_origin[rows,None])
         center=env.ee_goal_center_offset[rows,None].expand_as(local)

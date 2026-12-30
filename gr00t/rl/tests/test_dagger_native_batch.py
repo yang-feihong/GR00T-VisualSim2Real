@@ -74,12 +74,15 @@ def test_bad_row_and_subset_restart_do_not_affect_other_sessions():
 def test_frozen_clock_renews_fifty_leases_during_unconsumed_chunk(mode):
     transport = Transport(mode)
     renewed = threading.Event()
+    renewed_sessions = set()
     original = transport.call
 
     def call(op, **values):
         answer = original(op, **values)
-        if values['batch_op'] == 'clock' and len(values['requests']) == 50:
-            renewed.set()
+        if values['batch_op'] == 'clock':
+            renewed_sessions.update(row['session'] for row in values['requests'])
+            if len(renewed_sessions) == 50:
+                renewed.set()
         return answer
 
     transport.call = call

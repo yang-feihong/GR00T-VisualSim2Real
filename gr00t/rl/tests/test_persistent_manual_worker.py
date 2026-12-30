@@ -64,7 +64,9 @@ def test_two_manual_batches_keep_scene_robot_and_cameras_but_refresh_episode_sta
         UsdLux.SphereLight.Define(stage, root+'/Light').CreateExposureAttr(0.)
         target = root+'/CentralEntrance/Door232'
         fixture(stage, target)
-        UsdPhysics.FixedJoint.Define(stage, target+'/source_frame/fixed_joint').CreateLocalPos0Attr((0., 0., 0.))
+        fixed = UsdPhysics.FixedJoint.Define(stage, target+'/source_frame/fixed_joint')
+        fixed.CreateLocalPos0Attr((0., 0., 0.))
+        fixed.CreateBody1Rel().SetTargets([target+'/source_frame'])
         physics.author_episode_dynamics(stage, target, 100+row)
         roots.append((root, '/source.usda')); targets.append(target)
     env = SimpleNamespace(num_envs=2, sim=SimpleNamespace(stage=stage),
@@ -316,7 +318,9 @@ def test_short_replay_wave_reuses_scene_and_restores_snapshot_and_brightness(tmp
         UsdLux.SphereLight.Define(stage, root+'/Light').CreateExposureAttr(0.)
         target = root+'/Door232'
         UsdGeom.Xform.Define(stage, target)
-        UsdPhysics.FixedJoint.Define(stage, target+'/source_frame/fixed_joint').CreateLocalPos0Attr(Gf.Vec3f(0.))
+        fixed = UsdPhysics.FixedJoint.Define(stage, target+'/source_frame/fixed_joint')
+        fixed.CreateLocalPos0Attr(Gf.Vec3f(0.))
+        fixed.CreateBody1Rel().SetTargets([target+'/source_frame'])
         roots.append((root, '/source.usda'))
         targets.append(target)
     brightness = randomize_scene_brightness(stage, roots, [100, 101])
@@ -334,7 +338,8 @@ def test_short_replay_wave_reuses_scene_and_restores_snapshot_and_brightness(tmp
         dict(path='/CanonicalDoor', type='Xform', attributes={}, relationships={}, custom_data={'seed_marker': 200}),
         dict(path='/CanonicalDoor/source_frame', type='', attributes={}, relationships={}),
         dict(path='/CanonicalDoor/source_frame/fixed_joint', type='PhysicsFixedJoint',
-             attributes={'physics:localPos0': [999., 999., 0.]}, relationships={})])
+             attributes={'physics:localPos0': [999., 999., 0.]},
+             relationships={'physics:body1': ['/CanonicalDoor/source_frame']})])
     new_brightness = randomize_scene_brightness(stage, roots[:1], [200])
     args = SimpleNamespace(_persistent_scene=True, door_scene='manual', task_kind='door',
         episode_seeds=[200], seed=200, replay_source_dataset_dir=tmp_path/'canonical',

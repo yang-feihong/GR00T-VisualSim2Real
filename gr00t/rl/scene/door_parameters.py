@@ -7,7 +7,7 @@ PHYSICS_RECIPE_FIELDS = (
     'door_weight', 'rand_door_weight', 'rand_door_handle_type', 'door_handle_type',
     'rand_door_open_lr', 'door_open_lr', 'rand_door_open_io', 'door_open_io',
     'rand_total_wall_height', 'rand_axle_length', 'rand_handle_length', 'rand_hook_length',
-    'rand_handle_radius', 'rand_spawn_hook', 'hinge_resistance_mixture',
+    'rand_handle_radius', 'rand_spawn_hook',
     'rand_hinge_joint_friction', 'rand_hinge_drive_damping', 'rand_hinge_drive_max_force',
     'rand_handle_drive_max_force',
 )
@@ -16,7 +16,8 @@ PHYSICS_RECIPE_FIELDS = (
 def physics_recipe(cfg):
     """Offline serialization: all numeric asset choices remain in the USD."""
     parameters = {name: getattr(cfg, name) for name in PHYSICS_RECIPE_FIELDS}
-    for name in ('joint_dynamics_policy', 'handle_drive_stiffness_range'):
+    for name in ('hinge_friction_range', 'hinge_resistance_mixture',
+                 'joint_dynamics_policy', 'handle_drive_stiffness_range'):
         if hasattr(cfg, name):
             parameters[name] = getattr(cfg, name)
     return dict(schema='native_door_scalar_randomization_v1', stream='door_physics',
@@ -53,8 +54,11 @@ def apply_asset_physics_randomization(prim, episode_seed):
 
 
 def sample_hinge_resistance(cfg, rng=None):
-    """Preserve the production mixture and random draw order."""
+    """Current uniform draw, or replay an older scalar recipe's draw order."""
     rng = np.random if rng is None else rng
+    if hasattr(cfg, 'hinge_friction_range'):
+        from .door_dynamics import sample_hinge_friction
+        return 0, sample_hinge_friction(rng, cfg), 0., 0.
     mixture = cfg.hinge_resistance_mixture
     if not mixture:
         raise ValueError('hinge_resistance_mixture must contain at least one band')
@@ -101,6 +105,14 @@ def sample_native_door_physics(cfg, *, current_joint_dynamics=False):
         rng.rand()
     if rng.rand() < .5:
         rng.uniform(.05, .1)
+    if current_joint_dynamics or getattr(cfg, 'joint_dynamics_policy', None) is not None:
+        from .door_dynamics import POLICY, sample_joint_dynamics
+        if getattr(cfg, 'joint_dynamics_policy', POLICY) != POLICY:
+            raise ValueError('Unsupported joint dynamics policy: ' + str(cfg.joint_dynamics_policy))
+        # Old compiled recipes retain their mass draw, while their joint
+        # settings use the current shared policy without sampling old bands.
+        return dict(doorWeight=mass, **sample_joint_dynamics(
+            cfg.random_seed, None if current_joint_dynamics else cfg))
     band, friction, damping, maximum = sample_hinge_resistance(cfg, rng)
     friction = friction if cfg.rand_hinge_joint_friction is None else cfg.rand_hinge_joint_friction
     damping = damping if cfg.rand_hinge_drive_damping is None else cfg.rand_hinge_drive_damping
@@ -109,11 +121,4 @@ def sample_native_door_physics(cfg, *, current_joint_dynamics=False):
     values = dict(doorWeight=mass, hingeResistanceBand=band, hingeJointFriction=float(friction),
                 hingeDriveDamping=float(damping), hingeDriveMaxForce=float(maximum),
                 hingeDriveStiffness=0., handleDriveMaxForce=float(handle))
-    if current_joint_dynamics or getattr(cfg, 'joint_dynamics_policy', None) is not None:
-        from .door_dynamics import POLICY, sample_joint_dynamics
-        if getattr(cfg, 'joint_dynamics_policy', POLICY) != POLICY:
-            raise ValueError('Unsupported joint dynamics policy: ' + str(cfg.joint_dynamics_policy))
-        # Current scene activation uses the shared policy even when the asset
-        # carries an older scalar recipe. Geometry and mass draws stay intact.
-        values.update(sample_joint_dynamics(cfg.random_seed, None if current_joint_dynamics else cfg))
     return values

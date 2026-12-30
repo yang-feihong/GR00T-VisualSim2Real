@@ -3,10 +3,7 @@ import numpy as np
 
 
 POLICY = 'hinge_friction_handle_spring_v1'
-HINGE_RESISTANCE_MIXTURE = (
-    (0.75, (0.001, 0.0012), (0., 0.), (0., 0.)),
-    (0.25, (0.0012, 0.0036), (0., 0.), (0., 0.)),
-)
+HINGE_FRICTION_RANGE = (0.001, 0.005)
 HANDLE_STIFFNESS_RANGE = (20., 100.)
 FIXED_DYNAMICS = dict(
     hingeDriveDamping=0., hingeDriveMaxForce=0., hingeDriveStiffness=0.,
@@ -15,14 +12,20 @@ FIXED_DYNAMICS = dict(
 )
 
 
+def sample_hinge_friction(rng, cfg=None):
+    """Draw once from a single continuous interval, without a band choice."""
+    interval = getattr(cfg, 'hinge_friction_range', HINGE_FRICTION_RANGE)
+    if (len(interval) != 2 or not np.isfinite(interval).all()
+            or interval[0] < 0. or interval[1] < interval[0]):
+        raise ValueError('Invalid hinge friction range: ' + str(interval))
+    return float(rng.uniform(*interval))
+
+
 def sample_joint_dynamics(physics_seed=None, cfg=None):
     """Use a local physical stream, independent of geometry and appearance draws."""
-    from .door_parameters import sample_hinge_resistance
-    from types import SimpleNamespace
 
     rng = np.random if physics_seed is None else np.random.RandomState(int(physics_seed) % (2**32))
-    cfg = cfg or SimpleNamespace(hinge_resistance_mixture=HINGE_RESISTANCE_MIXTURE)
-    band, friction, _, _ = sample_hinge_resistance(cfg, rng)
+    friction = sample_hinge_friction(rng, cfg)
 
     def override(name, value):
         explicit = getattr(cfg, name, None)
@@ -33,7 +36,7 @@ def sample_joint_dynamics(physics_seed=None, cfg=None):
             or interval[0] < 0. or interval[1] < interval[0]):
         raise ValueError('Invalid handle stiffness range: ' + str(interval))
     return dict(
-        hingeResistanceBand=band,
+        hingeResistanceBand=0,  # Fixed metadata tag; no band is sampled.
         hingeJointFriction=override('rand_hinge_joint_friction', friction),
         hingeDriveDamping=override('rand_hinge_drive_damping', FIXED_DYNAMICS['hingeDriveDamping']),
         hingeDriveMaxForce=override('rand_hinge_drive_max_force', FIXED_DYNAMICS['hingeDriveMaxForce']),
